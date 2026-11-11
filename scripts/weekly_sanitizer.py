@@ -32,7 +32,8 @@ What it does, in order:
      deadline shared by the targets.
   3. Parses each log: sanitizer reports (deduplicated by their SUMMARY line),
      the Swift Testing run line and the XCTest "Executed N tests" line, build
-     failure, timeout, a relaunched test host.
+     failure, timeout, a relaunched test host (a crash, unless a test-only
+     report from a sanitizer that halts the host accounts for it; #469).
   3a. Known findings (2026-11-08, Rick: "make red mean a new finding"): each
      sanitizer's suppression file under scripts/sanitizer/ (tsan.supp,
      ubsan.supp) goes to the runtime through TSAN_OPTIONS / UBSAN_OPTIONS (and
@@ -215,6 +216,44 @@ TEST_MODULES = {"VideoScanCoreTests", "VideoScanTests", "VideoScanUITests"}
 BINARY_MODULE = re.compile(r"\(([^()]+?)(?::arm64e?)?\+0x[0-9a-fA-F]+\)\s*$")
 
 
+# ── Which reports stop the test host (#469) ──────────────────────────────────
+# Only a report that halts the hosted test process can be the reason xcodebuild
+# relaunched it. Under the flags this runner sets (FLAGS, SUPPRESSION_FILES):
+#   ASan   always: the build has no -fsanitize-recover=address, so the runtime
+#          aborts on its first report whatever ASAN_OPTIONS says.
+#   TSan   yes, as observed on the M4 (11/01: 8 reports, 8 relaunches; 11/08:
+#          15 and 15); an explicit halt_on_error=0 turns it off.
+#   UBSan  no: its checks are recoverable (no -fno-sanitize-recover in the
+#          build, no halt_on_error in UBSAN_OPTIONS); it prints and runs on.
+# TSan and UBSan follow halt_on_error in the options the hosted process is
+# given (the TEST_RUNNER_ form; relaunches are only counted for that process).
+REPORT_SANITIZER = (("AddressSanitizer", "AddressSanitizer"), ("ThreadSanitizer", "ThreadSanitizer"),
+                    ("runtime error", "UndefinedBehaviorSanitizer"))
+HALTS_BY_DEFAULT: Dict[str, bool] = {"ThreadSanitizer": True, "UndefinedBehaviorSanitizer": False}
+HALT_OPTIONS_VAR = {"ThreadSanitizer": "TEST_RUNNER_TSAN_OPTIONS", "UndefinedBehaviorSanitizer": "TEST_RUNNER_UBSAN_OPTIONS"}
+HALT_OPTION = re.compile(r"(?:^|[\s:,])halt_on_error=(\w+)")
+
+
+def halting_sanitizers(env: Dict[str, str]) -> frozenset:
+    """Pure: the sanitizers whose report stops the hosted test process, given
+    the environment the run is started with (the last halt_on_error wins)."""
+    out = {"AddressSanitizer"}
+    for name, default in HALTS_BY_DEFAULT.items():
+        said = HALT_OPTION.findall(env.get(HALT_OPTIONS_VAR[name], ""))
+        if (said[-1].lower() in ("1", "true", "yes") if said else default):
+            out.add(name)
+    return frozenset(out)
+
+
+DEFAULT_HALTING = halting_sanitizers({})
+
+
+def report_sanitizer(block: str) -> Optional[str]:
+    """Pure: which sanitizer printed this report, from its first line."""
+    m = REPORT_START.search(block)
+    return next((name for mark, name in REPORT_SANITIZER if m and mark in m.group(1)), None)
+
+
 def frame_side(frame: str) -> Optional[str]:
     """Pure: "test", "product", or None (not our code / not a frame).
     Evidence in order of precision: the source path; the module of the Swift
@@ -269,14 +308,17 @@ def report_blocks(text: str) -> List[tuple]:
     return out
 
 
-def parse_log(text: str) -> dict:
-    """Pure: everything the row needs, from an xcodebuild or swift test log."""
+def parse_log(text: str, halting: frozenset = DEFAULT_HALTING) -> dict:
+    """Pure: everything the row needs, from an xcodebuild or swift test log.
+    `halting` = the sanitizers whose report stops the host (halting_sanitizers)."""
     summaries: list[str] = []
     test_only: list[str] = []
     test_only_reports = 0
+    test_only_halting_reports = 0
     for block, line in report_blocks(text):
         if classify_report(block) == "test":
             test_only_reports += 1
+            test_only_halting_reports += report_sanitizer(block) in halting
             if line and line not in test_only:
                 test_only.append(line)
         elif line and line not in summaries:
@@ -309,6 +351,7 @@ def parse_log(text: str) -> dict:
         "unique_findings": summaries,
         "test_only_findings": test_only,
         "test_only_reports": test_only_reports,
+        "test_only_halting_reports": test_only_halting_reports,
         "tests": tests,
         "suites": suites,
         "tests_outcome": outcome,
@@ -328,9 +371,11 @@ def merge(parsed: List[dict]) -> dict:
     sums of counts, worst outcome)."""
     out = {"host_restarts": 0, "reports": 0, "unique_findings": [], "tests": 0, "suites": 0,
            "tests_outcome": None, "failed_tests": [], "build_failed": False, "test_succeeded": bool(parsed),
-           "suppressed_hits": {}, "test_only_findings": [], "test_only_reports": 0}
+           "suppressed_hits": {}, "test_only_findings": [], "test_only_reports": 0,
+           "test_only_halting_reports": 0}
     for p in parsed:
         out["test_only_reports"] += p.get("test_only_reports", 0)
+        out["test_only_halting_reports"] += p.get("test_only_halting_reports", 0)
         out["test_only_findings"] += [f for f in p.get("test_only_findings", []) if f not in out["test_only_findings"]]
         for key, n in p.get("suppressed_hits", {}).items():
             out["suppressed_hits"][key] = out["suppressed_hits"].get(key, 0) + n
@@ -354,12 +399,13 @@ def merge(parsed: List[dict]) -> dict:
 def status_for(parsed: dict, timed_out: bool) -> str:
     """One word for the morning: product findings beat everything else; a
     finding only in test code (grey, "test-findings") is the last word before
-    ok, and each test-only report may explain one relaunched host (the
-    sanitizer halts the host on a report)."""
+    ok. A relaunched host is explained only by a test-only report that halts
+    the host (#469: ASan, TSan; not UBSan, which prints and runs on), one
+    relaunch per such report; any relaunch beyond those is a crash."""
     test_only_reports = parsed.get("test_only_reports", 0)
     if parsed["unique_findings"] or parsed["reports"] > test_only_reports:
         return "findings"
-    if parsed.get("host_restarts", 0) > test_only_reports:
+    if parsed.get("host_restarts", 0) > parsed.get("test_only_halting_reports", 0):
         return "host-crashed"
     if timed_out:
         return "timeout"
@@ -516,6 +562,7 @@ def main(argv: list[str] | None = None) -> int:
         write_row(kind, row, logdir)
         print(f"sanitizer {kind}: config-error — {why}")
         return 0
+    halting = halting_sanitizers(env)
     deadline = time.monotonic() + args.timeout_hours * 3600
     per_target: Dict[str, dict] = {}
     parsed_all: List[dict] = []
@@ -534,7 +581,7 @@ def main(argv: list[str] | None = None) -> int:
         rc, t_out = run_target(cmd, log_path, env, deadline)
         timed_out = timed_out or t_out
         exit_codes[target] = rc
-        p = parse_log(log_path.read_text(errors="replace"))
+        p = parse_log(log_path.read_text(errors="replace"), halting)
         per_target[target] = {**p, "exit_code": rc, "timed_out": t_out, "log": str(log_path),
                               "status": status_for(p, t_out)}
         parsed_all.append(p)

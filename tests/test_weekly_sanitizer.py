@@ -511,3 +511,99 @@ def test_the_digest_shows_test_code_findings_grey_not_red(tmp_path, capsys):
 def test_ubsan_prints_its_stack_so_its_frames_can_be_classified():
     env, _ = ws.sanitizer_env("address", {})
     assert "print_stacktrace=1" in env["UBSAN_OPTIONS"] and "print_stacktrace=1" in env["TEST_RUNNER_UBSAN_OPTIONS"]
+
+
+# ── #469: only a report that halts the host may explain a relaunched host ──
+# RED: status_for let EVERY test-only report explain one restart. A UBSan report
+# is recoverable (the runner sets neither halt_on_error nor -fno-sanitize-recover),
+# so the host runs on after it; a test-only UBSan report beside one genuine host
+# crash read "test-findings" (grey) and the crash, with the tests that never ran,
+# went unmentioned.
+
+HOST_START = "Test Suite 'VideoScanTests.xctest' started at x\n"
+UBSAN_TEST_ONLY = (f"{REPO_PATH}/VideoScanTests/MLXSafetyTests.swift:40:9: runtime error: load of misaligned address\n"
+                   f"    #0 0x1 in VideoScanTests.MLXSafetyTests.x() {REPO_PATH}/VideoScanTests/MLXSafetyTests.swift:40\n"
+                   "SUMMARY: UndefinedBehaviorSanitizer: misaligned-pointer-use MLXSafetyTests.swift:40:9\n")
+ASAN_TEST_ONLY = ("==4242==ERROR: AddressSanitizer: heap-use-after-free on address 0x6020 at pc 0x1\n"
+                  f"    #0 {TEST_FRAME}\n"
+                  "SUMMARY: AddressSanitizer: heap-use-after-free FooTests.swift:12 in bar\n")
+
+
+def _status(log, **kw):
+    return ws.status_for(ws.parse_log(log, **kw), timed_out=False)
+
+
+def test_a_test_only_ubsan_report_does_not_explain_a_host_crash():
+    p = ws.parse_log(HOST_START + UBSAN_TEST_ONLY + HOST_START + GREEN_LOG)
+    assert p["unique_findings"] == [] and p["test_only_reports"] == 1 and p["host_restarts"] == 1
+    assert ws.status_for(p, timed_out=False) == "host-crashed"
+    assert p["test_only_halting_reports"] == 0
+    # The row still carries the grey finding for the publisher; red only outranks it.
+    assert p["test_only_findings"] == ["UndefinedBehaviorSanitizer: misaligned-pointer-use MLXSafetyTests.swift:40:9"]
+
+
+@pytest.mark.parametrize("report", [ASAN_TEST_ONLY, _tsan([GRDB_FRAME, TEST_FRAME])])
+def test_a_test_only_halting_report_explains_exactly_one_restart(report):
+    assert _status(HOST_START + report + HOST_START + GREEN_LOG) == "test-findings"
+    assert _status(HOST_START + report + HOST_START * 2 + GREEN_LOG) == "host-crashed", "2 restarts, 1 halting report"
+    assert _status(HOST_START + report + GREEN_LOG) == "test-findings"
+
+
+def test_a_test_only_ubsan_report_with_no_restart_stays_grey():
+    assert _status(HOST_START + UBSAN_TEST_ONLY + GREEN_LOG) == "test-findings"
+
+
+def test_a_ubsan_report_beside_a_halting_one_explains_nothing_more():
+    both = HOST_START + ASAN_TEST_ONLY + HOST_START + UBSAN_TEST_ONLY
+    assert _status(both + GREEN_LOG) == "test-findings"
+    assert _status(both + HOST_START + GREEN_LOG) == "host-crashed"
+
+
+def test_merge_keeps_the_halting_count_apart_from_the_test_only_count():
+    app = ws.parse_log(HOST_START + UBSAN_TEST_ONLY + HOST_START + GREEN_LOG)
+    core = ws.parse_log(ASAN_TEST_ONLY + GREEN_LOG)        # swift test: no hosted bundle, no restart of its own
+    m = ws.merge([app, core])
+    assert m["test_only_reports"] == 2 and m["test_only_halting_reports"] == 1 and m["host_restarts"] == 1
+    assert ws.status_for(m, timed_out=False) == "test-findings", "one halting report, one restart"
+    assert ws.status_for(ws.merge([app]), timed_out=False) == "host-crashed"
+
+
+def test_which_sanitizers_halt_comes_from_the_options_the_test_host_is_given():
+    """ASan always aborts (the build has no -fsanitize-recover=address). TSan and
+    UBSan follow halt_on_error in the TEST_RUNNER_ form (what the hosted process
+    reads); the last value wins. The runner itself sets none for UBSan."""
+    A, T, U = "AddressSanitizer", "ThreadSanitizer", "UndefinedBehaviorSanitizer"
+    assert ws.halting_sanitizers({}) == {A, T}
+    for kind in ("address", "thread"):
+        env, _ = ws.sanitizer_env(kind, {})
+        assert ws.halting_sanitizers(env) == {A, T}, "the flags the runner sets halt on ASan and TSan only"
+        assert not any("halt_on_error" in v or "abort_on_error" in v for v in env.values())
+    assert "sanitize-recover" not in " ".join(sum(ws.FLAGS.values(), []) + sum(ws.SWIFTPM_FLAGS.values(), []))
+    assert ws.halting_sanitizers({"TEST_RUNNER_UBSAN_OPTIONS": "print_stacktrace=1:halt_on_error=1"}) == {A, T, U}
+    assert ws.halting_sanitizers({"TEST_RUNNER_TSAN_OPTIONS": "halt_on_error=1 halt_on_error=0"}) == {A}
+    assert ws.halting_sanitizers({"TEST_RUNNER_ASAN_OPTIONS": "halt_on_error=0"}) == {A, T}
+    assert ws.halting_sanitizers({"UBSAN_OPTIONS": "halt_on_error=1"}) == {A, T}, "the plain name never reaches the hosted bundle"
+    # parse_log honours it: a UBSan that does halt explains its restart; a TSan that does not, does not.
+    ub = HOST_START + UBSAN_TEST_ONLY + HOST_START + GREEN_LOG
+    assert _status(ub, halting={A, T, U}) == "test-findings"
+    assert _status(HOST_START + _tsan([TEST_FRAME]) + HOST_START + GREEN_LOG, halting={A}) == "host-crashed"
+
+
+def test_main_reads_a_test_only_ubsan_report_beside_a_host_crash_as_host_crashed(tmp_path, monkeypatch):
+    """The real call site: main() -> parse_log -> status_for, per target and merged."""
+    fake = tmp_path / "bin"; fake.mkdir()
+    out = tmp_path / "app-out.txt"
+    out.write_text(HOST_START + UBSAN_TEST_ONLY + HOST_START + GREEN_LOG)
+    (fake / "xcodebuild").write_text(f"#!/bin/sh\ncat '{out}'\n")
+    (fake / "xcodebuild").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake}:{os.environ['PATH']}")
+    for var in ("TEST_RUNNER_UBSAN_OPTIONS", "UBSAN_OPTIONS"):
+        monkeypatch.delenv(var, raising=False)
+    logdir = tmp_path / "logs"
+    assert ws.main(["--sanitizer", "address", "--no-wait", "--log-dir", str(logdir), "--dd-root", str(tmp_path / "dd"),
+                    "--timeout-hours", "0.01"]) == 0
+    row = json.loads((logdir / "latest-address.json").read_text())
+    assert row["status"] == "host-crashed" and row["per_target"]["app"]["status"] == "host-crashed"
+    assert row["host_restarts"] == 1 and row["test_only_reports"] == 1 and row["test_only_halting_reports"] == 0
+    line = alert.lines_for(row, dt.datetime.fromisoformat(row["started"]) + dt.timedelta(hours=1), 8)[0]
+    assert line.startswith("🔴 Address Sanitizer") and "crashed 1×" in line
