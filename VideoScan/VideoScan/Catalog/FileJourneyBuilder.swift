@@ -138,14 +138,21 @@ enum FileJourneyBuilder {
 
     // MARK: - Catalogued
 
-    /// The earliest date the catalog holds for the footage. The first day
-    /// itself was never recorded (`files.catalogued_at` is NULL), so this is
-    /// a bound and is said to be one — `isExact` false.
+    /// The day the footage first came into the catalog. A copy catalogued
+    /// since GH #476 carries that day (`files.catalogued_at`, written once):
+    /// the earliest such day is EXACT — unless another date the app wrote is
+    /// more than a day earlier, which means some copy was catalogued before
+    /// any recorded first day. Then, and for footage with no recorded day,
+    /// the earliest date held is a bound and is said to be one.
     static func catalogued(_ family: Family, notes: NoteLines, now: Date) -> JourneyCatalogued {
-        var dates = family.members.flatMap(appDates) + notes.stamps
         // A stamp from before the app existed, or from the future, is not evidence.
-        dates.removeAll { $0 > now || $0.timeIntervalSince1970 < 946_684_800 }
-        return JourneyCatalogued(date: dates.min(), isExact: false)
+        func isEvidence(_ date: Date) -> Bool { date <= now && date.timeIntervalSince1970 >= 946_684_800 }
+        let bound = (family.members.flatMap(appDates) + notes.stamps).filter(isEvidence).min()
+        let first = family.members.compactMap(\.firstCataloguedAt).filter(isEvidence).min()
+        if let first, bound.map({ first.timeIntervalSince($0) <= 86_400 }) ?? true {
+            return JourneyCatalogued(date: first, isExact: true)
+        }
+        return JourneyCatalogued(date: bound, isExact: false)
     }
 
     /// Every date the APP wrote on this record (never the file's own clock).

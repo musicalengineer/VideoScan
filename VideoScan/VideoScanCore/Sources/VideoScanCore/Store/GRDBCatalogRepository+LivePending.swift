@@ -49,6 +49,19 @@ extension GRDBRecordHandle {
     func tombstoneRevisions(fileID: String) throws -> [Int] {
         try Int.fetchAll(db, sql: "SELECT revision FROM tombstones WHERE file_id = ? ORDER BY revision", arguments: [fileID])
     }
+
+    // GH #476 — reads only. `catalogued_at` has ONE writer, `insertFile`.
+
+    func pendingRowJSON(id: String) throws -> String? {
+        try String.fetchOne(db, sql: "SELECT json FROM pending_rows WHERE id = ?", arguments: [id])
+    }
+
+    func firstDayEvidence(id: String) throws -> CatalogRow.FirstDayEvidence? {
+        if let row = try Row.fetchOne(db, sql: "SELECT catalogued_at FROM files WHERE id = ?", arguments: [id]) {
+            return .row(cataloguedAt: row[0])
+        }
+        return try pendingRowJSON(id: id).map { .held(json: $0) }
+    }
 }
 
 // MARK: - Doors (the transaction)

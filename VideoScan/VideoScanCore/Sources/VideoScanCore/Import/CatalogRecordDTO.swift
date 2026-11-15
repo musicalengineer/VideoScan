@@ -69,6 +69,7 @@ public struct CatalogRecordDTO: Codable, Sendable, Equatable {
         .embeddedCreationDate, .embeddedCreationSource, .originalFullPath, .originVolume,
         .fullPath, .directory, .notes, .lifecycleStage, .archiveStage, .masterLocation, .sourceHost,
         .removalRevision, .setAsideReason, .needsReformat, .workspaceActive,
+        .firstCataloguedAt,          // GH #476 → files.catalogued_at
     ]
 
     public static func fate(of key: VideoRecordJSON.Key) -> Fate {

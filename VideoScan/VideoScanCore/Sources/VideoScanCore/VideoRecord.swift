@@ -757,6 +757,17 @@ public class VideoRecord: Identifiable, Decodable {
     /// when present.
     public var audioFingerprintAttempt: AudioFingerprintAttempt?
 
+    /// GH #476: the day this record FIRST came into the catalog
+    /// (`files.catalogued_at`; Rick 2026-11-14: "a rescan never moves it").
+    /// nil = unknown, and an unknown day stays unknown (DECISIONS
+    /// 2026-10-23: never back-filled). Assigned ONCE by the commit door
+    /// (CatalogFirstDay.swift) — the only place that knows whether an id is
+    /// new to the store — and adopted here from the row result; a load
+    /// reads it back. Nothing else writes it: not a scan, not an edit.
+    /// Additive optional — legacy catalogs decode nil, the DTO writes the
+    /// key only when present.
+    public var firstCataloguedAt: Date?
+
     /// Check Media (2026-10-07): the latest report card — headline plus one
     /// row per check (MediaReportCard.swift). Additive optional — legacy
     /// catalogs decode nil, the DTO writes the key only when present. The
@@ -991,6 +1002,10 @@ public class VideoRecord: Identifiable, Decodable {
         // GH #416 part 2 — additive optional; an unreadable note (a future
         // outcome word) reads as absent: the file is simply tried again.
         audioFingerprintAttempt     = try? c.decodeIfPresent(AudioFingerprintAttempt.self, forKey: .audioFingerprintAttempt)
+        // GH #476 — additive optional. A value that is not a date reads as
+        // unknown rather than failing the record: a held payload that would
+        // not decode is a record the load cannot give back.
+        firstCataloguedAt           = try? c.decodeIfPresent(Date.self, forKey: .firstCataloguedAt)
         // Check Media report card (2026-10-07) — additive optional. A card
         // this build can't read (a future check kind) reads as absent
         // rather than failing the whole catalog load.

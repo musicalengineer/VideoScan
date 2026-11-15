@@ -139,6 +139,9 @@ struct CatalogCommitBaseline {
         var shared: [Share] = []
         /// (id, revision) a record whose purged row came back must carry.
         var revisions: [(id: UUID, revision: Int)] = []
+        /// (id, day) the store holds as a record's first-catalogued day
+        /// where the record did not carry it (GH #476), in commit order.
+        var firstDays: [CatalogFirstDayAdoption.Entry] = []
     }
 
     /// Move the baseline for one commit's rows. `purgeRows` first (as the
@@ -172,6 +175,7 @@ struct CatalogCommitBaseline {
 
     private mutating func absorbItem(_ row: CatalogCommit.RowResult, item: CatalogCommit.Item, into report: inout Report) {
         if let revision = row.adoptedRevision { report.revisions.append((row.id, revision)) }
+        if let day = row.adoptedFirstCatalogued { report.firstDays.append((row.id, day)) }
         switch row.landing {
         case .written(let curated, let notes):
             settle(row, item: item)

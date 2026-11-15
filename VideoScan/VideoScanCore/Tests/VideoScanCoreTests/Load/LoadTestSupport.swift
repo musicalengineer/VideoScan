@@ -280,6 +280,7 @@ enum RichRecord {
                                                    landmarks: 812, bytes: 6_496)
         r.audioFingerprintAttempt = AudioFingerprintAttempt(contentDigest: "sha256:" + digest, outcome: .heardTooLittle,
                                                             attempts: 2, lastAt: day(-1), detail: "2 audible seconds")
+        r.firstCataloguedAt = day(-30)      // GH #476 → files.catalogued_at
     }
 }
 

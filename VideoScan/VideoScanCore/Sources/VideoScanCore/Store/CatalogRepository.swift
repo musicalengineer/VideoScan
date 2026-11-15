@@ -199,6 +199,13 @@ public protocol CatalogLiveReading {
     func pendingRows(_ visit: (CatalogRow.PendingRow) throws -> Void) throws
     /// The revisions of `fileID`'s tombstones, ascending.
     func tombstoneRevisions(fileID: String) throws -> [Int]
+    // GH #476: the first-catalogued day (reads only; CatalogFirstDay.swift)
+    /// The payload `pending_rows` holds for `id`, purged or not (a held
+    /// record that comes back keeps its day); nil = none. One indexed read.
+    func pendingRowJSON(id: String) throws -> String?
+    /// The `files` row's `catalogued_at`, else the held payload; nil = the
+    /// store has neither for `id`. At most two indexed reads.
+    func firstDayEvidence(id: String) throws -> CatalogRow.FirstDayEvidence?
 }
 
 /// The handle a `read` body receives.

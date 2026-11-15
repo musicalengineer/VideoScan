@@ -158,6 +158,13 @@ public enum CatalogCommit {
         /// came back (the app sets it on the record so the next change
         /// follows on from it).
         public var adoptedRevision: Int?
+        /// GH #476: the first-catalogued day the store holds for this record
+        /// when the snapshot did not carry exactly that — assigned now (a
+        /// new id), carried from its held payload, inherited from the row it
+        /// replaces, or `.unknown`. The app sets it on the record; nil = the
+        /// record already agrees. With it, `fingerprint` is the snapshot's
+        /// WITH that day, so the adoption does not read as a change.
+        public var adoptedFirstCatalogued: FirstDay?
         /// A purge the store did NOT apply because the record replacing the
         /// row (`Plan.replacements`) is not stored or held (P0 2026-10-22):
         /// the row stays live. The app keeps the request and sends it again

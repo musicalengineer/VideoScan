@@ -172,6 +172,20 @@ public struct VideoRecordDTO: Sendable, Encodable {
     public let mediaReportCard: MediaReportCard?
     public let audioFingerprint: AudioFingerprintStamp?
     public let audioFingerprintAttempt: AudioFingerprintAttempt?
+    /// GH #476: the day the record first came into the catalog; nil =
+    /// unknown (no key written). The one field the commit door may set on a
+    /// snapshot (`settingFirstCatalogued`): it alone knows the day.
+    public private(set) var firstCataloguedAt: Date?
+
+    /// This snapshot with the first day the commit door settled on (the
+    /// payload it holds, and the fingerprint the app's record will have
+    /// once it adopts the day). (For Rick: a copy with one member changed —
+    /// every other member is `let`, like a const struct.)
+    public func settingFirstCatalogued(_ day: Date?) -> VideoRecordDTO {
+        var copy = self
+        copy.firstCataloguedAt = day
+        return copy
+    }
 
     // MARK: Capture from a live VideoRecord (called ON the main actor)
 
@@ -311,6 +325,7 @@ public struct VideoRecordDTO: Sendable, Encodable {
         mediaReportCard             = r.mediaReportCard
         audioFingerprint            = r.audioFingerprint
         audioFingerprintAttempt     = r.audioFingerprintAttempt
+        firstCataloguedAt           = r.firstCataloguedAt
     }
 
     // MARK: Encode — VERBATIM from VideoRecord.encode(to:)
@@ -583,5 +598,8 @@ public struct VideoRecordDTO: Sendable, Encodable {
         try c.encodeIfPresent(audioFingerprint, forKey: .audioFingerprint)
         // GH #416 part 2: only once a try heard too little or failed.
         try c.encodeIfPresent(audioFingerprintAttempt, forKey: .audioFingerprintAttempt)
+        // GH #476: only once the commit door has recorded the first day —
+        // every record without one (all legacy rows) stays byte-identical.
+        try c.encodeIfPresent(firstCataloguedAt, forKey: .firstCataloguedAt)
     }
 }

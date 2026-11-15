@@ -8,7 +8,9 @@
 // replaced row together with its replacement (`run`, P0 2026-10-22). Then per record
 // (its own savepoint): no whole-file digest → held in `pending_rows`
 // (B2.1 gap 1); else insert or update the `files` row (an insert drops the
-// record's pending row), the tombstone FIRST when the removal marker moved
+// record's pending row; it — and only it — writes the day the record first
+// came into the catalog, GH #476, CatalogFirstDay.swift; a held payload
+// carries that day until then), the tombstone FIRST when the removal marker moved
 // (the DDL refuses the marker change without it), the row's archive copy /
 // backups / footage decisions / duplicate member / sound print when they
 // differ, the display rows + one `row_knowledge` row per curated field —
@@ -187,6 +189,10 @@ struct CatalogCommitBody {
                     itemRows[index].0.landing = .refused(CatalogCommitWords.replacementUndone(ids, kept.words))
                     itemRows[index].0.adoptedRevision = nil
                 }
+                // The savepoint took the first day back too (GH #476): the
+                // row is as it was sent — nothing to adopt, its own fingerprint.
+                itemRows[index].0.adoptedFirstCatalogued = nil
+                itemRows[index].0.fingerprint = plan.items[group.itemIndices[index]].fingerprint
                 itemRows[index].0.heldPending = false
                 itemRows[index].1 = false
             }
@@ -244,7 +250,7 @@ struct CatalogCommitBody {
         }
         switch current.digestState {
         case .none:
-            return hold(item, result)
+            return hold(item, result, replacing: replacing)
         case .disagree(let digests):
             result.landing = .refused("its two whole-file hashes disagree (\(digests.joined(separator: " vs "))) — Verify the file before it can be stored")
             return (result, false)
@@ -256,15 +262,23 @@ struct CatalogCommitBody {
     }
 
     /// No whole-file digest yet: deferred, and held in `pending_rows` so a
-    /// relaunch keeps the record.
-    private func hold(_ item: CatalogCommit.Item, _ result: CatalogCommit.RowResult) -> (CatalogCommit.RowResult, Bool) {
+    /// relaunch keeps the record. The payload carries the day the record
+    /// first came in (GH #476) — settled here the first time it is held,
+    /// read back from the payload ever after; `queued_at` moves with every
+    /// re-put and is not that day.
+    private func hold(_ item: CatalogCommit.Item, _ result: CatalogCommit.RowResult,
+                      replacing: [UUID]) -> (CatalogCommit.RowResult, Bool) {
         var result = result
         result.landing = .deferred(CatalogCommitWords.noDigest)
         do {
-            let row = CatalogRow.PendingRow(id: item.id.uuidString, json: try CatalogPendingRecord.json(item.snapshot),
+            let day = try firstDay(of: item, replacing: replacing)
+            let adopted = adopting(day, for: item, into: result)
+            let snapshot = adopted.adoptedFirstCatalogued.map { item.snapshot.settingFirstCatalogued($0.date) } ?? item.snapshot
+            let row = CatalogRow.PendingRow(id: item.id.uuidString, json: try CatalogPendingRecord.json(snapshot),
                                             queuedAt: plan.now)
             var wrote = false
             try tx.inSavepoint { wrote = try tx.putPendingRow(row) }
+            result = adopted
             result.heldPending = true
             return (result, wrote)
         } catch {
@@ -283,6 +297,13 @@ struct CatalogCommitBody {
                 return result
             }
             var current = mapped
+            // The first-catalogued day (GH #476): settled for a row about to
+            // be inserted; a stored row's is whatever the column says.
+            var day = stored?.file.cataloguedAt
+            if stored == nil {
+                day = try firstDay(of: item, replacing: replacing)
+                current.file.cataloguedAt = day
+            }
             if let stored, CatalogCommitWords.isPurged(stored.file), !CatalogCommitWords.isPurged(current.file) {
                 current.file.removalRevision = stored.file.removalRevision + 1
                 result.adoptedRevision = current.file.removalRevision
@@ -293,7 +314,7 @@ struct CatalogCommitBody {
             }
             guard !diff.isEmpty else {
                 result.landing = .unchanged
-                return result
+                return adopting(day, for: item, into: result)
             }
             var written = Written()
             try tx.inSavepoint {
@@ -305,6 +326,7 @@ struct CatalogCommitBody {
             let curated = diff.knowledge.filter { CatalogCommitWords.sharedByCopies.contains($0) && !inConflict.contains($0) }
             result.landing = written.missing.isEmpty
                 ? .written(curated: curated, notes: written.notes) : .partial(curated: curated, words: written.missing)
+            result = adopting(day, for: item, into: result)
         } catch {
             result.landing = .refused(CatalogCommitWords.engine(error))
             result.adoptedRevision = nil

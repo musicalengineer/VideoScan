@@ -93,6 +93,7 @@ public struct VideoRecordJSON: Decodable, Sendable, Equatable {
         case mediaReportCard
         case audioFingerprint
         case audioFingerprintAttempt
+        case firstCataloguedAt
     }
 
     // MARK: Nested mirrors (contract §b) — field names are the JSON keys.
@@ -376,6 +377,9 @@ public struct VideoRecordJSON: Decodable, Sendable, Equatable {
     public var mediaReportCard: CatalogJSONValue?
     public var audioFingerprint: AudioFingerprintJSON?
     public var audioFingerprintAttempt: AudioFingerprintAttemptJSON?
+    /// GH #476 → `files.catalogued_at`. No catalog.json from before the
+    /// port carries it (the column is then NULL — never invented).
+    public var firstCataloguedAt: CatalogJSONDate?
 
     // MARK: Evidence of the read itself
 
@@ -535,6 +539,7 @@ public struct VideoRecordJSON: Decodable, Sendable, Equatable {
         mediaReportCard = Self.read(c, .mediaReportCard, &bad)
         audioFingerprint = Self.read(c, .audioFingerprint, &bad)
         audioFingerprintAttempt = Self.read(c, .audioFingerprintAttempt, &bad)
+        firstCataloguedAt = Self.read(c, .firstCataloguedAt, &bad)
 
         undecodable = bad.sorted()
     }

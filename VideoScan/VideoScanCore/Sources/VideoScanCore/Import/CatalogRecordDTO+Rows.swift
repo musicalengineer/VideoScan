@@ -441,7 +441,10 @@ extension CatalogRecordDTO.FileRow {
     /// The `files` row of one occurrence (DDL §4). The stamp columns come
     /// from `contentFixity` only when it is the digest's source — an
     /// archive-only fixity has no stamp (§f "Digest", F10). `cataloguedAt`
-    /// is NULL: the JSON carries no catalogued date (§9.2, never invented).
+    /// is the row's own `firstCataloguedAt` (GH #476) and NULL without one:
+    /// no catalog.json from before the port carries a catalogued date, and
+    /// one is never invented (§9.2). A live commit sets the column from the
+    /// commit door's decision, not from here (CatalogFirstDay.swift).
     init(record r: VideoRecordJSON, digest: CatalogRecordDTO.DigestState,
          contentFixity cf: CatalogRecordDTO.ContentFixityEvidence?,
          archiveFixity af: CatalogRecordDTO.ArchiveFixityEvidence?,
@@ -504,7 +507,7 @@ extension CatalogRecordDTO.FileRow {
         auditSeenMountFrom = audit?.auditSeenMountFrom
         auditSeenDeviceKey = audit?.auditSeenDeviceKey
         auditSeenAt = audit?.auditSeenAt
-        cataloguedAt = nil
+        cataloguedAt = r.firstCataloguedAt?.unixSeconds
     }
 }
 

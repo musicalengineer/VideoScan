@@ -364,6 +364,51 @@ struct FileJourneyBuilderTruthTests {
                 == "the copy on Projects could not be checked at \(path): Permission denied")
         #expect(!JourneyPresence.otherCopyWords(path: path, presence: .missing).contains("this copy"))
     }
+
+    @Test("TRUTH (GH #476): a recorded first day is exact and a rescan never moves it; an earlier date held, or no recorded day, stays a bound")
+    func cataloguedFromTheRecordedFirstDay() throws {
+        let dir = try LadderFixture.scratch("firstday")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let (source, copy, root) = try LadderFixture.pair(in: dir)
+        let extras = LadderFixture.extras(root: root)
+        func catalogued() throws -> (step: PreservationStep, event: JourneyEvent) {
+            let journey = LadderFixture.journey(copy, [source, copy], extras: extras)
+            return (try LadderFixture.step(.catalogued, journey), try #require(journey.events.first { $0.kind == .catalogued }))
+        }
+
+        // The source's first day is on record; a later rescan re-stamped scannedAt.
+        source.firstCataloguedAt = LadderFixture.day(2026, 9, 1)
+        source.scanContext.scannedAt = LadderFixture.day(2026, 11, 5)
+        var seen = try catalogued()
+        #expect(seen.step.date == LadderFixture.day(2026, 9, 1) && seen.step.datePrefix.isEmpty, "exact: no 'by'")
+        #expect(seen.event.sentence == "Catalogued by VideoScan." && !seen.event.displayStamp.hasPrefix("On or before"))
+
+        // Both copies carry a day: the EARLIEST is the footage's.
+        copy.firstCataloguedAt = LadderFixture.day(2026, 9, 23)
+        seen = try catalogued()
+        #expect(seen.step.date == LadderFixture.day(2026, 9, 1) && seen.step.datePrefix.isEmpty)
+
+        // Only the copy's day is on record, and the source was scanned three
+        // weeks before it: some copy was catalogued before any recorded day.
+        source.firstCataloguedAt = nil
+        source.scanContext.scannedAt = LadderFixture.day(2026, 9, 1)
+        seen = try catalogued()
+        #expect(seen.step.date == LadderFixture.day(2026, 9, 1) && seen.step.datePrefix == "by ", "a bound, said to be one")
+        #expect(seen.event.sentence.contains("The first day was not recorded"))
+
+        // A day from the future or from before the app is not evidence.
+        for nonsense in [LadderFixture.now.addingTimeInterval(86_400), Date(timeIntervalSince1970: 0)] {
+            copy.firstCataloguedAt = nonsense
+            seen = try catalogued()
+            #expect(seen.step.date == LadderFixture.day(2026, 9, 1) && seen.step.datePrefix == "by ")
+        }
+
+        // Within a day of the earliest date held (the scan, then its commit): exact.
+        copy.firstCataloguedAt = nil
+        source.firstCataloguedAt = LadderFixture.day(2026, 9, 1).addingTimeInterval(3_600)
+        seen = try catalogued()
+        #expect(seen.step.date == LadderFixture.day(2026, 9, 1).addingTimeInterval(3_600) && seen.step.datePrefix.isEmpty)
+    }
 }
 
 // MARK: - Scale, isolation, sensors

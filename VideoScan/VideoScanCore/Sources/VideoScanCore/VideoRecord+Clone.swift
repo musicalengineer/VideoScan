@@ -170,6 +170,7 @@ extension VideoRecord {
         c.mediaReportCard = mediaReportCard
         c.audioFingerprint = audioFingerprint
         c.audioFingerprintAttempt = audioFingerprintAttempt
+        c.firstCataloguedAt = firstCataloguedAt   // GH #476 — a copy of the record is the same catalog row
         c.scanContext = scanContext
         return c
     }

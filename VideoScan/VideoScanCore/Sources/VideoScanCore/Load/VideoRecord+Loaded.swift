@@ -86,6 +86,7 @@ extension VideoRecord {
         needsReformat = f.needsReformat
         workspaceActive = f.workspaceActive
         removalRevision = f.removalRevision
+        firstCataloguedAt = Self.date(f.cataloguedAt)   // GH #476: NULL = unknown, stays nil
         var context = ScanContext()
         context.scanHost = f.scanHost
         context.volumeUUID = f.volumeUUID

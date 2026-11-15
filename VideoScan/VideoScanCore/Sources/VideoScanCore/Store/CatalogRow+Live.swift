@@ -69,6 +69,16 @@ extension CatalogRow {
         }
     }
 
+    /// What the store holds about the day record `id` first came into the
+    /// catalog (GH #476) — read by the commit door for the rows a new
+    /// record replaces.
+    public enum FirstDayEvidence: Sendable, Equatable {
+        /// A `files` row: its `catalogued_at` (nil = NULL, the day is unknown).
+        case row(cataloguedAt: Int64?)
+        /// A `pending_rows` payload (purged or not), verbatim.
+        case held(json: String)
+    }
+
     /// What `purgeFile` did to one id.
     public enum PurgeLanding: Sendable, Equatable {
         /// No `files` row (nor pending row) has this id.

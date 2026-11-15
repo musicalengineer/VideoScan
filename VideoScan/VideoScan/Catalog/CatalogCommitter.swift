@@ -787,6 +787,9 @@ final class CatalogCommitter {
         // only together with the replacement (or once the store holds it).
         let records = input().records
         if !report.revisions.isEmpty { adoptRevisions(report.revisions, records: records) }
+        // GH #476: the day the store settled for each new record goes onto it
+        // (the row's fingerprint already includes it — nothing is re-sent).
+        if let line = CatalogFirstDayAdoption.adopt(report.firstDays, onto: records, now: plan.now) { sink(line) }
         if !report.shared.isEmpty, baseline.propagate(report.shared, records: records) { onCopiesUpdated() }
         if heldIDs != heldBefore { onHeldChanged(heldIDs) }
         if !report.needDigest.isEmpty { onNeedDigest(report.needDigest) }

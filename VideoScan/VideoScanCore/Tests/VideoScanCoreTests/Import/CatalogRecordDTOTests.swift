@@ -144,10 +144,10 @@ struct CatalogRecordDTOContractTests {
     @Test func theMirrorHasTheContracts129Keys() throws {
         let rows = ImportTestSupport.inventory(try ImportTestSupport.text(ImportTestSupport.contractURL))
         // The contract lists the keys in its own order (by role); the mirror
-        // follows VideoRecord.CodingKeys. Same 130 keys, compared as sets.
-        #expect(rows.count == 130)   // 129 + audioFingerprintAttempt (v15, GH #416)
+        // follows VideoRecord.CodingKeys. Same 131 keys, compared as sets.
+        #expect(rows.count == 131)   // 129 + audioFingerprintAttempt (v15, GH #416) + firstCataloguedAt (GH #476)
         #expect(Set(rows.map(\.key)) == Set(VideoRecordJSON.Key.allCases.map(\.rawValue)))
-        #expect(VideoRecordJSON.Key.allCases.count == 130)
+        #expect(VideoRecordJSON.Key.allCases.count == 131)
     }
 
     @Test func everyKeysFateEqualsTheContract() throws {

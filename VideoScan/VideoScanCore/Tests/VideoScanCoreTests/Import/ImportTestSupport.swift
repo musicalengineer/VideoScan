@@ -81,7 +81,7 @@ enum ImportTestSupport {
     static func inventory(_ contract: String) -> [InventoryRow] {
         var out: [InventoryRow] = []
         for line in contract.split(separator: "\n") {
-            guard out.count < 130, line.hasPrefix("| ") else { continue }
+            guard out.count < 131, line.hasPrefix("| ") else { continue }
             let cells = line.split(separator: "|", omittingEmptySubsequences: false)
                 .map { $0.trimmingCharacters(in: .whitespaces) }
             // ["", "N", "field", type, enc, role, writers, fate, ""]

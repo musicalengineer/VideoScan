@@ -35944,6 +35944,7 @@
         "aLaterReadBack",
         "analyzedAgreesWithCatalogStatus",
         "bothRowsOfOneFootageAgree",
+        "cataloguedFromTheRecordedFirstDay",
         "machineWritesAreNotReview",
         "noCheckRecordedAndASourceThatIsGone",
         "offsiteIsTheAttestation",
@@ -35984,6 +35985,74 @@
         "crlfNotesStillYieldTheUpdate",
         "machineTextInUserNotesIsNotReview",
         "trailingSlashRoot"
+      ]
+    },
+    {
+      "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/Store/CatalogFirstDayTests.swift",
+      "stage": "regression",
+      "suites": [
+        "CatalogFirstDayTests",
+        "CatalogFirstDayNonsenseTests",
+        "CatalogFirstDaySensorTests"
+      ],
+      "tests": [
+        "carriedDayIsKept",
+        "carriedNonsenseIsUnknown",
+        "fingerprintFollowsAdoption",
+        "firstInsertStampsOnce",
+        "heldAcrossRelaunch",
+        "heldBeforeThisChange",
+        "heldReplacementCarriesDay",
+        "heldThenHashed",
+        "importedRowStaysUnknown",
+        "importerAndDiff",
+        "importerWritesNull",
+        "noUpdateNamesTheColumn",
+        "nonsenseHeldPayload",
+        "notAdoptedIsToldAgain",
+        "oneWriter",
+        "purgedHeldComesBack",
+        "refusedReplacementAdoptsNothing",
+        "replacedIDInNeitherTable",
+        "replacementInheritsDay",
+        "replacementInheritsUnknown",
+        "replacesTwo",
+        "snapshotDisagreesWithStoredRow",
+        "snapshotEarlierThanHeld",
+        "snapshotLaterThanHeld",
+        "theWindow",
+        "unchangedHeldRowNotRewritten"
+      ]
+    },
+    {
+      "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/Store/CatalogFirstDayScaleTests.swift",
+      "stage": "performance",
+      "suites": [
+        "CatalogFirstDayScaleTests"
+      ],
+      "tests": [
+        "newRowsAtScale"
+      ]
+    },
+    {
+      "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/CatalogFirstDayAdoptionTests.swift",
+      "stage": "unit",
+      "suites": [
+        "CatalogFirstDayAdoptionTests",
+        "CatalogFirstDayWriterListTests"
+      ],
+      "tests": [
+        "acrossARoleFlip",
+        "duringAWriteHold",
+        "editsAroundTheFirstCommit",
+        "heldRowKeepsTheDay",
+        "importedRowStaysUnknown",
+        "newRowAdoptsTheDay",
+        "oneLine",
+        "rescanCarriesTheDay"
       ]
     }
   ],
@@ -38733,7 +38802,7 @@
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         }
       ],
-      "expected_floor": 3708,
+      "expected_floor": 3717,
       "name": "unit",
       "package_expected_floor": 903,
       "package_selectors": [
@@ -39450,7 +39519,9 @@
         "VideoScanTests/FileJourneyBuilderLadderTests",
         "VideoScanTests/FileJourneyBuilderTruthTests",
         "VideoScanTests/FileJourneyBuilderRobustnessTests",
-        "VideoScanTests/FileJourneyReviewRedTests"
+        "VideoScanTests/FileJourneyReviewRedTests",
+        "VideoScanTests/CatalogFirstDayAdoptionTests",
+        "VideoScanTests/CatalogFirstDayWriterListTests"
       ]
     },
     {
@@ -39850,7 +39921,7 @@
       ],
       "expected_floor": 600,
       "name": "regression",
-      "package_expected_floor": 339,
+      "package_expected_floor": 365,
       "package_selectors": [
         "VideoScanCoreTests.GRDBCatalogRepositoryTests",
         "VideoScanCoreTests.GRDBCatalogRepositoryLedgerTests",
@@ -39907,7 +39978,10 @@
         "VideoScanCoreTests.BackgroundQuitMarkerSweepTests",
         "VideoScanCoreTests.CatalogRealityFutureEvidenceTests",
         "VideoScanCoreTests.LateMeasurementAfterFinishTests",
-        "VideoScanCoreTests.CatalogCloseDrainTests"
+        "VideoScanCoreTests.CatalogCloseDrainTests",
+        "VideoScanCoreTests.CatalogFirstDayTests",
+        "VideoScanCoreTests.CatalogFirstDayNonsenseTests",
+        "VideoScanCoreTests.CatalogFirstDaySensorTests"
       ],
       "requires_tools": [
         "/opt/homebrew/bin/ffmpeg",
@@ -40290,14 +40364,15 @@
       },
       "expected_floor": 69,
       "name": "performance",
-      "package_expected_floor": 15,
+      "package_expected_floor": 16,
       "package_selectors": [
         "VideoScanCoreTests.CatalogRepositoryScaleTests",
         "VideoScanCoreTests.CatalogDataSchemaScaleTests",
         "VideoScanCoreTests.CatalogImporterScaleTests",
         "VideoScanCoreTests.CatalogLoadScaleTests",
         "VideoScanCoreTests.CatalogCommitScaleTests",
-        "VideoScanCoreTests.ModelLabScaleTests"
+        "VideoScanCoreTests.ModelLabScaleTests",
+        "VideoScanCoreTests.CatalogFirstDayScaleTests"
       ],
       "requires_tools": [
         "/opt/homebrew/bin/ffmpeg",

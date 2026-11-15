@@ -95,7 +95,8 @@ public struct CatalogRecordDiff: Sendable, Equatable {
 
     /// The columns a commit writes, as the store keeps them: the importer's
     /// own storable() shape (a lone embedded date lives in probe_extra), and
-    /// `catalogued_at`, which no record carries, set aside.
+    /// `catalogued_at` set aside: it is written once, at the insert, and no
+    /// update names it (GH #476) — so it is never a reason to write a row.
     static func comparable(_ file: CatalogRecordDTO.FileRow) -> CatalogRecordDTO.FileRow {
         var f = OccurrenceWriter.storable(file)
         f.cataloguedAt = nil
