@@ -42,12 +42,16 @@ struct CatalogCommitBody {
     /// Copies of one content that changed the same field differently in
     /// this commit (B2.3, regression F2 — CatalogCommitConflicts.swift).
     let conflicts: CatalogCommitConflicts
+    /// record id → the ids it replaces, for the first-catalogued day
+    /// (GH #476; Codex #295 F2 — CatalogFirstDay.swift).
+    let predecessors: [UUID: [UUID]]
 
     init(plan: CatalogCommit.Plan, tx: any CatalogTransaction, ledger: CatalogCommitLedger) {
         self.plan = plan
         self.tx = tx
         self.ledger = ledger
         conflicts = CatalogCommitConflicts(plan.items)
+        predecessors = Self.predecessors(plan.replacements)
     }
 
     private var source: String { CatalogRow.RowKnowledge.appSource(plan.door) }
@@ -250,7 +254,7 @@ struct CatalogCommitBody {
         }
         switch current.digestState {
         case .none:
-            return hold(item, result, replacing: replacing)
+            return hold(item, result)
         case .disagree(let digests):
             result.landing = .refused("its two whole-file hashes disagree (\(digests.joined(separator: " vs "))) — Verify the file before it can be stored")
             return (result, false)
@@ -264,14 +268,14 @@ struct CatalogCommitBody {
     /// No whole-file digest yet: deferred, and held in `pending_rows` so a
     /// relaunch keeps the record. The payload carries the day the record
     /// first came in (GH #476) — settled here the first time it is held,
-    /// read back from the payload ever after; `queued_at` moves with every
-    /// re-put and is not that day.
-    private func hold(_ item: CatalogCommit.Item, _ result: CatalogCommit.RowResult,
-                      replacing: [UUID]) -> (CatalogCommit.RowResult, Bool) {
+    /// kept as the payload has it ever after (never the snapshot's, never
+    /// judged against this commit's clock: the insert does that);
+    /// `queued_at` moves with every re-put and is not that day.
+    private func hold(_ item: CatalogCommit.Item, _ result: CatalogCommit.RowResult) -> (CatalogCommit.RowResult, Bool) {
         var result = result
         result.landing = .deferred(CatalogCommitWords.noDigest)
         do {
-            let day = try firstDay(of: item, replacing: replacing)
+            let day = try firstDayEvidence(of: item)
             let adopted = adopting(day, for: item, into: result)
             let snapshot = adopted.adoptedFirstCatalogued.map { item.snapshot.settingFirstCatalogued($0.date) } ?? item.snapshot
             let row = CatalogRow.PendingRow(id: item.id.uuidString, json: try CatalogPendingRecord.json(snapshot),
@@ -301,7 +305,7 @@ struct CatalogCommitBody {
             // be inserted; a stored row's is whatever the column says.
             var day = stored?.file.cataloguedAt
             if stored == nil {
-                day = try firstDay(of: item, replacing: replacing)
+                day = CatalogFirstDay.known(try firstDayEvidence(of: item), now: plan.now)
                 current.file.cataloguedAt = day
             }
             if let stored, CatalogCommitWords.isPurged(stored.file), !CatalogCommitWords.isPurged(current.file) {

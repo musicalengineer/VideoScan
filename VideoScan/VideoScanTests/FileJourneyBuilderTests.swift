@@ -365,7 +365,7 @@ struct FileJourneyBuilderTruthTests {
         #expect(!JourneyPresence.otherCopyWords(path: path, presence: .missing).contains("this copy"))
     }
 
-    @Test("TRUTH (GH #476): a recorded first day is exact and a rescan never moves it; an earlier date held, or no recorded day, stays a bound")
+    @Test("TRUTH (GH #476, Codex #295 F4): Catalogued is exact only when EVERY copy's first day is on record and nothing the app wrote is from an earlier day; otherwise it is the earliest date held, said as a bound")
     func cataloguedFromTheRecordedFirstDay() throws {
         let dir = try LadderFixture.scratch("firstday")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -375,39 +375,51 @@ struct FileJourneyBuilderTruthTests {
             let journey = LadderFixture.journey(copy, [source, copy], extras: extras)
             return (try LadderFixture.step(.catalogued, journey), try #require(journey.events.first { $0.kind == .catalogued }))
         }
+        let sep1 = LadderFixture.day(2026, 9, 1)
 
-        // The source's first day is on record; a later rescan re-stamped scannedAt.
-        source.firstCataloguedAt = LadderFixture.day(2026, 9, 1)
-        source.scanContext.scannedAt = LadderFixture.day(2026, 11, 5)
+        // Codex's family: the source's first day is unknown and it carries a
+        // stamp from yesterday 23:30; the new archive copy says today 00:30.
+        let midnight = Calendar.current.startOfDay(for: LadderFixture.day(2026, 9, 23))
+        source.scanContext.scannedAt = midnight.addingTimeInterval(-1_800)
+        copy.firstCataloguedAt = midnight.addingTimeInterval(1_800)
         var seen = try catalogued()
-        #expect(seen.step.date == LadderFixture.day(2026, 9, 1) && seen.step.datePrefix.isEmpty, "exact: no 'by'")
-        #expect(seen.event.sentence == "Catalogued by VideoScan." && !seen.event.displayStamp.hasPrefix("On or before"))
-
-        // Both copies carry a day: the EARLIEST is the footage's.
-        copy.firstCataloguedAt = LadderFixture.day(2026, 9, 23)
-        seen = try catalogued()
-        #expect(seen.step.date == LadderFixture.day(2026, 9, 1) && seen.step.datePrefix.isEmpty)
-
-        // Only the copy's day is on record, and the source was scanned three
-        // weeks before it: some copy was catalogued before any recorded day.
-        source.firstCataloguedAt = nil
-        source.scanContext.scannedAt = LadderFixture.day(2026, 9, 1)
-        seen = try catalogued()
-        #expect(seen.step.date == LadderFixture.day(2026, 9, 1) && seen.step.datePrefix == "by ", "a bound, said to be one")
+        #expect(seen.step.date == midnight.addingTimeInterval(-1_800) && seen.step.datePrefix == "by ",
+                "the footage was in the catalog yesterday: today is not its first day")
         #expect(seen.event.sentence.contains("The first day was not recorded"))
 
-        // A day from the future or from before the app is not evidence.
+        // Every copy's first day is on record, and the only earlier stamp is
+        // the scan's own, seconds before the commit that stored the row (the
+        // normal order: scan, then save — the same day): exact.
+        source.scanContext.scannedAt = sep1.addingTimeInterval(-2)
+        source.firstCataloguedAt = sep1
+        copy.firstCataloguedAt = LadderFixture.day(2026, 9, 23)
+        seen = try catalogued()
+        #expect(seen.step.date == sep1 && seen.step.datePrefix.isEmpty, "exact: no 'by'")
+        #expect(seen.event.sentence == "Catalogued by VideoScan." && !seen.event.displayStamp.hasPrefix("On or before"))
+
+        // A rescan re-stamps scannedAt later: the day does not move.
+        source.scanContext.scannedAt = LadderFixture.day(2026, 11, 5)
+        seen = try catalogued()
+        #expect(seen.step.date == sep1 && seen.step.datePrefix.isEmpty)
+
+        // One copy's day is unknown, nothing earlier is held: still a bound — the recorded day.
+        copy.firstCataloguedAt = nil
+        seen = try catalogued()
+        #expect(seen.step.date == sep1 && seen.step.datePrefix == "by ", "an unknown copy may have been catalogued earlier")
+
+        // Every day on record, but a stamp from an EARLIER day contradicts the earliest of them.
+        copy.firstCataloguedAt = LadderFixture.day(2026, 9, 23)
+        source.scanContext.scannedAt = LadderFixture.day(2026, 8, 31)
+        seen = try catalogued()
+        #expect(seen.step.date == LadderFixture.day(2026, 8, 31) && seen.step.datePrefix == "by ")
+
+        // A "first day" from the future or from before the app is not a recorded day.
+        source.scanContext.scannedAt = sep1
         for nonsense in [LadderFixture.now.addingTimeInterval(86_400), Date(timeIntervalSince1970: 0)] {
             copy.firstCataloguedAt = nonsense
             seen = try catalogued()
-            #expect(seen.step.date == LadderFixture.day(2026, 9, 1) && seen.step.datePrefix == "by ")
+            #expect(seen.step.date == sep1 && seen.step.datePrefix == "by ")
         }
-
-        // Within a day of the earliest date held (the scan, then its commit): exact.
-        copy.firstCataloguedAt = nil
-        source.firstCataloguedAt = LadderFixture.day(2026, 9, 1).addingTimeInterval(3_600)
-        seen = try catalogued()
-        #expect(seen.step.date == LadderFixture.day(2026, 9, 1).addingTimeInterval(3_600) && seen.step.datePrefix.isEmpty)
     }
 }
 

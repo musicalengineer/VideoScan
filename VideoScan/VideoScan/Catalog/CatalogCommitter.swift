@@ -660,19 +660,33 @@ final class CatalogCommitter {
 
     /// The plan, or nil when there is nothing to write.
     private func prepare(_ door: CatalogWriter, _ detected: Detection, now: Input, scope: Scope) -> Prepared? {
+        let sent = Set(detected.items.map(\.id))
         guard case .everything = scope else {
-            return detected.items.isEmpty ? nil : Prepared(plan: CatalogCommit.Plan(door: door, items: detected.items), designationJSON: nil)
+            // No purges in a scoped plan — but the relation of a replacement
+            // it carries goes with it (GH #476, Codex #295 F2): evidence for
+            // the first-catalogued day, and nothing is purged by it.
+            return detected.items.isEmpty ? nil
+                : Prepared(plan: CatalogCommit.Plan(door: door, items: detected.items, replacements: relations(of: sent)),
+                           designationJSON: nil)
         }
-        let purges = duePurges(present: Set(now.records.map(\.id)), sent: Set(detected.items.map(\.id)))
+        let purges = duePurges(present: Set(now.records.map(\.id)), sent: sent)
         let json = Self.json(now.designation)
         let designation: CatalogCommit.Designation = Self.sameJSON(json, storedDesignationJSON)
             ? .leave : .current(json: json, clearAuthorized: now.clearAuthorized)
         guard !detected.items.isEmpty || designation != .leave || !purges.isEmpty else { return nil }
-        var replacements: [UUID: UUID] = [:]
+        var replacements = relations(of: sent)
         for id in purges { if let r = replacedBy[id] { replacements[id] = r } }
         return Prepared(plan: CatalogCommit.Plan(door: door, items: detected.items, designation: designation, purges: purges,
                                                  replacements: replacements),
                         designationJSON: json)
+    }
+
+    /// replaced id → replacement, for the replacements this commit sends —
+    /// whether or not the replaced row's purge is due in it. The door purges
+    /// only the ids in `Plan.purges`; a relation alone tells it which row a
+    /// new record's first-catalogued day comes from (Codex #295 F2).
+    private func relations(of sent: Set<UUID>) -> [UUID: UUID] {
+        replacedBy.filter { sent.contains($0.value) }
     }
 
     /// The purges the doors asked for that are due now (the store holds the

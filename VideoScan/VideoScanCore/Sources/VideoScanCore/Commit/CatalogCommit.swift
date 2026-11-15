@@ -87,6 +87,10 @@ public enum CatalogCommit {
         /// #123). Such a purge lands only when its replacement is stored or
         /// held; a purge with no entry is a plain removal ("gone from disk",
         /// Delete All) and runs on its own, as before.
+        /// An entry whose purged id is NOT in `purges` purges nothing: it
+        /// is evidence only — the replacement's first-catalogued day is
+        /// inherited from that row on the replacement's first save (a
+        /// scoped save; GH #476, Codex #295 F2).
         public var replacements: [UUID: UUID]
         /// Unix seconds stamped on what this commit writes.
         public var now: Int64

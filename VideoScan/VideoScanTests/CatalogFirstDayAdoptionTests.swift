@@ -1,7 +1,7 @@
 // CatalogFirstDayAdoptionTests.swift
 // GH #476, the app's half: the commit door settles the day a record first
 // came into the catalog; the committer puts it on the record in the same
-// turn, and a rescan's fresh instance of the same file keeps it.
+// turn, and sends the door the relation of every replacement it saves.
 //
 // Hard rule 8, the catalog-writer list, for THIS field:
 //   debounce      the day is the stamp of the commit that first stores or
@@ -13,7 +13,9 @@
 //                 (that commit settles the day); a viewer settles none;
 //   relaunch      the stored / held day comes back with the record.
 //   LOGIC         the adoption is not a change (nothing is re-sent); one log
-//                 line per commit; the rescan carry.
+//                 line per commit; a rescan's swap during a write hold then a
+//                 scoped pre-save inherits the replaced row's day (Codex #295
+//                 F2); the day is not carried in memory across a rescan.
 //   SCALE / MEDIA Core (CatalogFirstDayScaleTests) / N/A — no media is opened.
 // Every case runs in a sandbox folder (CutoverScene), never Application Support.
 //
@@ -37,7 +39,7 @@ private func isBetween(_ date: Date?, _ from: Date, _ to: Date) -> Bool {
     return date.timeIntervalSince1970 >= from.timeIntervalSince1970.rounded(.down) && date <= to
 }
 
-@Suite("Catalog first day — the committer adopts the day the store settled; a rescan keeps it (GH #476)", .serialized)
+@Suite("Catalog first day — the committer adopts the day the store settled; a replacement inherits it (GH #476)", .serialized)
 @MainActor
 struct CatalogFirstDayAdoptionTests {
 
@@ -116,34 +118,43 @@ struct CatalogFirstDayAdoptionTests {
         #expect(CatalogFirstDayAdoption.adopt([], onto: records, now: now) == nil)
     }
 
-    @Test("a rescan's fresh instance takes the file's first day from the record it replaces — the earlier of the two")
-    func rescanCarriesTheDay() {
-        let first = Date(timeIntervalSince1970: 1_793_000_000)
+    @Test("Codex #295 F2: a rescan replaces a legacy row during a write hold; the scoped pre-save of the replacement must not stamp it today — its day is the replaced row's: unknown")
+    func scopedPreSaveInheritsFromThePredecessor() async throws {
+        let scene = try CutoverScene.make("firstday_scoped"); defer { scene.cleanup() }
+        try await scene.launchOnSQLite()
+        let old = try scene.record(.healthy)                       // imported: its day is unknown
+        #expect(old.firstCataloguedAt == nil)
+        _ = await scene.model.catalogStore.holdWrites(reason: "a test job is reading the catalog", owner: CatalogWriteHoldOwner())
+        // The rescan's merge: a fresh, unhashed instance takes the old one's place and says so.
+        let fresh = try scene.freshCopy(of: .healthy, path: old.fullPath)
+        let index = try #require(scene.model.records.firstIndex { $0 === old })
+        scene.model.records[index] = fresh
+        scene.model.purgeCatalogRows(ids: [old.id], reason: "a test rescan re-saw the file", replacedBy: [old.id: fresh.id])
+        scene.model.catalogStore.releaseWriteHold()
+
+        // A job's scoped pre-save (placeRecord → commitBeforeReplacing) reaches the store before the full save.
+        #expect(try scene.committer().commitBeforeReplacing(fresh.id) == nil)
+        #expect(fresh.firstCataloguedAt == nil, "the scoped save knew what it replaces: no day is invented")
+        #expect(scene.model.saveCatalogNow())
+        #expect(fresh.firstCataloguedAt == nil)
+        giveDigest(fresh, "9")
+        #expect(scene.model.saveCatalogNow())
+        #expect(try scene.committer().heldIDs.isEmpty)
+        let stored = try await scene.sqliteLoad()
+        let back = try #require(stored.records.first { $0.id == fresh.id })
+        #expect(back.firstCataloguedAt == nil, "unknown stays unknown across the swap")
+        #expect(!stored.records.contains { $0.id == old.id }, "the old row was purged with its replacement stored")
+    }
+
+    @Test("a rescan's carry no longer travels in memory (Codex #295 F1: a carried day never decides) — the door inherits through the relation")
+    func rescanPreservationDoesNotCarryTheDay() {
         let old = VideoRecord()
-        old.firstCataloguedAt = first
+        old.firstCataloguedAt = Date(timeIntervalSince1970: 1_793_000_000)
         old.userNotes = "curated"
         let fresh = VideoRecord()
         RescanPreservedFields(from: old).apply(to: fresh)
-        #expect(fresh.firstCataloguedAt == first)
-
-        // A move-adopted instance with its own EARLIER day keeps it; a later one gives way.
-        let earlier = VideoRecord()
-        earlier.firstCataloguedAt = first.addingTimeInterval(-86_400)
-        RescanPreservedFields(from: old).apply(to: earlier)
-        #expect(earlier.firstCataloguedAt == first.addingTimeInterval(-86_400))
-        let later = VideoRecord()
-        later.firstCataloguedAt = first.addingTimeInterval(86_400)
-        RescanPreservedFields(from: old).apply(to: later)
-        #expect(later.firstCataloguedAt == first)
-
-        // An unknown day is never invented by the carry.
-        let unknown = VideoRecord()
-        RescanPreservedFields(from: VideoRecord()).apply(to: unknown)
-        #expect(unknown.firstCataloguedAt == nil)
-        // And the day alone is not a reason to snapshot a row (the commit door inherits it).
-        let plain = VideoRecord()
-        plain.firstCataloguedAt = first
-        #expect(!RescanPreservedFields(from: plain).isWorthRestoring)
+        #expect(fresh.firstCataloguedAt == nil)
+        #expect(fresh.userNotes == "curated")
     }
 }
 

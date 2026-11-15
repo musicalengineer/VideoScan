@@ -281,6 +281,11 @@ struct CatalogCommitRoundTripTests {
         if case .written(_, let notes) = outcome.landing(fresh.id.uuidString) {
             #expect(notes.isEmpty, Comment(rawValue: notes.joined(separator: "\n")))
         }
+        // GH #476: the insert stamped the row's first-catalogued day with the
+        // commit's own clock (a day the record merely carried never decides);
+        // the app's record adopts it from the row result, as CatalogCommitter does.
+        #expect(outcome.rows.first?.adoptedFirstCatalogued?.seconds != nil)
+        CommitScene.adoptFirstDays(outcome, onto: [fresh])
         let after = try await s.load()
         let back = try #require(after.records[fresh.id.uuidString])
         // Every kept field class of the new row comes back as it went in —

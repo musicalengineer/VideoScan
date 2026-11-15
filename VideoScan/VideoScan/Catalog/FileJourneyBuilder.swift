@@ -205,18 +205,26 @@ enum FileJourneyBuilder {
     // MARK: - Catalogued
 
     /// The day the footage first came into the catalog. A copy catalogued
-    /// since GH #476 carries that day (`files.catalogued_at`, written once):
-    /// the earliest such day is EXACT — unless another date the app wrote is
-    /// more than a day earlier, which means some copy was catalogued before
-    /// any recorded first day. Then, and for footage with no recorded day,
-    /// the earliest date held is a bound and is said to be one.
+    /// since GH #476 carries that day (`files.catalogued_at`, written once).
+    /// It is EXACT only when (Codex #295 F4):
+    ///   * EVERY member of the family has one on record — a copy whose day
+    ///     is unknown may have been catalogued earlier than any that is; and
+    ///   * nothing else the app wrote on the family is from an EARLIER
+    ///     CALENDAR DAY than the earliest of them — such a stamp says the
+    ///     footage was already in the catalog. The fact shown is a day, and
+    ///     a scan's own stamp always precedes the commit that stores the row
+    ///     (seconds, or the length of the scan), so the comparison is by
+    ///     day, never by a rolling number of hours.
+    /// Otherwise the earliest date held — the recorded days included — is a
+    /// bound, and is said to be one.
     static func catalogued(_ family: Family, notes: NoteLines, now: Date) -> JourneyCatalogued {
-        let bound = (family.members.flatMap(appDates) + notes.stamps).compactMap { real($0, now: now) }.min()
-        let first = family.members.compactMap { real($0.firstCataloguedAt, now: now) }.min()
-        if let first, bound.map({ first.timeIntervalSince($0) <= 86_400 }) ?? true {
-            return JourneyCatalogued(date: first, isExact: true)
+        let stamps = (family.members.flatMap(appDates) + notes.stamps).compactMap { real($0, now: now) }
+        let recorded = family.members.compactMap { real($0.firstCataloguedAt, now: now) }
+        if recorded.count == family.members.count, let first = recorded.min() {
+            let thatDay = Calendar.current.startOfDay(for: first)
+            if !stamps.contains(where: { $0 < thatDay }) { return JourneyCatalogued(date: first, isExact: true) }
         }
-        return JourneyCatalogued(date: bound, isExact: false)
+        return JourneyCatalogued(date: (stamps + recorded).min(), isExact: false)
     }
 
     /// Every date the APP wrote on this record (never the file's own clock).

@@ -48,6 +48,8 @@ struct ImportRowPass: Sendable {
     var mainCount = 0
     var quarantineByReason: [String: Int] = [:]
     var derivedSkipped = 0
+    /// Rows whose `firstCataloguedAt` was not a day this catalog could have recorded (imported as NULL).
+    var firstDaysNotBelieved = 0
 }
 
 extension ImportPlan {
@@ -61,7 +63,13 @@ extension ImportPlan {
         let findings = gate.report.findingsByRecord()
         let eventKeys = EventKeyIndex(gate.events)
         for (ordinal, record) in catalog.records.enumerated() {
-            let dto = CatalogRecordDTO(record: record, migrationLoadedAt: startedAt)
+            var dto = CatalogRecordDTO(record: record, migrationLoadedAt: startedAt)
+            // GH #476 (Codex #295 F5): the door's own window — a first day
+            // that is not one (1970, before 2020, the future) imports as NULL.
+            if dto.file.cataloguedAt != nil, CatalogFirstDay.known(dto.file.cataloguedAt, now: startedAt) == nil {
+                dto.file.cataloguedAt = nil
+                pass.firstDaysNotBelieved += 1
+            }
             let input = ImportGate.Input(record: dto, occurrences: occurrences[dto.file.id] ?? 1, audit: evidence[dto.file.id],
                                          auditWindow: audit.window, findings: findings[dto.file.id] ?? [])
             let writer = OccurrenceWriter(plan: self, tx: tx, ordinal: ordinal, dto: dto, rawID: record.id,
@@ -77,7 +85,9 @@ extension ImportPlan {
         }
         sink("rows \(catalog.records.count): main \(pass.mainCount) · quarantine \(pass.quarantineByReason.values.reduce(0, +)) "
              + "(\(pass.quarantineByReason.keys.sorted().map { "\($0) \(pass.quarantineByReason[$0] ?? 0)" }.joined(separator: ", ")))"
-             + (pass.derivedSkipped > 0 ? " · derived values skipped as duplicate keys \(pass.derivedSkipped)" : ""))
+             + (pass.derivedSkipped > 0 ? " · derived values skipped as duplicate keys \(pass.derivedSkipped)" : "")
+             + (pass.firstDaysNotBelieved > 0
+                ? " · first-catalogued day not believed (not a date in 2020 … now; stored unknown) \(pass.firstDaysNotBelieved)" : ""))
         return pass
     }
 

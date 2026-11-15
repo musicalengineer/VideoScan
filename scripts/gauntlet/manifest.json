@@ -36041,23 +36041,30 @@
         "CatalogFirstDaySensorTests"
       ],
       "tests": [
-        "carriedDayIsKept",
-        "carriedNonsenseIsUnknown",
+        "anOlderWriterDropsTheHeldDay",
+        "backwardClockKeepsTheHeldDay",
+        "carriedDayNeverDecides",
+        "carriedDayNeverOverridesInheritance",
         "fingerprintFollowsAdoption",
         "firstInsertStampsOnce",
+        "futureSnapshotKeepsHeldDay",
         "heldAcrossRelaunch",
         "heldBeforeThisChange",
         "heldReplacementCarriesDay",
         "heldThenHashed",
         "importedRowStaysUnknown",
         "importerAndDiff",
+        "importerKeepsAValidDay",
+        "importerRefusesNonsenseDays",
         "importerWritesNull",
+        "insertedUnderTheEarlierClockIsUnknown",
         "noUpdateNamesTheColumn",
         "nonsenseHeldPayload",
         "notAdoptedIsToldAgain",
         "oneWriter",
         "purgedHeldComesBack",
         "refusedReplacementAdoptsNothing",
+        "relationWithoutPurgeInherits",
         "replacedIDInNeitherTable",
         "replacementInheritsDay",
         "replacementInheritsUnknown",
@@ -36065,6 +36072,7 @@
         "snapshotDisagreesWithStoredRow",
         "snapshotEarlierThanHeld",
         "snapshotLaterThanHeld",
+        "snapshotNeverFillsALegacyPayload",
         "theWindow",
         "unchangedHeldRowNotRewritten"
       ]
@@ -36096,7 +36104,8 @@
         "importedRowStaysUnknown",
         "newRowAdoptsTheDay",
         "oneLine",
-        "rescanCarriesTheDay"
+        "rescanPreservationDoesNotCarryTheDay",
+        "scopedPreSaveInheritsFromThePredecessor"
       ]
     }
   ],
@@ -38846,7 +38855,7 @@
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         }
       ],
-      "expected_floor": 3741,
+      "expected_floor": 3742,
       "name": "unit",
       "package_expected_floor": 903,
       "package_selectors": [
@@ -39967,7 +39976,7 @@
       ],
       "expected_floor": 600,
       "name": "regression",
-      "package_expected_floor": 365,
+      "package_expected_floor": 373,
       "package_selectors": [
         "VideoScanCoreTests.GRDBCatalogRepositoryTests",
         "VideoScanCoreTests.GRDBCatalogRepositoryLedgerTests",

@@ -179,12 +179,6 @@ struct RescanPreservedFields: Sendable {
     /// proof rule rests on it, and a rescan must not make a stamped row
     /// "never seen" again.
     let auditSeenOn: AuditSeenOn?
-    /// GH #476: the day the file first came into the catalog. A rescan
-    /// mints a fresh instance; the day is the FILE's catalog history, so it
-    /// travels (Rick 2026-11-14: "a rescan never moves it"). Not a reason
-    /// to snapshot a row on its own: for a plain row the commit door
-    /// inherits the day from the row the fresh record replaces.
-    let firstCataloguedAt: Date?
     /// Derived, for readers: when the row left.
     var purgedAt: Date? { removal?.since }
 
@@ -435,7 +429,6 @@ struct RescanPreservedFields: Sendable {
         self.removal = rec.removal
         self.removalRevision = rec.removalRevision
         self.auditSeenOn = rec.auditSeenOn
-        self.firstCataloguedAt = rec.firstCataloguedAt
         self.setAsideReason = rec.setAsideReason
         self.supersededByID = rec.supersededByID
         self.repairConfirmedDate = rec.repairConfirmedDate
@@ -542,9 +535,6 @@ struct RescanPreservedFields: Sendable {
         rec.removal = self.removal
         rec.removalRevision = self.removalRevision
         rec.auditSeenOn = self.auditSeenOn
-        // The earlier of the two: a fresh probe has none; a move-adopted old
-        // instance keeps its own unless the path's earlier row had an earlier one.
-        if let day = self.firstCataloguedAt { rec.firstCataloguedAt = min(rec.firstCataloguedAt ?? day, day) }
         rec.setAsideReason = self.setAsideReason
         rec.supersededByID = self.supersededByID
         rec.repairConfirmedDate = self.repairConfirmedDate

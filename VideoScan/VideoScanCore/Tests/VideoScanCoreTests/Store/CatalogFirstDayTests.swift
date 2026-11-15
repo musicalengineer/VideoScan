@@ -17,6 +17,15 @@
 //             the held record still decodes.
 //   SENSOR    no UPDATE names `catalogued_at`; the importer maps only what
 //             the JSON carries; the diff sets the column aside.
+//   Codex #295 (2026-11-14), each seen red on aedc58628 first:
+//     F1  durable evidence outranks the snapshot — a carried day never
+//         decides: not over a held day (earlier, later or future), not over a
+//         legacy payload's unknown, not for a new id, not over inheritance;
+//         a held day survives a clock that steps back (judged at the insert);
+//     F2  a replacement's relation is evidence on its first save even when
+//         the purge is not in that plan (a scoped save);
+//     F3  PINNED, not fixed: a writer that does not know the key drops it;
+//     F5  the importer applies the door's window.
 //   SCALE     CatalogFirstDayScaleTests.swift: the extra read per new row
 //             (its own file — the performance stage, not the catalog lane).
 // Under Tests/…/Store/ because it reads the database with GRDB.
@@ -417,7 +426,9 @@ struct CatalogFirstDayNonsenseTests {
         #expect(try s.cataloguedAt(record.id) == nil)
     }
 
-    @Test("a snapshot day LATER than the one its held payload has: the earlier (the store's) is kept and told back")
+    // MARK: Codex #295 F1 — durable evidence outranks the snapshot
+
+    @Test("F1: a snapshot day LATER than the one its held payload has: the payload decides, and the record is told")
     func snapshotLaterThanHeld() async throws {
         let s = try await CommitScene.make(); defer { s.remove() }
         let record = try await s.fresh("/Volumes/Fixture/Old/later.mov")
@@ -429,43 +440,172 @@ struct CatalogFirstDayNonsenseTests {
         #expect(stored.rows.first?.adoptedFirstCatalogued == .day(Day.t1))
     }
 
-    @Test("a snapshot day EARLIER than its held payload's is the record's own word: kept")
-    func snapshotEarlierThanHeld() async throws {
+    @Test("F1: a snapshot day EARLIER than its held payload's (invented — nothing says where it came from) never replaces it",
+          arguments: [true, false])
+    func snapshotEarlierThanHeld(reputFirst: Bool) async throws {
         let s = try await CommitScene.make(); defer { s.remove() }
-        let record = try await s.fresh("/Volumes/Fixture/Old/earlier.mov")
-        _ = try await s.commit([record], at: Day.t2)
-        record.firstCataloguedAt = Day.date(Day.t1)
+        let record = try await s.fresh("/Volumes/Fixture/Old/earlier-\(reputFirst).mov")
+        _ = try await s.commit([record], at: Day.t1)
+        record.firstCataloguedAt = Day.date(Day.t1 - 86_400)
+        if reputFirst {
+            let reput = try await s.commit([record], at: Day.t2)
+            #expect(reput.rows.first?.adoptedFirstCatalogued == .day(Day.t1))
+            #expect(try CatalogPendingRecord.record(try #require(try s.heldJSON(record.id))).firstCataloguedAt == Day.date(Day.t1))
+        }
         FreshRecord.giveDigest(record, digest("8"))
         let stored = try await s.commit([record], at: Day.t3)
         #expect(try s.cataloguedAt(record.id) == Day.t1)
-        #expect(stored.rows.first?.adoptedFirstCatalogued == nil)
+        #expect(stored.rows.first?.adoptedFirstCatalogued == .day(Day.t1))
     }
 
-    @Test("a new record carrying a day (a rescan's fresh instance took it from the old one) is stored with that day")
-    func carriedDayIsKept() async throws {
+    @Test("F1: a snapshot carrying a FUTURE day never erases the day its held payload has — re-put, then hashed: T1",
+          arguments: [true, false])
+    func futureSnapshotKeepsHeldDay(reputFirst: Bool) async throws {
         let s = try await CommitScene.make(); defer { s.remove() }
-        let record = try await s.fresh("/Volumes/Fixture/Old/carried.mov")
-        record.firstCataloguedAt = Day.date(Day.t1)
+        let record = try await s.fresh("/Volumes/Fixture/Old/future-\(reputFirst).mov")
+        _ = try await s.commit([record], at: Day.t1)
+        record.firstCataloguedAt = Day.date(Day.t3 + 30 * 86_400)
+        if reputFirst {
+            record.userNotes = "an edit"
+            _ = try await s.commit([record], at: Day.t2)
+            #expect(try CatalogPendingRecord.record(try #require(try s.heldJSON(record.id))).firstCataloguedAt == Day.date(Day.t1))
+        }
         FreshRecord.giveDigest(record, digest("9"))
         let stored = try await s.commit([record], at: Day.t3)
         #expect(try s.cataloguedAt(record.id) == Day.t1)
-        #expect(stored.rows.first?.adoptedFirstCatalogued == nil)
+        #expect(stored.rows.first?.adoptedFirstCatalogued == .day(Day.t1))
     }
 
-    @Test("a new record carrying a day in the future, or before 2020: stored unknown, and the app is told to forget it",
-          arguments: [Day.t3 + 86_400, 946_684_800])
-    func carriedNonsenseIsUnknown(seconds: Int64) async throws {
+    @Test("F1: a legacy held payload (no day) and a snapshot carrying a valid-looking day: unknown stays unknown — NULL",
+          arguments: [true, false])
+    func snapshotNeverFillsALegacyPayload(reputFirst: Bool) async throws {
         let s = try await CommitScene.make(); defer { s.remove() }
-        let record = try await s.fresh("/Volumes/Fixture/Old/carried-bad.mov")
-        record.firstCataloguedAt = Day.date(seconds)
+        let record = try await s.fresh("/Volumes/Fixture/Old/legacy-\(reputFirst).mov")
+        try await s.holdDirectly(record, queuedAt: Day.t1)
+        record.firstCataloguedAt = Day.date(Day.t2)
+        if reputFirst {
+            record.userNotes = "an edit"
+            let reput = try await s.commit([record], at: Day.t2)
+            #expect(reput.rows.first?.adoptedFirstCatalogued == .unknown)
+            #expect(try s.heldJSON(record.id)?.contains("firstCataloguedAt") == false)
+        }
         FreshRecord.giveDigest(record, digest("a"))
         let stored = try await s.commit([record], at: Day.t3)
         #expect(stored.landing(record.id.uuidString)?.landed == true)
         #expect(try s.hasRow(record.id))
         #expect(try s.cataloguedAt(record.id) == nil)
         #expect(stored.rows.first?.adoptedFirstCatalogued == .unknown)
+    }
+
+    @Test("F1: the clock steps back between hold and hash — a re-put under the earlier clock keeps the held day; hashed after the clock recovers: T1")
+    func backwardClockKeepsTheHeldDay() async throws {
+        let s = try await CommitScene.make(); defer { s.remove() }
+        let record = try await s.fresh("/Volumes/Fixture/Old/clock.mov")
+        let held = try await s.commit([record], at: Day.t1)
+        CommitScene.adoptFirstDays(held, onto: [record])
+        record.userNotes = "saved while the clock was a day behind"
+        let reput = try await s.commit([record], at: Day.t1 - 86_400)
+        #expect(reput.rows.first?.heldPending == true)
+        #expect(try CatalogPendingRecord.record(try #require(try s.heldJSON(record.id))).firstCataloguedAt == Day.date(Day.t1),
+                "the evidence is kept, not judged, while the record is only held")
+        CommitScene.adoptFirstDays(reput, onto: [record])
+        FreshRecord.giveDigest(record, digest("b"))
+        _ = try await s.commit([record], at: Day.t3)
+        #expect(try s.cataloguedAt(record.id) == Day.t1)
+    }
+
+    @Test("F1: hashed WHILE the clock is still behind the held day: the row cannot claim a day after its own commit — NULL")
+    func insertedUnderTheEarlierClockIsUnknown() async throws {
+        let s = try await CommitScene.make(); defer { s.remove() }
+        let record = try await s.fresh("/Volumes/Fixture/Old/clock-insert.mov")
+        _ = try await s.commit([record], at: Day.t1)
+        FreshRecord.giveDigest(record, digest("c"))
+        let stored = try await s.commit([record], at: Day.t1 - 86_400)
+        #expect(stored.landing(record.id.uuidString)?.landed == true)
+        #expect(try s.hasRow(record.id))
+        #expect(try s.cataloguedAt(record.id) == nil)
+        #expect(stored.rows.first?.adoptedFirstCatalogued == nil, "the record carried none, and gets none")
+    }
+
+    @Test("F1: a NEW record carrying a day the store has no evidence for (valid-looking, future, or pre-2020): the door's own clock decides",
+          arguments: [Day.t1, Day.t3 + 86_400, 946_684_800])
+    func carriedDayNeverDecides(seconds: Int64) async throws {
+        let s = try await CommitScene.make(); defer { s.remove() }
+        let record = try await s.fresh("/Volumes/Fixture/Old/carried.mov")
+        record.firstCataloguedAt = Day.date(seconds)
+        FreshRecord.giveDigest(record, digest("d"))
+        let stored = try await s.commit([record], at: Day.t3)
+        #expect(try s.cataloguedAt(record.id) == Day.t3)
+        #expect(stored.rows.first?.adoptedFirstCatalogued == .day(Day.t3))
         CommitScene.adoptFirstDays(stored, onto: [record])
-        #expect(record.firstCataloguedAt == nil)
+        #expect(record.firstCataloguedAt == Day.date(Day.t3))
+    }
+
+    @Test("F1: a carried day never overrides what the replaced row says — replaced row unknown, snapshot carries a day: NULL")
+    func carriedDayNeverOverridesInheritance() async throws {
+        let s = try await CommitScene.make(); defer { s.remove() }
+        let path: String = try #require(try s.scalar("SELECT full_path FROM files WHERE id = ?", [healthyID]))
+        let stored: String = try #require(try s.scalar("SELECT content_digest FROM files WHERE id = ?", [healthyID]))
+        let fresh = try await s.fresh(path)
+        fresh.firstCataloguedAt = Day.date(Day.t1)
+        FreshRecord.giveDigest(fresh, stored)
+        let old = try #require(UUID(uuidString: healthyID))
+        let outcome = try await s.commit([fresh], at: Day.t3, purges: [old], replacements: [old: fresh.id])
+        #expect(try s.hasRow(fresh.id))
+        #expect(try s.cataloguedAt(fresh.id) == nil)
+        #expect(outcome.rows.last?.adoptedFirstCatalogued == .unknown)
+    }
+
+    // MARK: Codex #295 F2 — the relation alone (no purge in the plan) is evidence
+
+    @Test("F2: a scoped save of a replacement (its relation in the plan, the purge not): held with the replaced row's day, known or unknown")
+    func relationWithoutPurgeInherits() async throws {
+        let s = try await CommitScene.make(); defer { s.remove() }
+        let old = try #require(UUID(uuidString: healthyID))                  // imported: day unknown
+        let path: String = try #require(try s.scalar("SELECT full_path FROM files WHERE id = ?", [healthyID]))
+        let fresh = try await s.fresh(path)
+        let scoped = try await s.commit([fresh], at: Day.t2, replacements: [old: fresh.id])
+        #expect(scoped.rows.first?.heldPending == true)
+        #expect(scoped.rows.first?.adoptedFirstCatalogued == nil)
+        #expect(try s.heldJSON(fresh.id)?.contains("firstCataloguedAt") == false)
+        let state: String? = try s.scalar("SELECT removal_state FROM files WHERE id = ?", [healthyID])
+        #expect(state == nil, "a relation with no purge in the plan purges nothing")
+
+        let dated = try await s.fresh("/Volumes/Fixture/Old/dated.mov")
+        FreshRecord.giveDigest(dated, digest("e"))
+        _ = try await s.commit([dated], at: Day.t1)
+        let heir = try FreshRecord.copy(dated, path: dated.fullPath)
+        let second = try await s.commit([heir], at: Day.t3, replacements: [dated.id: heir.id])
+        #expect(second.rows.first?.adoptedFirstCatalogued == .day(Day.t1))
+        #expect(try s.cataloguedAt(dated.id) == Day.t1)
+    }
+
+    // MARK: Codex #295 F3 — pinned, NOT fixed (a schema decision for Rick)
+
+    @Test("F3 (PIN of today's behaviour): a writer that does not know the key re-encodes the held payload without it — the day is lost, the row lands NULL")
+    func anOlderWriterDropsTheHeldDay() async throws {
+        let s = try await CommitScene.make(); defer { s.remove() }
+        let record = try await s.fresh("/Volumes/Fixture/Old/older-build.mov")
+        _ = try await s.commit([record], at: Day.t1)
+        let payload = try #require(try s.heldJSON(record.id))
+        #expect(payload.contains("firstCataloguedAt"))
+        // The older build: decodes the payload (an unknown key is ignored),
+        // the person edits a note, and its hold re-encodes ITS shape of the record.
+        var older = try #require(try JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any])
+        older.removeValue(forKey: "firstCataloguedAt")
+        older["userNotes"] = "edited in the older build"
+        let rewritten = try #require(String(bytes: try JSONSerialization.data(withJSONObject: older, options: [.sortedKeys]), encoding: .utf8))
+        let id = record.id.uuidString
+        try await s.queue().write { db in
+            try db.execute(sql: "UPDATE pending_rows SET json = ?, queued_at = ? WHERE id = ?", arguments: [rewritten, Day.t2, id])
+        }
+        // Back in this build: nothing on disk says T1 any more.
+        let back = try CatalogPendingRecord.record(try #require(try s.heldJSON(record.id)))
+        #expect(back.firstCataloguedAt == nil)
+        FreshRecord.giveDigest(back, digest("f"))
+        _ = try await s.commit([back], at: Day.t3)
+        #expect(try s.hasRow(record.id))
+        #expect(try s.cataloguedAt(record.id) == nil, "lost, not invented: the day is unknown for good")
     }
 
     @Test("a stored row and a snapshot carrying another day: the column does not move and the app is told the stored day")
@@ -482,6 +622,32 @@ struct CatalogFirstDayNonsenseTests {
         #expect(outcome.rows.first?.adoptedFirstCatalogued == .day(Day.t2))
     }
 
+    // MARK: Codex #295 F5 — the importer applies the same window
+
+    @Test("F5: the importer does not believe a first day that is not one — epoch, before 2020, the future: NULL",
+          arguments: ["1970-01-01T00:00:00Z", "2019-12-31T23:59:59Z", "2099-01-01T00:00:00Z"])
+    func importerRefusesNonsenseDays(text: String) async throws {
+        let scene = try ImporterScene.make()
+        try scene.replaceRow(.healthy) { $0["firstCataloguedAt"] = .string(text) }
+        let run = await scene.run()
+        _ = try #require(run.outcome.reconciliation, Comment(rawValue: "\(run.outcome)"))
+        let s = CommitScene(scene: scene); defer { s.remove() }
+        #expect(try s.hasRow(try #require(UUID(uuidString: healthyID))))
+        #expect(try s.cataloguedAt(try #require(UUID(uuidString: healthyID))) == nil)
+        #expect(scene.sink.lines.contains { $0.contains("first-catalogued day") && $0.contains("not believed") })
+    }
+
+    @Test("F5 (PIN): a valid first day in the JSON being imported travels into catalogued_at — what an export of this catalog carries")
+    func importerKeepsAValidDay() async throws {
+        let scene = try ImporterScene.make()
+        try scene.replaceRow(.healthy) { $0["firstCataloguedAt"] = .string(Day.iso(Day.t1)) }
+        let run = await scene.run()
+        _ = try #require(run.outcome.reconciliation, Comment(rawValue: "\(run.outcome)"))
+        let s = CommitScene(scene: scene); defer { s.remove() }
+        #expect(try s.cataloguedAt(try #require(UUID(uuidString: healthyID))) == Day.t1)
+        #expect(try await s.load().records[healthyID]?.firstCataloguedAt == Day.date(Day.t1))
+    }
+
     @Test("the rule: a day is evidence only in 2020-01-01 … now")
     func theWindow() {
         #expect(CatalogFirstDay.known(Day.t1, now: Day.t3) == Day.t1)
@@ -491,8 +657,11 @@ struct CatalogFirstDayNonsenseTests {
         #expect(CatalogFirstDay.known(CatalogFirstDay.earliest - 1, now: Day.t3) == nil)
         #expect(CatalogFirstDay.known(nil, now: Day.t3) == nil)
         #expect(CatalogFirstDay.seconds(Date(timeIntervalSince1970: .infinity)) == nil)
-        #expect(CatalogFirstDay.heldDay(json: "not json", now: Day.t3) == nil)
-        #expect(CatalogFirstDay.heldDay(json: #"{"firstCataloguedAt":"\#(Day.iso(Day.t1))"}"#, now: Day.t3) == Day.t1)
+        #expect(CatalogFirstDay.heldDay(json: "not json") == nil)
+        #expect(CatalogFirstDay.heldDay(json: #"{"firstCataloguedAt":"\#(Day.iso(Day.t1))"}"#) == Day.t1)
+        // A held payload keeps a day the clock cannot confirm yet; only the insert judges the upper bound.
+        #expect(CatalogFirstDay.plausible(Day.t3 + 86_400) == Day.t3 + 86_400)
+        #expect(CatalogFirstDay.plausible(CatalogFirstDay.earliest - 1) == nil)
     }
 }
 

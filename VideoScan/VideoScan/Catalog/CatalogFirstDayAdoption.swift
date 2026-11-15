@@ -12,8 +12,11 @@
 // as changed and nothing is sent again.
 //
 // Nothing else in the app assigns `VideoRecord.firstCataloguedAt` except the
-// load and a rescan's carry of the same file's value
-// (RescanPreservedFields): not a scan, not an edit, not an import.
+// load: not a scan, not an edit, not an import — and not a rescan's carry
+// (Codex #295 F1: a day a record merely carries never decides; a rescan's
+// fresh instance gets the file's day from the door, which inherits it from
+// the row the instance replaces — the committer sends that relation with
+// every plan that carries the instance, scoped saves included, F2).
 //
 // (For Rick: the store hands back a server-assigned column value, like an
 // auto-increment id after an INSERT; this copies it into the object.)
