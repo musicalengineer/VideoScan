@@ -35954,6 +35954,7 @@
         "poisonedRecord",
         "reviewEvidence",
         "sourceSensors",
+        "theLogLine",
         "theWholeTimeline",
         "updateProvenanceAndRole"
       ]
@@ -35985,6 +35986,49 @@
         "crlfNotesStillYieldTheUpdate",
         "machineTextInUserNotesIsNotReview",
         "trailingSlashRoot"
+      ]
+    },
+    {
+      "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/FileJourneyCodexFindingsTests.swift",
+      "stage": "unit",
+      "suites": [
+        "FileJourneyCodexFindingsTests"
+      ],
+      "tests": [
+        "aBadFirstDateDoesNotHideARealOne",
+        "aBadlyDatedDecisionDoesNotHideARealOne",
+        "aCopyThatContradictsItselfProvesNothing",
+        "aKeptPromoteNoteIsNotTheRawLine",
+        "aLinkIsNotAnArchiveCopy",
+        "aMissingHandPlacedFileIsNotInTheArchive",
+        "aPurgedRowIsNotArchived",
+        "aSameDiskFolderLinkIsNotContainment",
+        "anAmbiguousPromoteNoteNamesNoPath",
+        "anUnreadableSiblingAnywhereInTheCatalogCounts",
+        "copiedFromIsNeverTheSourcesLaterPath",
+        "differentBytesAreNotTheFamily",
+        "impossibleDatesAreNotEvidence",
+        "malformedArchiveFixityIsNotAReadBack",
+        "migratesOriginIsNotPromotesSource",
+        "promoteNotePathsAreReadWhole",
+        "theLogLineIsBounded",
+        "theWholeLogLineIsBounded"
+      ]
+    },
+    {
+      "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/FileJourneyNonsenseDataTests.swift",
+      "stage": "unit",
+      "suites": [
+        "FileJourneyNonsenseDataTests"
+      ],
+      "tests": [
+        "archivedOnlyWhenProven",
+        "datesTextAndDeterminism",
+        "itBuildsAndIsOrdered",
+        "reviewedAndOffsiteOnlyOnThePersonsWord",
+        "theyBuildQuickly"
       ]
     },
     {
@@ -38802,7 +38846,7 @@
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         }
       ],
-      "expected_floor": 3717,
+      "expected_floor": 3741,
       "name": "unit",
       "package_expected_floor": 903,
       "package_selectors": [
@@ -39520,6 +39564,8 @@
         "VideoScanTests/FileJourneyBuilderTruthTests",
         "VideoScanTests/FileJourneyBuilderRobustnessTests",
         "VideoScanTests/FileJourneyReviewRedTests",
+        "VideoScanTests/FileJourneyCodexFindingsTests",
+        "VideoScanTests/FileJourneyNonsenseDataTests",
         "VideoScanTests/CatalogFirstDayAdoptionTests",
         "VideoScanTests/CatalogFirstDayWriterListTests"
       ]
