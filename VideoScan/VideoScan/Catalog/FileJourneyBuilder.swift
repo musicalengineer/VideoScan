@@ -218,7 +218,11 @@ enum FileJourneyBuilder {
     /// Otherwise the earliest date held — the recorded days included — is a
     /// bound, and is said to be one.
     static func catalogued(_ family: Family, notes: NoteLines, now: Date) -> JourneyCatalogued {
-        let stamps = (family.members.flatMap(appDates) + notes.stamps).compactMap { real($0, now: now) }
+        // The dated history in EVERY row's notes, not only the opened row's
+        // (`notes`): a relink noted on the source the day before its first
+        // commit must deny "exact" from the archive copy's sheet too (Codex #296).
+        let otherNotes = family.members.dropFirst().flatMap { NoteLines(rec: $0, copy: nil, now: now).stamps }
+        let stamps = (family.members.flatMap(appDates) + notes.stamps + otherNotes).compactMap { real($0, now: now) }
         let recorded = family.members.compactMap { real($0.firstCataloguedAt, now: now) }
         if recorded.count == family.members.count, let first = recorded.min() {
             let thatDay = Calendar.current.startOfDay(for: first)

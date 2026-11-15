@@ -429,6 +429,24 @@ struct FileJourneyBuilderTruthTests {
 @MainActor
 struct FileJourneyBuilderRobustnessTests {
 
+    @Test("TRUTH (Codex #296): an earlier dated history note on ANOTHER row of the footage denies 'exact', whichever row the sheet is opened on")
+    func anotherRowsHistoryNoteCountsToo() throws {
+        let dir = try LadderFixture.scratch("othernotes")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let (source, copy, root) = try LadderFixture.pair(in: dir)
+        let extras = LadderFixture.extras(root: root)
+        source.firstCataloguedAt = LadderFixture.day(2026, 9, 1)
+        copy.firstCataloguedAt = LadderFixture.day(2026, 9, 23)
+        // A relink the day BEFORE the source's recorded first day, kept in the source's notes.
+        source.notes = "Reconcile 2026-08-31T15:00:00Z: source-side move detected"
+        let aug31 = try #require(ISO8601DateFormatter().date(from: "2026-08-31T15:00:00Z"))
+
+        let fromSource = try LadderFixture.step(.catalogued, LadderFixture.journey(source, [source, copy], extras: extras))
+        let fromCopy = try LadderFixture.step(.catalogued, LadderFixture.journey(copy, [source, copy], extras: extras))
+        #expect(fromSource.date == aug31 && fromSource.datePrefix == "by ")
+        #expect(fromCopy.date == aug31 && fromCopy.datePrefix == "by ", "one footage, one answer: \(String(describing: fromCopy.date)) \(fromCopy.datePrefix)")
+    }
+
     @Test("SCALE: one sheet over a 100,000-record catalog builds inside 0.5 s")
     func oneSheetInAHundredThousand() throws {
         let dir = try LadderFixture.scratch("scale")

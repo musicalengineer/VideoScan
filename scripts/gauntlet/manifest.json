@@ -35943,6 +35943,7 @@
         "aFileInsideTheArchiveRoot",
         "aLaterReadBack",
         "analyzedAgreesWithCatalogStatus",
+        "anotherRowsHistoryNoteCountsToo",
         "bothRowsOfOneFootageAgree",
         "cataloguedFromTheRecordedFirstDay",
         "machineWritesAreNotReview",
@@ -38855,7 +38856,7 @@
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         }
       ],
-      "expected_floor": 3742,
+      "expected_floor": 3743,
       "name": "unit",
       "package_expected_floor": 903,
       "package_selectors": [
