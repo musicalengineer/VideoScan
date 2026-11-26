@@ -60,8 +60,10 @@ struct AdvRescanEditDuringScanTests {
     }
 
     /// What the scan produces for `path`: a new instance (new id), the
-    /// file's technical values, no curated values at all.
-    private static func freshProbe(path: String, codec: String = "h264-NEW", sizeBytes: Int64 = 2_000) -> VideoRecord {
+    /// file's technical values, no curated values at all. Same size as
+    /// `curatedRecord` by default: the SAME file re-probed (GH #478 — a size
+    /// change means a different file, and Rick's date does not follow it).
+    private static func freshProbe(path: String, codec: String = "h264-NEW", sizeBytes: Int64 = 1_000) -> VideoRecord {
         let r = VideoRecord()
         r.filename = (path as NSString).lastPathComponent
         r.fullPath = path
@@ -128,7 +130,7 @@ struct AdvRescanEditDuringScanTests {
         #expect(merged === fresh, "precondition: the merge swapped in the fresh instance")
         Self.expectCurated(merged, "edit during the scan")
         #expect(merged.videoCodec == "h264-NEW", "the scan's technical values still refresh")
-        #expect(merged.sizeBytes == 2_000)
+        #expect(merged.sizeBytes == 1_000)
     }
 
     /// A record with NOTHING curated at scan start (so no snapshot entry)

@@ -619,15 +619,19 @@ struct RescanPreservationTests {
         return r
     }
 
-    /// The five unconditional siblings — asserted on BOTH carried and
-    /// dropped records, because they are not byte claims.
+    /// The unconditional siblings — asserted on BOTH carried and dropped
+    /// records, because they are not byte claims. Rick's date is the
+    /// exception since GH #478: it follows the BYTES, so where the bytes
+    /// changed (`sameBytes: false`) the fresh record has none — the earlier
+    /// record keeps it as `replacedAtPath` history (RescanIdentityDateCarryTests).
     private func expectProvenanceRestored(_ rec: VideoRecord,
-                                          _ comment: Comment = "provenance is unconditional") {
+                                          _ comment: Comment = "provenance is unconditional",
+                                          sameBytes: Bool = true) {
         #expect(rec.originalFullPath == "/Volumes/LaCie/Tapes/reunion.mov", comment)
         #expect(rec.originVolume == "LaCie", comment)
         #expect(rec.masterLocation == "/Volumes/FamilyArchive", comment)
-        #expect(rec.userDate == "1985-08", comment)
-        #expect(rec.userDateConfidence == "known", comment)
+        #expect(rec.userDate == (sameBytes ? "1985-08" : nil), comment)
+        #expect(rec.userDateConfidence == (sameBytes ? "known" : nil), comment)
         #expect(rec.userPlace == "Cape Cod", comment)
         #expect(rec.userPlaceConfidence == "estimated", comment)
     }
@@ -670,7 +674,7 @@ struct RescanPreservationTests {
                 "a fixity for 4,242 bytes must not follow a 99,999-byte file — present means verified")
         #expect(fresh.sizeBytes == 99_999)
         // Everything that is NOT a byte claim still comes back.
-        expectProvenanceRestored(fresh, "a dropped fixity must not take the provenance with it")
+        expectProvenanceRestored(fresh, "a dropped fixity must not take the provenance with it", sameBytes: false)
         #expect(fresh.derivedFrom == original.derivedFrom)
         #expect(fresh.derivationKind == ArchivePromotion.derivationKind)
         #expect(fresh.archiveStage == .masterAssigned)
@@ -693,7 +697,7 @@ struct RescanPreservationTests {
         #expect(fresh.archiveFixity == nil, "same size, different bytes — the digest no longer describes the file")
         #expect(fresh.partialMD5 == "fedcba9876543210fedcba9876543210",
                 "partialMD5 is scan-derived: snapshotted for comparison only, NEVER restored")
-        expectProvenanceRestored(fresh)
+        expectProvenanceRestored(fresh, sameBytes: false)
     }
 
     // (a4) LOGIC — CARRY on matching fingerprint (both sides hashed).
@@ -831,8 +835,8 @@ struct RescanPreservationTests {
         #expect(freshIntact.archiveFixity == intact.archiveFixity)
         #expect(freshGrew.archiveFixity == nil)
         #expect(freshRewritten.archiveFixity == nil)
-        expectProvenanceRestored(freshGrew, "dropped fixity, provenance intact")
-        expectProvenanceRestored(freshRewritten, "dropped fixity, provenance intact")
+        expectProvenanceRestored(freshGrew, "dropped fixity, provenance intact", sameBytes: false)
+        expectProvenanceRestored(freshRewritten, "dropped fixity, provenance intact", sameBytes: false)
         #expect(freshRewritten.derivationKind == ArchivePromotion.derivationKind)
         #expect(freshRewritten.partialMD5 == "after", "partialMD5 never restored")
 
@@ -939,7 +943,7 @@ struct RescanPreservationTests {
                 "the fixity Verify wrote mid-scan is what the merged record carries — not the snapshot's nil")
         #expect(freshGrew.archiveFixity == nil,
                 "the identity guard still runs on top of the live value: 4,242-byte digest, 99,999-byte file")
-        expectProvenanceRestored(freshGrew)
+        expectProvenanceRestored(freshGrew, sameBytes: false)
     }
 
     // (b5) RACE — a record that had NOTHING worth snapshotting at scan
@@ -1284,12 +1288,18 @@ struct RescanPreservationTests {
         model.startTarget(target)
         _ = await target.scanTask?.value
 
-        let refreshed = try #require(model.records.first { $0.fullPath == filePath })
+        // GH #478: other bytes at the path → the earlier record (with Rick's
+        // date) stays as `replacedAtPath` history beside the fresh one.
+        let refreshed = try #require(model.records.first { $0.fullPath == filePath && $0.removal == nil })
         #expect(refreshed !== seed)
         #expect(refreshed.sizeBytes == 64, "same size — the size check alone would have passed")
         #expect(refreshed.archiveFixity == nil,
                 "bytes changed under a verified copy — a present fixity would be a false 'verified'")
-        expectProvenanceRestored(refreshed, "location association + user date survive the drop")
+        expectProvenanceRestored(refreshed, "location association survives the drop; the date stays with the old bytes",
+                                 sameBytes: false)
+        #expect(seed.removal?.reason == .replacedAtPath && seed.userDate == "1985-08",
+                "the earlier record keeps Rick's date as history")
+        #expect(model.records.contains { $0 === seed })
         #expect(refreshed.derivationKind == ArchivePromotion.derivationKind)
         #expect(refreshed.archiveStage == .masterAssigned)
 

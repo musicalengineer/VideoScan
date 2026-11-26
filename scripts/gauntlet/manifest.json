@@ -39235,6 +39235,24 @@
         "noDayNoYearNoUserDate",
         "usersDateRebuilds"
       ]
+    },
+    {
+      "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/RescanIdentityDateCarryTests.swift",
+      "stage": "regression",
+      "suites": [
+        "RescanIdentityDateCarryTests"
+      ],
+      "tests": [
+        "dateTypedDuringTheScan",
+        "differentFingerprintDropsTheDate",
+        "differentSizeDropsTheDateAndKeepsTheOldRow",
+        "noDateNoHistory",
+        "partialMerge",
+        "sameOrUnknownCarries",
+        "scale",
+        "storedThroughTheCommitter"
+      ]
     }
   ],
   "discovery": "Source declaration inventory; parameterized runtime counts may exceed declaration floors. New tests require explicit reviewed assignment.",
@@ -43283,7 +43301,7 @@
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         }
       ],
-      "expected_floor": 1061,
+      "expected_floor": 1069,
       "name": "regression",
       "package_expected_floor": 351,
       "package_selectors": [
@@ -43547,7 +43565,8 @@
         "VideoScanTests/CleanupUnverifiedRenderMatrixTests",
         "VideoScanTests/EncodeSourceWithoutDurationMatrixTests",
         "VideoScanTests/VolumeRescueNeverReplacesTests",
-        "VideoScanTests/ArchivedInspectorDateTests"
+        "VideoScanTests/ArchivedInspectorDateTests",
+        "VideoScanTests/RescanIdentityDateCarryTests"
       ]
     },
     {

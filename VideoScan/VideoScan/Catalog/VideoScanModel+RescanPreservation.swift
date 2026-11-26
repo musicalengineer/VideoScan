@@ -92,6 +92,18 @@ import Foundation
 // this file's `apply(to:)`. The snapshot remains the fallback when the
 // old instance is gone. Pinned by AdvRescanEditDuringScanTests.
 //
+// 2026-11-25 (GH #478, rule 6 — identity is the bytes, not the path): the
+// map is keyed by PATH, so a different file at the same path (a re-export
+// under the same name, another tape captured to the same filename) used to
+// inherit the old footage's hand-entered date. Rick's date now carries only
+// while the evidence does not say the bytes differ (`bytesDiffer`: a size
+// change, or two partialMD5s that disagree — the fixity guard's evidence).
+// When it does, the date stays on the EARLIER record, which the merge keeps
+// as `replacedAtPath` history instead of purging it
+// (`keepDatedRowsOfDifferentFiles`, ScanMerge), and one summary line says
+// so. The rest of the preserved set is unchanged (notes, tags, analyzer
+// stamps — Rick's ruling, GH #478).
+//
 // What we DON'T preserve (the scan re-derives these from disk):
 //   filename, ext, size, sizeBytes, duration, durationSeconds,
 //   container, videoCodec, resolution, frameRate, audioCodec,
@@ -231,6 +243,11 @@ struct RescanPreservedFields: Sendable {
     /// scan-derived and the fresh probe's value always stands. Empty
     /// when the previous scan skipped hashing.
     let fixityIdentityMD5: String
+
+    /// The pre-rescan record's reference size, for COMPARISON ONLY (GH #478:
+    /// may Rick's date follow this path's fresh probe?). Never written back.
+    /// See `identityReferenceSize`.
+    let identitySizeBytes: Int64
 
     /// Promote's self-contained provenance on the archive copy (codex QA
     /// major b): where the file came from, so the copy can still say so
@@ -436,6 +453,7 @@ struct RescanPreservedFields: Sendable {
         self.derivationKind = rec.derivationKind
         self.archiveFixity = rec.archiveFixity
         self.fixityIdentityMD5 = rec.partialMD5
+        self.identitySizeBytes = Self.identityReferenceSize(of: rec)
         self.originalFullPath = rec.originalFullPath
         self.originVolume = rec.originVolume
         self.masterLocation = rec.masterLocation
@@ -479,6 +497,34 @@ struct RescanPreservedFields: Sendable {
             return false
         }
         return true
+    }
+
+    /// GH #478: does the rescan's evidence say the file now at this path is
+    /// NOT the file the record described? Definite disagreement only: a size
+    /// change (both sides known, > 0), or two partialMD5s that differ. Either
+    /// side unknown is "no evidence", not a difference — the same rule as the
+    /// fixity guard, minus the digest (a scan does not hash whole files).
+    /// Pure. (For Rick: a free predicate, `bool bytesDiffer(...)`.)
+    nonisolated static func bytesDiffer(oldSizeBytes: Int64, freshSizeBytes: Int64,
+                                        oldPartialMD5: String, freshPartialMD5: String) -> Bool {
+        if oldSizeBytes > 0, freshSizeBytes > 0, oldSizeBytes != freshSizeBytes { return true }
+        return !oldPartialMD5.isEmpty && !freshPartialMD5.isEmpty && oldPartialMD5 != freshPartialMD5
+    }
+
+    /// The size the record's bytes are KNOWN to have: a verified fixity's
+    /// (what Promote / Verify / Full Hashes read — archive fixity, then the
+    /// whole-file hash), else the last scan's stat. A record's own
+    /// `sizeBytes` can be stale; a digest's byte count cannot.
+    @MainActor
+    static func identityReferenceSize(of rec: VideoRecord) -> Int64 {
+        rec.archiveFixity?.sizeBytes ?? rec.contentFixity?.byteCount ?? rec.sizeBytes
+    }
+
+    /// `bytesDiffer` for this snapshot against a concrete fresh record.
+    @MainActor
+    func isDifferentFile(from rec: VideoRecord) -> Bool {
+        Self.bytesDiffer(oldSizeBytes: identitySizeBytes, freshSizeBytes: rec.sizeBytes,
+                         oldPartialMD5: fixityIdentityMD5, freshPartialMD5: rec.partialMD5)
     }
 
     /// The guard applied to a concrete fresh record.
@@ -549,8 +595,14 @@ struct RescanPreservedFields: Sendable {
         rec.originalFullPath = self.originalFullPath
         rec.originVolume = self.originVolume
         rec.masterLocation = self.masterLocation
-        rec.userDate = self.userDate
-        rec.userDateConfidence = self.userDateConfidence
+        // Rick's date follows the BYTES (GH #478): a different file at this
+        // path gets none (the earlier record keeps it as history — the
+        // merge's `keepDatedRowsOfDifferentFiles`). The nil is load-bearing:
+        // the merge's live re-read may apply onto a record the snapshot pass
+        // already wrote.
+        let sameFile = !isDifferentFile(from: rec)
+        rec.userDate = sameFile ? self.userDate : nil
+        rec.userDateConfidence = sameFile ? self.userDateConfidence : nil
         rec.userPlace = self.userPlace
         rec.userPlaceConfidence = self.userPlaceConfidence
         rec.backupAttestations = self.backupAttestations

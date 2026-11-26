@@ -540,7 +540,7 @@ extension VideoScanModel {
         // A `replacedAtPath` history row beside its successor is not the
         // file the scan re-saw: it stays (see `historyRowsKeptAtReseenPaths`).
         let gonePaths = Set(genuinelyGone.map(\.fullPath))
-        let keptHistory = Self.historyRowsKeptAtReseenPaths(records, root: root, newPaths: newPaths)
+        let keptHistory = rowsKeptAtReseenPaths(root: root, newPaths: newPaths, fresh: targetRecords)
         let leaving: (VideoRecord) -> Bool = {
             PathScope.contains($0.fullPath, within: root)
                 && (newPaths.contains($0.fullPath) || gonePaths.contains($0.fullPath))
@@ -681,7 +681,7 @@ extension VideoScanModel {
         // edited during the scan, and the fixity verdict).
         outcome.liveValuesApplied = reconcileLivePreservedFieldsBeforeReplacement(
             root: root, targetRecords: targetRecords)
-        let keptHistory = Self.historyRowsKeptAtReseenPaths(records, root: root, newPaths: newPaths)
+        let keptHistory = rowsKeptAtReseenPaths(root: root, newPaths: newPaths, fresh: targetRecords)
         let leaving: (VideoRecord) -> Bool = {
             PathScope.contains($0.fullPath, within: root) && newPaths.contains($0.fullPath)
                 && !keptHistory.contains(ObjectIdentifier($0))
@@ -797,6 +797,72 @@ extension VideoScanModel {
             if sharedPathRank(rec) == 0 { history.append(rec) } else { successorPaths.insert(rec.fullPath) }
         }
         return Set(history.lazy.filter { successorPaths.contains($0.fullPath) }.map(ObjectIdentifier.init))
+    }
+
+    /// Every row at a re-seen path under `root` that a merge KEEPS instead of
+    /// replacing: the `replacedAtPath` history already beside its successor
+    /// (`historyRowsKeptAtReseenPaths`), and — GH #478 — an active row holding
+    /// Rick's date whose path now holds a DIFFERENT file
+    /// (`keepDatedRowsOfDifferentFiles`, which stamps it). Both merges ask
+    /// this one question. O(records + fresh).
+    func rowsKeptAtReseenPaths(root: String, newPaths: Set<String>, fresh: [VideoRecord]) -> Set<ObjectIdentifier> {
+        var kept = Self.historyRowsKeptAtReseenPaths(records, root: root, newPaths: newPaths)
+        let candidates = records.filter {
+            newPaths.contains($0.fullPath) && PathScope.contains($0.fullPath, within: root)
+                && !kept.contains(ObjectIdentifier($0))
+        }
+        kept.formUnion(keepDatedRowsOfDifferentFiles(candidates, fresh: fresh, root: root))
+        return kept
+    }
+
+    /// GH #478 (rule 6, rule 2): the re-seen rows a merge must KEEP because
+    /// the file now at their path is a different file and they hold Rick's
+    /// date. `RescanPreservedFields.apply` already withheld the date from the
+    /// fresh record; here the earlier record — the only place the date lives
+    /// now — is stamped `replacedAtPath` (a disk fact: that path no longer
+    /// holds those bytes) and stays in the catalog's history instead of being
+    /// purged. The B2.4 shape `placeRecord` uses for a job's output; the next
+    /// rescan keeps it beside its successor (`historyRowsKeptAtReseenPaths`).
+    ///
+    /// Only ACTIVE rows (a Trashed / missing row at a re-seen path is the
+    /// person's or the app's own state, handled as before), only with a date,
+    /// only on definite byte evidence (`RescanPreservedFields.bytesDiffer`).
+    /// A marker change that cannot be stored first leaves the row LIVE (both
+    /// rows at the path; refused, not lost) and says so. ONE summary line per
+    /// merge, five names then a count. Returns the rows kept (object
+    /// identities — the C++ analogue is a set of addresses). O(candidates +
+    /// fresh), no I/O, no await.
+    func keepDatedRowsOfDifferentFiles(_ candidates: [VideoRecord], fresh: [VideoRecord],
+                                       root: String) -> Set<ObjectIdentifier> {
+        var freshByPath: [String: VideoRecord] = [:]
+        freshByPath.reserveCapacity(fresh.count)
+        for rec in fresh where freshByPath[rec.fullPath] == nil { freshByPath[rec.fullPath] = rec }
+        var kept = Set<ObjectIdentifier>()
+        var names: [String] = []
+        var count = 0
+        let marker = RemovalMarker.removedFromCatalog(at: Date(), reason: .replacedAtPath)
+        for old in candidates where old.removal == nil && old.userDate != nil {
+            guard let now = freshByPath[old.fullPath], now !== old,
+                  RescanPreservedFields.bytesDiffer(oldSizeBytes: RescanPreservedFields.identityReferenceSize(of: old),
+                                                    freshSizeBytes: now.sizeBytes,
+                                                    oldPartialMD5: old.partialMD5, freshPartialMD5: now.partialMD5)
+            else { continue }
+            kept.insert(ObjectIdentifier(old))
+            count += 1
+            if names.count < 5 { names.append(old.filename) }
+            if let why = Self.stampRemoval(old, marker, kind: .diskFact) {
+                log("  NOT RECORDED: \(old.filename) now holds a different file, but its earlier record (date "
+                    + "\(old.userDate ?? "")) could not be marked replaced — \(why). Both stay in the catalog; Validate Catalog will find it.")
+            }
+        }
+        guard count > 0 else { return kept }
+        let more = count > names.count ? " … and \(count - names.count) more" : ""
+        let list = names.joined(separator: ", ") + more
+        log("  ⚠ \(count) hand-entered date(s) not carried: a different file now sits at the same path (\(list)). "
+            + "Each earlier record keeps its date in the catalog's history; date the new footage in the Inspector.")
+        appLog.write("Rescan preservation: \(count) hand-entered date(s) not carried under \(root) — the file at the path "
+                     + "changed (size or fingerprint); the earlier record(s) kept as replacedAtPath with the date: \(list)")
+        return kept
     }
 
     @discardableResult
