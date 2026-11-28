@@ -40126,19 +40126,24 @@
       "stage": "unit",
       "suites": [
         "AVSyncAgreedLevelTests",
-        "AVSyncAgreedLevelReviewTests"
+        "AVSyncAgreedLevelReviewTests",
+        "AVSyncAgreedLevelRound2Tests"
       ],
       "tests": [
+        "aGapDoesNotSplitARun",
         "adjacentScatter",
         "allInBandUnchanged",
         "allowanceEdge",
         "analyzerVersionBumped",
         "countBound",
         "disagreeingWindowsAreNotInSync",
+        "driftAcrossTheEdgeIsStillADrift",
+        "earlyDriftAcrossTheEdge",
         "earlyScatter",
         "farBeyondEarlyLimit",
         "farBeyondLateLimit",
         "halfBeyondTheBand",
+        "jumpBeatsLocal",
         "levelOutsideBandIsOffset",
         "localRunStillFlagged",
         "offsetIsNotALocalRun",
@@ -40146,9 +40151,11 @@
         "scatterBothSides",
         "scatterInALongFile",
         "scatterRounding",
+        "shortDriftAcrossTheEdge",
         "stepAcrossTheEdgeIsAJump",
         "sustainedExcursion",
         "threeWindows",
+        "tunedScatter",
         "twoOfFour"
       ]
     },
@@ -43102,7 +43109,7 @@
       ],
       "expected_floor": 4241,
       "name": "unit",
-      "package_expected_floor": 1110,
+      "package_expected_floor": 1116,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",
@@ -43241,7 +43248,8 @@
         "VideoScanCoreTests.AVSyncReviewReaderTests",
         "VideoScanCoreTests.ProcessControlKillRaceTests",
         "VideoScanCoreTests.AVSyncAgreedLevelTests",
-        "VideoScanCoreTests.AVSyncAgreedLevelReviewTests"
+        "VideoScanCoreTests.AVSyncAgreedLevelReviewTests",
+        "VideoScanCoreTests.AVSyncAgreedLevelRound2Tests"
       ],
       "selectors": [
         "VideoScanTests/AVKitLinkSensorTests",

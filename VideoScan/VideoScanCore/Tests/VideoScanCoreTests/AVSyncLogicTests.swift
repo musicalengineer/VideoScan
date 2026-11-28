@@ -306,7 +306,7 @@ struct AVSyncAnalyzerTests {
                              policy: strict)
         #expect(!report.verdict.isInSync)
         #expect(report.policyIdentity != AVSyncPolicy.default.identity)
-        #expect(report.policyIdentity.hasPrefix("v1~"))
+        #expect(report.policyIdentity.hasPrefix("v2~"))
     }
 }
 
@@ -317,7 +317,7 @@ struct AVSyncPolicyTests {
     @Test("the default policy is pinned to its version — change a default, bump the version")
     func pinned() {
         let p = AVSyncPolicy.default
-        #expect(AVSyncPolicy.currentVersion == 1)
+        #expect(AVSyncPolicy.currentVersion == 2)
         #expect(p.earlyLimitMs == 30 && p.lateLimitMs == 60 && p.maxDriftMs == 20)
         #expect(p.minMeasuredWindows == 3 && p.minMeasuredFraction == 0.30)
         #expect(p.gridSeconds == 0.005 && p.windowSeconds == 20 && p.hopSeconds == 10)
@@ -326,7 +326,8 @@ struct AVSyncPolicyTests {
         #expect(p.minSoundActivity == 0.002 && p.minPictureActivity == 2.0)
         #expect(p.outlierSigmas == 4 && p.outlierFloorMs == 20 && p.maxWindowSpreadMs == 15)
         #expect(p.jumpJitterFactor == 2 && p.minJumpMs == 20 && p.jumpHoldWindows == 3)
-        #expect(p.identity == "v1")
+        #expect(p.scatterAllowanceMs == 20 && p.maxScatterFraction == 0.10 && p.scatterSmallFileWindows == 10)
+        #expect(p.identity == "v2")
     }
 
     @Test("the in-sync band is inclusive and asymmetric")

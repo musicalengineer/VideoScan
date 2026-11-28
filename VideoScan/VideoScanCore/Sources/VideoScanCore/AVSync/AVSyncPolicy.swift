@@ -21,7 +21,8 @@ import Foundation
 
 public struct AVSyncPolicy: Sendable, Equatable, Codable {
     /// Bump when a DEFAULT below changes (AVSyncPolicyTests pins them).
-    public static let currentVersion = 1
+    /// 2 (2026-11-28, GH #539): the scatter bounds below.
+    public static let currentVersion = 2
 
     public var version: Int = AVSyncPolicy.currentVersion
 
@@ -90,6 +91,17 @@ public struct AVSyncPolicy: Sendable, Equatable, Codable {
     public var minJumpMs: Double = 20
     public var jumpHoldWindows: Int = 3
 
+    // MARK: Scatter (GH #539)
+
+    /// A window beyond the band may still be scatter when within this of the
+    /// in-band windows' level — half a frame at 25 fps, the interpolation
+    /// error #539 measured (15.5 ms).
+    public var scatterAllowanceMs: Double = 20
+    /// Scatter may be at most this share of the measured windows…
+    public var maxScatterFraction: Double = 0.10
+    /// …and at least one window when fewer than this many were measured.
+    public var scatterSmallFileWindows: Int = 10
+
     public init() {}
     public static let `default` = AVSyncPolicy()
 
@@ -108,7 +120,8 @@ public struct AVSyncPolicy: Sendable, Equatable, Codable {
                                 gridSeconds, windowSeconds, hopSeconds, soundSearchMs, pictureSearchMs,
                                 soundAmbiguitySearchMs, minPeak,
                                 maxSecondPeakRatio, minSoundActivity, minPictureActivity, outlierSigmas,
-                                outlierFloorMs, maxWindowSpreadMs, jumpJitterFactor, minJumpMs, Double(jumpHoldWindows)]
+                                outlierFloorMs, maxWindowSpreadMs, jumpJitterFactor, minJumpMs, Double(jumpHoldWindows),
+                                scatterAllowanceMs, maxScatterFraction, Double(scatterSmallFileWindows)]
         return "v\(version)~" + values.map { String($0) }.joined(separator: ",")
     }
 }

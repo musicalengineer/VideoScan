@@ -188,3 +188,70 @@ struct AVSyncAgreedLevelReviewTests {
         #expect(abs(shift + 80) < 1)
     }
 }
+
+/// Reviewer round 2 on 53dfa1c42: verdict ORDER — a drift's tail is not a
+/// local shift; an unmeasured window does not split a run.
+struct AVSyncAgreedLevelRound2Tests {
+    static func judged(_ s: [Double]) -> AVSyncReport { AVSyncAgreedLevelTests.judged(s) }
+
+    /// nil = a window that could not be measured (no movement).
+    static func judged(gaps shifts: [Double?]) -> AVSyncReport {
+        let windows = shifts.enumerated().map { i, s -> AVSyncWindow in
+            var w = AVSyncWindow(startSeconds: Double(i) * 10, durationSeconds: 20)
+            if let s { w.soundLagMs = s; w.pictureLagMs = 0 } else { w.notMeasured = .noMovement }
+            return w
+        }
+        var report = AVSyncReport(policyIdentity: AVSyncPolicy.default.identity, verdict: .couldNotMeasure(.noSharedSound),
+                                  overlapStartSeconds: 0, overlapEndSeconds: Double(shifts.count - 1) * 10 + 20,
+                                  windows: windows)
+        AVSyncAnalyzer.judge(&report, policy: .default)
+        return report
+    }
+
+    @Test("R1: a steady drift from 0 to 100 ms late is a drift, not a local shift")
+    func driftAcrossTheEdgeIsStillADrift() {
+        let r = Self.judged((0...20).map { -5.0 * Double($0) })
+        guard case .drift = r.verdict else { Issue.record("expected drift: \(r.sentence)"); return }
+    }
+
+    @Test("R1b: a steady drift from 40 to 70 ms late is a drift, not a local shift")
+    func shortDriftAcrossTheEdge() {
+        let r = Self.judged((0...10).map { -40.0 - 3.0 * Double($0) })
+        guard case .drift = r.verdict else { Issue.record("expected drift: \(r.sentence)"); return }
+    }
+
+    @Test("R1c: a steady drift from 10 to 50 ms early is a drift")
+    func earlyDriftAcrossTheEdge() {
+        let r = Self.judged((0...10).map { 10.0 + 4.0 * Double($0) })
+        guard case .drift = r.verdict else { Issue.record("expected drift: \(r.sentence)"); return }
+    }
+
+    @Test("R2: two windows beyond the band either side of an unmeasured one are a run, not scatter")
+    func aGapDoesNotSplitARun() {
+        var shifts = [Double?](repeating: -50, count: 24)
+        shifts[10] = -68; shifts[11] = nil; shifts[12] = -68
+        let r = Self.judged(gaps: shifts)
+        #expect(!r.verdict.isInSync, "\(r.sentence)")
+        guard case .localShift = r.verdict else { Issue.record("expected a local shift: \(r.sentence)"); return }
+    }
+
+    @Test("order: a step still wins over a run (a jump stays a jump)")
+    func jumpBeatsLocal() {
+        let r = Self.judged([-20, -20, -20, -20, -80, -80, -80, -80, -80, -80])
+        guard case .jump = r.verdict else { Issue.record("expected jump: \(r.sentence)"); return }
+    }
+
+    @Test("a tuned scatter policy is judged by its own numbers")
+    func tunedScatter() {
+        var strict = AVSyncPolicy.default
+        strict.scatterAllowanceMs = 10
+        let windows = [-57.5, -55.4, -55.4, -70.5].enumerated().map { i, s -> AVSyncWindow in
+            var w = AVSyncWindow(startSeconds: Double(i) * 10, durationSeconds: 20); w.soundLagMs = s; w.pictureLagMs = 0; return w
+        }
+        var r = AVSyncReport(policyIdentity: strict.identity, verdict: .couldNotMeasure(.noSharedSound),
+                             overlapStartSeconds: 0, overlapEndSeconds: 50, windows: windows)
+        AVSyncAnalyzer.judge(&r, policy: strict)
+        #expect(!r.verdict.isInSync, "15 ms from the level is beyond a 10 ms allowance: \(r.sentence)")
+        #expect(strict.identity != AVSyncPolicy.default.identity)
+    }
+}

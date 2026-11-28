@@ -264,14 +264,10 @@ public enum AVSyncAnalyzer {
         let line = AVSyncStats.theilSen(times: times, values: values)
         let step = jump(in: report.windows, indices: measured, policy: policy, line: line)
         let median = AVSyncStats.median(values)
-        // Kept windows beyond the band count toward a local run only around an
-        // in-band level (an excursion); around an out-of-band level they ARE
-        // the level (an offset), never a "local" shift (review 2026-11-28).
-        let excursion = policy.isInSync(shiftMs: median)
-            ? measured.filter { !policy.isInSync(shiftMs: report.windows[$0].shiftMs ?? 0) } : []
-        let local = localRun(report.windows, setAside: setAside + excursion, policy: policy)
         let from = line.intercept + line.slope * report.overlapStartSeconds
         let to = line.intercept + line.slope * report.overlapEndSeconds
+        let local = localEvent(report.windows, measured: measured, setAside: setAside, median: median,
+                               drifting: abs(to - from) >= policy.maxDriftMs, policy: policy)
         let span = report.overlapEndSeconds - report.overlapStartSeconds
         report.medianShiftMs = median
         report.driftMsPerMinute = line.slope * 60
@@ -309,41 +305,58 @@ public enum AVSyncAnalyzer {
         }
     }
 
-    /// How far (ms) a window beyond the band may sit from the in-band level
-    /// and still be scatter: half a frame at 25 fps — the interpolation error
-    /// GH #539 measured (15.5 ms).
-    static let scatterAllowanceMs = 20.0
-
     /// The beyond-band windows, if they are measurement scatter around an
     /// in-band level — else nil. Scatter is (1) a small minority: at most one
-    /// window below 10 measured, else at most 10 %, with at least
-    /// `minMeasuredWindows` in band; (2) each within `scatterAllowanceMs` of
-    /// the in-band windows' median; (3) never two in a row. Since the band is
-    /// 90 ms wide and the allowance 20 ms, scatter lies on one side only.
+    /// window below `scatterSmallFileWindows` measured, else at most
+    /// `maxScatterFraction`, with at least `minMeasuredWindows` in band; (2)
+    /// each within `scatterAllowanceMs` of the in-band windows' median; (3)
+    /// never two without an in-band window between them. With the default
+    /// band (90 ms wide) and allowance (20 ms), scatter lies on one side only.
     static func scatter(_ windows: [AVSyncWindow], indices: [Int], policy: AVSyncPolicy) -> AVSyncScatter? {
         let inBand = indices.filter { policy.isInSync(shiftMs: windows[$0].shiftMs ?? 0) }
         let beyond = indices.filter { !policy.isInSync(shiftMs: windows[$0].shiftMs ?? 0) }
         guard !beyond.isEmpty, inBand.count >= policy.minMeasuredWindows else { return nil }
-        let allowed = indices.count < 10 ? 1 : indices.count / 10
+        let allowed = indices.count < policy.scatterSmallFileWindows
+            ? 1 : Int((policy.maxScatterFraction * Double(indices.count)).rounded(.down))
         guard beyond.count <= allowed else { return nil }
         let level = AVSyncStats.median(inBand.map { windows[$0].shiftMs ?? 0 })
         let shifts = beyond.map { windows[$0].shiftMs ?? 0 }
-        guard shifts.allSatisfy({ abs($0 - level) <= scatterAllowanceMs }) else { return nil }
-        guard !zip(beyond, beyond.dropFirst()).contains(where: { $1 == $0 + 1 }) else { return nil }
+        guard shifts.allSatisfy({ abs($0 - level) <= policy.scatterAllowanceMs }) else { return nil }
+        // Adjacent = no in-band measured window between (an unmeasured one does not separate them).
+        let adjacent = zip(beyond, beyond.dropFirst()).contains { a, b in !inBand.contains { $0 > a && $0 < b } }
+        guard !adjacent else { return nil }
         guard let worst = shifts.max(by: { abs($0) < abs($1) }) else { return nil }
         return AVSyncScatter(count: beyond.count, worstMs: worst)
     }
 
-    /// The longest run (≥ 2) of CONSECUTIVE windows set aside as out of line
-    /// whose shifts all lie outside the in-sync band — a local event (review
-    /// F4), never hidden under "in sync". At the first window's centre; for
-    /// the run's centres plus one hop.
-    static func localRun(_ windows: [AVSyncWindow], setAside: [Int],
+    /// The local event in the series, if any: the longest run beyond the band
+    /// of set-aside windows — plus, around an in-band level with no drift,
+    /// kept ones (an excursion). Around an out-of-band level kept windows ARE
+    /// the level (an offset); along a drift they are its tail — a run the line
+    /// explains is a drift (review 2026-11-28, R1). In-band measured windows
+    /// break a run; unmeasured ones do not (R2).
+    static func localEvent(_ windows: [AVSyncWindow], measured: [Int], setAside: [Int], median: Double,
+                           drifting: Bool, policy: AVSyncPolicy)
+        -> (shiftMs: Double, atSeconds: Double, forSeconds: Double)? {
+        let inBand = measured.filter { policy.isInSync(shiftMs: windows[$0].shiftMs ?? 0) }
+        let excursion = policy.isInSync(shiftMs: median) && !drifting
+            ? measured.filter { !policy.isInSync(shiftMs: windows[$0].shiftMs ?? 0) } : []
+        return localRun(windows, setAside: setAside + excursion, breakers: inBand, policy: policy)
+    }
+
+    /// The longest run (≥ 2) of windows beyond the in-sync band (set aside,
+    /// or kept around an in-band level) with no in-band measured window
+    /// between them — an unmeasured window does not split a run (review R2) —
+    /// a local event (review F4), never hidden under "in sync". At the first
+    /// window's centre; for the run's centres plus one hop.
+    static func localRun(_ windows: [AVSyncWindow], setAside: [Int], breakers: [Int] = [],
                          policy: AVSyncPolicy) -> (shiftMs: Double, atSeconds: Double, forSeconds: Double)? {
         let beyond = setAside.filter { !policy.isInSync(shiftMs: windows[$0].shiftMs ?? 0) }.sorted()
+        let breaks = breakers.sorted()
+        func joined(_ last: Int, _ next: Int) -> Bool { !breaks.contains { $0 > last && $0 < next } }
         var best: [Int] = [], run: [Int] = []
         for index in beyond {
-            if let last = run.last, index == last + 1 { run.append(index) } else { run = [index] }
+            if let last = run.last, joined(last, index) { run.append(index) } else { run = [index] }
             if run.count > best.count { best = run }
         }
         guard best.count >= 2, let first = best.first, let last = best.last else { return nil }
