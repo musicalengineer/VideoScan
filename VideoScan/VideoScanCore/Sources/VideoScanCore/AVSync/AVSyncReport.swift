@@ -148,7 +148,10 @@ public enum AVSyncVerdict: Codable, Sendable, Equatable {
             var notes: [String] = []
             if let scatter {
                 let reach = scatter.count == 1 ? "" : "up to "
-                notes.append("\(scatter.count) more read \(reach)\(AVSyncWords.shift(scatter.worstMs)), within the scatter around the rest")
+                // Rounded away from zero: a window beyond the band never reads
+                // as the bound itself ("within 60 … read 60 ms late").
+                let size = Int(abs(scatter.worstMs).rounded(.up))
+                notes.append("\(scatter.count) more read \(reach)\(size) ms \(scatter.worstMs > 0 ? "early" : "late"), within the scatter around the rest")
             }
             let missing = notMeasured.reduce(0) { $0 + $1.count }
             if missing > 0 { notes.append("\(missing) could not be measured: \(AVSyncWords.reasons(notMeasured))") }

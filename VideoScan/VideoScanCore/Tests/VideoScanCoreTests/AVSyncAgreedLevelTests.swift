@@ -94,3 +94,97 @@ struct AVSyncAgreedLevelTests {
         #expect(AVSyncReport.currentAnalyzerVersion == 2)
     }
 }
+
+/// The reviewer's RED tests on the first #539 rule (7d87dd203), which admitted
+/// two-level files, long excursions and far windows as "scatter" — plus the
+/// bounds that now define scatter (count, distance, adjacency).
+struct AVSyncAgreedLevelReviewTests {
+    static func judged(_ s: [Double]) -> AVSyncReport { AVSyncAgreedLevelTests.judged(s) }
+
+    @Test("F1: half the windows beyond the band (two levels −50 / −70) is not in sync — and never an offset inside the band")
+    func halfBeyondTheBand() {
+        let r = Self.judged([-50, -70, -50, -70, -50, -70])
+        #expect(!r.verdict.isInSync, "\(r.sentence)")
+        if case .offset = r.verdict { Issue.record("an offset of the in-band median contradicts the band: \(r.sentence)") }
+    }
+
+    @Test("F1b: four windows, two at 70 ms late, is not in sync")
+    func twoOfFour() {
+        let r = Self.judged([-50, -70, -70, -50]); #expect(!r.verdict.isInSync, "\(r.sentence)")
+    }
+
+    @Test("F2: five consecutive windows beyond the band (a slow excursion to 70 ms late) is a local shift")
+    func sustainedExcursion() {
+        let r = Self.judged([-50, -52, -56, -62, -68, -70, -68, -62, -56, -52, -50])
+        #expect(!r.verdict.isInSync, "\(r.sentence)")
+        guard case .localShift = r.verdict else { Issue.record("expected a local shift: \(r.sentence)"); return }
+    }
+
+    @Test("F3: two adjacent windows at 72 ms early are not scatter")
+    func farBeyondEarlyLimit() {
+        let r = Self.judged([10, 30, 20, 10, 72, 72, 30, 20, 10]); #expect(!r.verdict.isInSync, "\(r.sentence)")
+    }
+
+    @Test("F3b: windows at 110 ms late are not scatter")
+    func farBeyondLateLimit() {
+        let r = Self.judged([-48, -110, -58, -68, -48, -68, -58, -110, -48]); #expect(!r.verdict.isInSync, "\(r.sentence)")
+    }
+
+    @Test("F4: three windows, one 79 ms late — two windows cannot vouch for a third")
+    func threeWindows() {
+        let r = Self.judged([-59, -79, -59]); #expect(!r.verdict.isInSync, "\(r.sentence)")
+    }
+
+    @Test("F5: the scatter note never calls an early window late")
+    func scatterBothSides() {
+        let r = Self.judged([-30, 35, -20, -10, -30, -20, -75, -10, -20])
+        if r.verdict.isInSync { #expect(!r.sentence.contains("2 more read up to 75 ms late"), "\(r.sentence)") }
+    }
+
+    @Test("F6: a scatter window is never worded as the stated bound")
+    func scatterRounding() {
+        let r = Self.judged([-60, -60, -60, -60.4, -60, -60])
+        #expect(!(r.sentence.contains("within 60 ms") && r.sentence.contains("read 60 ms late")), "\(r.sentence)")
+        #expect(r.sentence.contains("1 more read 61 ms late"), "\(r.sentence)")
+    }
+
+    // MARK: The bounds
+
+    @Test("distance: 20 ms from the in-band level is scatter; 21 ms is a lone window set aside as out of line (the older rule), never scatter")
+    func allowanceEdge() {
+        guard case let .inSync(_, _, _, _, setAside, scatter) = Self.judged([-50, -50, -50, -70, -50, -50]).verdict else {
+            Issue.record("20 ms from the level should be scatter"); return
+        }
+        #expect(scatter?.count == 1 && setAside == 0)
+        let far = Self.judged([-50, -50, -50, -71, -50, -50])
+        guard case let .inSync(_, _, _, _, farSetAside, farScatter) = far.verdict else {
+            Issue.record("a lone window 21 ms out is set aside: \(far.sentence)"); return
+        }
+        #expect(farScatter == nil && farSetAside == 1, "\(far.sentence)")
+    }
+
+    @Test("adjacency: two scatter windows in a row in a long file are a local shift, not scatter")
+    func adjacentScatter() {
+        var shifts = [Double](repeating: -50, count: 30)
+        shifts[12] = -65; shifts[13] = -66
+        let r = Self.judged(shifts)
+        guard case .localShift = r.verdict else { Issue.record("expected a local shift: \(r.sentence)"); return }
+    }
+
+    @Test("count: at most 10 % of windows (one below 10) may be scatter")
+    func countBound() {
+        var thirty = [Double](repeating: -50, count: 30)
+        for i in [3, 11, 19] { thirty[i] = -65 }
+        #expect(Self.judged(thirty).verdict.isInSync, "3 of 30 is 10 %")
+        thirty[26] = -65
+        #expect(!Self.judged(thirty).verdict.isInSync, "4 of 30 is over 10 %")
+        #expect(!Self.judged([-50, -65, -50, -50, -65, -50, -50, -50]).verdict.isInSync, "2 of 8")
+    }
+
+    @Test("an out-of-band level keeps its offset: kept windows beyond the band are the level, not a local run")
+    func offsetIsNotALocalRun() {
+        let r = Self.judged([-80, -81, -79, -80, -80, -82, -78, -80])
+        guard case let .offset(shift) = r.verdict else { Issue.record("expected offset: \(r.sentence)"); return }
+        #expect(abs(shift + 80) < 1)
+    }
+}

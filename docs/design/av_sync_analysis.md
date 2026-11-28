@@ -63,9 +63,9 @@ People notice sound that arrives **early** much sooner than sound that arrives *
 about **+45 ms** (sound early) and **−125 ms** (sound late), acceptability at about +90 / −185 ms; broadcast chains aim tighter
 (EBU R37 about +40 / −60 ms). Home video starting point, both adjustable in Settings:
 
-| verdict | rule (worst measured window, after outlier rejection) |
+| verdict | rule (the measured windows, after outlier rejection) |
 |---|---|
-| in sync | −60 ms ≤ s ≤ +30 ms for the level the measured windows agree on (every window, or the median with a tight spread and no step — a window beyond the band that sits with the rest is scatter, said in a note; GH #539), drift < 20 ms over the file |
+| in sync | −60 ms ≤ s ≤ +30 ms in every kept window — or all but a bounded scatter (GH #539: at most 1 window below 10, else 10 %; each within 20 ms of the in-band level; never two in a row; said in a note) — drift < 20 ms over the file. A level in band whose windows fail that reads "the windows disagree"; a run beyond the band reads as a local shift |
 | offset / drift / jump (flag for review) | outside that band — said in words, with the time and size |
 | could not measure | fewer than 3 measured windows, or < 30 % of the file measurable |
 
