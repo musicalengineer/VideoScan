@@ -650,11 +650,14 @@ enum CatalogRescueApply {
         var text = "When VideoScan quit\(whenWords(savedAt)), it couldn't save "
             + (count == 1 ? "a change" : "some changes") + " to the catalog, so it kept them in \(name) beside the catalog. "
             + "Nothing from it is in the catalog yet.\n\n"
-            + "Apply… backs up the catalog first, then applies the changes to files whose records the catalog hasn't "
-            + "changed since. Any the catalog has changed are listed and left as they are.\n"
-            + "Discard… moves the rescue copy to the Trash without applying it.\n"
+        if let readProblem {
+            text += "It can't be applied: \(readProblem).\n\n"
+        } else {
+            text += "Apply… backs up the catalog first, then applies the changes to files whose records the catalog hasn't "
+                + "changed since. Any the catalog has changed are listed and left as they are.\n"
+        }
+        text += "Discard… moves the rescue copy to the Trash without applying it.\n"
             + "Later keeps it and asks again the next time you open VideoScan."
-        if let readProblem { text += "\n\nThe rescue copy could not be read: \(readProblem)." }
         if olderCopies > 0 {
             text += "\n\n\(olderCopies) older rescue cop\(olderCopies == 1 ? "y is" : "ies are") waiting; VideoScan asks about "
                 + (olderCopies == 1 ? "it" : "them") + " next."
@@ -710,6 +713,13 @@ enum CatalogRescueApply {
 
     enum LaunchChoice { case apply, discard, later }
 
+    /// The launch notice's buttons, in order. A copy that can't be read can't
+    /// be applied, so it offers no Apply… (Rick 2026-11-28: it used to, and
+    /// Apply could only refuse, at every launch).
+    static func launchChoices(readable: Bool) -> [LaunchChoice] {
+        readable ? [.apply, .discard, .later] : [.discard, .later]
+    }
+
     static func confirmWithAlert(_ file: RescueFile) -> Bool {
         let alert = NSAlert()
         alert.alertStyle = .informational
@@ -734,20 +744,20 @@ enum CatalogRescueApply {
         return alert.runModal() == .alertFirstButtonReturn
     }
 
-    private static func askAtLaunch(title: String, text: String) -> LaunchChoice {
+    private static func askAtLaunch(title: String, text: String, choices: [LaunchChoice]) -> LaunchChoice {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = title
         alert.informativeText = text
-        alert.addButton(withTitle: "Apply…")
-        alert.addButton(withTitle: "Discard…")
-        let later = alert.addButton(withTitle: "Later")
-        later.keyEquivalent = "\u{1b}"
-        switch alert.runModal() {
-        case .alertFirstButtonReturn: return .apply
-        case .alertSecondButtonReturn: return .discard
-        default: return .later
+        for choice in choices {
+            switch choice {
+            case .apply: alert.addButton(withTitle: "Apply…")
+            case .discard: alert.addButton(withTitle: "Discard…")
+            case .later: alert.addButton(withTitle: "Later").keyEquivalent = "\u{1b}"
+            }
         }
+        let index = alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+        return choices.indices.contains(index) ? choices[index] : .later
     }
 
     /// At launch (after the catalog opened): the newest waiting copy is
@@ -768,7 +778,8 @@ enum CatalogRescueApply {
             let text = launchText(name: newest.lastPathComponent, savedAt: file?.savedAt, count: file?.records.count,
                                   readProblem: problem, olderCopies: copies.count - 1)
             let note: (String) -> Void = { model.catalogQuitNote("rescue copy — " + $0) }   // the Task already holds model strongly
-            switch askAtLaunch(title: launchTitle(file?.records.count), text: text) {
+            switch askAtLaunch(title: launchTitle(file?.records.count), text: text,
+                               choices: launchChoices(readable: file != nil)) {
             case .later:
                 note("Later — \(newest.lastPathComponent) is kept; nothing was applied; the next launch asks again")
                 return

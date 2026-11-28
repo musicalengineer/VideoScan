@@ -788,6 +788,22 @@ struct CatalogRescueApplyLogicTests {
         #expect(CatalogRescueApply.discardText(URL(fileURLWithPath: "/C/catalog.recovery-1.json"))
             == "The changes in catalog.recovery-1.json will not be applied. You can put the file back from the Trash if you change your mind.")
     }
+
+    /// Rick 2026-11-28: a 67 MB whole-catalog copy from an older VideoScan
+    /// offered Apply… at every launch, and Apply could only refuse — a loop.
+    @Test("a copy that can't be read offers no Apply…: only Discard… and Later, and the words say why")
+    func unreadableCopyOffersNoApply() {
+        #expect(CatalogRescueApply.launchChoices(readable: true) == [.apply, .discard, .later])
+        #expect(CatalogRescueApply.launchChoices(readable: false) == [.discard, .later])
+        let problem = "catalog.recovery-1.json is 67 MB — it holds a whole catalog (written by an older VideoScan), "
+            + "not just the changes, so it can't be applied"
+        let notice = CatalogRescueApply.launchText(name: "catalog.recovery-1.json", savedAt: nil, count: nil,
+                                                   readProblem: problem, olderCopies: 0)
+        #expect(!notice.contains("Apply…"), "\(notice)")
+        #expect(notice.contains("It can't be applied: \(problem)."), "\(notice)")
+        #expect(notice.contains("Discard… moves the rescue copy to the Trash"), "\(notice)")
+        #expect(notice.contains("Later keeps it and asks again the next time you open VideoScan."), "\(notice)")
+    }
 }
 
 // MARK: - Sensors (source)
