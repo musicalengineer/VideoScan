@@ -333,15 +333,19 @@ public enum AVSyncAnalyzer {
     /// of set-aside windows — plus, around an in-band level with no drift,
     /// kept ones (an excursion). Around an out-of-band level kept windows ARE
     /// the level (an offset); along a drift they are its tail — a run the line
-    /// explains is a drift (review 2026-11-28, R1). In-band measured windows
-    /// break a run; unmeasured ones do not (R2).
+    /// explains is a drift (review 2026-11-28, R1). Any other window with a
+    /// shift breaks a run; unmeasured ones do not (R2, S1).
     static func localEvent(_ windows: [AVSyncWindow], measured: [Int], setAside: [Int], median: Double,
                            drifting: Bool, policy: AVSyncPolicy)
         -> (shiftMs: Double, atSeconds: Double, forSeconds: Double)? {
-        let inBand = measured.filter { policy.isInSync(shiftMs: windows[$0].shiftMs ?? 0) }
         let excursion = policy.isInSync(shiftMs: median) && !drifting
             ? measured.filter { !policy.isInSync(shiftMs: windows[$0].shiftMs ?? 0) } : []
-        return localRun(windows, setAside: setAside + excursion, breakers: inBand, policy: policy)
+        let members = Set((setAside + excursion).filter { !policy.isInSync(shiftMs: windows[$0].shiftMs ?? 0) })
+        // Every window with a shift that is not a run member breaks a run —
+        // kept or set aside, in band or not; only unmeasured windows do not
+        // (review round 3, S1: two distant blips are not one long shift).
+        let breakers = windows.indices.filter { windows[$0].shiftMs != nil && !members.contains($0) }
+        return localRun(windows, setAside: Array(members), breakers: breakers, policy: policy)
     }
 
     /// The longest run (≥ 2) of windows beyond the in-sync band (set aside,

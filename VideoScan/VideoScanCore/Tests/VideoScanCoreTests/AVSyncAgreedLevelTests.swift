@@ -255,3 +255,45 @@ struct AVSyncAgreedLevelRound2Tests {
         #expect(strict.identity != AVSyncPolicy.default.identity)
     }
 }
+
+/// Reviewer round 3 on 45afb5068: two distant blips are not one long shift.
+struct AVSyncAgreedLevelRound3Tests {
+    static func judged(_ s: [Double]) -> AVSyncReport { AVSyncAgreedLevelTests.judged(s) }
+
+    @Test("S1: an 80 ms late offset with two far-apart set-aside windows is still an offset, not a long local shift")
+    func offsetWithTwoDistantOutliersIsStillAnOffset() {
+        var shifts = [Double](repeating: -80, count: 16)
+        shifts[3] = -150; shifts[12] = -150
+        let r = Self.judged(shifts)
+        guard case let .offset(shift) = r.verdict else { Issue.record("expected offset: \(r.sentence)"); return }
+        #expect(abs(shift + 80) < 1)
+    }
+
+    @Test("S1b: a drift 60 → 120 ms late with two far-apart set-aside windows is still a drift")
+    func driftWithTwoDistantOutliersIsStillADrift() {
+        var shifts = (0...20).map { -60.0 - 3.0 * Double($0) }
+        shifts[4] = -220; shifts[16] = -260
+        let r = Self.judged(shifts)
+        guard case .drift = r.verdict else { Issue.record("expected drift: \(r.sentence)"); return }
+    }
+
+    @Test("S1c: a set-aside window inside the band breaks a run of set-aside windows beyond it")
+    func inBandSetAsideBreaksARun() {
+        var shifts = [Double](repeating: -50, count: 12)
+        shifts[4] = -150; shifts[5] = 10; shifts[6] = -150
+        let r = Self.judged(shifts)
+        if case let .localShift(_, _, length) = r.verdict {
+            #expect(length < 30, "two separate blips were joined into one: \(r.sentence)")
+        }
+    }
+
+    @Test("an offset with two ADJACENT set-aside windows is still a short local shift (unchanged)")
+    func adjacentOutliersStillLocal() {
+        var shifts = [Double](repeating: -80, count: 16)
+        shifts[7] = -150; shifts[8] = -150
+        guard case let .localShift(_, _, length) = Self.judged(shifts).verdict else {
+            Issue.record("expected a local shift"); return
+        }
+        #expect(length <= 20)
+    }
+}
