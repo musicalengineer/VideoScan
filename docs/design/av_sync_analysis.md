@@ -63,9 +63,9 @@ People notice sound that arrives **early** much sooner than sound that arrives *
 about **+45 ms** (sound early) and **−125 ms** (sound late), acceptability at about +90 / −185 ms; broadcast chains aim tighter
 (EBU R37 about +40 / −60 ms). Home video starting point, both adjustable in Settings:
 
-| verdict | rule (worst measured window, after outlier rejection) |
+| verdict | rule (the measured windows, after outlier rejection) |
 |---|---|
-| in sync | −60 ms ≤ s ≤ +30 ms in every measured window, drift < 20 ms over the file |
+| in sync | −60 ms ≤ s ≤ +30 ms in every kept window — or all but a bounded scatter (GH #539: at most 1 window below 10, else 10 %; each within 20 ms of the in-band level; never two in a row; said in a note) — drift < 20 ms over the file. A level in band whose windows fail that reads "the windows disagree"; a run beyond the band reads as a local shift |
 | offset / drift / jump (flag for review) | outside that band — said in words, with the time and size |
 | could not measure | fewer than 3 measured windows, or < 30 % of the file measurable |
 
@@ -119,12 +119,12 @@ run when the policy changes.
 | case | put in | measured | verdict |
 |---|---|---|---|
 | clean offset ladder, −125 … +45 ms (13 steps) | each step | within 0.25 ms | flips exactly at +30 / −60 (±2 ms straddles: +28 in sync, +32 early; −58 in sync, −62 late) |
-| Topaz-like chain (2× upscale, 30→60 fps interpolation, H.264, AAC 44.1 kHz) | 0, +25, +35, −55, −65, −100 ms | 1.4–1.8 ms later than put in at every step (a steady bias of the chain) | correct, except −55 → flagged: one window reads the picture half a frame off (GH #539) |
+| Topaz-like chain (2× upscale, 30→60 fps interpolation, H.264, AAC 44.1 kHz) | 0, +25, +35, −55, −65, −100 ms | 1.4–1.8 ms later than put in at every step (a steady bias of the chain) | correct at ±5 ms of each limit; −55 reads in sync with "1 more read 71 ms late, within the scatter" (one window half a frame off — GH #539, fixed: analyzer v2) |
 | drift over 3 min | 6, 15, 30, 60 ms | 30 → "drifts from 0 to 30 ms late"; 60 → "0 to 60 ms" | under 20 ms in sync, above it drift |
 | picture frames dropped at 1:00 | 1, 2, 3 frames (33, 67, 100 ms) | 34, 66, 100 ms | a jump at 1:05 (±1 window) |
 
-A single dropped frame is seen. On interpolated footage the picture lag scatters up to about ±16 ms per window; until #539
-the worst-window rule narrows the in-sync band there to about −44 / +14 ms.
+A single dropped frame is seen. On interpolated footage the picture lag scatters up to about ±16 ms per window; since
+analyzer v2 (#539) that scatter is reported as a note and the verdict judges the agreed level.
 
 ## 8. Repair (phase 3, not built now)
 

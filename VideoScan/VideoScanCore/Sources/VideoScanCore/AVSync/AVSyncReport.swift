@@ -103,9 +103,25 @@ public enum AVSyncCannotMeasure: Codable, Sendable, Equatable {
     case windowsDisagree(spreadMs: Double)
 }
 
+/// Windows that read beyond the in-sync band while agreeing with the level
+/// the rest sit at — measurement scatter, not a sync problem (GH #539: on
+/// interpolated footage one window can read the picture half a frame off).
+public struct AVSyncScatter: Codable, Sendable, Equatable {
+    public let count: Int
+    /// The furthest of them (s, ms).
+    public let worstMs: Double
+    public init(count: Int, worstMs: Double) {
+        self.count = count
+        self.worstMs = worstMs
+    }
+}
+
 public enum AVSyncVerdict: Codable, Sendable, Equatable {
     /// `notMeasured` never includes set-aside windows; `setAside` counts them.
-    case inSync(withinMs: Double, measured: Int, total: Int, notMeasured: [AVSyncReasonCount], setAside: Int)
+    /// `withinMs` and `measured` cover the windows inside the band; `scatter`
+    /// names the measured windows beyond it that still agree with the level.
+    case inSync(withinMs: Double, measured: Int, total: Int, notMeasured: [AVSyncReasonCount], setAside: Int,
+                scatter: AVSyncScatter? = nil)
     case offset(shiftMs: Double)
     case drift(fromMs: Double, toMs: Double, overSeconds: Double)
     /// The shift steps from one level to another (both s, ms).
@@ -127,9 +143,16 @@ public enum AVSyncVerdict: Codable, Sendable, Equatable {
     /// The plain-language verdict (§1).
     public var sentence: String {
         switch self {
-        case let .inSync(within, measured, total, notMeasured, setAside):
+        case let .inSync(within, measured, total, notMeasured, setAside, scatter):
             var text = "in sync: sound within \(AVSyncWords.ms(within)) ms of the picture across \(measured) of \(total) windows"
             var notes: [String] = []
+            if let scatter {
+                let reach = scatter.count == 1 ? "" : "up to "
+                // Rounded away from zero: a window beyond the band never reads
+                // as the bound itself ("within 60 … read 60 ms late").
+                let size = Int(abs(scatter.worstMs).rounded(.up))
+                notes.append("\(scatter.count) more read \(reach)\(size) ms \(scatter.worstMs > 0 ? "early" : "late"), within the scatter around the rest")
+            }
             let missing = notMeasured.reduce(0) { $0 + $1.count }
             if missing > 0 { notes.append("\(missing) could not be measured: \(AVSyncWords.reasons(notMeasured))") }
             if setAside > 0 { notes.append("\(setAside) \(AVSyncNotMeasured.outlier.words)") }
@@ -153,7 +176,8 @@ public enum AVSyncVerdict: Codable, Sendable, Equatable {
 public struct AVSyncReport: Codable, Sendable, Equatable {
     /// Bump when the measurement itself (signals, correlation, rules)
     /// changes in a way that could change a verdict.
-    public static let currentAnalyzerVersion = 1
+    /// 2 (2026-11-28, GH #539): in sync judges the agreed level, not the worst window.
+    public static let currentAnalyzerVersion = 2
 
     public var analyzerVersion: Int
     public var policyIdentity: String

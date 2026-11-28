@@ -74,6 +74,7 @@ struct AVSyncSensitivityTests {
     /// Measured 2026-11-28: this chain reads 1.4–1.8 ms later than the offset
     /// put in, at every step (a steady bias from the chain, ±0.2 ms scatter) —
     /// so the straddles here sit 5 ms from a limit, and the tolerance is 3 ms.
+    /// The −55 case once flagged on one half-frame-noisy window (GH #539).
     static let processedTolerance = 3.0
 
     @Test("after a Topaz-like chain (2× upscale, 60 fps interpolation, H.264, AAC 44.1 kHz): within 3 ms; flips at ±5 ms of a limit",
@@ -81,17 +82,7 @@ struct AVSyncSensitivityTests {
     func topazLadder(lateMs: Double) async throws {
         let report = try await Self.pair(.topazLike(lateMs: lateMs), seconds: 60)
         Self.line("topaz-like", input: String(format: "%+.0f ms", -lateMs), report)
-        if lateMs == 55 {
-            // GH #539: one window reads the interpolated picture half a frame
-            // off (−70.5 of −55); the worst-window rule then flags a file
-            // inside the band. Remove this wrapper when #539 is fixed.
-            withKnownIssue("GH #539: a half-frame-noisy window flips in sync on interpolated footage",
-                           isIntermittent: true) {
-                Self.check(report, lateMs: lateMs, tolerance: Self.processedTolerance)
-            }
-        } else {
-            Self.check(report, lateMs: lateMs, tolerance: Self.processedTolerance)
-        }
+        Self.check(report, lateMs: lateMs, tolerance: Self.processedTolerance)
     }
 
     // MARK: Drift, stepped to the limit (20 ms over the file)
