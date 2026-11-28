@@ -40121,6 +40121,25 @@
       ]
     },
     {
+      "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/AVSyncAgreedLevelTests.swift",
+      "stage": "unit",
+      "suites": [
+        "AVSyncAgreedLevelTests"
+      ],
+      "tests": [
+        "allInBandUnchanged",
+        "analyzerVersionBumped",
+        "disagreeingWindowsAreNotInSync",
+        "earlyScatter",
+        "levelOutsideBandIsOffset",
+        "localRunStillFlagged",
+        "oneScatteredWindowIsInSync",
+        "scatterInALongFile",
+        "stepAcrossTheEdgeIsAJump"
+      ]
+    },
+    {
       "blocked_reason": "package adapter needs separate component build/count extraction and confinement audit",
       "kind": "package",
       "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/AVSyncMediaMatrixTests.swift",
@@ -43070,7 +43089,7 @@
       ],
       "expected_floor": 4241,
       "name": "unit",
-      "package_expected_floor": 1089,
+      "package_expected_floor": 1098,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",
@@ -43207,7 +43226,8 @@
         "VideoScanCoreTests.AVSyncPairingTests",
         "VideoScanCoreTests.AVSyncReviewFindingsTests",
         "VideoScanCoreTests.AVSyncReviewReaderTests",
-        "VideoScanCoreTests.ProcessControlKillRaceTests"
+        "VideoScanCoreTests.ProcessControlKillRaceTests",
+        "VideoScanCoreTests.AVSyncAgreedLevelTests"
       ],
       "selectors": [
         "VideoScanTests/AVKitLinkSensorTests",

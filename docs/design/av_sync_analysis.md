@@ -65,7 +65,7 @@ about **+45 ms** (sound early) and **−125 ms** (sound late), acceptability at 
 
 | verdict | rule (worst measured window, after outlier rejection) |
 |---|---|
-| in sync | −60 ms ≤ s ≤ +30 ms in every measured window, drift < 20 ms over the file |
+| in sync | −60 ms ≤ s ≤ +30 ms for the level the measured windows agree on (every window, or the median with a tight spread and no step — a window beyond the band that sits with the rest is scatter, said in a note; GH #539), drift < 20 ms over the file |
 | offset / drift / jump (flag for review) | outside that band — said in words, with the time and size |
 | could not measure | fewer than 3 measured windows, or < 30 % of the file measurable |
 
@@ -119,12 +119,12 @@ run when the policy changes.
 | case | put in | measured | verdict |
 |---|---|---|---|
 | clean offset ladder, −125 … +45 ms (13 steps) | each step | within 0.25 ms | flips exactly at +30 / −60 (±2 ms straddles: +28 in sync, +32 early; −58 in sync, −62 late) |
-| Topaz-like chain (2× upscale, 30→60 fps interpolation, H.264, AAC 44.1 kHz) | 0, +25, +35, −55, −65, −100 ms | 1.4–1.8 ms later than put in at every step (a steady bias of the chain) | correct, except −55 → flagged: one window reads the picture half a frame off (GH #539) |
+| Topaz-like chain (2× upscale, 30→60 fps interpolation, H.264, AAC 44.1 kHz) | 0, +25, +35, −55, −65, −100 ms | 1.4–1.8 ms later than put in at every step (a steady bias of the chain) | correct at ±5 ms of each limit; −55 reads in sync with "1 more read 71 ms late, within the scatter" (one window half a frame off — GH #539, fixed: analyzer v2) |
 | drift over 3 min | 6, 15, 30, 60 ms | 30 → "drifts from 0 to 30 ms late"; 60 → "0 to 60 ms" | under 20 ms in sync, above it drift |
 | picture frames dropped at 1:00 | 1, 2, 3 frames (33, 67, 100 ms) | 34, 66, 100 ms | a jump at 1:05 (±1 window) |
 
-A single dropped frame is seen. On interpolated footage the picture lag scatters up to about ±16 ms per window; until #539
-the worst-window rule narrows the in-sync band there to about −44 / +14 ms.
+A single dropped frame is seen. On interpolated footage the picture lag scatters up to about ±16 ms per window; since
+analyzer v2 (#539) that scatter is reported as a note and the verdict judges the agreed level.
 
 ## 8. Repair (phase 3, not built now)
 

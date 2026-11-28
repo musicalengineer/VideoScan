@@ -19,7 +19,9 @@
 //      and unique enough; else it says why.
 //   5. Across windows: outliers set aside (they WERE measured — counted as
 //      "set aside", never "could not be measured"); then, in order — every
-//      kept window in band, drift < 20 ms and no local run → in sync; a step
+//      kept window in band — or the level they agree on in band with a tight
+//      spread and no step (GH #539: one window's scatter is not a verdict) —
+//      drift < 20 ms and no local run → in sync; a step
 //      held ≥ 3 windows each side, > 2× the jitter → jump (both levels); a run
 //      of ≥ 2 consecutive set-aside windows beyond the band → a local shift;
 //      a steady change ≥ 20 ms (Theil–Sen) → drift; otherwise → offset. Each
@@ -274,9 +276,19 @@ public enum AVSyncAnalyzer {
         let levelSpread = AVSyncStats.robustSigma(values.map { $0 - median })
         let lineSpread = AVSyncStats.robustSigma(zip(times, values).map { $1 - (line.intercept + line.slope * $0) })
         func disagree(_ spread: Double) -> AVSyncVerdict { .couldNotMeasure(.windowsDisagree(spreadMs: spread)) }
-        if allInBand && abs(to - from) < policy.maxDriftMs && local == nil {
-            report.verdict = .inSync(withinMs: report.worstAbsShiftMs ?? 0, measured: measured.count, total: total,
-                                     notMeasured: reasonCounts(report.windows), setAside: setAside.count)
+        // GH #539: in sync when the LEVEL the windows agree on is inside the
+        // band — not only when every window is. A window beyond the band that
+        // still sits with the rest (it was not set aside, and the windows'
+        // spread is tight) is measurement scatter: on interpolated footage the
+        // picture can read half a frame (~16 ms) off in one window. A step, a
+        // drift or a run of set-aside windows beyond the band still flags.
+        let levelInBand = policy.isInSync(shiftMs: median) && levelSpread <= policy.maxWindowSpreadMs && step == nil
+        if (allInBand || levelInBand) && abs(to - from) < policy.maxDriftMs && local == nil {
+            let inBand = values.filter { policy.isInSync(shiftMs: $0) }
+            let beyond = values.filter { !policy.isInSync(shiftMs: $0) }
+            let scatter = beyond.max { abs($0) < abs($1) }.map { AVSyncScatter(count: beyond.count, worstMs: $0) }
+            report.verdict = .inSync(withinMs: inBand.map(abs).max() ?? 0, measured: inBand.count, total: total,
+                                     notMeasured: reasonCounts(report.windows), setAside: setAside.count, scatter: scatter)
         } else if let step {
             report.verdict = step.spreadMs <= policy.maxWindowSpreadMs
                 ? .jump(fromMs: step.fromMs, toMs: step.toMs, atSeconds: step.atSeconds) : disagree(step.spreadMs)
