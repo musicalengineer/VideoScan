@@ -236,6 +236,96 @@ struct SoundGradeReportTests {
         for (reason, raw) in SoundNotGraded.names { #expect(SoundNotGraded(rawValue: raw) == reason) }
     }
 
+    // MARK: Review R7 — every enum in the stored JSON is open
+
+    @Test("a severity a newer analyzer wrote decodes as unknown, ranks with minor, and is written back unchanged")
+    func unknownSeverity() throws {
+        let json = Data(#"{"kind":"hum","severity":"info","sentence":"A faint hum","evidence":[]}"#.utf8)
+        let finding = try JSONDecoder().decode(SoundFinding.self, from: json)
+        #expect(finding.severity == .unknown("info") && finding.severity.rawValue == "info")
+        #expect(finding.severity != .minor && finding.severity != .major, "never shown as a severity this build knows")
+        #expect(finding.severity < .major && !(finding.severity < .minor) && !(SoundFinding.Severity.minor < finding.severity),
+                "it sorts as minor: under major, level with minor")
+        let data = try JSONEncoder().encode(finding)
+        #expect((try JSONSerialization.jsonObject(with: data) as? [String: Any])?["severity"] as? String == "info")
+        #expect(try JSONDecoder().decode(SoundFinding.self, from: data) == finding)
+        for severity in SoundFinding.Severity.allCases {
+            #expect(SoundFinding.Severity(rawValue: severity.rawValue) == severity)
+            let back = try JSONDecoder().decode(SoundFinding.Severity.self, from: JSONEncoder().encode(severity))
+            #expect(back == severity)
+        }
+    }
+
+    @Test("a channel relation a newer analyzer wrote decodes as notEnough; the known ones round-trip")
+    func unknownRelation() throws {
+        var object = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(Self.sampleReport()))
+                                  as? [String: Any])
+        var measurements = try #require(object["measurements"] as? [String: Any])
+        #expect(measurements["relation"] as? String == "identical")
+        measurements["relation"] = "midSide"
+        object["measurements"] = measurements
+        let back = try JSONDecoder().decode(SoundGradeReport.self, from: JSONSerialization.data(withJSONObject: object))
+        #expect(back.measurements?.relation == .notEnough)
+        var expected = Self.sampleReport()
+        expected.measurements?.relation = .notEnough
+        #expect(back == expected, "nothing else in the row is lost")
+        for relation in SoundChannelRelation.allCases {
+            #expect(try JSONDecoder().decode(SoundChannelRelation.self, from: JSONEncoder().encode(relation)) == relation)
+        }
+    }
+
+    @Test("a sync state a newer analyzer wrote decodes as unknown, keeps its reasons, and is written back unchanged")
+    func unknownSyncState() throws {
+        var object = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(Self.sampleReport()))
+                                  as? [String: Any])
+        object["sync"] = ["state": "driftingLate", "reasons": ["the sound falls 40 ms behind every minute"]]
+        let data = try JSONSerialization.data(withJSONObject: object)
+        let back = try JSONDecoder().decode(SoundGradeReport.self, from: data)
+        #expect(back.sync?.state == .unknown("driftingLate"))
+        #expect(!SoundSyncState.allCases.contains(try #require(back.sync?.state)), "never shown as a state this build knows")
+        #expect(back.sync?.reasons == ["the sound falls 40 ms behind every minute"])
+        #expect(back.quality == Self.sampleReport().quality, "the rest of the row still reads")
+        let again = try JSONDecoder().decode(SoundGradeReport.self, from: JSONEncoder().encode(back))
+        #expect(again == back && again.sync?.state.rawValue == "driftingLate")
+        for state in SoundSyncState.allCases {
+            #expect(SoundSyncState(rawValue: state.rawValue) == state)
+            #expect(try JSONDecoder().decode(SoundSyncState.self, from: JSONEncoder().encode(state)) == state)
+        }
+    }
+
+    @Test("a grade letter a newer analyzer wrote: the row decodes with NO letter, says so, and writes the letter back")
+    func unknownGrade() throws {
+        var object = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(Self.sampleReport()))
+                                  as? [String: Any])
+        var quality = try #require(object["quality"] as? [String: Any])
+        #expect(quality["grade"] as? String == "C")
+        quality["grade"] = "D"
+        object["quality"] = quality
+        let back = try JSONDecoder().decode(SoundGradeReport.self, from: JSONSerialization.data(withJSONObject: object))
+        #expect(back.quality.grade == nil, "never shown as A, B or C")
+        #expect(back.quality.unreadGrade == "D")
+        #expect(back.quality.notGraded == .unknown("grade D"), "grade nil always comes with a reason")
+        #expect(back.quality.sentence == "not graded here: a newer VideoScan graded this D")
+        #expect(back.quality.findings == Self.sampleReport().quality.findings, "its findings still read")
+        // Written back exactly as read: the letter, and no stand-in reason.
+        let data = try JSONEncoder().encode(back)
+        let written = try #require((try JSONSerialization.jsonObject(with: data) as? [String: Any])?["quality"] as? [String: Any])
+        #expect(written["grade"] as? String == "D" && written["notGraded"] == nil)
+        #expect(try JSONDecoder().decode(SoundGradeReport.self, from: data) == back)
+        // A known letter and a plain not-graded row are untouched by the hand-written coding.
+        for grade in SoundGrade.allCases {
+            let q = SoundQualityReport(grade: grade)
+            let json = try JSONEncoder().encode(q)
+            #expect(try JSONDecoder().decode(SoundQualityReport.self, from: json) == q)
+            #expect((try JSONSerialization.jsonObject(with: json) as? [String: Any])?["grade"] as? String == grade.rawValue)
+        }
+        let silent = SoundQualityReport(grade: nil, notGraded: .silent)
+        let json = try JSONEncoder().encode(silent)
+        #expect(try JSONDecoder().decode(SoundQualityReport.self, from: json) == silent)
+        #expect(Set(((try JSONSerialization.jsonObject(with: json) as? [String: Any]) ?? [:]).keys)
+                == ["notGraded", "findings", "facts"])
+    }
+
     @Test("stale: an older analyzer or another policy")
     func stale() {
         var report = Self.sampleReport()

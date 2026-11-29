@@ -63,6 +63,14 @@ public enum SoundChannelRelation: String, Codable, Sendable, CaseIterable {
     case independent
     /// One channel, or too little sound to say.
     case notEnough
+
+    /// A relation a newer analyzer wrote (say "midSide") reads as
+    /// `.notEnough` — "cannot say" — instead of failing the whole stored
+    /// row: no rule and no fact is drawn from `.notEnough`.
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = SoundChannelRelation(rawValue: raw) ?? .notEnough
+    }
 }
 
 /// A counted kind of event: how many, the longest, and the first few times
