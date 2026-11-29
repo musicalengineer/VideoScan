@@ -207,9 +207,13 @@ public enum SoundQualityGrader {
             evidence: [SoundEvidence("Correlation", m.correlation.map { String(format: "%.2f", $0) } ?? "not measured")])
     }
 
-    /// > 1 % of full scale on any channel; > 5 % major.
+    /// > 1 % of full scale on any channel; > 5 % major. A channel whose
+    /// offset is not a number is left out of the search for the worst: NaN
+    /// compares false every way, so `max` would stop on it and hide a real
+    /// offset on another channel.
     static func dcOffset(_ m: SoundMeasurements, _ p: SoundGradePolicy) -> SoundFinding? {
-        guard let worst = m.channels.indices.max(by: { abs(m.channels[$0].dcOffset) < abs(m.channels[$1].dcOffset) }),
+        let measured = m.channels.indices.filter { m.channels[$0].dcOffset.isFinite }
+        guard let worst = measured.max(by: { abs(m.channels[$0].dcOffset) < abs(m.channels[$1].dcOffset) }),
               let severity = severity(abs(m.channels[worst].dcOffset), over: p.dcMinorFraction, p.dcMajorFraction)
         else { return nil }
         let offset = abs(m.channels[worst].dcOffset)
