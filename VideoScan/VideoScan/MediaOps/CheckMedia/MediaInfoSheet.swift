@@ -35,6 +35,9 @@ struct MediaInfoRequest: Identifiable {
     /// Check A/V Sync's session results and this file's whole-file digest:
     /// the "Sound & picture timing" line (AVSyncTimingLine). nil = no line.
     var avSyncResults: AVSyncResultStore?
+    /// Check Sound Quality's session grades: the "Sound quality" line under
+    /// it (SoundGradeLine), by the same digest. nil = no line.
+    var soundGrades: SoundGradeResultStore?
     var contentDigest: String?
 }
 
@@ -77,6 +80,9 @@ struct MediaInfoSheet: View {
             repairedCopyLine
             if let store = request.avSyncResults {
                 AVSyncTimingLine(store: store, digest: request.contentDigest)
+            }
+            if let store = request.soundGrades {
+                SoundGradeLine(store: store, digest: request.contentDigest)
             }
 
             ScrollView {
