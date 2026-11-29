@@ -166,7 +166,7 @@ public enum SoundQualityGrader {
     /// is minor; more than one a minute, or one of 2 s or longer, major.
     static func breaks(_ m: SoundMeasurements, _ p: SoundGradePolicy, _ words: SoundBreakWords) -> SoundFinding? {
         let events = m[keyPath: words.path]
-        guard events.count > 0 else { return nil }
+        guard events.count >= 1 else { return nil }
         let major = Double(events.count) > p.breakMajorPerMinute * minutes(m) || events.longestSeconds >= p.breakMajorSeconds
         let longest = events.longestSeconds > 0 ? ", the longest \(SoundWords.length(events.longestSeconds))" : ""
         return SoundFinding(

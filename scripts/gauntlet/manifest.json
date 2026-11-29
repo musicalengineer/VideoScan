@@ -40422,6 +40422,30 @@
         "withoutSpectrum",
         "worstFinding"
       ]
+    },
+    {
+      "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/SoundGradeScaleTests.swift",
+      "stage": "performance",
+      "suites": [
+        "SoundGradeScaleTests"
+      ],
+      "tests": [
+        "oneHour"
+      ]
+    },
+    {
+      "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/SoundGradeSensorTests.swift",
+      "stage": "unit",
+      "suites": [
+        "SoundGradeSensorTests"
+      ],
+      "tests": [
+        "files",
+        "noStrayThresholds",
+        "pure"
+      ]
     }
   ],
   "discovery": "Source declaration inventory; parameterized runtime counts may exceed declaration floors. New tests require explicit reviewed assignment.",
@@ -43220,7 +43244,7 @@
       ],
       "expected_floor": 4241,
       "name": "unit",
-      "package_expected_floor": 1192,
+      "package_expected_floor": 1195,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",
@@ -43367,7 +43391,8 @@
         "VideoScanCoreTests.SoundSpectrumTests",
         "VideoScanCoreTests.SoundSpectrumIsolationTests",
         "VideoScanCoreTests.SoundQualityGraderTests",
-        "VideoScanCoreTests.SoundGradeEndToEndTests"
+        "VideoScanCoreTests.SoundGradeEndToEndTests",
+        "VideoScanCoreTests.SoundGradeSensorTests"
       ],
       "selectors": [
         "VideoScanTests/AVKitLinkSensorTests",
@@ -45095,7 +45120,7 @@
       },
       "expected_floor": 70,
       "name": "performance",
-      "package_expected_floor": 19,
+      "package_expected_floor": 20,
       "package_selectors": [
         "VideoScanCoreTests.CatalogRepositoryScaleTests",
         "VideoScanCoreTests.CatalogDataSchemaScaleTests",
@@ -45104,7 +45129,8 @@
         "VideoScanCoreTests.CatalogCommitScaleTests",
         "VideoScanCoreTests.ModelLabScaleTests",
         "VideoScanCoreTests.ProbeFixtureDriftTests",
-        "VideoScanCoreTests.AVSyncScaleTests"
+        "VideoScanCoreTests.AVSyncScaleTests",
+        "VideoScanCoreTests.SoundGradeScaleTests"
       ],
       "requires_tools": [
         "/opt/homebrew/bin/ffmpeg",
