@@ -1,6 +1,6 @@
 # Sound Grade — design (Sound Quality A/B/C and Sound Sync, per file, no original needed)
 
-Status: design — 2026-11-29. Nothing built. Stage 1 needs no approval; stage 3's table needs Rick's (§7).
+Status: design — 2026-11-29. Stage 1 in progress. §7's tables approved by Rick 2026-11-29 (DECISIONS).
 
 *Rick said "design it" 2026-11-29: "a machine estimate on the audio quality and how likely it is in sync with the
 video", from the right-click verb and in background analysis, kept per file, versioned so an improved analyzer re-runs.
@@ -141,7 +141,7 @@ measurement yet"). Thresholds for flags here are the ITU-R BT.1359 detectability
 - A file that fails to analyze records the attempt (the `sound_attempts` pattern: capped at 3 per analyzer version)
   so the background does not retry it forever.
 
-## 7. Storage (needs Rick's approval: hard rule 6)
+## 7. Storage (approved by Rick 2026-11-29: hard rule 6)
 
 One additive migration (schema 18), two tables, so the schema version bumps once (#538 shows each bump's cost):
 
