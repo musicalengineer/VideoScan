@@ -40387,6 +40387,41 @@
         "topHeavyGarbage",
         "twoStretches"
       ]
+    },
+    {
+      "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/SoundQualityGraderTests.swift",
+      "stage": "unit",
+      "suites": [
+        "SoundQualityGraderTests",
+        "SoundGradeEndToEndTests"
+      ],
+      "tests": [
+        "bassNote",
+        "boundary",
+        "clean",
+        "cleanIsA",
+        "codable",
+        "deadAndInverted",
+        "everyKindCovered",
+        "facts",
+        "garbage",
+        "hiss",
+        "hum",
+        "humAlone",
+        "humWords",
+        "manyMajors",
+        "narrow",
+        "notGraded",
+        "poisoned",
+        "sentences",
+        "shortFileRates",
+        "silence",
+        "stereo",
+        "tunedPolicy",
+        "withoutSpectrum",
+        "worstFinding"
+      ]
     }
   ],
   "discovery": "Source declaration inventory; parameterized runtime counts may exceed declaration floors. New tests require explicit reviewed assignment.",
@@ -43185,7 +43220,7 @@
       ],
       "expected_floor": 4241,
       "name": "unit",
-      "package_expected_floor": 1168,
+      "package_expected_floor": 1192,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",
@@ -43330,7 +43365,9 @@
         "VideoScanCoreTests.SoundGradePolicyTests",
         "VideoScanCoreTests.SoundGradeReportTests",
         "VideoScanCoreTests.SoundSpectrumTests",
-        "VideoScanCoreTests.SoundSpectrumIsolationTests"
+        "VideoScanCoreTests.SoundSpectrumIsolationTests",
+        "VideoScanCoreTests.SoundQualityGraderTests",
+        "VideoScanCoreTests.SoundGradeEndToEndTests"
       ],
       "selectors": [
         "VideoScanTests/AVKitLinkSensorTests",

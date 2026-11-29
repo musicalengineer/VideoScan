@@ -69,9 +69,10 @@ enum SoundSynth {
         let n = min(left.count, right.count)
         var out = [Float](repeating: 0, count: 2 * n)
         out.withUnsafeMutableBufferPointer { o in
+            guard let base = o.baseAddress else { return }
             var one: Float = 1
-            vDSP_vsmul(left, 1, &one, o.baseAddress!, 2, vDSP_Length(n))
-            vDSP_vsmul(right, 1, &one, o.baseAddress! + 1, 2, vDSP_Length(n))
+            vDSP_vsmul(left, 1, &one, base, 2, vDSP_Length(n))
+            vDSP_vsmul(right, 1, &one, base + 1, 2, vDSP_Length(n))
         }
         return out
     }
@@ -145,7 +146,8 @@ enum SoundSynth {
         guard n > 0 else { return }
         var g = gain
         out.withUnsafeMutableBufferPointer { o in
-            vDSP_vsma(x, 1, &g, o.baseAddress! + start, 1, o.baseAddress! + start, 1, vDSP_Length(n))
+            guard let base = o.baseAddress else { return }
+            vDSP_vsma(x, 1, &g, base + start, 1, base + start, 1, vDSP_Length(n))
         }
     }
 

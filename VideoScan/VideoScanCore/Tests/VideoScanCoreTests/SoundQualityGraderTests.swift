@@ -1,0 +1,554 @@
+// SoundQualityGraderTests.swift — the Sound Quality rules (design §4):
+// every row of the table at, just below and just above each threshold; the
+// worst-finding rule; the not-graded cases; facts that are not faults; the
+// words; and the whole path from synthetic PCM through the spectrum
+// trackers to a letter.
+
+import Foundation
+import Testing
+@testable import VideoScanCore
+
+/// One boundary: start from a clean file, change one number, expect one
+/// finding of `kind` at `expected` severity (nil: no finding at all).
+struct SoundGradeCase: Sendable, CustomTestStringConvertible {
+    let name: String
+    let kind: SoundFindingKind
+    let expected: SoundFinding.Severity?
+    let edit: @Sendable (inout SoundMeasurements, SoundGradePolicy) -> Void
+    var testDescription: String { name }
+
+    init(_ name: String, _ kind: SoundFindingKind, _ expected: SoundFinding.Severity?,
+         _ edit: @escaping @Sendable (inout SoundMeasurements, SoundGradePolicy) -> Void) {
+        self.name = name
+        self.kind = kind
+        self.expected = expected
+        self.edit = edit
+    }
+}
+
+enum SoundGradeCases {
+    /// Ten minutes of stereo with nothing wrong: 500 s sounding of 600.
+    static func clean() -> SoundMeasurements {
+        let levels = [SoundChannelLevel(rmsDBFS: -20, peakDBFS: -3), SoundChannelLevel(rmsDBFS: -20.5, peakDBFS: -3.2)]
+        return SoundMeasurements(
+            durationSeconds: 600, soundingSeconds: 500, channelCount: 2, sampleRate: 48_000, channels: levels,
+            integratedLUFS: -20, truePeakDBTP: -1, relation: .independent, correlation: 0.6,
+            spectrum: SoundSpectrumResult(
+                analyzedSeconds: 600, soundingSeconds: 500, channels: levels,
+                noise: SoundNoiseFloor(channel: 0, quietLevelDBFS: -62, loudLevelDBFS: -14, snrDB: 48, quietFlatness: 0.7),
+                bandwidth: SoundBandwidth(channel: 0, rolloff99Hz: 7_000, ceilingHz: 16_000)))
+    }
+
+    static func hum(line: Double = 25, under: Double, present: Double = 0.95) -> SoundHum {
+        SoundHum(channel: 0, mainsHz: 60, lineDB: line, levelDBFS: -20 - under, underProgrammeDB: under, harmonics: 3,
+                 presentFraction: present)
+    }
+
+    static let clipping: [SoundGradeCase] = [
+        .init("clipping: exactly 0.01 % of sounding time is not yet a finding", .clipping, nil) { m, p in
+            m.clippedSeconds = p.clipMinorFraction * m.soundingSeconds },
+        .init("clipping: just over 0.01 % is minor", .clipping, .minor) { m, p in
+            m.clippedSeconds = p.clipMinorFraction * m.soundingSeconds + 0.001 },
+        .init("clipping: just under 0.01 % is nothing", .clipping, nil) { m, p in
+            m.clippedSeconds = p.clipMinorFraction * m.soundingSeconds - 0.001 },
+        .init("clipping: exactly 1 % is still minor", .clipping, .minor) { m, p in
+            m.clippedSeconds = p.clipMajorFraction * m.soundingSeconds },
+        .init("clipping: just over 1 % is major", .clipping, .major) { m, p in
+            m.clippedSeconds = p.clipMajorFraction * m.soundingSeconds + 0.001 },
+    ]
+
+    static let humCases: [SoundGradeCase] = [
+        .init("hum: 30.1 dB under the programme is nothing", .hum, nil) { m, _ in m.spectrum?.hum = hum(under: 30.1) },
+        .init("hum: exactly 30 dB under is minor", .hum, .minor) { m, _ in m.spectrum?.hum = hum(under: 30) },
+        .init("hum: 29.9 dB under is minor", .hum, .minor) { m, _ in m.spectrum?.hum = hum(under: 29.9) },
+        .init("hum: 12.1 dB under is still minor", .hum, .minor) { m, _ in m.spectrum?.hum = hum(under: 12.1) },
+        .init("hum: exactly 12 dB under is major", .hum, .major) { m, _ in m.spectrum?.hum = hum(under: 12) },
+        .init("hum: 11.9 dB under is major", .hum, .major) { m, _ in m.spectrum?.hum = hum(under: 11.9) },
+        .init("hum: a line exactly 20 dB over its neighbours counts", .hum, .minor) { m, _ in
+            m.spectrum?.hum = hum(line: 20, under: 20) },
+        .init("hum: a line 19.9 dB over its neighbours does not", .hum, nil) { m, _ in
+            m.spectrum?.hum = hum(line: 19.9, under: 5) },
+        .init("hum: present in exactly 60 % of the file counts", .hum, .major) { m, _ in
+            m.spectrum?.hum = hum(under: 5, present: 0.6) },
+        .init("hum: present in 59 % does not (a bass note comes and goes)", .hum, nil) { m, _ in
+            m.spectrum?.hum = hum(under: 5, present: 0.59) },
+    ]
+
+    static func noise(_ snr: Double, flatness: Double = 0.7) -> SoundNoiseFloor {
+        SoundNoiseFloor(channel: 0, quietLevelDBFS: -14 - snr, loudLevelDBFS: -14, snrDB: snr, quietFlatness: flatness)
+    }
+
+    static let noiseCases: [SoundGradeCase] = [
+        .init("noise: an estimate of exactly 30 dB is nothing", .noiseFloor, nil) { m, _ in m.spectrum?.noise = noise(30) },
+        .init("noise: 30.1 dB is nothing", .noiseFloor, nil) { m, _ in m.spectrum?.noise = noise(30.1) },
+        .init("noise: 29.9 dB is minor", .noiseFloor, .minor) { m, _ in m.spectrum?.noise = noise(29.9) },
+        .init("noise: exactly 15 dB is still minor", .noiseFloor, .minor) { m, _ in m.spectrum?.noise = noise(15) },
+        .init("noise: 14.9 dB is major", .noiseFloor, .major) { m, _ in m.spectrum?.noise = noise(14.9) },
+        .init("noise: quiet frames exactly 0.4 flat count as noise", .noiseFloor, .major) { m, _ in
+            m.spectrum?.noise = noise(10, flatness: 0.4) },
+        .init("noise: quiet frames 0.39 flat are programme, not a noise floor", .noiseFloor, nil) { m, _ in
+            m.spectrum?.noise = noise(10, flatness: 0.39) },
+    ]
+
+    static func garbage(longest: Double, total: Double) -> SoundGarbage {
+        SoundGarbage(channel: 0, totalSeconds: total, longestSeconds: longest, longestStartSeconds: 42, runs: 1,
+                     firstStartSeconds: [42])
+    }
+
+    static let garbageCases: [SoundGradeCase] = [
+        .init("garbage: a run of 1.99 s is nothing", .garbage, nil) { m, _ in
+            m.spectrum?.garbage = garbage(longest: 1.99, total: 1.99) },
+        .init("garbage: a run of exactly 2 s is major", .garbage, .major) { m, _ in
+            m.spectrum?.garbage = garbage(longest: 2, total: 2) },
+        .init("garbage: short runs adding to exactly 5 % of sounding time are nothing", .garbage, nil) { m, p in
+            m.spectrum?.garbage = garbage(longest: 1, total: p.garbageMajorFraction * m.soundingSeconds) },
+        .init("garbage: short runs adding to just over 5 % are major", .garbage, .major) { m, p in
+            m.spectrum?.garbage = garbage(longest: 1, total: p.garbageMajorFraction * m.soundingSeconds + 0.01) },
+    ]
+
+    static let crackleCases: [SoundGradeCase] = [
+        .init("crackle: exactly 5 clicks a minute is nothing (50 in 10 min)", .crackle, nil) { m, _ in m.clicks.count = 50 },
+        .init("crackle: 51 in 10 minutes is minor", .crackle, .minor) { m, _ in m.clicks.count = 51 },
+        .init("crackle: 49 in 10 minutes is nothing", .crackle, nil) { m, _ in m.clicks.count = 49 },
+        .init("crackle: exactly 60 a minute is still minor (600)", .crackle, .minor) { m, _ in m.clicks.count = 600 },
+        .init("crackle: 601 in 10 minutes is major", .crackle, .major) { m, _ in m.clicks.count = 601 },
+    ]
+
+    /// The three break kinds share one rule; each is tried through its own field.
+    static let breakFields: [(SoundFindingKind, String, WritableKeyPath<SoundMeasurements, SoundEvents> & Sendable)] = [
+        (.dropouts, "dropouts", \.dropouts), (.repeatedBlocks, "repeated blocks", \.repeatedBlocks),
+        (.timingJumps, "timing jumps", \.timingJumps),
+    ]
+
+    static let breakCases: [SoundGradeCase] = breakFields.flatMap { kind, name, path in
+        [
+            SoundGradeCase("\(name): none is nothing", kind, nil) { m, _ in m[keyPath: path] = SoundEvents() },
+            SoundGradeCase("\(name): one is minor", kind, .minor) { m, _ in
+                m[keyPath: path] = SoundEvents(count: 1, longestSeconds: 0.02, firstSeconds: [12]) },
+            SoundGradeCase("\(name): exactly one a minute is still minor (10 in 10 min)", kind, .minor) { m, _ in
+                m[keyPath: path] = SoundEvents(count: 10, longestSeconds: 0.02, firstSeconds: [12]) },
+            SoundGradeCase("\(name): 11 in 10 minutes is major", kind, .major) { m, _ in
+                m[keyPath: path] = SoundEvents(count: 11, longestSeconds: 0.02, firstSeconds: [12]) },
+            SoundGradeCase("\(name): one lasting 1.99 s is minor", kind, .minor) { m, _ in
+                m[keyPath: path] = SoundEvents(count: 1, longestSeconds: 1.99, firstSeconds: [12]) },
+            SoundGradeCase("\(name): one lasting exactly 2 s is major", kind, .major) { m, _ in
+                m[keyPath: path] = SoundEvents(count: 1, longestSeconds: 2, firstSeconds: [12]) },
+        ]
+    }
+
+    static func sides(_ left: Double, _ right: Double) -> [SoundChannelLevel] {
+        [SoundChannelLevel(rmsDBFS: left, peakDBFS: left + 12), SoundChannelLevel(rmsDBFS: right, peakDBFS: right + 12)]
+    }
+
+    static let balanceCases: [SoundGradeCase] = [
+        .init("balance: sides 5.9 dB apart is nothing", .balance, nil) { m, _ in m.channels = sides(-20, -25.9) },
+        .init("balance: exactly 6 dB apart is minor", .balance, .minor) { m, _ in m.channels = sides(-20, -26) },
+        .init("balance: exactly 12 dB apart is still minor", .balance, .minor) { m, _ in m.channels = sides(-32, -20) },
+        .init("balance: 12.1 dB apart is major", .balance, .major) { m, _ in m.channels = sides(-20, -32.1) },
+        .init("balance: one side dead is major", .balance, .major) { m, _ in m.channels = sides(-20, SoundDB.floor) },
+        .init("balance: one side under the programme floor is dead", .balance, .major) { m, _ in m.channels = sides(-61, -20) },
+        .init("balance: dual mono has no balance to judge", .balance, nil) { m, _ in
+            m.channels = sides(-20, -20); m.relation = .identical },
+        .init("balance: 5.1 is not judged as a stereo pair", .balance, nil) { m, _ in
+            m.channelCount = 6
+            m.channels = sides(-20, -40) + sides(-30, -30) + sides(-50, -50) },
+    ]
+
+    static let otherCases: [SoundGradeCase] = [
+        .init("inverted channel is major", .invertedChannel, .major) { m, _ in m.relation = .inverted; m.correlation = -1 },
+        .init("independent channels are not inverted", .invertedChannel, nil) { m, _ in m.correlation = -0.2 },
+        .init("DC offset: exactly 1 % of full scale is nothing", .dcOffset, nil) { m, _ in m.channels[0].dcOffset = 0.01 },
+        .init("DC offset: 1.01 % is minor", .dcOffset, .minor) { m, _ in m.channels[1].dcOffset = 0.0101 },
+        .init("DC offset: exactly 5 % is still minor", .dcOffset, .minor) { m, _ in m.channels[0].dcOffset = 0.05 },
+        .init("DC offset: 5.01 % is major", .dcOffset, .major) { m, _ in m.channels[0].dcOffset = 0.0501 },
+        .init("DC offset: −6 % is major (the sign does not matter)", .dcOffset, .major) { m, _ in m.channels[1].dcOffset = -0.06 },
+        .init("very quiet: exactly −36 LUFS is nothing", .veryQuiet, nil) { m, _ in m.integratedLUFS = -36 },
+        .init("very quiet: −36.1 LUFS is minor", .veryQuiet, .minor) { m, _ in m.integratedLUFS = -36.1 },
+        .init("very quiet: exactly −50 LUFS is still minor", .veryQuiet, .minor) { m, _ in m.integratedLUFS = -50 },
+        .init("very quiet: −50.1 LUFS is major", .veryQuiet, .major) { m, _ in m.integratedLUFS = -50.1 },
+        .init("very quiet: loudness not measured is nothing", .veryQuiet, nil) { m, _ in m.integratedLUFS = nil },
+        .init("over full scale: exactly 0 dBTP is nothing", .overFullScale, nil) { m, _ in m.truePeakDBTP = 0 },
+        .init("over full scale: +0.1 dBTP is minor", .overFullScale, .minor) { m, _ in m.truePeakDBTP = 0.1 },
+        .init("over full scale: +6 dBTP is still only minor", .overFullScale, .minor) { m, _ in m.truePeakDBTP = 6 },
+        .init("over full scale: true peak not measured is nothing", .overFullScale, nil) { m, _ in m.truePeakDBTP = nil },
+        .init("bandwidth: a ceiling at 5.1 kHz is nothing", .narrowBandwidth, nil) { m, _ in m.spectrum?.bandwidth?.ceilingHz = 5_100 },
+        .init("bandwidth: nothing above exactly 5 kHz is minor", .narrowBandwidth, .minor) { m, _ in
+            m.spectrum?.bandwidth?.ceilingHz = 5_000 },
+        .init("bandwidth: nothing above 3.4 kHz is still only minor", .narrowBandwidth, .minor) { m, _ in
+            m.spectrum?.bandwidth?.ceilingHz = 3_400 },
+        .init("bandwidth: not measured is nothing", .narrowBandwidth, nil) { m, _ in m.spectrum?.bandwidth = nil },
+    ]
+
+    static let all: [SoundGradeCase] = clipping + humCases + noiseCases + garbageCases + crackleCases + breakCases
+        + balanceCases + otherCases
+}
+
+struct SoundQualityGraderTests {
+
+    @Test("a file with nothing wrong is A, with no findings")
+    func clean() {
+        let report = SoundQualityGrader.grade(SoundGradeCases.clean())
+        #expect(report.grade == .a && report.notGraded == nil && report.findings.isEmpty)
+        #expect(report.sentence == "A: nothing found")
+    }
+
+    @Test("design §4, every row at, below and above its threshold", arguments: SoundGradeCases.all)
+    func boundary(_ c: SoundGradeCase) {
+        var m = SoundGradeCases.clean()
+        c.edit(&m, .default)
+        let report = SoundQualityGrader.grade(m)
+        let found = report.findings.filter { $0.kind == c.kind }
+        #expect(found.first?.severity == c.expected, "\(report.findings)")
+        #expect(found.count == (c.expected == nil ? 0 : 1))
+        #expect(report.findings.count == found.count, "one change, one finding: \(report.findings)")
+        let grade: SoundGrade = c.expected == nil ? .a : (c.expected == .minor ? .b : .c)
+        #expect(report.grade == grade)
+        for finding in found {
+            #expect(!finding.sentence.isEmpty && !finding.evidence.isEmpty, "a finding carries words and numbers")
+        }
+    }
+
+    @Test("the table above reaches every finding kind this build knows, at both severities where the design has both")
+    func everyKindCovered() {
+        let reached = Set(SoundGradeCases.all.filter { $0.expected != nil }.map(\.kind))
+        #expect(reached == Set(SoundFindingKind.known))
+        let majors = Set(SoundGradeCases.all.filter { $0.expected == .major }.map(\.kind))
+        // design §4: "—" in the Major column.
+        #expect(Set(SoundFindingKind.known).subtracting(majors) == [.overFullScale, .narrowBandwidth])
+        let minors = Set(SoundGradeCases.all.filter { $0.expected == .minor }.map(\.kind))
+        // design §4: "—" in the Minor column.
+        #expect(Set(SoundFindingKind.known).subtracting(minors) == [.garbage, .invertedChannel])
+    }
+
+    @Test("a tuned policy moves the line: the thresholds are data")
+    func tunedPolicy() {
+        var m = SoundGradeCases.clean()
+        m.spectrum?.noise = SoundGradeCases.noise(25)
+        #expect(SoundQualityGrader.grade(m).grade == .b)
+        var lenient = SoundGradePolicy()
+        lenient.noiseMinorSNRDB = 20
+        #expect(SoundQualityGrader.grade(m, policy: lenient).grade == .a)
+        var strict = SoundGradePolicy()
+        strict.noiseMajorSNRDB = 26
+        #expect(SoundQualityGrader.grade(m, policy: strict).grade == .c)
+    }
+
+    @Test("a rate is per minute of a file at least a minute long: one dropout in a ten-second clip is minor, not 'six a minute'")
+    func shortFileRates() {
+        func graded(_ edit: (inout SoundMeasurements) -> Void) -> SoundQualityReport {
+            var m = SoundGradeCases.clean()
+            m.durationSeconds = 10
+            m.soundingSeconds = 9
+            edit(&m)
+            return SoundQualityGrader.grade(m)
+        }
+        #expect(graded { $0.dropouts = SoundEvents(count: 1, longestSeconds: 0.02) }.findings.map(\.severity) == [.minor])
+        #expect(graded { $0.dropouts = SoundEvents(count: 2, longestSeconds: 0.02) }.findings.map(\.severity) == [.major])
+        #expect(graded { $0.clicks.count = 5 }.grade == .a)
+        #expect(graded { $0.clicks.count = 6 }.findings.map(\.severity) == [.minor])
+        #expect(graded { $0.clicks.count = 60 }.findings.map(\.severity) == [.minor])
+        #expect(graded { $0.clicks.count = 61 }.findings.map(\.severity) == [.major])
+        #expect(graded { $0.clicks.count = 6 }.findings.first?.sentence == "Crackle: 6 clicks a minute (6 in all)")
+    }
+
+    // MARK: The worst-finding rule
+
+    @Test("grade = the worst finding: minors only B; any major C; majors listed first, then the table's order")
+    func worstFinding() {
+        var m = SoundGradeCases.clean()
+        m.integratedLUFS = -40                                   // minor
+        m.truePeakDBTP = 0.5                                     // minor
+        var report = SoundQualityGrader.grade(m)
+        #expect(report.grade == .b)
+        #expect(report.findings.map(\.kind) == [.veryQuiet, .overFullScale])
+
+        m.relation = .inverted                                   // major
+        m.clicks.count = 100                                     // minor
+        report = SoundQualityGrader.grade(m)
+        #expect(report.grade == .c)
+        #expect(report.findings.map(\.kind) == [.invertedChannel, .crackle, .veryQuiet, .overFullScale])
+        #expect(report.findings.map(\.severity) == [.major, .minor, .minor, .minor])
+        #expect(report.topFinding?.kind == .invertedChannel)
+        #expect(report.sentence.hasPrefix("C: ") && report.sentence.hasSuffix("(and 3 more)"))
+    }
+
+    @Test("many majors are still C (there is nothing below it)")
+    func manyMajors() {
+        var m = SoundGradeCases.clean()
+        m.relation = .inverted
+        m.spectrum?.garbage = SoundGradeCases.garbage(longest: 30, total: 30)
+        m.clippedSeconds = 50
+        #expect(SoundQualityGrader.grade(m).grade == .c)
+        #expect(SoundQualityGrader.grade(m).findings.count == 3)
+    }
+
+    // MARK: Not graded
+
+    @Test("not graded: no sound track, digital silence, a decode that stopped early, under a second of sound")
+    func notGraded() {
+        var none = SoundGradeCases.clean()
+        none.hasSound = false
+        var silent = SoundGradeCases.clean()
+        silent.soundingSeconds = 0
+        var stopped = SoundGradeCases.clean()
+        stopped.decodeStoppedEarly = true
+        stopped.clicks.count = 5_000      // a fault measured on the part that was read
+        var short = SoundGradeCases.clean()
+        short.soundingSeconds = 0.99
+        var enough = SoundGradeCases.clean()
+        enough.soundingSeconds = 1
+
+        let expectations: [(SoundMeasurements, SoundNotGraded?)] = [
+            (none, .noSound), (silent, .silent), (stopped, .decodeStoppedEarly), (short, .tooShort), (enough, nil),
+            (SoundMeasurements(), .silent), (SoundMeasurements(hasSound: false), .noSound),
+        ]
+        for (m, reason) in expectations {
+            let report = SoundQualityGrader.grade(m)
+            #expect(report.notGraded == reason)
+            #expect((report.grade == nil) == (reason != nil), "a letter exactly when graded")
+            if reason != nil { #expect(report.findings.isEmpty, "no letter, no findings: \(report.findings)") }
+        }
+        // The strongest reason wins.
+        var both = stopped
+        both.soundingSeconds = 0
+        #expect(SoundQualityGrader.grade(both).notGraded == .decodeStoppedEarly)
+        both.hasSound = false
+        #expect(SoundQualityGrader.grade(both).notGraded == .noSound)
+    }
+
+    @Test("no spectrum (the trackers did not run): the other rules still grade")
+    func withoutSpectrum() {
+        var m = SoundGradeCases.clean()
+        m.spectrum = nil
+        #expect(SoundQualityGrader.grade(m).grade == .a)
+        m.relation = .inverted
+        #expect(SoundQualityGrader.grade(m).grade == .c)
+    }
+
+    @Test("poisoned numbers (NaN, infinity, negative time, missing channels) never crash and never invent a grade A fault-free")
+    func poisoned() {
+        var m = SoundGradeCases.clean()
+        m.durationSeconds = 0                 // a rate over zero minutes
+        m.clicks.count = 3
+        m.dropouts.count = 1
+        var report = SoundQualityGrader.grade(m)
+        #expect(report.grade == .b || report.grade == .c)
+        m = SoundGradeCases.clean()
+        m.channels = []                       // stereo said, no levels given
+        m.integratedLUFS = .nan
+        m.truePeakDBTP = .infinity
+        m.clippedSeconds = .nan
+        m.spectrum?.noise = SoundGradeCases.noise(.nan)
+        report = SoundQualityGrader.grade(m)
+        #expect(report.grade != nil)
+        #expect(report.findings.contains { $0.kind == .overFullScale })
+        m = SoundGradeCases.clean()
+        m.soundingSeconds = -.infinity
+        #expect(SoundQualityGrader.grade(m).notGraded == .silent)
+        m.soundingSeconds = .nan
+        #expect(SoundQualityGrader.grade(m).notGraded == .silent)
+    }
+
+    // MARK: Facts, not faults
+
+    @Test("dual mono, mono and mono-in-stereo are shown facts and never lower the grade")
+    func facts() {
+        var dual = SoundGradeCases.clean()
+        dual.relation = .identical
+        dual.correlation = 1
+        var report = SoundQualityGrader.grade(dual)
+        #expect(report.grade == .a && report.findings.isEmpty)
+        #expect(report.facts.map(\.kind) == [SoundFact.dualMono])
+        #expect(report.facts.first?.sentence == "Both channels carry the same sound (dual mono)")
+
+        var mono = SoundGradeCases.clean()
+        mono.channelCount = 1
+        mono.channels = [SoundChannelLevel(rmsDBFS: -20, peakDBFS: -3)]
+        mono.relation = .notEnough
+        mono.correlation = nil
+        report = SoundQualityGrader.grade(mono)
+        #expect(report.grade == .a && report.facts.map(\.kind) == [SoundFact.mono])
+
+        var near = SoundGradeCases.clean()
+        near.correlation = 0.98
+        report = SoundQualityGrader.grade(near)
+        #expect(report.grade == .a && report.facts.map(\.kind) == [SoundFact.monoInStereo])
+        near.correlation = 0.979
+        #expect(SoundQualityGrader.grade(near).facts.isEmpty, "ordinary stereo is not remarked on")
+    }
+
+    // MARK: Words
+
+    @Test("the hum sentence is the design's example, word for word (§8)")
+    func humWords() {
+        var m = SoundGradeCases.clean()
+        m.spectrum?.hum = SoundHum(channel: 0, mainsHz: 60, lineDB: 31, levelDBFS: -44, underProgrammeDB: 24.2,
+                                   harmonics: 3, presentFraction: 0.97)
+        let finding = SoundQualityGrader.grade(m).findings.first
+        #expect(finding?.sentence == "Mains hum at 60 Hz, 24 dB under the programme, through the whole file")
+        m.spectrum?.hum?.presentFraction = 0.7
+        m.spectrum?.hum?.mainsHz = 50
+        #expect(SoundQualityGrader.grade(m).findings.first?.sentence
+                == "Mains hum at 50 Hz, 24 dB under the programme, in about 70 % of the file")
+        #expect(finding?.whereSeconds == nil, "the whole file: nowhere in particular to listen")
+        #expect(finding?.evidence.contains(SoundEvidence("Hum level", "-44.0 dBFS")) == true)
+    }
+
+    @Test("every sentence carries its numbers")
+    func sentences() {
+        var m = SoundGradeCases.clean()
+        m.clippedSeconds = 7.5                                    // 1.5 % of 500 s
+        m.clipping = SoundEvents(count: 40, firstSeconds: [3.2, 9])
+        m.spectrum?.noise = SoundGradeCases.noise(22.4)
+        m.spectrum?.garbage = SoundGarbage(channel: 1, totalSeconds: 3.4, longestSeconds: 3, longestStartSeconds: 42,
+                                           runs: 2, firstStartSeconds: [42, 130])
+        m.clicks = SoundEvents(count: 120, firstSeconds: [1, 2])   // 12 a minute
+        m.dropouts = SoundEvents(count: 3, longestSeconds: 0.04, firstSeconds: [10, 20, 30])
+        m.repeatedBlocks = SoundEvents(count: 1, firstSeconds: [75])
+        m.timingJumps = SoundEvents(count: 2, longestSeconds: 2.5, firstSeconds: [100, 200])
+        m.channels = SoundGradeCases.sides(-20, -29)
+        m.channels[0].dcOffset = 0.021
+        m.integratedLUFS = -41.3
+        m.truePeakDBTP = 1.26
+        m.spectrum?.bandwidth?.ceilingHz = 3_940
+        let report = SoundQualityGrader.grade(m)
+        let words = Dictionary(uniqueKeysWithValues: report.findings.map { ($0.kind, $0.sentence) })
+        #expect(words[.clipping] == "Clipped sound for 7.5 s in all (1.5 % of the sound)")
+        #expect(words[.noiseFloor] == "Steady hiss: the quiet parts are only 22 dB under the loud parts")
+        #expect(words[.garbage] == "Loud harsh noise for 3.0 s at 0:42 on the right channel (3.4 s in all, 2 stretches)")
+        #expect(words[.crackle] == "Crackle: 12 clicks a minute (120 in all)")
+        #expect(words[.dropouts] == "3 dropouts to silence, the longest 40 ms")
+        #expect(words[.repeatedBlocks] == "1 replayed stretch of sound")
+        #expect(words[.timingJumps] == "2 jumps in the sound's timing, the longest 2.5 s")
+        #expect(words[.balance] == "The right channel is 9 dB quieter than the left")
+        #expect(words[.dcOffset] == "DC offset of 2.1 % of full scale on the left channel")
+        #expect(words[.veryQuiet] == "Very quiet: -41.3 LUFS")
+        #expect(words[.overFullScale] == "Peaks over full scale: +1.3 dBTP")
+        #expect(words[.narrowBandwidth] == "No sound above 3.9 kHz")
+        #expect(report.findings.count == 12)
+
+        let found = Dictionary(uniqueKeysWithValues: report.findings.map { ($0.kind, $0) })
+        #expect(found[.garbage]?.whereSeconds == [42, 130])
+        #expect(found[.clipping]?.whereSeconds == [3.2, 9])
+        #expect(found[.dropouts]?.whereSeconds == [10, 20, 30])
+        #expect(found[.timingJumps]?.whereSeconds == [100, 200])
+        #expect(found[.veryQuiet]?.whereSeconds == nil)
+    }
+
+    @Test("one side dead and an inverted pair say which and what")
+    func deadAndInverted() {
+        var m = SoundGradeCases.clean()
+        m.channels = SoundGradeCases.sides(SoundDB.floor, -20)
+        #expect(SoundQualityGrader.grade(m).findings.first?.sentence == "The left channel is silent")
+        m = SoundGradeCases.clean()
+        m.relation = .inverted
+        #expect(SoundQualityGrader.grade(m).findings.first?.sentence
+                == "One channel is inverted: the sound cancels when played in mono")
+    }
+
+    @Test("the graded report round-trips through JSON")
+    func codable() throws {
+        var m = SoundGradeCases.clean()
+        m.spectrum?.hum = SoundGradeCases.hum(under: 20)
+        m.spectrum?.garbage = SoundGradeCases.garbage(longest: 4, total: 4)
+        m.relation = .identical
+        let quality = SoundQualityGrader.grade(m)
+        #expect(quality.grade == .c && quality.findings.count == 2 && quality.facts.count == 1)
+        let report = SoundGradeReport(policyIdentity: SoundGradePolicy.default.identity, quality: quality,
+                                      analyzedAt: Date(timeIntervalSince1970: 1_796_000_000), measurements: m)
+        let back = try JSONDecoder().decode(SoundGradeReport.self, from: JSONEncoder().encode(report))
+        #expect(back == report)
+    }
+}
+
+/// Synthetic PCM → SoundSpectrum → SoundQualityGrader: the letter a listener
+/// would give each signal.
+struct SoundGradeEndToEndTests {
+
+    private func grade(_ samples: [Float], channels: Int = 1) -> SoundQualityReport {
+        SoundQualityGrader.grade(SoundFixtures.measurements(samples, channels: channels))
+    }
+
+    private func kinds(_ report: SoundQualityReport) -> [SoundFindingKind] { report.findings.map(\.kind) }
+
+    @Test("clean speech, clean music and bright music with cymbals are A")
+    func cleanIsA() {
+        for (name, signal) in [("speech", SoundFixtures.speech), ("music", SoundFixtures.music),
+                               ("bright music", SoundFixtures.brightMusic)] {
+            let report = grade(signal)
+            #expect(report.grade == .a, "\(name): \(report.findings.map(\.sentence))")
+            #expect(report.facts.map(\.kind) == [SoundFact.mono])
+        }
+    }
+
+    @Test("hum 20 dB under speech is B; hum 6 dB under is C; hum 45 dB under is not a finding")
+    func hum() {
+        let level = SoundSynth.rmsDB(SoundFixtures.speech)
+        func mix(_ under: Double) -> [Float] {
+            SoundSynth.mixed(SoundFixtures.speech, SoundSynth.hum(seconds: SoundFixtures.seconds, mainsHz: 60, dBFS: level - under))
+        }
+        let minor = grade(mix(20))
+        #expect(minor.grade == .b && kinds(minor) == [.hum], "\(minor.findings.map(\.sentence))")
+        #expect(minor.findings.first?.sentence.hasPrefix("Mains hum at 60 Hz, ") == true)
+        #expect(minor.findings.first?.sentence.hasSuffix("through the whole file") == true)
+        let major = grade(mix(6))
+        #expect(major.grade == .c && kinds(major) == [.hum], "\(major.findings.map(\.sentence))")
+        let faint = grade(mix(45))
+        #expect(faint.grade == .a, "\(faint.findings.map(\.sentence))")
+    }
+
+    @Test("hum alone is C: the hum is all there is")
+    func humAlone() {
+        let report = grade(SoundSynth.hum(seconds: 20, mainsHz: 50, dBFS: -30))
+        #expect(report.grade == .c && kinds(report).contains(.hum))
+        #expect(report.findings.first { $0.kind == .hum }?.sentence.hasPrefix("Mains hum at 50 Hz, 0 dB under") == true)
+    }
+
+    @Test("a bass note at 55 or 62 Hz in music is not a hum finding", arguments: [55.0, 62.0])
+    func bassNote(hz: Double) {
+        let report = grade(SoundSynth.music(seconds: SoundFixtures.seconds, seed: 21, bassHz: hz))
+        #expect(report.grade == .a, "\(report.findings.map(\.sentence))")
+    }
+
+    @Test("hiss: 20 dB under the speech peaks is B, 10 dB is C")
+    func hiss() throws {
+        let loud = try #require(SoundFixtures.analyse(SoundFixtures.speech).noise).loudLevelDBFS
+        func mix(_ snr: Double) -> [Float] {
+            SoundSynth.mixed(SoundFixtures.speech, SoundSynth.hiss(seconds: SoundFixtures.seconds, seed: 31, dBFS: loud - snr))
+        }
+        let minor = grade(mix(20))
+        #expect(minor.grade == .b && kinds(minor) == [.noiseFloor], "\(minor.findings.map(\.sentence))")
+        let major = grade(mix(10))
+        #expect(major.grade == .c && kinds(major) == [.noiseFloor], "\(major.findings.map(\.sentence))")
+    }
+
+    @Test("three seconds of garbage inside speech is C, and the finding says where")
+    func garbage() throws {
+        let report = grade(SoundSynth.replacing(SoundFixtures.speech, at: 8, with: SoundSynth.white(seconds: 3, seed: 41, amplitude: 1)))
+        #expect(report.grade == .c)
+        let finding = try #require(report.findings.first { $0.kind == .garbage })
+        #expect(finding.severity == .major)
+        #expect(abs((finding.whereSeconds?.first ?? 0) - 8) <= 0.1)
+        #expect(finding.sentence.contains("at 0:08"), "\(finding.sentence)")
+    }
+
+    @Test("music cut off at 4 kHz is B: narrow bandwidth, never worse")
+    func narrow() {
+        let report = grade(SoundSynth.lowPassed(SoundFixtures.tapeMusic, cutoffHz: 4_000))
+        #expect(report.grade == .b && kinds(report) == [.narrowBandwidth], "\(report.findings.map(\.sentence))")
+    }
+
+    @Test("digital silence is not graded: silent")
+    func silence() {
+        let report = grade([Float](repeating: 0, count: 5 * SoundSynth.rate))
+        #expect(report.grade == nil && report.notGraded == .silent && report.findings.isEmpty)
+    }
+
+    @Test("stereo: speech left and the same speech with hum right is B, hum named on the right channel")
+    func stereo() {
+        let hum = SoundSynth.hum(seconds: SoundFixtures.seconds, mainsHz: 60, dBFS: SoundSynth.rmsDB(SoundFixtures.speech) - 18)
+        let report = grade(SoundSynth.interleaved(SoundFixtures.speech, SoundSynth.mixed(SoundFixtures.speech, hum)), channels: 2)
+        #expect(report.grade == .b && kinds(report) == [.hum], "\(report.findings.map(\.sentence))")
+        #expect(report.findings.first?.evidence.contains(SoundEvidence("Channel", "right")) == true)
+    }
+}
