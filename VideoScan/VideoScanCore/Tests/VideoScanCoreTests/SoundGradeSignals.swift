@@ -122,6 +122,34 @@ enum SoundSynth {
         return out
     }
 
+    /// `x` (48 kHz) at another sample rate: windowed-sinc interpolation
+    /// (Hann, ±8 input samples, cutting at 12 kHz). It only interpolates —
+    /// it does not band-limit for the new rate — so it is for signals that
+    /// already hold nothing above 4 kHz (flat to 6 kHz; images are 44 kHz
+    /// away, far down the stopband). The SAME sound at 8 … 96 kHz.
+    static func resampled(_ x: [Float], to newRate: Int) -> [Float] {
+        if newRate == rate { return x }
+        let half = 8, cutoff = 0.25   // cycles per input sample
+        let count = Int(Double(x.count) * Double(newRate) / Double(rate))
+        var out = [Float](repeating: 0, count: count)
+        x.withUnsafeBufferPointer { input in
+            for n in 0..<count {
+                let t = Double(n) * Double(rate) / Double(newRate)
+                let centre = Int(t.rounded(.down))
+                var sum = 0.0, weight = 0.0
+                for k in max(0, centre - half + 1)...min(x.count - 1, centre + half) {
+                    let d = t - Double(k)
+                    let sinc = d == 0 ? 2 * cutoff : sin(2 * .pi * cutoff * d) / (.pi * d)
+                    let h = sinc * 0.5 * (1 + cos(.pi * d / Double(half)))
+                    sum += h * Double(input[k])
+                    weight += h
+                }
+                out[n] = Float(sum / (weight == 0 ? 1 : weight))
+            }
+        }
+        return out
+    }
+
     // MARK: Tones
 
     /// Adds `amplitude · sin(2π·hz·t + phase) · envelope[t]` into `out` at `start`.

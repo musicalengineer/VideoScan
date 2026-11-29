@@ -297,6 +297,23 @@ struct SoundSpectrumTests {
         #expect(integer.finish() == reference)
     }
 
+    @Test("a frame is sized by time: the power of two nearest 85 ms at each rate, hopped by half (review R2)")
+    func frameFollowsTheRate() {
+        let expected = [8_000: 512, 11_025: 1_024, 16_000: 1_024, 22_050: 2_048, 32_000: 2_048, 44_100: 4_096,
+                        48_000: 4_096, 88_200: 8_192, 96_000: 8_192, 192_000: 16_384, 384_000: 32_768]
+        for (rate, frame) in expected {
+            #expect(SoundSpectrum.frameSize(sampleRate: rate) == frame, "\(rate) Hz")
+            let milliseconds = 1_000 * Double(frame) / Double(rate)
+            #expect(milliseconds >= 60 && milliseconds <= 121, "\(rate) Hz: \(milliseconds) ms")
+            let spectrum = SoundSpectrum(channels: 1, sampleRate: rate)
+            #expect(spectrum.frameSize == frame && spectrum.hopSize == frame / 2)
+        }
+        // The ends: never under 64 samples, never over 32 768 (which bounds the memory).
+        #expect(SoundSpectrum.frameSize(sampleRate: 1) == 64 && SoundSpectrum.frameSize(sampleRate: 0) == 64)
+        #expect(SoundSpectrum.frameSize(sampleRate: -5) == 64)
+        #expect(SoundSpectrum.frameSize(sampleRate: 768_000) == 32_768 && SoundSpectrum.frameSize(sampleRate: .max) == 32_768)
+    }
+
     @Test("finish is the end: asking twice gives the same answer")
     func finishTwice() {
         let spectrum = SoundSpectrum(channels: 1, sampleRate: SoundSynth.rate)
@@ -396,7 +413,7 @@ struct SoundSpectrumIsolationTests {
         let before = spectrum.stateBytes
         spectrum.feed(interleaved: Array(SoundFixtures.speech.prefix(10 * SoundSynth.rate)))
         #expect(spectrum.stateBytes == before, "no buffer grew")
-        #expect(before > 2 * SoundSpectrum.frameSize * 4 && before < 2 * 300_000,
+        #expect(before > 2 * spectrum.frameSize * 4 && before < 2 * 300_000,
                 "at least a frame a channel, at most 300 KB a channel (documented in SoundSpectrum.swift)")
     }
 }

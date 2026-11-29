@@ -43,11 +43,24 @@ struct HumLine {
     let upper: ClosedRange<Int>
 }
 
-/// Everything fixed for one stream: bin positions and thresholds.
+/// Everything fixed for one stream: frame size, bin positions and thresholds.
 struct SpectrumPlan {
-    static let frame = SoundSpectrum.frameSize
-    static let hop = SoundSpectrum.hopSize
-    static let bins = frame / 2
+    /// A level / flatness frame is sized by TIME, not by samples: the power
+    /// of two nearest this long at the stream's rate (4 096 samples at 44.1
+    /// and 48 kHz, 512 at 8 kHz, 8 192 at 96 kHz — 64 to 93 ms), hopped by
+    /// half. "The quietest tenth of frames" is then the same thing at every
+    /// rate: a 4 096-sample frame at 8 kHz is half a second long and never
+    /// fits inside a pause in speech, so the same sound read 16 dB noisier
+    /// there than at 48 kHz (review R2).
+    static let frameSeconds = 0.085
+    /// log2 of the smallest and largest frame: 64 samples (a rate so low
+    /// there is nothing to resolve) to 32 768 (384 kHz; above that a frame
+    /// is shorter in time, which bounds the memory — see SoundSpectrum.swift).
+    static let frameLog2Range = 6...15
+    /// The hum search has its own frame: 4 096 points at about 2 kHz (2 s).
+    static let humLog2 = 12
+    static let humFrame = 1 << humLog2
+    static let humHop = humFrame / 2
     /// Bins averaged together before flatness is taken (a single
     /// periodogram bin of pure noise scatters by ±5 dB; 16 together do not).
     static let groupSize = 16
@@ -61,10 +74,17 @@ struct SpectrumPlan {
     /// A band holding less than this share of a frame's energy says nothing
     /// about its shape (it is leakage and rounding, not sound).
     static let minBandShare: Float = 1e-4
+    /// The flatness band stops where the sound stops: groups at the TOP of
+    /// the band holding less than this share of the band's mean group
+    /// (−50 dB: a filter's stopband, not a quiet formant) are left out.
+    /// Without it the answer depended on how much of 300 Hz–4 kHz lay above
+    /// the source's own ceiling: hiss on a sound cut at 3.5 kHz read 0.94
+    /// flat at 8 kHz (band top 3.6 kHz) and 0.36 at 44.1 kHz (review R2).
+    static let emptyGroupShare: Float = 1e-5
     static let mainsHz = [50, 60]
     /// The hum search stops at the 6th harmonic of 60 Hz.
     static let humTopHz = 400.0
-    /// Hum is searched at about this rate (so a 4 096-point frame is 2 s).
+    /// Hum is searched at about this rate (so its 4 096-point frame is 2 s).
     static let humRateHz = 2_000
     /// A mains line may sit this far off nominal: 1 % (a tape's speed
     /// error), at least 1 Hz.
@@ -73,6 +93,12 @@ struct SpectrumPlan {
     static let minNoiseFrames = 20
 
     let sampleRate: Double
+    /// log2 of the level frame's length.
+    let frameLog2: Int
+    /// Samples per level frame (the FFT size), between frames, and bins.
+    let frame: Int
+    let hop: Int
+    let bins: Int
     let binHz: Double
     let silenceDB: Double
     let programmeDB: Double
@@ -103,18 +129,23 @@ struct SpectrumPlan {
     init(sampleRate: Int, policy: SoundGradePolicy) {
         let rate = Double(sampleRate)
         self.sampleRate = rate
-        binHz = rate / Double(Self.frame)
+        frameLog2 = Self.frameLog2(sampleRate: sampleRate)
+        let frame = 1 << frameLog2, hop = frame / 2, bins = frame / 2
+        self.frame = frame
+        self.hop = hop
+        self.bins = bins
+        binHz = rate / Double(frame)
         silenceDB = policy.digitalSilenceDBFS
         programmeDB = policy.programmeFloorDBFS
         loudDB = policy.garbageLoudDBFS
         garbageFlatness = policy.garbageFlatness
         garbageHighFraction = policy.garbageHighBandFraction
-        garbageMinFrames = max(1, Int((policy.garbageMinRunSeconds * rate / Double(Self.hop)).rounded(.up)))
-        lowBin = Self.clampedBin(20 / binHz, upTo: Self.bins - 1, atLeast: 1)
-        highBin = Self.clampedBin(policy.garbageHighBandHz / binHz, upTo: Self.bins)
+        garbageMinFrames = max(1, Int((policy.garbageMinRunSeconds * rate / Double(hop)).rounded(.up)))
+        lowBin = Self.clampedBin(20 / binHz, upTo: bins - 1, atLeast: 1)
+        highBin = Self.clampedBin(policy.garbageHighBandHz / binHz, upTo: bins)
         let top = min(Self.flatnessBandHz.upperBound, 0.9 * rate / 2)
-        flatFirstBin = Self.clampedBin(Self.flatnessBandHz.lowerBound / binHz, upTo: Self.bins)
-        flatGroups = max(0, (Self.clampedBin(top / binHz, upTo: Self.bins) - flatFirstBin) / Self.groupSize)
+        flatFirstBin = Self.clampedBin(Self.flatnessBandHz.lowerBound / binHz, upTo: bins)
+        flatGroups = max(0, (Self.clampedBin(top / binHz, upTo: bins) - flatFirstBin) / Self.groupSize)
         noisePercentile = min(max(policy.noisePercentile, 0.001), 0.5)
         noiseMinFlatness = policy.noiseMinFlatness
         negligibleShare = pow(10, -abs(policy.bandwidthNegligibleDB) / 10)
@@ -123,9 +154,17 @@ struct SpectrumPlan {
         humMinPresence = policy.humMinPresence
         decimation = max(1, sampleRate / Self.humRateHz)
         filter = Self.lowPass(decimation: decimation)
-        humBinHz = rate / Double(decimation) / Double(Self.frame)
-        humBins = Self.clampedBin(Self.humTopHz / humBinHz, upTo: Self.bins)
+        humBinHz = rate / Double(decimation) / Double(Self.humFrame)
+        humBins = Self.clampedBin(Self.humTopHz / humBinHz, upTo: Self.humFrame / 2)
         humLines = Self.lines(binHz: humBinHz, bins: humBins)
+    }
+
+    /// log2 of the level frame for a sample rate: the power of two nearest
+    /// `frameSeconds` (nearest in ratio), inside `frameLog2Range`.
+    static func frameLog2(sampleRate: Int) -> Int {
+        let samples = frameSeconds * Double(max(sampleRate, 1))
+        let nearest = log2(samples).rounded()   // finite: samples ≥ 0.085
+        return Int(min(max(nearest, Double(frameLog2Range.lowerBound)), Double(frameLog2Range.upperBound)))
     }
 
     /// ceil(x) as a bin index inside 0…limit (x may be huge or not finite).
@@ -177,33 +216,48 @@ struct SpectrumPlan {
 
 // MARK: - The FFT and its scratch
 
-/// One 4 096-point real FFT plan with the buffers every channel shares.
+/// One real FFT plan of 2^log2n points with the scratch buffers its users
+/// share. A stream has two: one the size of its level frame (shared by
+/// every channel) and one of 4 096 points for the hum search.
 final class SpectrumFFT {
-    private static let log2n = vDSP_Length(12)
+    private let log2n: vDSP_Length
+    /// Points per transform, and bins (half of it).
+    let frame: Int
+    let bins: Int
     private let setup: FFTSetup
-    private let window = Block<Float>(count: SpectrumPlan.frame)
-    private let windowed = Block<Float>(count: SpectrumPlan.frame)
-    private let real = Block<Float>(count: SpectrumPlan.bins)
-    private let imaginary = Block<Float>(count: SpectrumPlan.bins)
-    private let groups = Block<Float>(count: SpectrumPlan.bins / SpectrumPlan.groupSize)
-    private let logs = Block<Float>(count: SpectrumPlan.bins / SpectrumPlan.groupSize)
+    private let window: Block<Float>
+    private let windowed: Block<Float>
+    private let real: Block<Float>
+    private let imaginary: Block<Float>
+    private let groups: Block<Float>
+    private let logs: Block<Float>
     private let ones = Block<Float>(count: SpectrumPlan.groupSize)
     /// |X|² per bin of the last transform, in vDSP's scale (2× the textbook DFT).
-    let power = Block<Float>(count: SpectrumPlan.bins)
+    let power: Block<Float>
     /// Double scratch, one value per bin.
-    let doubles = Block<Double>(count: SpectrumPlan.bins)
-    let doubleLogs = Block<Double>(count: SpectrumPlan.bins)
-    /// The decimator's output for one hop.
-    let decimated = Block<Float>(count: SpectrumPlan.hop + 2)
+    let doubles: Block<Double>
+    let doubleLogs: Block<Double>
 
-    init(plan: SpectrumPlan) {
-        // 4 096 is a power of two and the radix is supported: this cannot fail
-        // short of no memory at all (≈ C++: a throwing `new` would too).
-        guard let made = vDSP_create_fftsetup(Self.log2n, FFTRadix(kFFTRadix2)) else {
-            preconditionFailure("vDSP could not make a 4096-point FFT plan")
+    init(log2n: Int) {
+        self.log2n = vDSP_Length(log2n)
+        frame = 1 << log2n
+        bins = frame / 2
+        window = Block(count: frame)
+        windowed = Block(count: frame)
+        real = Block(count: bins)
+        imaginary = Block(count: bins)
+        groups = Block(count: bins / SpectrumPlan.groupSize)
+        logs = Block(count: bins / SpectrumPlan.groupSize)
+        power = Block(count: bins)
+        doubles = Block(count: bins)
+        doubleLogs = Block(count: bins)
+        // A power of two inside frameLog2Range and a supported radix: this
+        // cannot fail short of no memory at all (≈ C++: a throwing `new` would too).
+        guard let made = vDSP_create_fftsetup(self.log2n, FFTRadix(kFFTRadix2)) else {
+            preconditionFailure("vDSP could not make a \(1 << log2n)-point FFT plan")
         }
         setup = made
-        vDSP_hann_window(window.pointer, vDSP_Length(SpectrumPlan.frame), Int32(vDSP_HANN_DENORM))
+        vDSP_hann_window(window.pointer, vDSP_Length(frame), Int32(vDSP_HANN_DENORM))
         ones.pointer.update(repeating: 1, count: ones.count)
     }
 
@@ -211,18 +265,18 @@ final class SpectrumFFT {
 
     var stateBytes: Int {
         window.bytes + windowed.bytes + real.bytes + imaginary.bytes + groups.bytes + logs.bytes + ones.bytes
-            + power.bytes + doubles.bytes + doubleLogs.bytes + decimated.bytes
+            + power.bytes + doubles.bytes + doubleLogs.bytes
     }
 
     /// Hann window, forward FFT, |X|² into `power`.
-    func transform(_ frame: UnsafePointer<Float>) {
-        let n = vDSP_Length(SpectrumPlan.frame), half = vDSP_Length(SpectrumPlan.bins)
-        vDSP_vmul(frame, 1, window.pointer, 1, windowed.pointer, 1, n)
+    func transform(_ samples: UnsafePointer<Float>) {
+        let n = vDSP_Length(frame), half = vDSP_Length(bins)
+        vDSP_vmul(samples, 1, window.pointer, 1, windowed.pointer, 1, n)
         var split = DSPSplitComplex(realp: real.pointer, imagp: imaginary.pointer)
-        windowed.pointer.withMemoryRebound(to: DSPComplex.self, capacity: SpectrumPlan.bins) {
+        windowed.pointer.withMemoryRebound(to: DSPComplex.self, capacity: bins) {
             vDSP_ctoz($0, 2, &split, 1, half)
         }
-        vDSP_fft_zrip(setup, &split, 1, Self.log2n, FFTDirection(FFT_FORWARD))
+        vDSP_fft_zrip(setup, &split, 1, log2n, FFTDirection(FFT_FORWARD))
         imaginary.pointer[0] = 0   // the packed format keeps the Nyquist term here
         vDSP_zvmags(&split, 1, power.pointer, 1, half)
     }
@@ -232,22 +286,31 @@ final class SpectrumFFT {
     /// band's edge. A band holding almost none of the frame's energy reads 0.
     func shape(_ plan: SpectrumPlan) -> (flatness: Double, highFraction: Double) {
         var all: Float = 0
-        vDSP_sve(power.pointer, 1, &all, vDSP_Length(SpectrumPlan.bins))
+        vDSP_sve(power.pointer, 1, &all, vDSP_Length(bins))
         guard all > 0, all.isFinite else { return (0, 0) }
         return (flatness(plan, all: all), highFraction(plan, all: all))
     }
 
     private func highFraction(_ plan: SpectrumPlan, all: Float) -> Double {
-        guard plan.highBin < SpectrumPlan.bins else { return 0 }
+        guard plan.highBin < bins else { return 0 }
         var body: Float = 0, high: Float = 0
-        vDSP_sve(power.pointer + plan.lowBin, 1, &body, vDSP_Length(SpectrumPlan.bins - plan.lowBin))
-        vDSP_sve(power.pointer + plan.highBin, 1, &high, vDSP_Length(SpectrumPlan.bins - plan.highBin))
+        vDSP_sve(power.pointer + plan.lowBin, 1, &body, vDSP_Length(bins - plan.lowBin))
+        vDSP_sve(power.pointer + plan.highBin, 1, &high, vDSP_Length(bins - plan.highBin))
         guard body >= SpectrumPlan.minBandShare * all else { return 0 }
         return Double(min(1, high / body))
     }
 
+    /// How many of the band's groups to read: the empty ones at the top
+    /// are dropped (never fewer than two are kept).
+    private func occupied(_ count: Int, band: Float) -> Int {
+        let empty = band / Float(count) * SpectrumPlan.emptyGroupShare
+        var used = count
+        while used > 2, groups.pointer[used - 1] < empty { used -= 1 }
+        return used
+    }
+
     private func flatness(_ plan: SpectrumPlan, all: Float) -> Double {
-        let count = plan.flatGroups
+        var count = plan.flatGroups
         guard count >= 2 else { return 0 }
         // Sum each group of 16 bins: a boxcar "filter" stepped by its own length.
         vDSP_desamp(power.pointer + plan.flatFirstBin, vDSP_Stride(SpectrumPlan.groupSize), ones.pointer,
@@ -255,6 +318,8 @@ final class SpectrumFFT {
         var band: Float = 0
         vDSP_sve(groups.pointer, 1, &band, vDSP_Length(count))
         guard band >= SpectrumPlan.minBandShare * all else { return 0 }
+        count = occupied(count, band: band)
+        vDSP_sve(groups.pointer, 1, &band, vDSP_Length(count))
         var tiny = band * 1e-12   // keeps log() off zero without moving a real value
         vDSP_vsadd(groups.pointer, 1, &tiny, groups.pointer, 1, vDSP_Length(count))
         var n = Int32(count)
@@ -351,6 +416,17 @@ struct HumEstimate {
     var score: Double
 }
 
+/// What the hum search shares between channels: its own 4 096-point FFT
+/// and the decimator's output for one hop.
+final class HumScratch {
+    let fft = SpectrumFFT(log2n: SpectrumPlan.humLog2)
+    let decimated: Block<Float>
+
+    init(plan: SpectrumPlan) { decimated = Block(count: plan.hop + 2) }
+
+    var stateBytes: Int { fft.stateBytes + decimated.bytes }
+}
+
 /// Mains hum on one channel: the low-passed, decimated stream in 2-second
 /// frames; per bin, the running sum of log power (→ the geometric mean).
 final class HumTracker {
@@ -359,7 +435,7 @@ final class HumTracker {
 
     private let carry: Block<Float>
     private var carried = 0
-    private let frame = Block<Float>(count: SpectrumPlan.frame)
+    private let frame = Block<Float>(count: SpectrumPlan.humFrame)
     private var filled = 0
     private let logSums: Block<Double>
     private var frames = 0
@@ -367,25 +443,28 @@ final class HumTracker {
     private var present = [0, 0]
 
     init(plan: SpectrumPlan) {
-        carry = Block(count: plan.filter.count + SpectrumPlan.hop + plan.decimation)
+        carry = Block(count: plan.filter.count + plan.hop + plan.decimation)
         logSums = Block(count: plan.humBins)
     }
 
     var stateBytes: Int { carry.bytes + frame.bytes + logSums.bytes }
 
-    func consume(hop: UnsafePointer<Float>, plan: SpectrumPlan, fft: SpectrumFFT) {
+    /// One hop (plan.hop samples) of the channel at the stream's rate. The
+    /// decimated stream — and so the hum result — does not depend on how
+    /// long a hop is.
+    func consume(hop: UnsafePointer<Float>, plan: SpectrumPlan, scratch: HumScratch) {
         guard !plan.humLines.isEmpty else { return }
-        let produced = decimate(hop, plan: plan, into: fft.decimated.pointer)
+        let produced = decimate(hop, plan: plan, into: scratch.decimated.pointer)
         var taken = 0
         while taken < produced {
-            let n = min(produced - taken, SpectrumPlan.frame - filled)
-            (frame.pointer + filled).update(from: fft.decimated.pointer + taken, count: n)
+            let n = min(produced - taken, SpectrumPlan.humFrame - filled)
+            (frame.pointer + filled).update(from: scratch.decimated.pointer + taken, count: n)
             filled += n
             taken += n
-            guard filled == SpectrumPlan.frame else { continue }
-            analyse(plan: plan, fft: fft)
-            frame.pointer.update(from: frame.pointer + SpectrumPlan.hop, count: SpectrumPlan.hop)   // slide by half
-            filled = SpectrumPlan.hop
+            guard filled == SpectrumPlan.humFrame else { continue }
+            analyse(plan: plan, fft: scratch.fft)
+            frame.pointer.update(from: frame.pointer + SpectrumPlan.humHop, count: SpectrumPlan.humHop)   // slide by half
+            filled = SpectrumPlan.humHop
         }
     }
 
@@ -393,8 +472,8 @@ final class HumTracker {
     /// in `carry` for the next hop. Returns how many samples came out.
     private func decimate(_ hop: UnsafePointer<Float>, plan: SpectrumPlan, into out: UnsafeMutablePointer<Float>) -> Int {
         let taps = plan.filter.count, d = plan.decimation
-        (carry.pointer + carried).update(from: hop, count: SpectrumPlan.hop)
-        carried += SpectrumPlan.hop
+        (carry.pointer + carried).update(from: hop, count: plan.hop)
+        carried += plan.hop
         guard carried >= taps else { return 0 }
         let produced = (carried - taps) / d + 1
         vDSP_desamp(carry.pointer, vDSP_Stride(d), plan.filter, out, vDSP_Length(produced), vDSP_Length(taps))
@@ -406,7 +485,7 @@ final class HumTracker {
 
     private func analyse(plan: SpectrumPlan, fft: SpectrumFFT) {
         var meanSquare: Float = 0
-        vDSP_measqv(frame.pointer, 1, &meanSquare, vDSP_Length(SpectrumPlan.frame))
+        vDSP_measqv(frame.pointer, 1, &meanSquare, vDSP_Length(SpectrumPlan.humFrame))
         guard meanSquare > 1e-10 else { return }   // under −100 dBFS: silence carries no hum evidence
         fft.transform(frame.pointer)
         let bins = vDSP_Length(plan.humBins)
@@ -480,7 +559,7 @@ final class HumTracker {
         let first = max(0, peakBin - 2), last = min(bins - 1, peakBin + 2)
         var sum = 0.0
         vDSP_sveD(power + first, 1, &sum, vDSP_Length(last - first + 1))
-        return sum / (0.75 * Double(SpectrumPlan.frame) * Double(SpectrumPlan.frame))
+        return sum / (0.75 * Double(SpectrumPlan.humFrame) * Double(SpectrumPlan.humFrame))
     }
 }
 
@@ -497,7 +576,7 @@ struct ChannelSummary {
 
 /// Everything tracked for one channel.
 final class ChannelSpectrum {
-    private let frame = Block<Float>(count: SpectrumPlan.frame)
+    private let frame: Block<Float>
     private var hopsSeen = 0
     private var sumSquares = 0.0
     private var samples = 0
@@ -506,11 +585,15 @@ final class ChannelSpectrum {
     private var soundingFrames = 0
     private var soundingPower = 0.0
     /// Summed power spectrum of the sounding frames.
-    private let spectrumSum = Block<Double>(count: SpectrumPlan.bins)
+    private let spectrumSum: Block<Double>
     private var garbage = GarbageRuns()
     private let hum: HumTracker
 
-    init(plan: SpectrumPlan) { hum = HumTracker(plan: plan) }
+    init(plan: SpectrumPlan) {
+        frame = Block(count: plan.frame)
+        spectrumSum = Block(count: plan.bins)
+        hum = HumTracker(plan: plan)
+    }
 
     var stateBytes: Int {
         frame.bytes + spectrumSum.bytes + histogram.stateBytes + hum.stateBytes
@@ -520,8 +603,8 @@ final class ChannelSpectrum {
     /// One hop of this channel's samples. A hop holding NaN or infinity is
     /// zeroed first: it reads as silence instead of poisoning every sum.
     /// Returns whether the frame it closed was at or above the programme floor.
-    func consume(hop: UnsafeMutablePointer<Float>, plan: SpectrumPlan, fft: SpectrumFFT) -> Bool {
-        let n = vDSP_Length(SpectrumPlan.hop)
+    func consume(hop: UnsafeMutablePointer<Float>, plan: SpectrumPlan, fft: SpectrumFFT, hum scratch: HumScratch) -> Bool {
+        let n = vDSP_Length(plan.hop)
         var squares: Float = 0
         vDSP_svesq(hop, 1, &squares, n)
         if !squares.isFinite {
@@ -531,19 +614,19 @@ final class ChannelSpectrum {
         var top: Float = 0
         vDSP_maxmgv(hop, 1, &top, n)
         sumSquares += Double(squares)
-        samples += SpectrumPlan.hop
+        samples += plan.hop
         peak = max(peak, top)
 
-        frame.pointer.update(from: frame.pointer + SpectrumPlan.hop, count: SpectrumPlan.hop)
-        (frame.pointer + SpectrumPlan.hop).update(from: hop, count: SpectrumPlan.hop)
+        frame.pointer.update(from: frame.pointer + plan.hop, count: plan.hop)
+        (frame.pointer + plan.hop).update(from: hop, count: plan.hop)
         hopsSeen += 1
-        hum.consume(hop: hop, plan: plan, fft: fft)
+        hum.consume(hop: hop, plan: plan, scratch: scratch)
         return hopsSeen >= 2 ? analyse(frameIndex: hopsSeen - 2, plan: plan, fft: fft) : false
     }
 
     private func analyse(frameIndex: Int, plan: SpectrumPlan, fft: SpectrumFFT) -> Bool {
         var meanSquare: Float = 0
-        vDSP_measqv(frame.pointer, 1, &meanSquare, vDSP_Length(SpectrumPlan.frame))
+        vDSP_measqv(frame.pointer, 1, &meanSquare, vDSP_Length(plan.frame))
         let level = SoundDB.fromPower(Double(meanSquare))
         guard level >= plan.silenceDB else {
             garbage.observe(garbage: false, frame: frameIndex, minFrames: plan.garbageMinFrames)
@@ -556,7 +639,7 @@ final class ChannelSpectrum {
         if sounding {
             soundingFrames += 1
             soundingPower += Double(meanSquare)
-            let bins = vDSP_Length(SpectrumPlan.bins)
+            let bins = vDSP_Length(plan.bins)
             vDSP_vspdp(fft.power.pointer, 1, fft.doubles.pointer, 1, bins)
             vDSP_vaddD(fft.doubles.pointer, 1, spectrumSum.pointer, 1, spectrumSum.pointer, 1, bins)
         }
@@ -623,18 +706,18 @@ final class ChannelSpectrum {
     /// highest frequency with more than a negligible share of energy above it.
     private func bandwidthFact(channel: Int, plan: SpectrumPlan) -> SoundBandwidth? {
         guard soundingFrames > 0 else { return nil }
-        let first = plan.lowBin, count = SpectrumPlan.bins - plan.lowBin
+        let first = plan.lowBin, count = plan.bins - plan.lowBin
         var total = 0.0
         vDSP_sveD(spectrumSum.pointer + first, 1, &total, vDSP_Length(count))
         guard total > 0, total.isFinite else { return nil }
-        var rolloff = SpectrumPlan.bins - 1, ceiling = first
+        var rolloff = plan.bins - 1, ceiling = first
         var below = 0.0
-        for bin in first..<SpectrumPlan.bins {
+        for bin in first..<plan.bins {
             below += spectrumSum.pointer[bin]
             if below >= 0.99 * total { rolloff = bin; break }
         }
         var above = 0.0
-        for bin in stride(from: SpectrumPlan.bins - 1, through: first, by: -1) {
+        for bin in stride(from: plan.bins - 1, through: first, by: -1) {
             above += spectrumSum.pointer[bin]
             if above >= plan.negligibleShare * total { ceiling = bin; break }
         }

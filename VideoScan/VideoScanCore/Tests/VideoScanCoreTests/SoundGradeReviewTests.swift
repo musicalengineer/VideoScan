@@ -144,4 +144,57 @@ struct SoundGradeReviewRedTests {
         #expect(abs(r.channels[0].rmsDBFS + 9.03) < 0.1, "channel 1 reads \(r.channels[0].rmsDBFS) dBFS")
         #expect(r.channels[1].rmsDBFS == SoundDB.floor, "channel 2 is silent; it reads \(r.channels[1].rmsDBFS) dBFS")
     }
+
+    // MARK: Added with the fixes
+
+    /// The rates family media comes in (8 kHz telephone-grade to 96 kHz).
+    static let rates = [8_000, 16_000, 22_050, 32_000, 44_100, 48_000, 96_000]
+
+    /// 12 s of speech (plus whatever is mixed in) holding nothing above 3.5 kHz, so every rate can carry it.
+    static func bandLimited(adding extra: [Float]) -> [Float] {
+        let n = 12 * SoundSynth.rate
+        return SoundSynth.lowPassed(SoundSynth.mixed(Array(SoundFixtures.speech.prefix(n)), Array(extra.prefix(n))),
+                                    cutoffHz: 3_500)
+    }
+
+    // R2 — the same sound, properly resampled, at every rate: hiss 44 dB under the speech peaks (no
+    // noise finding), 22 dB under (minor) and 12 dB under (major).
+    @Test("the same sound at 8, 16, 22.05, 32, 44.1, 48 and 96 kHz: the same findings, the noise estimate within 3 dB",
+          arguments: [-52.0, -30.0, -20.0])
+    func sameSoundAtEveryRate(hissDBFS: Double) throws {
+        let band = Self.bandLimited(adding: SoundSynth.hiss(seconds: 12, seed: 31, dBFS: hissDBFS))
+        let reference = Review.graded(band)
+        let expected = try #require(reference.spectrum.noise)
+        #expect(reference.report.findings.map(\.kind) == (hissDBFS < -40 ? [.narrowBandwidth] : [.noiseFloor, .narrowBandwidth]))
+        for rate in Self.rates {
+            let at = Review.graded(SoundSynth.resampled(band, to: rate), rate: rate)
+            let noise = try #require(at.spectrum.noise)
+            #expect(abs(noise.snrDB - expected.snrDB) <= 3, "\(rate) Hz: \(noise.snrDB) dB, 48 kHz \(expected.snrDB) dB")
+            #expect(at.report.findings.map(\.kind) == reference.report.findings.map(\.kind),
+                    "\(rate) Hz: \(at.report.findings.map(\.sentence))")
+            #expect(at.report.findings.map(\.severity) == reference.report.findings.map(\.severity))
+            #expect(abs(at.spectrum.soundingSeconds - reference.spectrum.soundingSeconds) <= 0.5,
+                    "\(rate) Hz: sounding \(at.spectrum.soundingSeconds) s, 48 kHz \(reference.spectrum.soundingSeconds) s")
+            print(String(format: "SoundGrade rates: hiss %.0f dBFS at %d Hz (frame %d): estimate %.1f dB, quiet flatness %.2f, %@",
+                         hissDBFS, rate, SoundSpectrum.frameSize(sampleRate: rate), noise.snrDB, noise.quietFlatness,
+                         at.report.sentence))
+        }
+    }
+
+    @Test("hum 20 dB under speech reads the same at every rate: the same family, level and finding")
+    func humAtEveryRate() throws {
+        let level = SoundSynth.rmsDB(SoundFixtures.speech)
+        let band = Self.bandLimited(adding: SoundSynth.hum(seconds: 12, mainsHz: 60, dBFS: level - 20))
+        let reference = Review.graded(band)
+        let expected = try #require(reference.spectrum.hum)
+        #expect(reference.report.findings.map(\.kind) == [.hum, .narrowBandwidth])
+        for rate in Self.rates {
+            let at = Review.graded(SoundSynth.resampled(band, to: rate), rate: rate)
+            let hum = try #require(at.spectrum.hum, "\(rate) Hz")
+            #expect(hum.mainsHz == 60 && abs(hum.underProgrammeDB - expected.underProgrammeDB) <= 2,
+                    "\(rate) Hz: \(hum.underProgrammeDB) dB under, 48 kHz \(expected.underProgrammeDB)")
+            #expect(at.report.findings.map(\.kind) == [.hum, .narrowBandwidth], "\(rate) Hz: \(at.report.findings.map(\.sentence))")
+            #expect(at.report.findings.map(\.severity) == reference.report.findings.map(\.severity))
+        }
+    }
 }

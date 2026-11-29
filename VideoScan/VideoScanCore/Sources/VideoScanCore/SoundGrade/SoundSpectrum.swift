@@ -10,10 +10,13 @@
 //
 // HOW IT WORKS
 //   * Every channel is read on its own (never summed: an inverted pair would
-//     cancel). Samples are staged into hops of 2 048; every hop closes one
-//     4 096-sample frame (Hann window, 50 % overlap, vDSP real FFT). Frames
-//     sit at fixed sample positions, so the result does not depend on how
-//     the caller chunked the input.
+//     cancel). A frame is sized by TIME — the power of two nearest 85 ms at
+//     the stream's rate: 4 096 samples at 44.1 and 48 kHz, 512 at 8 kHz,
+//     8 192 at 96 kHz — so the same sound gives the same answer at every
+//     sample rate (review R2). Samples are staged into hops of half a
+//     frame; every hop closes one frame (Hann window, 50 % overlap, vDSP
+//     real FFT). Frames sit at fixed sample positions, so the result does
+//     not depend on how the caller chunked the input.
 //   * Per frame: level (RMS), spectral flatness in 300 Hz–4 kHz, share of
 //     energy above 8 kHz. A frame under the digital-silence floor is not
 //     transformed at all.
@@ -23,19 +26,26 @@
 //         deterministic percentiles with no sorting and no growing list.
 //       - GARBAGE: frames that are loud AND (flat OR top-heavy), in runs.
 //       - BANDWIDTH: the mean power spectrum of the sounding frames.
-//   * HUM needs finer bins than a 4 096-point frame at 48 kHz gives (11.7 Hz:
-//     50 and 60 Hz would share a bin). So each channel is also low-passed and
-//     decimated to about 2 kHz (vDSP_desamp, windowed sinc) and transformed
-//     in 4 096-point frames there: 2 s windows, 0.5 Hz bins. Per bin the
+//   * HUM needs finer bins than an 85 ms frame gives (11.7 Hz: 50 and 60 Hz
+//     would share a bin). So each channel is also low-passed and decimated
+//     to about 2 kHz (vDSP_desamp, windowed sinc) and transformed in
+//     4 096-point frames there — sized by time too: 2 s windows, 0.5 Hz
+//     bins, on an FFT plan of its own. Per bin the
 //     GEOMETRIC mean over frames is kept (the mean of the log), so loud
 //     programme passing through a bin does not hide a steady line and a
 //     bass note that comes and goes does not make one.
 //
-// MEMORY (worst case, independent of the file's length — the test
-// `boundedState` holds it): per channel about 95 KB (a hop of staging, one
-// frame, the mean spectrum, the histogram, the decimator's carry, one hum
-// frame, the hum log sums); shared scratch about 110 KB. Stereo ≈ 300 KB;
-// the 32-channel cap ≈ 3.2 MB. Nothing is buffered beyond one frame.
+// MEMORY (independent of the file's length — the test `boundedState` holds
+// it). With F = the frame's samples: per channel 10·F bytes (half a frame
+// of staging, one frame, the mean spectrum) plus the decimator's carry
+// (≈ 2·F bytes), one hum frame and the hum log sums (≈ 23 KB), and the
+// level histogram (≈ 10 KB); shared scratch ≈ 23·F bytes plus the hum FFT's
+// (≈ 100 KB) and the two conversion buffers (64 KB).
+//   48 kHz (F = 4 096): ≈ 85 KB a channel + 260 KB shared; stereo ≈ 430 KB;
+//                       the 32-channel cap ≈ 3 MB.
+//   WORST CASE, 384 kHz and above (F = 32 768, the largest frame): ≈ 450 KB
+//                       a channel + 0.9 MB shared; 32 channels ≈ 15 MB.
+// Nothing is buffered beyond one frame.
 //
 // A class, not a struct: it owns an FFT plan that must be destroyed once
 // (≈ a C++ object with a destructor; do not copy it, do not share it across
@@ -48,11 +58,16 @@ import Accelerate
 import Foundation
 
 public final class SoundSpectrum {
-    /// Samples per frame (the FFT size) and between frames.
-    public static let frameSize = 4_096
-    public static let hopSize = 2_048
     /// More channels than this are ignored (the continuity pass's own cap).
     public static let maxChannels = 32
+
+    /// Samples per frame (the FFT size) at a sample rate: the power of two
+    /// nearest 85 ms — 4 096 at 44.1 and 48 kHz, 512 at 8 kHz, 8 192 at 96 kHz.
+    public static func frameSize(sampleRate: Int) -> Int { 1 << SpectrumPlan.frameLog2(sampleRate: sampleRate) }
+
+    /// Samples per frame and between frames (half a frame) for this stream.
+    public let frameSize: Int
+    public let hopSize: Int
 
     /// The channels analysed: the stream's first 32 at most.
     public let channelCount: Int
@@ -64,6 +79,7 @@ public final class SoundSpectrum {
 
     private let plan: SpectrumPlan
     private let fft: SpectrumFFT
+    private let humScratch: HumScratch
     private var channels: [ChannelSpectrum]
     /// One hop per channel, planar: channel c at [c·hop ..< (c+1)·hop].
     private var staging: [Float]
@@ -84,9 +100,12 @@ public final class SoundSpectrum {
         self.sampleRate = max(sampleRate, 1)
         let plan = SpectrumPlan(sampleRate: self.sampleRate, policy: policy)
         self.plan = plan
-        fft = SpectrumFFT(plan: plan)
+        frameSize = plan.frame
+        hopSize = plan.hop
+        fft = SpectrumFFT(log2n: plan.frameLog2)
+        humScratch = HumScratch(plan: plan)
         self.channels = (0..<channelCount).map { _ in ChannelSpectrum(plan: plan) }
-        staging = [Float](repeating: 0, count: channelCount * Self.hopSize)
+        staging = [Float](repeating: 0, count: channelCount * plan.hop)
         converted = [Float](repeating: 0, count: 8_192)
     }
 
@@ -138,7 +157,7 @@ public final class SoundSpectrum {
         guard samples.count >= channelCount, let frames = samples.prefix(channelCount).map(\.count).min() else { return }
         var done = 0
         while done < frames {
-            let n = min(frames - done, Self.hopSize - staged)
+            let n = min(frames - done, hopSize - staged)
             for c in 0..<channelCount {
                 samples[c].withUnsafeBufferPointer { source in
                     if let s = source.baseAddress { copy(s + done, stride: 1, count: n, into: c) }
@@ -151,7 +170,7 @@ public final class SoundSpectrum {
 
     /// One sample of a split frame (a channel past the cap is skipped).
     private func put(_ x: Float) {
-        if phase < channelCount { staging[phase * Self.hopSize + staged] = x }
+        if phase < channelCount { staging[phase * hopSize + staged] = x }
         phase += 1
         if phase == streamChannels {
             phase = 0
@@ -163,7 +182,7 @@ public final class SoundSpectrum {
     private func stageInterleaved(_ source: UnsafePointer<Float>, frames: Int) {
         var done = 0
         while done < frames {
-            let n = min(frames - done, Self.hopSize - staged)
+            let n = min(frames - done, hopSize - staged)
             for c in 0..<channelCount {
                 copy(source + done * streamChannels + c, stride: streamChannels, count: n, into: c)
             }
@@ -176,7 +195,7 @@ public final class SoundSpectrum {
     /// strided copy, bit-exact — ≈ C: cblas_scopy).
     private func copy(_ source: UnsafePointer<Float>, stride: Int, count: Int, into channel: Int) {
         var one: Float = 1
-        let offset = channel * Self.hopSize + staged
+        let offset = channel * hopSize + staged
         staging.withUnsafeMutableBufferPointer { out in
             guard let o = out.baseAddress else { return }
             vDSP_vsmul(source, vDSP_Stride(stride), &one, o + offset, 1, vDSP_Length(count))
@@ -185,7 +204,7 @@ public final class SoundSpectrum {
 
     private func advance(by frames: Int) {
         staged += frames
-        if staged == Self.hopSize {
+        if staged == hopSize {
             closeHop()
             staged = 0
         }
@@ -197,7 +216,7 @@ public final class SoundSpectrum {
         staging.withUnsafeMutableBufferPointer { out in
             guard let o = out.baseAddress else { return }
             for c in 0..<channelCount {
-                let sounding = channels[c].consume(hop: o + c * Self.hopSize, plan: plan, fft: fft)
+                let sounding = channels[c].consume(hop: o + c * hopSize, plan: plan, fft: fft, hum: humScratch)
                 anySounding = anySounding || sounding
             }
         }
@@ -207,16 +226,16 @@ public final class SoundSpectrum {
 
     // MARK: Result
 
-    /// What the stream held. Samples after the last whole hop (< 43 ms at
-    /// 48 kHz) count toward each channel's RMS and peak only. Asking again
-    /// gives the same answer; feeding may continue.
+    /// What the stream held. Samples after the last whole hop (under half a
+    /// frame: < 47 ms) count toward each channel's RMS and peak only. Asking
+    /// again gives the same answer; feeding may continue.
     public func finish() -> SoundSpectrumResult {
-        let hopSeconds = Double(Self.hopSize) / Double(sampleRate)
+        let hopSeconds = Double(hopSize) / Double(sampleRate)
         var summaries: [ChannelSummary] = []
         staging.withUnsafeBufferPointer { tail in
             guard let t = tail.baseAddress else { return }
             for c in 0..<channelCount {
-                summaries.append(channels[c].summary(channel: c, tail: t + c * Self.hopSize, tailCount: staged,
+                summaries.append(channels[c].summary(channel: c, tail: t + c * hopSize, tailCount: staged,
                                                      plan: plan, hopSeconds: hopSeconds))
             }
         }
@@ -233,7 +252,7 @@ public final class SoundSpectrum {
     /// Bytes of state held (every buffer is sized at init and never grows).
     var stateBytes: Int {
         let float = MemoryLayout<Float>.size
-        return (staging.count + converted.count) * float + fft.stateBytes
+        return (staging.count + converted.count) * float + fft.stateBytes + humScratch.stateBytes
             + channels.reduce(0) { $0 + $1.stateBytes }
     }
 }
