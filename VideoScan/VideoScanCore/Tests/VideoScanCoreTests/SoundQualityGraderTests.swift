@@ -147,6 +147,13 @@ enum SoundGradeCases {
         .init("balance: 12.1 dB apart is major", .balance, .major) { m, _ in m.channels = sides(-20, -32.1) },
         .init("balance: one side dead is major", .balance, .major) { m, _ in m.channels = sides(-20, SoundDB.floor) },
         .init("balance: one side under the programme floor is dead", .balance, .major) { m, _ in m.channels = sides(-61, -20) },
+        // Review R6: a side under the floor is dead only when it is also the major distance from the other.
+        .init("balance: a side under the floor exactly 12 dB from the other is dead", .balance, .major) { m, _ in
+            m.channels = sides(-48.5, -60.5) },
+        .init("balance: a side under the floor 11.5 dB from the other is quieter (minor), not dead", .balance, .minor) { m, _ in
+            m.channels = sides(-49, -60.5) },
+        .init("balance: both sides at the floor half a dB apart is nothing", .balance, nil) { m, _ in
+            m.channels = sides(-59.8, -60.3) },
         .init("balance: dual mono has no balance to judge", .balance, nil) { m, _ in
             m.channels = sides(-20, -20); m.relation = .identical },
         .init("balance: 5.1 is not judged as a stereo pair", .balance, nil) { m, _ in

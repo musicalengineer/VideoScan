@@ -179,6 +179,10 @@ public enum SoundQualityGrader {
 
     /// A stereo pair's sides 6–12 dB apart; beyond that, or one side dead, major.
     /// Dual mono has no balance; more than two channels are not a pair.
+    /// "Dead" is a side under the programme floor AND at least the major
+    /// distance from the other: the levels are whole-file RMS, so a sparse
+    /// file (an hour holding a minute of talk) sits near the floor on BOTH
+    /// sides, and half a dB between them is not a dead channel.
     static func balance(_ m: SoundMeasurements, _ p: SoundGradePolicy) -> SoundFinding? {
         guard m.channelCount == 2, m.channels.count >= 2, m.relation != .identical else { return nil }
         let levels = [m.channels[0].rmsDBFS, m.channels[1].rmsDBFS]
@@ -186,11 +190,11 @@ public enum SoundQualityGrader {
         guard levels[loud] >= p.programmeFloorDBFS else { return nil }
         let evidence = [SoundEvidence("Left", SoundWords.level(levels[0], "dBFS")),
                         SoundEvidence("Right", SoundWords.level(levels[1], "dBFS"))]
-        if levels[quiet] < p.programmeFloorDBFS {
+        let apart = levels[loud] - levels[quiet]
+        if levels[quiet] < p.programmeFloorDBFS, apart >= p.balanceMajorDB {
             return SoundFinding(kind: .balance, severity: .major,
                                 sentence: "The \(SoundWords.channel(quiet, of: 2)) channel is silent", evidence: evidence)
         }
-        let apart = levels[loud] - levels[quiet]
         guard apart >= p.balanceMinorDB else { return nil }
         return SoundFinding(
             kind: .balance, severity: apart > p.balanceMajorDB ? .major : .minor,
