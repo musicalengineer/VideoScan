@@ -40344,6 +40344,49 @@
         "unknownInsideReport",
         "unknownKeyIgnored"
       ]
+    },
+    {
+      "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/SoundSpectrumTests.swift",
+      "stage": "unit",
+      "suites": [
+        "SoundSpectrumTests",
+        "SoundSpectrumIsolationTests"
+      ],
+      "tests": [
+        "bandwidth",
+        "bandwidthAtAnotherRate",
+        "bassNoteIsNotHum",
+        "boundedState",
+        "chunkSizes",
+        "cleanMusic",
+        "cleanSpeech",
+        "cymbalsAreNotGarbage",
+        "degenerateSignals",
+        "droneIsNotHum",
+        "finishTwice",
+        "garbageInsideSpeech",
+        "garbageOnOneChannel",
+        "hissUnderContinuousMusicIsMissed",
+        "hissUnderSpeech",
+        "humAlone",
+        "humOffSpeed",
+        "humOnOneChannel",
+        "humUnderBassIsMissed",
+        "humUnderSpeech",
+        "inputForms",
+        "invertedPair",
+        "mainsPitchedBassReadsAsHum",
+        "nonFiniteSamples",
+        "oddShapes",
+        "pureSineHum",
+        "quietNoiseIsNotGarbage",
+        "shortBurst",
+        "silence",
+        "tooShort",
+        "topHeavyGarbage",
+        "twoStretches"
+      ]
     }
   ],
   "discovery": "Source declaration inventory; parameterized runtime counts may exceed declaration floors. New tests require explicit reviewed assignment.",
@@ -43142,7 +43185,7 @@
       ],
       "expected_floor": 4241,
       "name": "unit",
-      "package_expected_floor": 1136,
+      "package_expected_floor": 1168,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",
@@ -43285,7 +43328,9 @@
         "VideoScanCoreTests.AVSyncAgreedLevelRound2Tests",
         "VideoScanCoreTests.AVSyncAgreedLevelRound3Tests",
         "VideoScanCoreTests.SoundGradePolicyTests",
-        "VideoScanCoreTests.SoundGradeReportTests"
+        "VideoScanCoreTests.SoundGradeReportTests",
+        "VideoScanCoreTests.SoundSpectrumTests",
+        "VideoScanCoreTests.SoundSpectrumIsolationTests"
       ],
       "selectors": [
         "VideoScanTests/AVKitLinkSensorTests",

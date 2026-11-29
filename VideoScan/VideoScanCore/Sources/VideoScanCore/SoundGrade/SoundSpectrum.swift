@@ -1,0 +1,267 @@
+// SoundSpectrum.swift (VideoScanCore)
+// ONE SENTENCE: the spectrum trackers that ride one streamed decode of a
+// file's sound — feed PCM in chunks of any size, read hum, noise floor,
+// garbage and bandwidth at the end.
+//
+// Design: docs/design/sound_grade.md §2 (what each tracker is for), §11
+// (performance). Pure: no ffmpeg, no file, no catalog. Stage 2 feeds it from
+// the app's one sound decode (SoundContinuityAnalyzer's s32le pipe chunks →
+// `feed(interleavedS32:)`).
+//
+// HOW IT WORKS
+//   * Every channel is read on its own (never summed: an inverted pair would
+//     cancel). Samples are staged into hops of 2 048; every hop closes one
+//     4 096-sample frame (Hann window, 50 % overlap, vDSP real FFT). Frames
+//     sit at fixed sample positions, so the result does not depend on how
+//     the caller chunked the input.
+//   * Per frame: level (RMS), spectral flatness in 300 Hz–4 kHz, share of
+//     energy above 8 kHz. A frame under the digital-silence floor is not
+//     transformed at all.
+//       - NOISE FLOOR: a fixed-bin histogram of frame levels (0.25 dB bins)
+//         with each bin's summed flatness beside it gives the mean level of
+//         the quietest and loudest 10 % and the flatness of the quiet ones —
+//         deterministic percentiles with no sorting and no growing list.
+//       - GARBAGE: frames that are loud AND (flat OR top-heavy), in runs.
+//       - BANDWIDTH: the mean power spectrum of the sounding frames.
+//   * HUM needs finer bins than a 4 096-point frame at 48 kHz gives (11.7 Hz:
+//     50 and 60 Hz would share a bin). So each channel is also low-passed and
+//     decimated to about 2 kHz (vDSP_desamp, windowed sinc) and transformed
+//     in 4 096-point frames there: 2 s windows, 0.5 Hz bins. Per bin the
+//     GEOMETRIC mean over frames is kept (the mean of the log), so loud
+//     programme passing through a bin does not hide a steady line and a
+//     bass note that comes and goes does not make one.
+//
+// MEMORY (worst case, independent of the file's length — the test
+// `boundedState` holds it): per channel about 95 KB (a hop of staging, one
+// frame, the mean spectrum, the histogram, the decimator's carry, one hum
+// frame, the hum log sums); shared scratch about 110 KB. Stereo ≈ 300 KB;
+// the 32-channel cap ≈ 3.2 MB. Nothing is buffered beyond one frame.
+//
+// A class, not a struct: it owns an FFT plan that must be destroyed once
+// (≈ a C++ object with a destructor; do not copy it, do not share it across
+// threads — the caller serialises, as SoundContinuityTally does with a lock).
+//
+// Changing how anything here is measured changes stored grades: bump
+// `SoundGradeReport.currentAnalyzerVersion`.
+
+import Accelerate
+import Foundation
+
+public final class SoundSpectrum {
+    /// Samples per frame (the FFT size) and between frames.
+    public static let frameSize = 4_096
+    public static let hopSize = 2_048
+    /// More channels than this are ignored (the continuity pass's own cap).
+    public static let maxChannels = 32
+
+    public let channelCount: Int
+    public let sampleRate: Int
+
+    private let plan: SpectrumPlan
+    private let fft: SpectrumFFT
+    private var channels: [ChannelSpectrum]
+    /// One hop per channel, planar: channel c at [c·hop ..< (c+1)·hop].
+    private var staging: [Float]
+    /// Frames (one sample per channel) staged so far in the open hop.
+    private var staged = 0
+    /// The channel the next interleaved sample belongs to (a chunk may end mid-frame).
+    private var phase = 0
+    private var hops = 0
+    private var soundingFrames = 0
+    private var converted: [Float]
+
+    /// `channels` is clamped to 1…32 and `sampleRate` to ≥ 1; the policy
+    /// supplies the floors and the garbage and hum thresholds.
+    public init(channels: Int, sampleRate: Int, policy: SoundGradePolicy = .default) {
+        channelCount = min(max(channels, 1), Self.maxChannels)
+        self.sampleRate = max(sampleRate, 1)
+        let plan = SpectrumPlan(sampleRate: self.sampleRate, policy: policy)
+        self.plan = plan
+        fft = SpectrumFFT(plan: plan)
+        self.channels = (0..<channelCount).map { _ in ChannelSpectrum(plan: plan) }
+        staging = [Float](repeating: 0, count: channelCount * Self.hopSize)
+        converted = [Float](repeating: 0, count: 8_192)
+    }
+
+    // MARK: Feeding
+
+    /// Interleaved Float PCM (−1…1). Any length: a chunk may end mid-frame.
+    public func feed(interleaved samples: UnsafeBufferPointer<Float>) {
+        guard let base = samples.baseAddress else { return }
+        var at = 0
+        while at < samples.count, phase != 0 {   // finish the frame the last chunk split
+            put(base[at])
+            at += 1
+        }
+        let whole = (samples.count - at) / channelCount
+        stageInterleaved(base + at, frames: whole)
+        at += whole * channelCount
+        while at < samples.count {
+            put(base[at])
+            at += 1
+        }
+    }
+
+    public func feed(interleaved samples: [Float]) {
+        samples.withUnsafeBufferPointer { feed(interleaved: $0) }
+    }
+
+    /// Interleaved signed 32-bit PCM (ffmpeg's s32le, host byte order),
+    /// scaled to −1…1.
+    public func feed(interleavedS32 samples: UnsafeBufferPointer<Int32>) {
+        guard let base = samples.baseAddress else { return }
+        var scale = Float(1.0 / 2_147_483_648.0)
+        var at = 0
+        while at < samples.count {
+            let n = min(converted.count, samples.count - at)
+            converted.withUnsafeMutableBufferPointer { out in
+                guard let o = out.baseAddress else { return }
+                vDSP_vflt32(base + at, 1, o, 1, vDSP_Length(n))
+                vDSP_vsmul(o, 1, &scale, o, 1, vDSP_Length(n))
+                feed(interleaved: UnsafeBufferPointer(start: o, count: n))
+            }
+            at += n
+        }
+    }
+
+    /// One array per channel, all the same length (the shortest wins; a
+    /// call with fewer arrays than channels is ignored).
+    public func feed(planar samples: [[Float]]) {
+        guard samples.count >= channelCount, let frames = samples.prefix(channelCount).map(\.count).min() else { return }
+        var done = 0
+        while done < frames {
+            let n = min(frames - done, Self.hopSize - staged)
+            for c in 0..<channelCount {
+                samples[c].withUnsafeBufferPointer { source in
+                    if let s = source.baseAddress { copy(s + done, stride: 1, count: n, into: c) }
+                }
+            }
+            advance(by: n)
+            done += n
+        }
+    }
+
+    /// One sample of a split frame.
+    private func put(_ x: Float) {
+        staging[phase * Self.hopSize + staged] = x
+        phase += 1
+        if phase == channelCount {
+            phase = 0
+            advance(by: 1)
+        }
+    }
+
+    /// Whole interleaved frames into the staging hops, closing each as it fills.
+    private func stageInterleaved(_ source: UnsafePointer<Float>, frames: Int) {
+        var done = 0
+        while done < frames {
+            let n = min(frames - done, Self.hopSize - staged)
+            for c in 0..<channelCount {
+                copy(source + done * channelCount + c, stride: channelCount, count: n, into: c)
+            }
+            advance(by: n)
+            done += n
+        }
+    }
+
+    /// `count` samples at `stride` into one channel's open hop (×1.0: a
+    /// strided copy, bit-exact — ≈ C: cblas_scopy).
+    private func copy(_ source: UnsafePointer<Float>, stride: Int, count: Int, into channel: Int) {
+        var one: Float = 1
+        let offset = channel * Self.hopSize + staged
+        staging.withUnsafeMutableBufferPointer { out in
+            guard let o = out.baseAddress else { return }
+            vDSP_vsmul(source, vDSP_Stride(stride), &one, o + offset, 1, vDSP_Length(count))
+        }
+    }
+
+    private func advance(by frames: Int) {
+        staged += frames
+        if staged == Self.hopSize {
+            closeHop()
+            staged = 0
+        }
+    }
+
+    /// A full hop for every channel: one more frame each.
+    private func closeHop() {
+        var anySounding = false
+        staging.withUnsafeMutableBufferPointer { out in
+            guard let o = out.baseAddress else { return }
+            for c in 0..<channelCount {
+                let sounding = channels[c].consume(hop: o + c * Self.hopSize, plan: plan, fft: fft)
+                anySounding = anySounding || sounding
+            }
+        }
+        hops += 1
+        if anySounding { soundingFrames += 1 }
+    }
+
+    // MARK: Result
+
+    /// What the stream held. Samples after the last whole hop (< 43 ms at
+    /// 48 kHz) count toward each channel's RMS and peak only. Asking again
+    /// gives the same answer; feeding may continue.
+    public func finish() -> SoundSpectrumResult {
+        let hopSeconds = Double(Self.hopSize) / Double(sampleRate)
+        var summaries: [ChannelSummary] = []
+        staging.withUnsafeBufferPointer { tail in
+            guard let t = tail.baseAddress else { return }
+            for c in 0..<channelCount {
+                summaries.append(channels[c].summary(channel: c, tail: t + c * Self.hopSize, tailCount: staged,
+                                                     plan: plan, hopSeconds: hopSeconds))
+            }
+        }
+        return SoundSpectrumResult(
+            analyzedSeconds: hops >= 2 ? Double(hops) * hopSeconds : 0,
+            soundingSeconds: Double(soundingFrames) * hopSeconds,
+            channels: summaries.map(\.level),
+            hum: SpectrumReduce.hum(summaries, plan: plan),
+            noise: SpectrumReduce.noise(summaries, plan: plan),
+            garbage: SpectrumReduce.garbage(summaries),
+            bandwidth: SpectrumReduce.bandwidth(summaries))
+    }
+
+    /// Bytes of state held (every buffer is sized at init and never grows).
+    var stateBytes: Int {
+        let float = MemoryLayout<Float>.size
+        return (staging.count + converted.count) * float + fft.stateBytes
+            + channels.reduce(0) { $0 + $1.stateBytes }
+    }
+}
+
+// MARK: - Which channel's fact is reported
+
+/// Each fact is reported for the channel it is worst on.
+enum SpectrumReduce {
+    /// The hum that stands (line and steadiness) closest under its
+    /// programme; when none stands, the strongest line (shown, not judged).
+    static func hum(_ all: [ChannelSummary], plan: SpectrumPlan) -> SoundHum? {
+        let found = all.compactMap(\.hum)
+        let standing = found.filter { $0.lineDB >= plan.humLineMinDB && $0.presentFraction >= plan.humMinPresence }
+        if let worst = standing.min(by: { $0.underProgrammeDB < $1.underProgrammeDB }) { return worst }
+        return found.max { $0.lineDB < $1.lineDB }
+    }
+
+    /// The lowest estimate among channels whose quiet frames are noise-like;
+    /// when none is, the lowest of all (shown, not judged).
+    static func noise(_ all: [ChannelSummary], plan: SpectrumPlan) -> SoundNoiseFloor? {
+        let found = all.compactMap(\.noise)
+        let noisy = found.filter { $0.quietFlatness >= plan.noiseMinFlatness }
+        return (noisy.isEmpty ? found : noisy).min { $0.snrDB < $1.snrDB }
+    }
+
+    /// The channel with the most garbage (the first, when none has any).
+    static func garbage(_ all: [ChannelSummary]) -> SoundGarbage {
+        var worst = SoundGarbage()
+        for summary in all where summary.garbage.totalSeconds > worst.totalSeconds { worst = summary.garbage }
+        return worst
+    }
+
+    /// The widest channel: the sound is narrow only when every channel is.
+    static func bandwidth(_ all: [ChannelSummary]) -> SoundBandwidth? {
+        var widest: SoundBandwidth?
+        for band in all.compactMap(\.bandwidth) where band.ceilingHz > (widest?.ceilingHz ?? -1) { widest = band }
+        return widest
+    }
+}
