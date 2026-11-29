@@ -371,5 +371,6 @@ struct FootageFolderTableGateTests {
         #expect(!MediaFileOperationKind.compare.writesCatalog)
         #expect(!MediaFileOperationKind.findMaster.writesCatalog, "Find Master reads the sound-print sidecar and writes nothing")
         #expect(!MediaFileOperationKind.checkAVSync.writesCatalog, "Check A/V Sync reads two files; its results are session memory + the log")
+        #expect(!MediaFileOperationKind.gradeSound.writesCatalog, "Check Sound Quality reads one file; its grades are session memory + the log")
     }
 }
