@@ -295,8 +295,13 @@ struct SoundQualityGraderTests {
     func notGraded() {
         var none = SoundGradeCases.clean()
         none.hasSound = false
+        // Review R3: "silent" is said from the levels — no channel reaches the programme floor.
         var silent = SoundGradeCases.clean()
         silent.soundingSeconds = 0
+        silent.channels = SoundGradeCases.sides(SoundDB.floor, -60.1)
+        // No sounding time but a loud channel (a clip shorter than one frame): too short, never "silent".
+        var loudButUnframed = SoundGradeCases.clean()
+        loudButUnframed.soundingSeconds = 0
         var stopped = SoundGradeCases.clean()
         stopped.decodeStoppedEarly = true
         stopped.clicks.count = 5_000      // a fault measured on the part that was read
@@ -307,6 +312,7 @@ struct SoundQualityGraderTests {
 
         let expectations: [(SoundMeasurements, SoundNotGraded?)] = [
             (none, .noSound), (silent, .silent), (stopped, .decodeStoppedEarly), (short, .tooShort), (enough, nil),
+            (loudButUnframed, .tooShort),
             (SoundMeasurements(), .silent), (SoundMeasurements(hasSound: false), .noSound),
         ]
         for (m, reason) in expectations {
@@ -318,6 +324,7 @@ struct SoundQualityGraderTests {
         // The strongest reason wins.
         var both = stopped
         both.soundingSeconds = 0
+        both.channels = []
         #expect(SoundQualityGrader.grade(both).notGraded == .decodeStoppedEarly)
         both.hasSound = false
         #expect(SoundQualityGrader.grade(both).notGraded == .noSound)
@@ -350,9 +357,13 @@ struct SoundQualityGraderTests {
         #expect(report.grade != nil)
         #expect(report.findings.contains { $0.kind == .overFullScale })
         m = SoundGradeCases.clean()
+        // No usable sounding time: never a letter. Which reason is said comes from the levels (review R3):
+        // loud channels → too short; no level reaching the floor (or NaN levels) → silent.
         m.soundingSeconds = -.infinity
-        #expect(SoundQualityGrader.grade(m).notGraded == .silent)
+        #expect(SoundQualityGrader.grade(m).notGraded == .tooShort)
         m.soundingSeconds = .nan
+        #expect(SoundQualityGrader.grade(m).notGraded == .tooShort)
+        m.channels = [SoundChannelLevel(rmsDBFS: .nan, peakDBFS: .nan), SoundChannelLevel(rmsDBFS: -80, peakDBFS: -70)]
         #expect(SoundQualityGrader.grade(m).notGraded == .silent)
     }
 

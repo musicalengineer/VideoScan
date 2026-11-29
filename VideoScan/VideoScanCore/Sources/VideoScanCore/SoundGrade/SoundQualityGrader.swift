@@ -49,9 +49,17 @@ public enum SoundQualityGrader {
     static func notGraded(_ m: SoundMeasurements, _ p: SoundGradePolicy) -> SoundNotGraded? {
         if !m.hasSound { return .noSound }
         if m.decodeStoppedEarly { return .decodeStoppedEarly }
-        if !(m.soundingSeconds > 0) { return .silent }
+        if !(m.soundingSeconds > 0) { return isSilent(m, p) ? .silent : .tooShort }
         if m.soundingSeconds < p.minSoundingSeconds { return .tooShort }
         return nil
+    }
+
+    /// "Silent throughout" is said from the levels, not from the sounding
+    /// time alone: a clip shorter than one analysis frame has no sounding
+    /// time however loud it is. Silent = no channel's RMS reaches the
+    /// programme floor (no levels at all: nothing was heard).
+    static func isSilent(_ m: SoundMeasurements, _ p: SoundGradePolicy) -> Bool {
+        !m.channels.contains { $0.rmsDBFS >= p.programmeFloorDBFS }
     }
 
     /// Shown, never graded: most VHS and DV family tape is mono.
