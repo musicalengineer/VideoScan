@@ -40317,6 +40317,33 @@
         "scatterIsNotAnOffset",
         "zeroDurationIsUnknown"
       ]
+    },
+    {
+      "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/SoundGradePolicyTests.swift",
+      "stage": "unit",
+      "suites": [
+        "SoundGradePolicyTests",
+        "SoundGradeReportTests"
+      ],
+      "tests": [
+        "codable",
+        "codable",
+        "encodedKeys",
+        "findingKeys",
+        "finiteLevels",
+        "identity",
+        "identityOfAnotherVersion",
+        "missingFieldDecodesToDefault",
+        "pinned",
+        "rawStrings",
+        "stale",
+        "summary",
+        "tableIsComplete",
+        "unknownFindingKind",
+        "unknownInsideReport",
+        "unknownKeyIgnored"
+      ]
     }
   ],
   "discovery": "Source declaration inventory; parameterized runtime counts may exceed declaration floors. New tests require explicit reviewed assignment.",
@@ -43115,7 +43142,7 @@
       ],
       "expected_floor": 4241,
       "name": "unit",
-      "package_expected_floor": 1120,
+      "package_expected_floor": 1136,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",
@@ -43256,7 +43283,9 @@
         "VideoScanCoreTests.AVSyncAgreedLevelTests",
         "VideoScanCoreTests.AVSyncAgreedLevelReviewTests",
         "VideoScanCoreTests.AVSyncAgreedLevelRound2Tests",
-        "VideoScanCoreTests.AVSyncAgreedLevelRound3Tests"
+        "VideoScanCoreTests.AVSyncAgreedLevelRound3Tests",
+        "VideoScanCoreTests.SoundGradePolicyTests",
+        "VideoScanCoreTests.SoundGradeReportTests"
       ],
       "selectors": [
         "VideoScanTests/AVKitLinkSensorTests",
