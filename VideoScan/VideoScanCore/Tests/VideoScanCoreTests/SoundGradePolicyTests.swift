@@ -188,7 +188,7 @@ struct SoundGradeReportTests {
             "clipping", "hum", "noiseFloor", "garbage", "crackle", "dropouts", "repeatedBlocks", "timingJumps",
             "balance", "invertedChannel", "dcOffset", "veryQuiet", "overFullScale", "narrowBandwidth",
         ])
-        #expect(SoundNotGraded.names.map(\.1) == ["noSound", "silent", "decodeStoppedEarly", "tooShort"])
+        #expect(SoundNotGraded.names.map(\.1) == ["noSound", "silent", "decodeStoppedEarly", "tooShort", "notMeasured"])
         #expect(SoundGrade.allCases.map(\.rawValue) == ["A", "B", "C"])
         // design §7: CHECK (sync IN ('good','suspicious','intermittent','bad','notEnoughEvidence'))
         #expect(SoundSyncState.allCases.map(\.rawValue) == ["good", "suspicious", "intermittent", "bad", "notEnoughEvidence"])

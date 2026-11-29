@@ -46,12 +46,15 @@ public enum SoundNotGraded: Hashable, Sendable, Codable {
     case decodeStoppedEarly
     /// Less sounding time than the policy needs.
     case tooShort
+    /// The spectrum trackers did not run: hum, hiss, garbage and bandwidth
+    /// were never looked for, so "nothing found" would not be evidence.
+    case notMeasured
     /// A reason a newer analyzer wrote.
     case unknown(String)
 
     static let names: [(SoundNotGraded, String)] = [
         (.noSound, "noSound"), (.silent, "silent"), (.decodeStoppedEarly, "decodeStoppedEarly"),
-        (.tooShort, "tooShort"),
+        (.tooShort, "tooShort"), (.notMeasured, "notMeasured"),
     ]
 
     /// Never fails: a string this build does not know becomes `.unknown`.
@@ -69,6 +72,7 @@ public enum SoundNotGraded: Hashable, Sendable, Codable {
             (.noSound, "no sound track"), (.silent, "silent throughout"),
             (.decodeStoppedEarly, "the sound could not be read to the end"),
             (.tooShort, "too little sound to judge"),
+            (.notMeasured, "the sound was not fully measured"),
         ]
         return table.first { $0.0 == self }?.1 ?? "not graded (\(rawValue))"
     }

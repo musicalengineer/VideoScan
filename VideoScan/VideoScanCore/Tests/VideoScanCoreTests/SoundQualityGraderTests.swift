@@ -313,7 +313,8 @@ struct SoundQualityGraderTests {
         let expectations: [(SoundMeasurements, SoundNotGraded?)] = [
             (none, .noSound), (silent, .silent), (stopped, .decodeStoppedEarly), (short, .tooShort), (enough, nil),
             (loudButUnframed, .tooShort),
-            (SoundMeasurements(), .silent), (SoundMeasurements(hasSound: false), .noSound),
+            (SoundMeasurements(spectrum: SoundSpectrumResult()), .silent), (SoundMeasurements(hasSound: false), .noSound),
+            (SoundMeasurements(), .notMeasured),
         ]
         for (m, reason) in expectations {
             let report = SoundQualityGrader.grade(m)
@@ -330,13 +331,24 @@ struct SoundQualityGraderTests {
         #expect(SoundQualityGrader.grade(both).notGraded == .noSound)
     }
 
-    @Test("no spectrum (the trackers did not run): the other rules still grade")
+    // Review R5: this test used to pin "A" here. With no spectrum, hum, hiss, garbage and bandwidth were
+    // never looked for, so "A: nothing found" was a fact with no evidence behind it.
+    @Test("no spectrum (the trackers did not run): no letter — 'the sound was not fully measured'")
     func withoutSpectrum() {
         var m = SoundGradeCases.clean()
         m.spectrum = nil
-        #expect(SoundQualityGrader.grade(m).grade == .a)
-        m.relation = .inverted
-        #expect(SoundQualityGrader.grade(m).grade == .c)
+        var report = SoundQualityGrader.grade(m)
+        #expect(report.grade == nil && report.notGraded == .notMeasured && report.findings.isEmpty)
+        #expect(report.sentence == "not graded: the sound was not fully measured")
+        m.relation = .inverted                 // a fault another tracker found does not make a letter either
+        report = SoundQualityGrader.grade(m)
+        #expect(report.grade == nil && report.notGraded == .notMeasured)
+        // The stronger reasons still win.
+        m.decodeStoppedEarly = true
+        #expect(SoundQualityGrader.grade(m).notGraded == .decodeStoppedEarly)
+        // The stored string is stable and round-trips.
+        #expect(SoundNotGraded.notMeasured.rawValue == "notMeasured")
+        #expect(SoundNotGraded(rawValue: "notMeasured") == .notMeasured)
     }
 
     @Test("poisoned numbers (NaN, infinity, negative time, missing channels) never crash and never invent a grade A fault-free")

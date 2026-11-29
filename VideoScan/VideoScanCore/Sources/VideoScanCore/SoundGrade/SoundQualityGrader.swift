@@ -49,6 +49,9 @@ public enum SoundQualityGrader {
     static func notGraded(_ m: SoundMeasurements, _ p: SoundGradePolicy) -> SoundNotGraded? {
         if !m.hasSound { return .noSound }
         if m.decodeStoppedEarly { return .decodeStoppedEarly }
+        // No spectrum: hum, hiss, garbage and bandwidth were never looked for (and the sounding time
+        // is theirs to measure), so neither a letter nor "silent" would be evidence (hard rule 1).
+        if m.spectrum == nil { return .notMeasured }
         if !(m.soundingSeconds > 0) { return isSilent(m, p) ? .silent : .tooShort }
         if m.soundingSeconds < p.minSoundingSeconds { return .tooShort }
         return nil
