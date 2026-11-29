@@ -131,13 +131,21 @@ public struct SoundNoiseFloor: Codable, Sendable, Equatable {
     public var snrDB: Double
     /// Spectral flatness (0…1) of the quiet frames: hiss ≈ 1, tones ≈ 0.
     public var quietFlatness: Double
+    /// Spectral flatness (0…1) of the LOUD frames. A noise floor needs a
+    /// programme above it: when the loudest frames are noise-like too, the
+    /// sound IS the noise (rain, surf, applause, wind) and the estimate
+    /// above says nothing about a floor. Optional: added after the first
+    /// rows' shape (nil = not recorded; the estimate is judged without it).
+    public var loudFlatness: Double?
 
-    public init(channel: Int, quietLevelDBFS: Double, loudLevelDBFS: Double, snrDB: Double, quietFlatness: Double) {
+    public init(channel: Int, quietLevelDBFS: Double, loudLevelDBFS: Double, snrDB: Double, quietFlatness: Double,
+                loudFlatness: Double? = nil) {
         self.channel = channel
         self.quietLevelDBFS = quietLevelDBFS
         self.loudLevelDBFS = loudLevelDBFS
         self.snrDB = snrDB
         self.quietFlatness = quietFlatness
+        self.loudFlatness = loudFlatness
     }
 }
 

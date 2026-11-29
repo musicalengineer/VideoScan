@@ -182,12 +182,45 @@ struct SoundSpectrumTests {
         #expect(abs((r.garbage.firstStartSeconds.first ?? 0) - 8) <= 0.1)
     }
 
+    // Review R1 changed this fixture: it was peak 0.9 (−8.7 dBFS) inside music at −14 dBFS, which the first
+    // loud line (−20 dBFS) called garbage. Garbage now has to stand out of the file — near full scale, or
+    // 10 dB over the file's median — so the same stretch (peak 1.0, −7.8 dBFS) sits in quieter music (−24).
     @Test("three seconds of top-heavy noise (not flat, nearly all above 8 kHz) is garbage too")
     func topHeavyGarbage() {
-        let garbage = SoundSynth.topHeavyNoise(seconds: 3, seed: 42, amplitude: 0.9)
-        let r = SoundFixtures.analyse(SoundSynth.replacing(SoundFixtures.music, at: 12, with: garbage))
+        let garbage = SoundSynth.topHeavyNoise(seconds: 3, seed: 42, amplitude: 1)
+        #expect(abs(SoundSynth.rmsDB(garbage) + 7.8) < 0.1, "level \(SoundSynth.rmsDB(garbage))")
+        let quietMusic = SoundSynth.atLevel(SoundFixtures.music, dBFS: -24)
+        let r = SoundFixtures.analyse(SoundSynth.replacing(quietMusic, at: 12, with: garbage))
         #expect(abs(r.garbage.totalSeconds - 3) <= 0.15, "total \(r.garbage.totalSeconds)")
         #expect(abs(r.garbage.longestStartSeconds - 12) <= 0.1)
+    }
+
+    @Test("KNOWN LIMIT: the same top-heavy stretch only 6 dB over LOUD music, and short of full scale, is not called garbage")
+    func harshStretchOverLoudMusicIsMissed() {
+        // −7.8 dBFS over music whose median frame is about −14: neither 10 dB over the file nor at −6 dBFS.
+        // The price of not calling loud steady noise (rain at −15 dBFS) garbage; calibrate on real files.
+        let garbage = SoundSynth.topHeavyNoise(seconds: 3, seed: 42, amplitude: 1)
+        let r = SoundFixtures.analyse(SoundSynth.replacing(SoundFixtures.music, at: 12, with: garbage))
+        #expect(r.garbage.totalSeconds == 0, "if this now reads as garbage the limit is gone: update the report and this test")
+    }
+
+    @Test("garbage must stand out of the file: steady white noise is not garbage until it sits at full scale",
+          arguments: [(-15.0, false), (-8.0, false), (-6.5, false), (-5.5, true), (-4.77, true)])
+    func steadyLoudNoise(dBFS: Double, garbage: Bool) {
+        // Its own median: never "10 dB over the file". From −6 dBFS up nothing tells it from wrongly decoded PCM.
+        let r = SoundFixtures.analyse(SoundSynth.hiss(seconds: 10, seed: 48, dBFS: dBFS))
+        #expect((r.garbage.totalSeconds > 9.5) == garbage, "\(dBFS) dBFS: \(r.garbage)")
+        if !garbage { #expect(r.garbage == SoundGarbage()) }
+    }
+
+    @Test("a quiet file's garbage need not reach full scale: 3 s of noise at −8 dBFS inside speech is far over the file")
+    func garbageWellOverAQuietFile() {
+        let noise = SoundSynth.hiss(seconds: 3, seed: 49, dBFS: -8)
+        let r = SoundFixtures.analyse(SoundSynth.replacing(SoundFixtures.speech, at: 8, with: noise))
+        #expect(abs(r.garbage.totalSeconds - 3) <= 0.15 && r.garbage.runs == 1, "\(r.garbage)")
+        // …and the same noise at −12 dBFS is under the loud line: not garbage at any distance from the file.
+        let softer = SoundSynth.hiss(seconds: 3, seed: 49, dBFS: -12)
+        #expect(SoundFixtures.analyse(SoundSynth.replacing(SoundFixtures.speech, at: 8, with: softer)).garbage.totalSeconds == 0)
     }
 
     @Test("two stretches of garbage: both counted, the longer one named, the first few listed")
@@ -219,13 +252,24 @@ struct SoundSpectrumTests {
         #expect(r.garbage.channel == 1 && abs(r.garbage.totalSeconds - 3) <= 0.15)
     }
 
+    // Review R1 raised the loud line to −9 dBFS, over this fixture's −14: it would now pass on level alone.
+    // What the test is FOR is the shape (cymbals are neither flat nor top-heavy for half a second), so it
+    // also runs under a policy whose loud and full-scale lines are the old −20 dBFS: level out of the way.
     @Test("bright music with a cymbal on every beat is NOT garbage, though it is loud")
     func cymbalsAreNotGarbage() {
-        #expect(SoundSynth.rmsDB(SoundFixtures.brightMusic) > SoundGradePolicy.default.garbageLoudDBFS + 3)
+        var byShapeAlone = SoundGradePolicy()
+        byShapeAlone.garbageLoudDBFS = -20
+        byShapeAlone.garbageFullScaleDBFS = -20
+        #expect(SoundSynth.rmsDB(SoundFixtures.brightMusic) > byShapeAlone.garbageLoudDBFS + 3)
         #expect(SoundSynth.peak(SoundFixtures.brightMusic) < 1)
-        let r = SoundFixtures.analyse(SoundFixtures.brightMusic)
-        #expect(r.garbage.totalSeconds == 0 && r.garbage.runs == 0, "garbage \(r.garbage)")
-        #expect(!standsAsHum(r.hum))
+        for policy in [byShapeAlone, .default] {
+            let r = SoundFixtures.analyse(SoundFixtures.brightMusic, policy: policy)
+            #expect(r.garbage.totalSeconds == 0 && r.garbage.runs == 0, "garbage \(r.garbage)")
+            #expect(!standsAsHum(r.hum))
+        }
+        // The level really is out of the way under that policy: white noise at this music's level is garbage there.
+        let noise = SoundFixtures.analyse(SoundSynth.hiss(seconds: 10, seed: 50, dBFS: -14), policy: byShapeAlone)
+        #expect(noise.garbage.totalSeconds > 9.5)
     }
 
     // MARK: Bandwidth

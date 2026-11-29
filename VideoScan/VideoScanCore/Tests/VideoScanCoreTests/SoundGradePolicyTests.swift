@@ -28,7 +28,7 @@ struct SoundGradePolicyTests {
         "humLineMinDB": 20, "humHarmonicMinDB": 10, "humMinPresence": 0.6,
         "humMinorWithinDB": 30, "humMajorWithinDB": 12,
         "noisePercentile": 0.10, "noiseMinorSNRDB": 30, "noiseMajorSNRDB": 15, "noiseMinFlatness": 0.4,
-        "garbageLoudDBFS": -20, "garbageFlatness": 0.85, "garbageHighBandFraction": 0.5,
+        "garbageLoudDBFS": -9, "garbageFlatness": 0.85, "garbageHighBandFraction": 0.5,
         "garbageHighBandHz": 8_000, "garbageMinRunSeconds": 0.5, "garbageMajorSeconds": 2,
         "garbageMajorFraction": 0.05,
         "crackleMinorPerMinute": 5, "crackleMajorPerMinute": 60,
@@ -39,6 +39,9 @@ struct SoundGradePolicyTests {
         "truePeakMinorDBTP": 0,
         "bandwidthNegligibleDB": 50, "narrowBandwidthHz": 5_000,
         "monoCorrelation": 0.98,
+        // Review R1 (before anything was stored, so still version 1): a noise floor needs a programme above
+        // it; garbage is near full scale or well over the file's own median (and its loud line rose from −20).
+        "noiseMaxLoudFlatness": 0.6, "garbageOverMedianDB": 10, "garbageFullScaleDBFS": -6,
     ]
 
     @Test("the default policy is pinned to its version — change a default or add a field, bump the version")
@@ -324,6 +327,17 @@ struct SoundGradeReportTests {
         #expect(try JSONDecoder().decode(SoundQualityReport.self, from: json) == silent)
         #expect(Set(((try JSONSerialization.jsonObject(with: json) as? [String: Any]) ?? [:]).keys)
                 == ["notGraded", "findings", "facts"])
+    }
+
+    @Test("a stored noise floor from before `loudFlatness` existed still decodes (the field is optional)")
+    func noiseFloorWithoutLoudFlatness() throws {
+        let old = Data(#"{"channel":0,"quietLevelDBFS":-62,"loudLevelDBFS":-14,"snrDB":48,"quietFlatness":0.7}"#.utf8)
+        let noise = try JSONDecoder().decode(SoundNoiseFloor.self, from: old)
+        #expect(noise == SoundNoiseFloor(channel: 0, quietLevelDBFS: -62, loudLevelDBFS: -14, snrDB: 48, quietFlatness: 0.7))
+        #expect(noise.loudFlatness == nil)
+        let new = SoundNoiseFloor(channel: 1, quietLevelDBFS: -40, loudLevelDBFS: -15, snrDB: 25, quietFlatness: 0.9,
+                                  loudFlatness: 0.1)
+        #expect(try JSONDecoder().decode(SoundNoiseFloor.self, from: JSONEncoder().encode(new)) == new)
     }
 
     @Test("stale: an older analyzer or another policy")

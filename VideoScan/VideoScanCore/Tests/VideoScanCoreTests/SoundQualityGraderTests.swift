@@ -74,8 +74,9 @@ enum SoundGradeCases {
             m.spectrum?.hum = hum(under: 5, present: 0.59) },
     ]
 
-    static func noise(_ snr: Double, flatness: Double = 0.7) -> SoundNoiseFloor {
-        SoundNoiseFloor(channel: 0, quietLevelDBFS: -14 - snr, loudLevelDBFS: -14, snrDB: snr, quietFlatness: flatness)
+    static func noise(_ snr: Double, flatness: Double = 0.7, loudFlatness: Double? = nil) -> SoundNoiseFloor {
+        SoundNoiseFloor(channel: 0, quietLevelDBFS: -14 - snr, loudLevelDBFS: -14, snrDB: snr, quietFlatness: flatness,
+                        loudFlatness: loudFlatness)
     }
 
     static let noiseCases: [SoundGradeCase] = [
@@ -88,6 +89,15 @@ enum SoundGradeCases {
             m.spectrum?.noise = noise(10, flatness: 0.4) },
         .init("noise: quiet frames 0.39 flat are programme, not a noise floor", .noiseFloor, nil) { m, _ in
             m.spectrum?.noise = noise(10, flatness: 0.39) },
+        // Review R1: a noise floor needs a programme above it.
+        .init("noise: loud frames 0.59 flat are programme over a floor — judged", .noiseFloor, .major) { m, _ in
+            m.spectrum?.noise = noise(10, loudFlatness: 0.59) },
+        .init("noise: loud frames exactly 0.6 flat — the sound IS noise (rain, surf): no finding", .noiseFloor, nil) { m, _ in
+            m.spectrum?.noise = noise(2, flatness: 0.95, loudFlatness: 0.6) },
+        .init("noise: loud frames 0.95 flat: no finding however close the tenths", .noiseFloor, nil) { m, _ in
+            m.spectrum?.noise = noise(0.1, flatness: 0.95, loudFlatness: 0.95) },
+        .init("noise: a row with no loud flatness recorded is judged without it", .noiseFloor, .minor) { m, _ in
+            m.spectrum?.noise = noise(20, loudFlatness: nil) },
     ]
 
     static func garbage(longest: Double, total: Double) -> SoundGarbage {

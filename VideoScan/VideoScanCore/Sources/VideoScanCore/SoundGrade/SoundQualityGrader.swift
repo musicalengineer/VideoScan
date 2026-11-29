@@ -129,8 +129,13 @@ public enum SoundQualityGrader {
     }
 
     /// Signal-to-noise estimate < 30 dB, the quiet frames noise-like; < 15 dB major.
+    /// A noise floor needs a programme above it: when the loud frames are
+    /// noise-like too, the sound IS noise (rain, surf, applause) — any steady
+    /// sound has its loudest tenth close to its quietest — and there is no
+    /// finding. A row with no loud flatness recorded is judged without it.
     static func noiseFloor(_ m: SoundMeasurements, _ p: SoundGradePolicy) -> SoundFinding? {
         guard let noise = m.spectrum?.noise, noise.quietFlatness >= p.noiseMinFlatness,
+              !((noise.loudFlatness ?? 0) >= p.noiseMaxLoudFlatness),
               let severity = severity(-noise.snrDB, over: -p.noiseMinorSNRDB, -p.noiseMajorSNRDB) else { return nil }
         return SoundFinding(
             kind: .noiseFloor, severity: severity,
@@ -139,6 +144,7 @@ public enum SoundQualityGrader {
                        SoundEvidence("Quietest tenth", SoundWords.level(noise.quietLevelDBFS, "dBFS")),
                        SoundEvidence("Loudest tenth", SoundWords.level(noise.loudLevelDBFS, "dBFS")),
                        SoundEvidence("Flatness of the quiet parts", String(format: "%.2f", noise.quietFlatness))]
+                + (noise.loudFlatness.map { [SoundEvidence("Flatness of the loud parts", String(format: "%.2f", $0))] } ?? [])
                 + SoundWords.channelEvidence(noise.channel, m))
     }
 

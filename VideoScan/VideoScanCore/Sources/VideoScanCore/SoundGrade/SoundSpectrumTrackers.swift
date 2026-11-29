@@ -103,6 +103,8 @@ struct SpectrumPlan {
     let silenceDB: Double
     let programmeDB: Double
     let loudDB: Double
+    let garbageOverMedianDB: Double
+    let garbageFullScaleDB: Double
     let garbageFlatness: Double
     let garbageHighFraction: Double
     let garbageMinFrames: Int
@@ -112,6 +114,7 @@ struct SpectrumPlan {
     let flatGroups: Int
     let noisePercentile: Double
     let noiseMinFlatness: Double
+    let noiseMaxLoudFlatness: Double
     /// "Negligible" as a share of the total energy.
     let negligibleShare: Double
     let humLineMinDB: Double
@@ -138,6 +141,8 @@ struct SpectrumPlan {
         silenceDB = policy.digitalSilenceDBFS
         programmeDB = policy.programmeFloorDBFS
         loudDB = policy.garbageLoudDBFS
+        garbageOverMedianDB = policy.garbageOverMedianDB
+        garbageFullScaleDB = policy.garbageFullScaleDBFS
         garbageFlatness = policy.garbageFlatness
         garbageHighFraction = policy.garbageHighBandFraction
         garbageMinFrames = max(1, Int((policy.garbageMinRunSeconds * rate / Double(hop)).rounded(.up)))
@@ -148,6 +153,7 @@ struct SpectrumPlan {
         flatGroups = max(0, (Self.clampedBin(top / binHz, upTo: bins) - flatFirstBin) / Self.groupSize)
         noisePercentile = min(max(policy.noisePercentile, 0.001), 0.5)
         noiseMinFlatness = policy.noiseMinFlatness
+        noiseMaxLoudFlatness = policy.noiseMaxLoudFlatness
         negligibleShare = pow(10, -abs(policy.bandwidthNegligibleDB) / 10)
         humLineMinDB = policy.humLineMinDB
         humHarmonicMinDB = policy.humHarmonicMinDB
@@ -370,38 +376,112 @@ struct LevelHistogram {
         return (level / wanted, flatness / wanted)
     }
 
+    /// The level half the counted frames lie under (its bin's centre); nil
+    /// when no frame was counted.
+    var median: Double? {
+        guard total > 0 else { return nil }
+        var seen = 0
+        for i in 0..<Self.bins {
+            seen += counts[i]
+            if 2 * seen >= total { return Self.bottom + (Double(i) + 0.5) / Self.perDB }
+        }
+        return nil
+    }
+
     var stateBytes: Int { Self.bins * (MemoryLayout<Int>.stride + 2 * MemoryLayout<Double>.stride) }
+}
+
+/// The garbage runs that count, taken together.
+struct GarbageSummary {
+    var totalFrames = 0
+    var runs = 0
+    var longestFrames = 0
+    var longestStart = 0
+    var firstStarts: [Int] = []
 }
 
 /// Runs of garbage frames. A run shorter than the minimum is a transient
 /// and is not counted at all.
+///
+/// Whether a run COUNTS also depends on the file's median level, which is
+/// only known at the end. So each run is filed by its own mean level, in
+/// 0.25 dB steps upward from the loud line (the histogram's resolution; the
+/// top step is open-ended), and the end sums the steps at or over the line
+/// that applies. One fixed table: 64 steps × 10 numbers, whatever the file
+/// holds (≈ C++: int table[64][10]).
 struct GarbageRuns {
     static let kept = 5
+    static let perDB = 4.0
+    /// 16 dB above the loud line: past any level a policy's bars reach.
+    static let steps = 64
+    /// A step's slots: frames in all, runs, the longest run and its start,
+    /// how many starts are kept, then the starts.
+    private static let width = 5 + kept
+    private static let total = 0, runCount = 1, longest = 2, longestAt = 3, startCount = 4, starts = 5
+
     private var runStart = 0
     private var runLength = 0
-    private(set) var totalFrames = 0
-    private(set) var longestFrames = 0
-    private(set) var longestStart = 0
-    private(set) var runs = 0
-    private(set) var firstStarts: [Int] = []
+    private var runPower = 0.0
+    private var table = [Int](repeating: 0, count: steps * width)
 
-    mutating func observe(garbage: Bool, frame: Int, minFrames: Int) {
-        guard garbage else { return close(minFrames: minFrames) }
-        if runLength == 0 { runStart = frame }
+    var stateBytes: Int { table.capacity * MemoryLayout<Int>.stride }
+
+    /// `power`: the frame's mean square (it sets the run's level).
+    mutating func observe(garbage: Bool, power: Double, frame: Int, plan: SpectrumPlan) {
+        guard garbage else { return close(plan: plan) }
+        if runLength == 0 {
+            runStart = frame
+            runPower = 0
+        }
         runLength += 1
+        runPower += power
     }
 
-    /// Ends the open run (also at the end of the stream).
-    mutating func close(minFrames: Int) {
+    /// Ends the open run (also at the end of the stream) and files it.
+    mutating func close(plan: SpectrumPlan) {
         defer { runLength = 0 }
-        guard runLength >= minFrames else { return }
-        totalFrames += runLength
-        runs += 1
-        if firstStarts.count < Self.kept { firstStarts.append(runStart) }
-        if runLength > longestFrames {
-            longestFrames = runLength
-            longestStart = runStart
+        guard runLength >= plan.garbageMinFrames else { return }
+        let over = SoundDB.fromPower(runPower / Double(runLength)) - plan.loudDB
+        // The top step is open-ended: a run louder than the table reaches is filed there.
+        let base = min(Self.step((over * Self.perDB).rounded(.down)), Self.steps - 1) * Self.width
+        table[base + Self.total] += runLength
+        table[base + Self.runCount] += 1
+        if table[base + Self.startCount] < Self.kept {
+            table[base + Self.starts + table[base + Self.startCount]] = runStart
+            table[base + Self.startCount] += 1
         }
+        if runLength > table[base + Self.longest] {
+            table[base + Self.longest] = runLength
+            table[base + Self.longestAt] = runStart
+        }
+    }
+
+    /// A count of steps as a table index: 0 … steps (steps = past the table;
+    /// not a number → past the table: nothing is guessed).
+    private static func step(_ value: Double) -> Int {
+        guard !value.isNaN else { return steps }
+        return Int(min(max(value, 0), Double(steps)))
+    }
+
+    /// Every filed run whose level is at least `over` dB above the loud
+    /// line. A run inside the step the line cuts through is left out (a
+    /// quarter of a dB at most, on the side of not calling it garbage).
+    func summary(atLeast over: Double) -> GarbageSummary {
+        var out = GarbageSummary()
+        var first = Self.step((over * Self.perDB).rounded(.up))
+        while first < Self.steps {
+            let base = first * Self.width
+            out.totalFrames += table[base + Self.total]
+            out.runs += table[base + Self.runCount]
+            if table[base + Self.longest] > out.longestFrames {
+                out.longestFrames = table[base + Self.longest]
+                out.longestStart = table[base + Self.longestAt]
+            }
+            out.firstStarts += (0..<table[base + Self.startCount]).map { table[base + Self.starts + $0] }
+            first += 1
+        }
+        out.firstStarts = Array(out.firstStarts.sorted().prefix(Self.kept))
+        return out
     }
 }
 
@@ -596,8 +676,7 @@ final class ChannelSpectrum {
     }
 
     var stateBytes: Int {
-        frame.bytes + spectrumSum.bytes + histogram.stateBytes + hum.stateBytes
-            + GarbageRuns.kept * MemoryLayout<Int>.stride
+        frame.bytes + spectrumSum.bytes + histogram.stateBytes + hum.stateBytes + garbage.stateBytes
     }
 
     /// One hop of this channel's samples. A hop holding NaN or infinity is
@@ -629,7 +708,7 @@ final class ChannelSpectrum {
         vDSP_measqv(frame.pointer, 1, &meanSquare, vDSP_Length(plan.frame))
         let level = SoundDB.fromPower(Double(meanSquare))
         guard level >= plan.silenceDB else {
-            garbage.observe(garbage: false, frame: frameIndex, minFrames: plan.garbageMinFrames)
+            garbage.observe(garbage: false, power: 0, frame: frameIndex, plan: plan)
             return false
         }
         fft.transform(frame.pointer)
@@ -645,7 +724,7 @@ final class ChannelSpectrum {
         }
         let isGarbage = level >= plan.loudDB
             && (shape.flatness >= plan.garbageFlatness || shape.highFraction >= plan.garbageHighFraction)
-        garbage.observe(garbage: isGarbage, frame: frameIndex, minFrames: plan.garbageMinFrames)
+        garbage.observe(garbage: isGarbage, power: Double(meanSquare), frame: frameIndex, plan: plan)
         return sounding
     }
 
@@ -688,12 +767,19 @@ final class ChannelSpectrum {
               let quiet = histogram.mean(of: plan.noisePercentile, loudest: false),
               let loud = histogram.mean(of: plan.noisePercentile, loudest: true) else { return nil }
         return SoundNoiseFloor(channel: channel, quietLevelDBFS: quiet.level, loudLevelDBFS: loud.level,
-                               snrDB: loud.level - quiet.level, quietFlatness: quiet.flatness)
+                               snrDB: loud.level - quiet.level, quietFlatness: quiet.flatness,
+                               loudFlatness: loud.flatness)
     }
 
+    /// The runs that stand out of the file: at least `garbageOverMedianDB`
+    /// over the median frame level, or at the near-full-scale line —
+    /// whichever is lower. (Steady loud noise is its own median: it is
+    /// programme, not garbage, until it sits at full scale.)
     private func garbageFact(channel: Int, plan: SpectrumPlan, hopSeconds: Double) -> SoundGarbage {
-        var runs = garbage   // a copy: closing the open run must not change the tracker
-        runs.close(minFrames: plan.garbageMinFrames)
+        var filed = garbage   // a copy: closing the open run must not change the tracker
+        filed.close(plan: plan)
+        let line = min(plan.garbageFullScaleDB, (histogram.median ?? .infinity) + plan.garbageOverMedianDB)
+        let runs = filed.summary(atLeast: line - plan.loudDB)
         // A frame stands for the hop at its centre: frame i covers hops i and i+1.
         func start(_ frame: Int) -> Double { (Double(frame) + 1) * hopSeconds }
         return SoundGarbage(channel: channel, totalSeconds: Double(runs.totalFrames) * hopSeconds,

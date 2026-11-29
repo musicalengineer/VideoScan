@@ -24,7 +24,14 @@
 //         with each bin's summed flatness beside it gives the mean level of
 //         the quietest and loudest 10 % and the flatness of the quiet ones —
 //         deterministic percentiles with no sorting and no growing list.
-//       - GARBAGE: frames that are loud AND (flat OR top-heavy), in runs.
+//         A noise floor needs a programme above it, so the LOUD frames'
+//         flatness is kept too: steady broadband sound (rain, surf) is
+//         noise top to bottom and is not a noise-floor fault (review R1).
+//       - GARBAGE: frames that are loud AND (flat OR top-heavy), in runs —
+//         kept only when the run stands out of the file (well over its
+//         median frame level) or sits near full scale, which is judged at
+//         the end, when the median is known: the runs are filed by level
+//         in a fixed table, so nothing grows.
 //       - BANDWIDTH: the mean power spectrum of the sounding frames.
 //   * HUM needs finer bins than an 85 ms frame gives (11.7 Hz: 50 and 60 Hz
 //     would share a bin). So each channel is also low-passed and decimated
@@ -270,11 +277,14 @@ enum SpectrumReduce {
         return found.max { $0.lineDB < $1.lineDB }
     }
 
-    /// The lowest estimate among channels whose quiet frames are noise-like;
-    /// when none is, the lowest of all (shown, not judged).
+    /// The lowest estimate among channels that have a noise floor to judge
+    /// (quiet frames noise-like under loud frames that are not); when none
+    /// has, the lowest of all (shown, not judged).
     static func noise(_ all: [ChannelSummary], plan: SpectrumPlan) -> SoundNoiseFloor? {
         let found = all.compactMap(\.noise)
-        let noisy = found.filter { $0.quietFlatness >= plan.noiseMinFlatness }
+        let noisy = found.filter {
+            $0.quietFlatness >= plan.noiseMinFlatness && !(($0.loudFlatness ?? 0) >= plan.noiseMaxLoudFlatness)
+        }
         return (noisy.isEmpty ? found : noisy).min { $0.snrDB < $1.snrDB }
     }
 
