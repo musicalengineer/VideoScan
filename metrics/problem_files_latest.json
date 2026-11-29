@@ -1,21 +1,10 @@
 {
  "schemaVersion": 1,
- "ts": "2026-11-28T13:47:20Z",
- "sha": "b5e3c688",
+ "ts": "2026-11-29T13:54:08Z",
+ "sha": "b48b9bc9",
  "formula_version": 1,
- "files_scored": 910,
+ "files_scored": 911,
  "rows": [
-  {
-   "file": "VideoScan/VideoScan/MediaOps/DeleteDuplicatesJob.swift",
-   "offenders": 4,
-   "worst_ccn": 25,
-   "new_or_worse": 1,
-   "lines": 2982,
-   "could_be_private": 31,
-   "widened_for_split": 0,
-   "churn_7d": 3,
-   "score": 66.3
-  },
   {
    "file": "VideoScan/VideoScan/App/ContentView.swift",
    "offenders": 4,
@@ -37,6 +26,17 @@
    "widened_for_split": 0,
    "churn_7d": 6,
    "score": 44.1
+  },
+  {
+   "file": "VideoScan/VideoScan/MediaOps/DeleteDuplicatesJob.swift",
+   "offenders": 4,
+   "worst_ccn": 25,
+   "new_or_worse": 1,
+   "lines": 2982,
+   "could_be_private": 31,
+   "widened_for_split": 0,
+   "churn_7d": 0,
+   "score": 41.4
   },
   {
    "file": "VideoScan/VideoScan/Volumes/VideoScanModel+ScanMerge.swift",

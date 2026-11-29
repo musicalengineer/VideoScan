@@ -1,7 +1,7 @@
 {
  "schemaVersion": 1,
- "ts": "2026-11-28T13:47:11Z",
- "sha": "b5e3c688",
+ "ts": "2026-11-29T13:54:00Z",
+ "sha": "b48b9bc9",
  "files": {
   "VideoScan/VideoScan/Analyze/AnalysisResultsSheet.swift": {
    "lines": 288,
@@ -322,8 +322,8 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/App/CatalogRescueApply.swift": {
-   "lines": 813,
-   "decls": 76,
+   "lines": 824,
+   "decls": 77,
    "could_be_private": [
     "CatalogRescueApply.Why.notTaken",
     "CatalogRescueApply.holdPairsTogether",
@@ -6958,11 +6958,21 @@
    ],
    "widened_for_split": []
   },
-  "VideoScan/VideoScan/MediaOps/AVSyncJob.swift": {
-   "lines": 456,
-   "decls": 29,
+  "VideoScan/VideoScan/MediaOps/AVSyncEvidenceCache.swift": {
+   "lines": 86,
+   "decls": 10,
    "could_be_private": [
-    "AVSyncJob.ReadFailure"
+    "AVSyncEvidenceCache.defaultByteLimit"
+   ],
+   "widened_for_split": []
+  },
+  "VideoScan/VideoScan/MediaOps/AVSyncJob.swift": {
+   "lines": 565,
+   "decls": 32,
+   "could_be_private": [
+    "AVSyncJob.ReadFailure",
+    "AVSyncJob.mayReadTogether",
+    "AVSyncJob.readBoth"
    ],
    "widened_for_split": []
   },
@@ -7985,7 +7995,7 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/MediaOps/MediaFileOperations+AVSync.swift": {
-   "lines": 51,
+   "lines": 49,
    "decls": 3,
    "could_be_private": [
     "MediaFileOperationsCenter.activeAVSyncJob",
@@ -8008,8 +8018,8 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/MediaOps/MediaFileOperations.swift": {
-   "lines": 1773,
-   "decls": 115,
+   "lines": 1775,
+   "decls": 116,
    "could_be_private": [
     "MediaFileOperationsCenter.removeJobs",
     "MediaFileOperationsCenter.startAnalyzeOne"
@@ -10929,8 +10939,8 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScanCore/Sources/VideoScanCore/AVSync/AVSyncAnalyzer.swift": {
-   "lines": 412,
-   "decls": 23,
+   "lines": 473,
+   "decls": 25,
    "could_be_private": [
     "AVSyncAnalyzer.motionSmoothRadius",
     "AVSyncAnalyzer.motionHighPassRadius",
@@ -10942,6 +10952,7 @@
     "AVSyncAnalyzer.Prepared.processedSoundActivity",
     "AVSyncAnalyzer.Prepared.init",
     "AVSyncAnalyzer.Lags",
+    "AVSyncAnalyzer.localEvent",
     "AVSyncAnalyzer.localRun",
     "AVSyncAnalyzer.markOutliers",
     "AVSyncStats.robustSigma",
@@ -10958,19 +10969,19 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScanCore/Sources/VideoScanCore/AVSync/AVSyncPolicy.swift": {
-   "lines": 114,
+   "lines": 127,
    "decls": 0,
    "could_be_private": [],
    "widened_for_split": []
   },
   "VideoScan/VideoScanCore/Sources/VideoScanCore/AVSync/AVSyncReport.swift": {
-   "lines": 262,
+   "lines": 286,
    "decls": 6,
    "could_be_private": [],
    "widened_for_split": []
   },
   "VideoScan/VideoScanCore/Sources/VideoScanCore/AVSync/AVSyncSignalReader.swift": {
-   "lines": 299,
+   "lines": 308,
    "decls": 17,
    "could_be_private": [
     "AVSyncSignalReader.showinfoTag",
@@ -12853,11 +12864,10 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScanCore/Sources/VideoScanCore/ProcessRunner.swift": {
-   "lines": 990,
+   "lines": 1012,
    "decls": 4,
    "could_be_private": [
-    "ProcessControl.lastResumedAt",
-    "ProcessControl.resumeForKill"
+    "ProcessControl.lastResumedAt"
    ],
    "widened_for_split": []
   },
