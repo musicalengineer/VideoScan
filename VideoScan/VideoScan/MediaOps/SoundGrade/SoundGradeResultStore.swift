@@ -93,9 +93,13 @@ final class SoundGradeResultStore: ObservableObject {
 
     /// What follows "Sound quality:" in Media Info and the Inspector:
     /// "A — nothing found", "B — machine estimate · <the top finding>",
-    /// "not graded — no sound track".
+    /// "not graded — no sound track" — each ending " · track 1 of N" when
+    /// the file holds several sound tracks (only the first is heard).
     nonisolated static func line(for report: SoundGradeReport) -> String {
-        let quality = report.quality
+        report.quality.withTrackNote(gradeLine(report.quality))
+    }
+
+    private nonisolated static func gradeLine(_ quality: SoundQualityReport) -> String {
         guard let grade = quality.grade else { return "not graded \u{2014} " + notGradedWords(quality.notGraded) }
         guard let top = quality.topFinding else {
             return grade == .a ? "A \u{2014} nothing found" : "\(grade.rawValue) \u{2014} machine estimate"

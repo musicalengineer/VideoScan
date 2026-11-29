@@ -154,6 +154,34 @@ struct SoundGradeLineWordsTests {
         #expect(n.hasPrefix("Sound Quality: not graded \u{2014} no sound track.\n") && n.contains("measured this session"))
     }
 
+    /// Review round 2: only the first sound track is decoded, and nothing said so.
+    @Test("several sound tracks: the line, the tooltip, the job row and the log all say only track 1 was graded")
+    @MainActor
+    func firstTrackOnly() throws {
+        let fact = SoundFact.firstTrack(of: 2)
+        #expect(SoundGradeResultStore.line(for: F.report(.a, facts: [fact])) == "A \u{2014} nothing found \u{00B7} track 1 of 2")
+        #expect(SoundGradeResultStore.line(for: F.report(.b, [F.hiss, F.hum], facts: [fact]))
+                == "B \u{2014} machine estimate \u{00B7} \(F.hiss) (and 1 more) \u{00B7} track 1 of 2")
+        #expect(SoundGradeResultStore.line(for: F.report(nil, notGraded: .silent, facts: [SoundFact.firstTrack(of: 3)]))
+                == "not graded \u{2014} silent throughout \u{00B7} track 1 of 3")
+        #expect(SoundGradeJob.gradeWords(F.report(.a, facts: [fact]).quality) == "grade A \u{2014} nothing found \u{00B7} track 1 of 2")
+        #expect(SoundGradeJob.gradeWords(F.report(.c, [F.hum], facts: [fact]).quality)
+                == "grade C \u{2014} \(F.hum) \u{00B7} track 1 of 2")
+        #expect(SoundGradeJob.gradeWords(F.report(nil, notGraded: .silent, facts: [fact]).quality)
+                == "not graded: silent throughout \u{00B7} track 1 of 2")
+        #expect(SoundGradeJob.Outcome.graded(F.report(.a, facts: [fact])).words == "A: nothing found \u{00B7} track 1 of 2")
+        #expect(SoundGradeJob.logLine(file: SoundGradeJobFixture.file("two.mov"), outcome: .graded(F.report(.a, facts: [fact])),
+                                      policy: .default)
+                == "check sound quality: two.mov \u{2014} grade A \u{2014} nothing found \u{00B7} track 1 of 2"
+                + " [analyzer v1, policy v1, sha256 111111111111]")
+        let store = SoundGradeResultStore()
+        store.record(F.report(.a, facts: [fact]), digest: F.digest(1), filename: "two.mov", at: F.when)
+        let help = SoundGradeResultStore.help(for: try #require(store.entry(forDigest: F.digest(1))))
+        #expect(help.components(separatedBy: "\n").contains("Also noted: Sound track 1 of 2 graded; the others were not listened to"))
+        // One track: nothing is added anywhere.
+        #expect(SoundGradeResultStore.line(for: F.report(.a)) == "A \u{2014} nothing found")
+    }
+
     @Test("colours and symbols: A green, B orange, C red, not graded secondary")
     func tint() {
         #expect(SoundGradeLine.tint(.a) == .green && SoundGradeLine.tint(.b) == .orange)

@@ -22,6 +22,10 @@ by — too little sound, or plenty of sound and nothing on screen to tie it to (
 a slideshow) — reads **Not Enough Evidence** (Rick's "Not Enough Sound", widened; the wording is his to settle):
 hard rule 1, a file nobody could judge is not "Good".
 
+**First sound track only.** One decode reads the file's first sound track (`-map 0:a:0`). When a file holds more,
+the report carries the fact "Sound track 1 of N graded; the others were not listened to" and every one-line form of
+the grade ends "· track 1 of N" — a letter for one track never reads as a letter for the file.
+
 Not a probability (DECISIONS 2026-11-21/27, BACKLOG "facts at the gate"): the grade is a **ranking aid derived from
 measured facts**. Every grade lists the findings that produced it; a finding carries its numbers. Nothing gates on the
 grade — Promote keeps its own sound gate, which measures at that moment.
@@ -89,6 +93,8 @@ Grade = the worst finding: no finding **A**; any minor **B**; any major **C**.
 | Garbage / screech | — | ≥ 2 s loud and flat/top-heavy, or > 5 % of sounding time |
 | Crackle | > 5 clicks / minute | > 60 / minute |
 | Dropouts, repeated blocks, timing jumps | any | > 1 per minute, or one ≥ 2 s |
+| The sound stops | every channel quiet for a stretch ≥ 10 s (the continuity pass's stretches; not re-detected) | the stretches total > half the file |
+| One side stops | one channel quiet ≥ 10 s while another carries on | that channel's stretches total > half the file |
 | Balance | stereo sides differ 6–12 dB | one side dead (existing class left/right only) |
 | Inverted channel | — | inverted (cancels in mono) |
 | DC offset | > 1 % of full scale | > 5 % |

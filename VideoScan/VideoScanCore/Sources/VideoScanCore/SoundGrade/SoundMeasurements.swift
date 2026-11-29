@@ -5,8 +5,10 @@
 // Design: docs/design/sound_grade.md §2–§3. Who fills what (stage 2):
 //   * the app's continuity pass (SoundContinuity.swift / SoundLevels.swift):
 //     dropouts, repeated blocks, timing jumps, clicks (MediaEventLog →
-//     SoundEvents), clipping, DC offset, channel relation, EBU R128 loudness
-//     and true peak;
+//     SoundEvents), quiet stretches — every channel, and one side while the
+//     other carries on (QuietLog → SoundQuietStretches) — clipping, DC
+//     offset, channel relation, EBU R128 loudness and true peak;
+//   * the probe: how many sound tracks the file holds (one is decoded);
 //   * SoundSpectrum, riding the same decode: per-channel RMS and peak,
 //     sounding time, hum, noise floor, garbage, bandwidth.
 // Nothing here opens a file: it is a plain value (≈ a C++ POD of results).
@@ -104,6 +106,31 @@ public struct SoundEvents: Codable, Sendable, Equatable {
         self.count = count
         self.longestSeconds = longestSeconds
         self.firstSeconds = firstSeconds
+    }
+}
+
+/// Stretches where the sound stays under the programme floor for long
+/// enough to be heard as "the sound stopped" (the continuity pass's
+/// QuietStretchTracker: 10 s or more under −60 dBFS). Used twice: for every
+/// channel quiet together, and per channel for one side quiet while another
+/// carries sound. The grader judges these numbers; it never re-detects.
+public struct SoundQuietStretches: Codable, Sendable, Equatable {
+    public var count: Int
+    /// All stretches together, seconds.
+    public var totalSeconds: Double
+    public var longestSeconds: Double
+    /// When the longest one began.
+    public var longestStartSeconds: Double
+    /// When the first few began (seconds from the start).
+    public var firstStartSeconds: [Double]
+
+    public init(count: Int = 0, totalSeconds: Double = 0, longestSeconds: Double = 0,
+                longestStartSeconds: Double = 0, firstStartSeconds: [Double] = []) {
+        self.count = count
+        self.totalSeconds = totalSeconds
+        self.longestSeconds = longestSeconds
+        self.longestStartSeconds = longestStartSeconds
+        self.firstStartSeconds = firstStartSeconds
     }
 }
 
@@ -263,6 +290,21 @@ public struct SoundMeasurements: Codable, Sendable, Equatable {
     public var clicks: SoundEvents
     /// nil when the spectrum trackers did not run.
     public var spectrum: SoundSpectrumResult?
+    // Added after the first rows' shape — each decodes to its default when
+    // the key is absent (see `init(from:)`), so an older row still loads.
+    /// Stretches where EVERY channel was quiet: the sound stops.
+    public var quietStretches: SoundQuietStretches
+    /// Per channel: stretches where it was quiet while another channel
+    /// carried sound. Empty when not measured; an all-zero entry for a
+    /// channel with no such stretch (or one that never sounds at all — that
+    /// is the balance rule's finding).
+    public var oneSidedQuiet: [SoundQuietStretches]
+    /// Passages of exact digital silence of 2 s or more on every channel
+    /// (often a deliberate gap in an edit). A number only: no rule reads it.
+    public var silentPassages: Int
+    /// How many sound tracks the file holds. Only the FIRST is decoded, so
+    /// every number here is about track 1; more than one is a shown fact.
+    public var soundTrackCount: Int
 
     public init(hasSound: Bool = true, decodeStoppedEarly: Bool = false, durationSeconds: Double = 0,
                 soundingSeconds: Double = 0, channelCount: Int = 0, sampleRate: Int = 0,
@@ -271,7 +313,8 @@ public struct SoundMeasurements: Codable, Sendable, Equatable {
                 relation: SoundChannelRelation = .notEnough, correlation: Double? = nil,
                 dropouts: SoundEvents = SoundEvents(), repeatedBlocks: SoundEvents = SoundEvents(),
                 timingJumps: SoundEvents = SoundEvents(), clicks: SoundEvents = SoundEvents(),
-                spectrum: SoundSpectrumResult? = nil) {
+                spectrum: SoundSpectrumResult? = nil, quietStretches: SoundQuietStretches = SoundQuietStretches(),
+                oneSidedQuiet: [SoundQuietStretches] = [], silentPassages: Int = 0, soundTrackCount: Int = 1) {
         self.hasSound = hasSound
         self.decodeStoppedEarly = decodeStoppedEarly
         self.durationSeconds = durationSeconds
@@ -290,6 +333,10 @@ public struct SoundMeasurements: Codable, Sendable, Equatable {
         self.timingJumps = timingJumps
         self.clicks = clicks
         self.spectrum = spectrum
+        self.quietStretches = quietStretches
+        self.oneSidedQuiet = oneSidedQuiet
+        self.silentPassages = silentPassages
+        self.soundTrackCount = soundTrackCount
     }
 
     /// Takes what the spectrum trackers measured on the same decode: the
@@ -302,5 +349,45 @@ public struct SoundMeasurements: Codable, Sendable, Equatable {
                               dcOffset: index < channels.count ? channels[index].dcOffset : 0)
         }
         spectrum = result
+    }
+}
+
+// MARK: - JSON: a key added later may be absent
+
+extension SoundMeasurements {
+    /// Hand-written only so that the fields added after the first shape
+    /// decode to their defaults from a row that lacks them; encoding stays
+    /// the compiler's (every key, by the property's name). (≈ C++: reading a
+    /// struct from an older file version and zero-filling the new members.)
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            hasSound: try c.decode(Bool.self, forKey: .hasSound),
+            decodeStoppedEarly: try c.decode(Bool.self, forKey: .decodeStoppedEarly),
+            durationSeconds: try c.decode(Double.self, forKey: .durationSeconds),
+            soundingSeconds: try c.decode(Double.self, forKey: .soundingSeconds),
+            channelCount: try c.decode(Int.self, forKey: .channelCount),
+            sampleRate: try c.decode(Int.self, forKey: .sampleRate),
+            channels: try c.decode([SoundChannelLevel].self, forKey: .channels),
+            integratedLUFS: try c.decodeIfPresent(Double.self, forKey: .integratedLUFS),
+            truePeakDBTP: try c.decodeIfPresent(Double.self, forKey: .truePeakDBTP),
+            clippedSeconds: try c.decode(Double.self, forKey: .clippedSeconds),
+            clipping: try c.decode(SoundEvents.self, forKey: .clipping),
+            relation: try c.decode(SoundChannelRelation.self, forKey: .relation),
+            correlation: try c.decodeIfPresent(Double.self, forKey: .correlation),
+            dropouts: try c.decode(SoundEvents.self, forKey: .dropouts),
+            repeatedBlocks: try c.decode(SoundEvents.self, forKey: .repeatedBlocks),
+            timingJumps: try c.decode(SoundEvents.self, forKey: .timingJumps),
+            clicks: try c.decode(SoundEvents.self, forKey: .clicks),
+            spectrum: try c.decodeIfPresent(SoundSpectrumResult.self, forKey: .spectrum))
+        try decodeLaterFields(from: c)
+    }
+
+    /// The fields added after the first shape: absent → the default.
+    private mutating func decodeLaterFields(from c: KeyedDecodingContainer<CodingKeys>) throws {
+        if let stored = try c.decodeIfPresent(SoundQuietStretches.self, forKey: .quietStretches) { quietStretches = stored }
+        if let stored = try c.decodeIfPresent([SoundQuietStretches].self, forKey: .oneSidedQuiet) { oneSidedQuiet = stored }
+        if let stored = try c.decodeIfPresent(Int.self, forKey: .silentPassages) { silentPassages = stored }
+        if let stored = try c.decodeIfPresent(Int.self, forKey: .soundTrackCount) { soundTrackCount = stored }
     }
 }

@@ -88,16 +88,19 @@ struct SoundContinuityReport: Sendable, Equatable {
     var stutterEvents: Int { dropouts.occurrences + repeatedBlocks.occurrences + timingJumps.occurrences }
 }
 
-/// Counted quiet stretches plus the longest one.
+/// Counted quiet stretches plus the longest one, and when the first few
+/// began (at most `MediaEventLog.kept`, whatever the file's length).
 struct QuietLog: Sendable, Equatable {
     var stretches = 0
     var totalSeconds = 0.0
     var longestSeconds = 0.0
     var longestStartSeconds = 0.0
+    var firstStartSeconds: [Double] = []
 
     mutating func note(start: Double, seconds: Double) {
         stretches += 1
         totalSeconds += seconds
+        if firstStartSeconds.count < MediaEventLog.kept { firstStartSeconds.append(start) }
         if seconds > longestSeconds {
             longestSeconds = seconds
             longestStartSeconds = start

@@ -42,6 +42,9 @@ struct SoundGradePolicyTests {
         // Review R1 (before anything was stored, so still version 1): a noise floor needs a programme above
         // it; garbage is near full scale or well over the file's own median (and its loud line rose from −20).
         "noiseMaxLoudFlatness": 0.6, "garbageOverMedianDB": 10, "garbageFullScaleDBFS": -6,
+        // Review round 2 (still nothing stored, still version 1): sound that stops. 10 s is the continuity
+        // pass's own stretch length; over half the file quiet — every channel, or one side — is major.
+        "quietStretchMinSeconds": 10, "soundStopsMajorFraction": 0.5, "oneSideStopsMajorFraction": 0.5,
     ]
 
     @Test("the default policy is pinned to its version — change a default or add a field, bump the version")
@@ -190,7 +193,9 @@ struct SoundGradeReportTests {
         #expect(SoundFindingKind.known.map(\.rawValue) == [
             "clipping", "hum", "noiseFloor", "garbage", "crackle", "dropouts", "repeatedBlocks", "timingJumps",
             "balance", "invertedChannel", "dcOffset", "veryQuiet", "overFullScale", "narrowBandwidth",
+            "soundStops", "oneSideStops",
         ])
+        #expect(SoundFact.firstTrackOnly == "firstTrackOnly")
         #expect(SoundNotGraded.names.map(\.1) == ["noSound", "silent", "decodeStoppedEarly", "tooShort", "notMeasured"])
         #expect(SoundGrade.allCases.map(\.rawValue) == ["A", "B", "C"])
         // design §7: CHECK (sync IN ('good','suspicious','intermittent','bad','notEnoughEvidence'))
@@ -374,6 +379,53 @@ struct SoundGradeReportTests {
         #expect(Self.sampleReport().quality.sentence == "C: Loud harsh noise for 3.0 s at 0:08 (and 1 more)")
         #expect(SoundQualityReport(grade: nil, notGraded: .silent).sentence == "not graded: silent throughout")
         #expect(SoundQualityReport(grade: nil, notGraded: .noSound).sentence == "not graded: no sound track")
+    }
+
+    @Test("only the first of several sound tracks heard: every one-line form says 'track 1 of N'")
+    func trackNote() throws {
+        let fact = SoundFact.firstTrack(of: 2)
+        #expect(fact.kind == "firstTrackOnly" && fact.count == 2)
+        #expect(fact.sentence == "Sound track 1 of 2 graded; the others were not listened to")
+        #expect(SoundQualityReport(grade: .a, facts: [fact]).sentence == "A: nothing found \u{00B7} track 1 of 2")
+        #expect(SoundQualityReport(grade: nil, notGraded: .silent, facts: [SoundFact.firstTrack(of: 3)]).sentence
+                == "not graded: silent throughout \u{00B7} track 1 of 3")
+        var quality = Self.sampleReport().quality
+        #expect(quality.trackNote == nil)
+        quality.facts.append(fact)
+        #expect(quality.sentence == "C: Loud harsh noise for 3.0 s at 0:08 (and 1 more) \u{00B7} track 1 of 2")
+        #expect(quality.withTrackNote("x") == "x \u{00B7} track 1 of 2")
+        // The fact round-trips with its count; a row whose fact carries none still says so, without a number.
+        let back = try JSONDecoder().decode(SoundQualityReport.self, from: JSONEncoder().encode(quality))
+        #expect(back == quality && back.trackNote == "track 1 of 2")
+        let bare = try JSONDecoder().decode(SoundFact.self, from: Data(#"{"kind":"firstTrackOnly","sentence":"s"}"#.utf8))
+        #expect(bare.count == nil)
+        #expect(SoundQualityReport(grade: .a, facts: [bare]).trackNote == "first track only")
+    }
+
+    @Test("measurements written before the quiet stretches and the track count existed still decode, to empty")
+    func olderMeasurementsDecode() throws {
+        var m = try #require(Self.sampleReport().measurements)
+        m.quietStretches = SoundQuietStretches(count: 2, totalSeconds: 27, longestSeconds: 15, longestStartSeconds: 15,
+                                               firstStartSeconds: [3, 15])
+        m.oneSidedQuiet = [SoundQuietStretches(), SoundQuietStretches(count: 1, totalSeconds: 12, longestSeconds: 12,
+                                                                      longestStartSeconds: 9, firstStartSeconds: [9])]
+        m.silentPassages = 4
+        m.soundTrackCount = 2
+        let data = try JSONEncoder().encode(m)
+        #expect(try JSONDecoder().decode(SoundMeasurements.self, from: data) == m, "the new fields round-trip")
+        var object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let added = ["quietStretches", "oneSidedQuiet", "silentPassages", "soundTrackCount"]
+        for key in added { #expect(object[key] != nil, "\(key) is stored under its own name") }
+        for key in added { object[key] = nil }
+        let old = try JSONDecoder().decode(SoundMeasurements.self, from: JSONSerialization.data(withJSONObject: object))
+        #expect(old.quietStretches == SoundQuietStretches() && old.oneSidedQuiet.isEmpty)
+        #expect(old.silentPassages == 0 && old.soundTrackCount == 1)
+        var expected = m
+        expected.quietStretches = SoundQuietStretches()
+        expected.oneSidedQuiet = []
+        expected.silentPassages = 0
+        expected.soundTrackCount = 1
+        #expect(old == expected, "everything else is read as before")
     }
 
     @Test("levels are finite: digital silence is the floor, never −infinity (JSON cannot hold it)")

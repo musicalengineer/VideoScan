@@ -146,6 +146,36 @@ enum SoundGradeCases {
         ]
     }
 
+    static func quiet(_ count: Int, total: Double, longest: Double, at start: Double = 15) -> SoundQuietStretches {
+        SoundQuietStretches(count: count, totalSeconds: total, longestSeconds: longest, longestStartSeconds: start,
+                            firstStartSeconds: [start])
+    }
+
+    /// Review round 2: sound that stops (the clean file is 600 s long, so half is 300 s).
+    static let stopCases: [SoundGradeCase] = [
+        .init("the sound stops: no quiet stretch is nothing", .soundStops, nil) { m, _ in
+            m.quietStretches = SoundQuietStretches() },
+        .init("the sound stops: one stretch of exactly 10 s is minor", .soundStops, .minor) { m, _ in
+            m.quietStretches = quiet(1, total: 10, longest: 10) },
+        .init("the sound stops: a stretch under 10 s is nothing (the pass reports none; a row that did is not judged)",
+              .soundStops, nil) { m, _ in m.quietStretches = quiet(1, total: 9.9, longest: 9.9) },
+        .init("the sound stops: stretches totalling exactly half the file are still minor", .soundStops, .minor) { m, _ in
+            m.quietStretches = quiet(2, total: 300, longest: 200) },
+        .init("the sound stops: just over half the file is major", .soundStops, .major) { m, _ in
+            m.quietStretches = quiet(2, total: 300.1, longest: 200) },
+        .init("one side stops: no stretch on either side is nothing", .oneSideStops, nil) { m, _ in
+            m.oneSidedQuiet = [SoundQuietStretches(), SoundQuietStretches()] },
+        .init("one side stops: not measured is nothing", .oneSideStops, nil) { m, _ in m.oneSidedQuiet = [] },
+        .init("one side stops: one stretch of exactly 10 s is minor", .oneSideStops, .minor) { m, _ in
+            m.oneSidedQuiet = [SoundQuietStretches(), quiet(1, total: 10, longest: 10)] },
+        .init("one side stops: a stretch under 10 s is nothing", .oneSideStops, nil) { m, _ in
+            m.oneSidedQuiet = [quiet(1, total: 9.9, longest: 9.9), SoundQuietStretches()] },
+        .init("one side stops: exactly half the file is still minor", .oneSideStops, .minor) { m, _ in
+            m.oneSidedQuiet = [quiet(1, total: 300, longest: 300), SoundQuietStretches()] },
+        .init("one side stops: just over half the file is major", .oneSideStops, .major) { m, _ in
+            m.oneSidedQuiet = [SoundQuietStretches(), quiet(3, total: 300.1, longest: 150)] },
+    ]
+
     static func sides(_ left: Double, _ right: Double) -> [SoundChannelLevel] {
         [SoundChannelLevel(rmsDBFS: left, peakDBFS: left + 12), SoundChannelLevel(rmsDBFS: right, peakDBFS: right + 12)]
     }
@@ -197,7 +227,7 @@ enum SoundGradeCases {
     ]
 
     static let all: [SoundGradeCase] = clipping + humCases + noiseCases + garbageCases + crackleCases + breakCases
-        + balanceCases + otherCases
+        + stopCases + balanceCases + otherCases
 }
 
 struct SoundQualityGraderTests {
@@ -389,7 +419,94 @@ struct SoundQualityGraderTests {
         #expect(SoundQualityGrader.grade(m).notGraded == .silent)
     }
 
+    // MARK: Sound that stops (review round 2)
+
+    @Test("the sound stops: the words name the longest stretch and where; several are counted")
+    func soundStopsWords() throws {
+        var m = SoundGradeCases.clean()
+        m.quietStretches = SoundGradeCases.quiet(1, total: 15, longest: 15)
+        var finding = try #require(SoundQualityGrader.grade(m).findings.first)
+        #expect(finding.kind == .soundStops && finding.severity == .minor)
+        #expect(finding.sentence == "The sound stops for 15 s at 0:15")
+        #expect(finding.whereSeconds == [15])
+        #expect(finding.evidence.map(\.label) == ["Stretches", "Longest", "In all", "Share of the file"])
+        #expect(finding.evidence.map(\.value) == ["1", "15 s", "15 s", "2.5 %"])
+
+        m.quietStretches = SoundQuietStretches(count: 3, totalSeconds: 42.4, longestSeconds: 20.04, longestStartSeconds: 75,
+                                               firstStartSeconds: [9, 40, 75])
+        finding = try #require(SoundQualityGrader.grade(m).findings.first)
+        #expect(finding.sentence == "The sound stops for 20 s at 1:15 (3 stretches, 42 s in all)")
+        #expect(finding.whereSeconds == [9, 40, 75])
+    }
+
+    @Test("one side stops: the words name the channel, the stretch and that the other carries on")
+    func oneSideStopsWords() throws {
+        var m = SoundGradeCases.clean()
+        m.oneSidedQuiet = [SoundQuietStretches(), SoundGradeCases.quiet(1, total: 12, longest: 12, at: 9)]
+        var finding = try #require(SoundQualityGrader.grade(m).findings.first)
+        #expect(finding.kind == .oneSideStops && finding.severity == .minor)
+        #expect(finding.sentence == "The right channel goes quiet for 12 s at 0:09 while the left carries on")
+        #expect(finding.evidence.last == SoundEvidence("Channel", "right"))
+
+        // Both sides have stretches: the one with more quiet time is named.
+        m.oneSidedQuiet = [SoundGradeCases.quiet(2, total: 40, longest: 25, at: 100), SoundGradeCases.quiet(1, total: 12, longest: 12)]
+        finding = try #require(SoundQualityGrader.grade(m).findings.first)
+        #expect(finding.sentence == "The left channel goes quiet for 25 s at 1:40 while the right carries on (2 stretches, 40 s in all)")
+        #expect(SoundQualityGrader.grade(m).findings.count == 1, "one finding, for the worse side")
+
+        // More than a pair: no left/right.
+        m.channelCount = 6
+        m.oneSidedQuiet = Array(repeating: SoundQuietStretches(), count: 6)
+        m.oneSidedQuiet[2] = SoundGradeCases.quiet(1, total: 30, longest: 30, at: 60)
+        finding = try #require(SoundQualityGrader.grade(m).findings.first { $0.kind == .oneSideStops })
+        #expect(finding.sentence == "Channel 3 goes quiet for 30 s at 1:00 while others carry on")
+    }
+
+    @Test("a quiet stretch with numbers that are not numbers makes words, never a trap")
+    func quietStretchPoison() {
+        var m = SoundGradeCases.clean()
+        m.quietStretches = SoundQuietStretches(count: 1, totalSeconds: .nan, longestSeconds: .infinity,
+                                               longestStartSeconds: .nan, firstStartSeconds: [])
+        m.durationSeconds = 0
+        let report = SoundQualityGrader.grade(m)
+        #expect(report.findings.first?.sentence == "The sound stops for ? s at ?")
+        m.quietStretches = SoundQuietStretches(count: 1, totalSeconds: 5, longestSeconds: .nan)
+        #expect(!SoundQualityGrader.grade(m).findings.contains { $0.kind == .soundStops }, "NaN compares false: no finding")
+    }
+
+    @Test("a file quiet from end to end is 'not graded: silent throughout', never 'the sound stops'")
+    func whollyQuietIsSilent() {
+        var m = SoundGradeCases.clean()
+        m.soundingSeconds = 0
+        m.channels = SoundGradeCases.sides(-90, -90)
+        m.quietStretches = SoundGradeCases.quiet(1, total: 600, longest: 600, at: 0)
+        let report = SoundQualityGrader.grade(m)
+        #expect(report.grade == nil && report.notGraded == .silent && report.findings.isEmpty)
+    }
+
     // MARK: Facts, not faults
+
+    @Test("several sound tracks: a shown fact beside the channel fact, on a graded AND a not-graded report; never a finding")
+    func trackFact() {
+        var m = SoundGradeCases.clean()
+        #expect(SoundQualityGrader.grade(m).facts.isEmpty, "one track: nothing to remark on")
+        m.soundTrackCount = 2
+        var report = SoundQualityGrader.grade(m)
+        #expect(report.grade == .a && report.findings.isEmpty)
+        #expect(report.facts == [SoundFact.firstTrack(of: 2)])
+        #expect(report.sentence == "A: nothing found \u{00B7} track 1 of 2")
+        m.relation = .identical
+        #expect(SoundQualityGrader.grade(m).facts.map(\.kind) == [SoundFact.dualMono, SoundFact.firstTrackOnly])
+        // A silent first track beside another one: the words must not read as "the file is silent".
+        m.soundingSeconds = 0
+        m.channels = SoundGradeCases.sides(-90, -90)
+        m.soundTrackCount = 3
+        report = SoundQualityGrader.grade(m)
+        #expect(report.notGraded == .silent && report.facts == [SoundFact.firstTrack(of: 3)])
+        #expect(report.sentence == "not graded: silent throughout \u{00B7} track 1 of 3")
+        // No sound track at all: there is no "track 1".
+        #expect(SoundQualityGrader.grade(SoundMeasurements(hasSound: false, soundTrackCount: 0)).facts.isEmpty)
+    }
 
     @Test("dual mono, mono and mono-in-stereo are shown facts and never lower the grade")
     func facts() {

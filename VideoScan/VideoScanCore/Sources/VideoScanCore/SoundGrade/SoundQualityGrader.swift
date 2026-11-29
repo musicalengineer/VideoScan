@@ -9,10 +9,12 @@
 //
 // How each boundary is read (pinned by SoundQualityGraderTests):
 //   "> x"  strictly over   — clipping, crackle, DC offset, true peak,
-//                            garbage's share, a break rate, balance's major
+//                            garbage's share, a break rate, balance's major,
+//                            the quiet stretches' share of the file
 //   "< x"  strictly under  — noise estimate, loudness
 //   "within x dB", "≥ x", "nothing above x" — inclusive: hum, a hum line,
-//                            a 2 s run or break, balance's minor, bandwidth
+//                            a 2 s run or break, balance's minor, bandwidth,
+//                            a 10 s quiet stretch
 // A rate is "per minute of the file" with the file counted as at least one
 // minute, so a single dropout in a ten-second clip is "any" (minor), not
 // "six a minute" (major).
@@ -34,15 +36,19 @@ public enum SoundQualityGrader {
         { breaks($0, $1, SoundBreakWords.dropouts) },
         { breaks($0, $1, SoundBreakWords.repeatedBlocks) },
         { breaks($0, $1, SoundBreakWords.timingJumps) },
+        soundStops, oneSideStops,
         balance, invertedChannel, dcOffset, veryQuiet, overFullScale, narrowBandwidth,
     ]
 
     public static func grade(_ m: SoundMeasurements, policy: SoundGradePolicy = .default) -> SoundQualityReport {
-        if let reason = notGraded(m, policy) { return SoundQualityReport(grade: nil, notGraded: reason) }
+        // "Not graded" is about track 1 too: a silent first track beside a second one must say so.
+        if let reason = notGraded(m, policy) {
+            return SoundQualityReport(grade: nil, notGraded: reason, facts: m.hasSound ? trackFacts(m) : [])
+        }
         let found = rules.compactMap { $0(m, policy) }
         let findings = found.filter { $0.severity == .major } + found.filter { $0.severity == .minor }
         let grade: SoundGrade = findings.first.map { $0.severity == .major ? .c : .b } ?? .a
-        return SoundQualityReport(grade: grade, findings: findings, facts: facts(m, policy))
+        return SoundQualityReport(grade: grade, findings: findings, facts: channelFacts(m, policy) + trackFacts(m))
     }
 
     /// The strongest reason first. `!(x > 0)` is also true for NaN.
@@ -65,8 +71,14 @@ public enum SoundQualityGrader {
         !m.channels.contains { $0.rmsDBFS >= p.programmeFloorDBFS }
     }
 
+    /// Only the first sound track is decoded: with more than one, the
+    /// letter is track 1's and the report says so (hard rule 1).
+    static func trackFacts(_ m: SoundMeasurements) -> [SoundFact] {
+        m.soundTrackCount > 1 ? [SoundFact.firstTrack(of: m.soundTrackCount)] : []
+    }
+
     /// Shown, never graded: most VHS and DV family tape is mono.
-    static func facts(_ m: SoundMeasurements, _ p: SoundGradePolicy) -> [SoundFact] {
+    static func channelFacts(_ m: SoundMeasurements, _ p: SoundGradePolicy) -> [SoundFact] {
         if m.channelCount == 1 { return [SoundFact(kind: SoundFact.mono, sentence: "One channel (mono)")] }
         if m.relation == .identical {
             return [SoundFact(kind: SoundFact.dualMono, sentence: "Both channels carry the same sound (dual mono)")]
@@ -194,6 +206,44 @@ public enum SoundQualityGrader {
             whereSeconds: whereHeard(events.firstSeconds))
     }
 
+    /// Every channel quiet together for 10 s or more (the continuity pass's
+    /// stretches): minor; major when they total more than half the file.
+    /// A file quiet from end to end never gets here — it is "not graded:
+    /// silent throughout".
+    static func soundStops(_ m: SoundMeasurements, _ p: SoundGradePolicy) -> SoundFinding? {
+        let quiet = m.quietStretches
+        guard quiet.count >= 1, quiet.longestSeconds >= p.quietStretchMinSeconds else { return nil }
+        let major = quiet.totalSeconds > p.soundStopsMajorFraction * m.durationSeconds
+        return SoundFinding(
+            kind: .soundStops, severity: major ? .major : .minor,
+            sentence: "The sound stops for \(SoundWords.wholeSeconds(quiet.longestSeconds)) at "
+                + SoundWords.clock(quiet.longestStartSeconds) + SoundWords.stretches(quiet),
+            evidence: SoundWords.quietEvidence(quiet, m),
+            whereSeconds: whereHeard(quiet.firstStartSeconds))
+    }
+
+    /// One channel quiet for 10 s or more while another carries on — the
+    /// channel with the most such time: minor; major when its stretches
+    /// total more than half the file. (A channel that never sounds at all
+    /// has no stretch here: that is balance's "silent" finding.)
+    static func oneSideStops(_ m: SoundMeasurements, _ p: SoundGradePolicy) -> SoundFinding? {
+        let heard = m.oneSidedQuiet.indices.filter {
+            m.oneSidedQuiet[$0].count >= 1 && m.oneSidedQuiet[$0].longestSeconds >= p.quietStretchMinSeconds
+        }
+        guard let worst = heard.max(by: { m.oneSidedQuiet[$0].totalSeconds < m.oneSidedQuiet[$1].totalSeconds })
+        else { return nil }
+        let quiet = m.oneSidedQuiet[worst], sides = m.oneSidedQuiet.count
+        let major = quiet.totalSeconds > p.oneSideStopsMajorFraction * m.durationSeconds
+        let who = sides == 2 ? "The \(SoundWords.channel(worst, of: 2)) channel" : "Channel \(worst + 1)"
+        let other = sides == 2 ? "the \(SoundWords.channel(1 - worst, of: 2)) carries on" : "others carry on"
+        return SoundFinding(
+            kind: .oneSideStops, severity: major ? .major : .minor,
+            sentence: "\(who) goes quiet for \(SoundWords.wholeSeconds(quiet.longestSeconds)) at "
+                + "\(SoundWords.clock(quiet.longestStartSeconds)) while \(other)" + SoundWords.stretches(quiet),
+            evidence: SoundWords.quietEvidence(quiet, m) + [SoundEvidence("Channel", SoundWords.channel(worst, of: sides))],
+            whereSeconds: whereHeard(quiet.firstStartSeconds))
+    }
+
     /// A stereo pair's sides 6–12 dB apart; beyond that, or one side dead, major.
     /// Dual mono has no balance; more than two channels are not a pair.
     /// "Dead" is a side under the programme floor AND at least the major
@@ -314,6 +364,23 @@ enum SoundWords {
 
     /// "7.5 s"
     static func seconds(_ value: Double) -> String { String(format: "%.1f s", value) }
+
+    /// "15 s" — a quiet stretch is measured in 100 ms blocks; tenths would
+    /// claim more than that.
+    static func wholeSeconds(_ value: Double) -> String { "\(whole(value)) s" }
+
+    /// " (3 stretches, 42 s in all)" when there is more than one; else "".
+    static func stretches(_ quiet: SoundQuietStretches) -> String {
+        quiet.count > 1 ? " (\(quiet.count) stretches, \(wholeSeconds(quiet.totalSeconds)) in all)" : ""
+    }
+
+    /// The numbers behind a quiet-stretch finding.
+    static func quietEvidence(_ quiet: SoundQuietStretches, _ m: SoundMeasurements) -> [SoundEvidence] {
+        [SoundEvidence("Stretches", "\(quiet.count)"),
+         SoundEvidence("Longest", wholeSeconds(quiet.longestSeconds)),
+         SoundEvidence("In all", wholeSeconds(quiet.totalSeconds)),
+         SoundEvidence("Share of the file", percent(quiet.totalSeconds / m.durationSeconds))]
+    }
 
     /// "40 ms" under a second, "2.5 s" from there.
     static func length(_ value: Double) -> String {

@@ -109,6 +109,46 @@ struct SoundGradeMeasurementsTests {
         #expect(m.relation == .independent)
         #expect(m.spectrum == report.spectrum && m.spectrum != nil)
         #expect(m.channels.count == 2 && m.soundingSeconds > 9)
+        #expect(m.quietStretches == SoundQuietStretches() && m.silentPassages == 0, "nothing stopped in this file")
+        #expect(m.oneSidedQuiet == [SoundQuietStretches(), SoundQuietStretches()])
+    }
+
+    /// Review round 2 (BLOCKER): the mapping dropped these, so sound that
+    /// stopped was graded "A — nothing found".
+    @Test("sound that stops is carried over: every channel quiet, one side quiet, and the silent passages")
+    func quietStretchesMapping() {
+        var report = SoundContinuityReport()
+        report.seconds = 120
+        report.allQuiet.note(start: 15, seconds: 15)
+        report.allQuiet.note(start: 60, seconds: 27)
+        report.oneSidedQuiet = [QuietLog(), QuietLog()]
+        report.oneSidedQuiet[1].note(start: 9, seconds: 12)
+        report.silentPassages = 3
+        let m = SoundGradeProbe.measurements(from: report, sampleRate: 48_000)
+        #expect(m.quietStretches == SoundQuietStretches(count: 2, totalSeconds: 42, longestSeconds: 27,
+                                                        longestStartSeconds: 60, firstStartSeconds: [15, 60]))
+        #expect(m.oneSidedQuiet == [SoundQuietStretches(),
+                                    SoundQuietStretches(count: 1, totalSeconds: 12, longestSeconds: 12,
+                                                        longestStartSeconds: 9, firstStartSeconds: [9])])
+        #expect(m.silentPassages == 3)
+    }
+
+    @Test("the number of sound tracks is carried over, and more than one becomes the 'track 1 of N' fact")
+    func trackCount() {
+        let report = PCM.analyze(PCM.stereo(seconds: 5), chunk: 65_536)
+        let one = SoundGradeProbe.measurements(from: report, sampleRate: 48_000)
+        #expect(one.soundTrackCount == 1 && SoundQualityGrader.grade(one).facts.isEmpty)
+        let two = SoundGradeProbe.measurements(from: report, sampleRate: 48_000, soundTracks: 2)
+        #expect(two.soundTrackCount == 2)
+        #expect(SoundQualityGrader.grade(two).facts == [SoundFact.firstTrack(of: 2)])
+    }
+
+    @Test("the analyzer's quiet log keeps when the first five stretches began, and no more")
+    func quietLogKeepsFirstStarts() {
+        var log = QuietLog()
+        for i in 0..<8 { log.note(start: Double(i * 20), seconds: 10 + Double(i)) }
+        #expect(log.stretches == 8 && log.firstStartSeconds == [0, 20, 40, 60, 80])
+        #expect(log.longestSeconds == 17 && log.longestStartSeconds == 140)
     }
 
     @Test("the channel relation maps one to one", arguments: [
@@ -171,24 +211,141 @@ struct SoundGradeProbeTests {
         }
     }
 
-    @Test("each fault is graded with its finding, in every container",
-          .enabled(if: VerifyAudioTestMedia.toolsAvailable), .timeLimit(.minutes(5)), arguments: [
-            ("mains hum under programme", SoundFindingKind.hum),
-            ("clipped", .clipping),
-            ("left channel dead all through", .balance),
-            ("one channel inverted", .invertedChannel),
-            ("DC offset", .dcOffset),
-            ("50 ms dropout on both channels", .dropouts),
-            ("very quiet programme (-50 dBFS)", .veryQuiet)])
-    func fault(_ name: String, _ kind: SoundFindingKind) async throws {
+    @Test("mains hum under programme is graded with a hum finding, in every container",
+          .enabled(if: VerifyAudioTestMedia.toolsAvailable), .timeLimit(.minutes(5)))
+    func humUnderProgramme() async throws {
         let dir = try VerifyAudioTestMedia.makeScratchDir("sg")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let fault = try #require(([Self.hummy] + M.faults).first { $0.name == name })
+        for c in M.Container.allCases {
+            let report = try await Self.grade(Self.hummy, c, in: dir)
+            #expect(report.quality.findings.contains { $0.kind == .hum },
+                    "\(c.rawValue): \(report.quality.sentence) — \(report.quality.findings.map(\.sentence))")
+        }
+    }
+
+    // MARK: The sound fault matrix, through Sound Grade
+    //
+    // Review round 2: the fault test named seven faults by hand, and the four
+    // "sound stops" rows of the matrix were not among them — they were graded
+    // "A — nothing found". The test is now driven by SoundFaultMatrix.faults
+    // itself: a fault added to the matrix has no row below and fails until it
+    // is given one.
+
+    /// What Sound Grade says of one matrix fault.
+    enum Expectation: Sendable, Equatable {
+        /// Graded B or C, and this finding is among the reasons.
+        case finding(SoundFindingKind)
+        /// No letter, for this reason.
+        case notGraded(SoundNotGraded)
+        /// No report at all: the sound did not decode to its end.
+        case failed
+        /// NOT caught, by design: a letter with no finding but the fixture's
+        /// own narrow band. The reason is part of the pin.
+        case nothing(because: String)
+    }
+
+    struct Row: Sendable {
+        let expect: Expectation
+        var except: [M.Container: Expectation] = [:]
+        init(_ expect: Expectation, except: [M.Container: Expectation] = [:]) {
+            self.expect = expect
+            self.except = except
+        }
+    }
+
+    /// Fault name (SoundFaultMatrix.faults) → Sound Grade's outcome.
+    static let expectations: [String: Row] = [
+        "no sound track": Row(.notGraded(.noSound)),
+        "silent all through (digital zero)": Row(.notGraded(.silent)),
+        "under the floor all through (-70 dBFS)": Row(.notGraded(.silent)),
+        "file cut off at 60 % of its bytes": Row(.failed),
+        "sound half as long as the picture": Row(.nothing(
+            because: "the sound that is there is whole and clean; its length against the picture is Check Media's"
+                + " lengths row and Sound Sync (design §5), never the Sound Quality letter")),
+        "10 % of the file's bytes zeroed, mid-file": Row(.failed, except: [.mov: .nothing(
+            because: "KNOWN GAP, the same cell SoundFaultMatrix pins as missed: zeroed PCM in a .mov decodes to its"
+                + " full length as a few seconds of exact digital silence — a 'silent passage', which the continuity"
+                + " pass counts and never judges (a deliberate gap in an edit reads the same). The count is carried"
+                + " (SoundMeasurements.silentPassages); no rule reads it")]),
+        "left channel dead all through": Row(.finding(.balance)),
+        "right channel dies halfway": Row(.finding(.oneSideStops)),
+        "right channel out for 12 s mid-file": Row(.finding(.oneSideStops)),
+        "50 ms dropout on both channels": Row(.finding(.dropouts)),
+        "clipped": Row(.finding(.clipping)),
+        "DC offset": Row(.finding(.dcOffset)),
+        "one channel inverted": Row(.finding(.invertedChannel)),
+        "very quiet programme (-50 dBFS)": Row(.finding(.veryQuiet)),
+        "hiss only (-40 dBFS noise)": Row(.finding(.veryQuiet)),
+        "both channels die halfway": Row(.finding(.soundStops)),
+        "both channels out for 12 s mid-file": Row(.finding(.soundStops)),
+        "mains hum only (60 Hz, -26 dBFS)": Row(.finding(.hum)),
+        "right channel out for 5 s (under the 10 s rule)": Row(.nothing(
+            because: "the continuity pass counts a quiet stretch from 10 s (shorter is ordinary programme: a pause,"
+                + " a breath); Sound Grade judges that pass's stretches and does not re-detect")),
+    ]
+
+    @Test("every sound fault in the matrix has a Sound Grade expectation, and none names a fault that is not there")
+    func everyFaultHasAnExpectation() {
+        let faults = M.faults.map(\.name)
+        #expect(Set(faults).count == faults.count, "a fault name twice")
+        for name in faults where Self.expectations[name] == nil {
+            Issue.record("SoundFaultMatrix fault \"\(name)\" has no Sound Grade expectation: add a row to SoundGradeProbeTests.expectations")
+        }
+        for name in Self.expectations.keys where !faults.contains(name) {
+            Issue.record("an expectation for \"\(name)\", which is not a fault in SoundFaultMatrix")
+        }
+        for (name, row) in Self.expectations {
+            for expect in [row.expect] + Array(row.except.values) {
+                if case .nothing(let because) = expect { #expect(because.count > 20, "\(name): a gap is pinned with its reason") }
+            }
+        }
+    }
+
+    @Test("every sound fault in the matrix, through Sound Grade, in every container it can be written to",
+          .enabled(if: VerifyAudioTestMedia.toolsAvailable), .timeLimit(.minutes(5)), arguments: M.faults)
+    func fault(_ fault: M.Fault) async throws {
+        let row = try #require(Self.expectations[fault.name],
+                               "no Sound Grade expectation for the matrix fault \"\(fault.name)\"")
+        let dir = try VerifyAudioTestMedia.makeScratchDir("sg")
+        defer { try? FileManager.default.removeItem(at: dir) }
         for c in M.Container.allCases where !fault.skip.contains(c) {
-            let report = try await Self.grade(fault, c, in: dir)
-            #expect(report.quality.findings.contains { $0.kind == kind },
-                    "\(name) / \(c.rawValue): \(report.quality.sentence) — \(report.quality.findings.map(\.sentence))")
-            #expect(report.quality.grade != .a && report.quality.grade != nil, "\(name) / \(c.rawValue)")
+            let path = try M.generate(fault, c, into: dir)
+            defer { try? FileManager.default.removeItem(atPath: path) }
+            let result = try await SoundGradeProbe.grade(path: path)
+            Self.check(result, against: row.except[c] ?? row.expect, "\(fault.name) / \(c.rawValue)")
+        }
+    }
+
+    @Test("the known gap is at least measured: zeroed bytes in a .mov are counted as a silent passage",
+          .enabled(if: VerifyAudioTestMedia.toolsAvailable), .timeLimit(.minutes(2)))
+    func zeroedMovIsCounted() async throws {
+        let dir = try VerifyAudioTestMedia.makeScratchDir("sg")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fault = try #require(M.faults.first { $0.name == "10 % of the file's bytes zeroed, mid-file" })
+        let report = try await Self.grade(fault, .mov, in: dir)
+        let m = try #require(report.measurements)
+        #expect(m.silentPassages >= 1, "silent passages \(m.silentPassages), dropouts \(m.dropouts.count)")
+        #expect(m.quietStretches == SoundQuietStretches(), "under the 10 s rule: not a 'sound stops' stretch")
+    }
+
+    static func check(_ result: Result<SoundGradeReport, CheckMediaSkip>, against want: Expectation, _ what: String) {
+        guard case let .success(report) = result else {
+            #expect(want == .failed, "\(what): no report (\(result)), wanted \(want)")
+            return
+        }
+        let quality = report.quality
+        let said = "\(what): \(quality.sentence) — \(quality.findings.map(\.sentence))"
+        switch want {
+        case .failed:
+            Issue.record("\(said) — wanted no report: the sound cannot have decoded to its end")
+        case .notGraded(let reason):
+            #expect(quality.grade == nil && quality.notGraded == reason, "\(said)")
+        case .finding(let kind):
+            #expect(quality.findings.contains { $0.kind == kind }, "\(said)")
+            #expect(quality.grade == .b || quality.grade == .c, "\(said)")
+        case .nothing:
+            // The matrix's programme tops out at 1.3 kHz: its own narrow band is the only finding allowed.
+            #expect(quality.grade != nil && quality.findings.allSatisfy { $0.kind == .narrowBandwidth }, "\(said)")
         }
     }
 

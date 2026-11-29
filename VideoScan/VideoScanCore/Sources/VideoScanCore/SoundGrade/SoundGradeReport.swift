@@ -95,6 +95,10 @@ public enum SoundFindingKind: Hashable, Sendable, Codable {
     case dropouts
     case repeatedBlocks
     case timingJumps
+    /// Every channel quiet together for a long stretch: the sound stops.
+    case soundStops
+    /// One channel quiet for a long stretch while another carries on.
+    case oneSideStops
     case balance
     case invertedChannel
     case dcOffset
@@ -110,6 +114,8 @@ public enum SoundFindingKind: Hashable, Sendable, Codable {
         (.timingJumps, "timingJumps"), (.balance, "balance"), (.invertedChannel, "invertedChannel"),
         (.dcOffset, "dcOffset"), (.veryQuiet, "veryQuiet"), (.overFullScale, "overFullScale"),
         (.narrowBandwidth, "narrowBandwidth"),
+        // Added by the second review (before anything was stored).
+        (.soundStops, "soundStops"), (.oneSideStops, "oneSideStops"),
     ]
 
     /// Every kind this build knows.
@@ -201,18 +207,31 @@ public struct SoundFinding: Codable, Sendable, Equatable {
     }
 }
 
-/// A shown fact that is not a fault (dual mono, mono in stereo): it never
-/// lowers the grade. `kind` is a plain string so a newer fact still decodes.
+/// A shown fact that is not a fault (dual mono, mono in stereo, only the
+/// first of several sound tracks heard): it never lowers the grade. `kind`
+/// is a plain string so a newer fact still decodes.
 public struct SoundFact: Codable, Sendable, Equatable {
     public static let mono = "mono"
     public static let dualMono = "dualMono"
     public static let monoInStereo = "monoInStereo"
+    /// The file holds several sound tracks and only the first was decoded.
+    public static let firstTrackOnly = "firstTrackOnly"
 
     public var kind: String
     public var sentence: String
-    public init(kind: String, sentence: String) {
+    /// The number a fact is about, where it has one (`firstTrackOnly`: how
+    /// many sound tracks the file holds). Optional: absent in older rows.
+    public var count: Int?
+    public init(kind: String, sentence: String, count: Int? = nil) {
         self.kind = kind
         self.sentence = sentence
+        self.count = count
+    }
+
+    /// "Sound track 1 of 3 graded; the others were not listened to".
+    public static func firstTrack(of tracks: Int) -> SoundFact {
+        SoundFact(kind: firstTrackOnly, sentence: "Sound track 1 of \(tracks) graded; the others were not listened to",
+                  count: tracks)
     }
 }
 
@@ -242,13 +261,29 @@ public struct SoundQualityReport: Codable, Sendable, Equatable {
     /// The worst finding (the tooltip's sentence), nil when there is none.
     public var topFinding: SoundFinding? { findings.first }
 
-    /// "A: nothing found" / "B: <top finding>" / "not graded: silent throughout".
+    /// "track 1 of 2" when the file holds several sound tracks and only the
+    /// first was heard (the `firstTrackOnly` fact); nil otherwise. Every
+    /// place that shows the grade in one line appends it — a letter for one
+    /// track must not read as a letter for the file (hard rule 1).
+    public var trackNote: String? {
+        guard let fact = facts.first(where: { $0.kind == SoundFact.firstTrackOnly }) else { return nil }
+        return fact.count.map { "track 1 of \($0)" } ?? "first track only"
+    }
+
+    /// `words` followed by " · track 1 of N" when only the first of several
+    /// tracks was heard.
+    public func withTrackNote(_ words: String) -> String {
+        trackNote.map { words + " \u{00B7} " + $0 } ?? words
+    }
+
+    /// "A: nothing found" / "B: <top finding>" / "not graded: silent
+    /// throughout" — and " · track 1 of 2" after any of them.
     public var sentence: String {
         if let unreadGrade { return "not graded here: a newer VideoScan graded this \(unreadGrade)" }
-        guard let grade else { return "not graded: " + (notGraded?.words ?? "not analyzed") }
-        guard let top = topFinding else { return "\(grade.rawValue): nothing found" }
+        guard let grade else { return withTrackNote("not graded: " + (notGraded?.words ?? "not analyzed")) }
+        guard let top = topFinding else { return withTrackNote("\(grade.rawValue): nothing found") }
         let more = findings.count - 1
-        return "\(grade.rawValue): \(top.sentence)" + (more > 0 ? " (and \(more) more)" : "")
+        return withTrackNote("\(grade.rawValue): \(top.sentence)" + (more > 0 ? " (and \(more) more)" : ""))
     }
 }
 

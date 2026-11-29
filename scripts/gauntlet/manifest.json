@@ -38500,15 +38500,21 @@
         "cleanProgramme",
         "clippedFramesCounted",
         "cutOff",
+        "everyFaultHasAnExpectation",
         "fault",
         "healthy",
         "humRidesTheDecode",
+        "humUnderProgramme",
         "mapping",
         "narrowFixtureSaysSo",
         "noSound",
+        "quietLogKeepsFirstStarts",
+        "quietStretchesMapping",
         "reconfiguredIsNotWhole",
         "relation",
-        "silent"
+        "silent",
+        "trackCount",
+        "zeroedMovIsCounted"
       ]
     },
     {
@@ -38522,6 +38528,7 @@
       "tests": [
         "cap",
         "currentRulesOnly",
+        "firstTrackOnly",
         "freshReplaces",
         "grades",
         "help",
@@ -38598,6 +38605,20 @@
       "tests": [
         "changedFileIsRefused",
         "endToEnd"
+      ]
+    },
+    {
+      "blocked_reason": "filesystem/global-state/subprocess isolation audit pending",
+      "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/SoundGradeReview2Tests.swift",
+      "stage": "integration",
+      "suites": [
+        "SoundGradeReview2TruthTests"
+      ],
+      "tests": [
+        "secondTrackUnheard",
+        "soundThatStops",
+        "zeroedBytes"
       ]
     },
     {
@@ -40451,12 +40472,14 @@
         "identityOfAnotherVersion",
         "missingFieldDecodesToDefault",
         "noiseFloorWithoutLoudFlatness",
+        "olderMeasurementsDecode",
         "pinned",
         "rawStrings",
         "stale",
         "staleByAnalyzerVersion",
         "summary",
         "tableIsComplete",
+        "trackNote",
         "unknownFindingKind",
         "unknownGrade",
         "unknownInsideReport",
@@ -40541,12 +40564,17 @@
         "narrow",
         "notGraded",
         "numbersNeverTrap",
+        "oneSideStopsWords",
         "poisoned",
+        "quietStretchPoison",
         "sentences",
         "shortFileRates",
         "silence",
+        "soundStopsWords",
         "stereo",
+        "trackFact",
         "tunedPolicy",
+        "whollyQuietIsSilent",
         "withoutSpectrum",
         "worstFinding"
       ]
@@ -43396,9 +43424,9 @@
           "reason": "first gauntlet run pending: runs MLX on the GPU in the test host (a few-kilobyte SigLIP built by the test, no weights, no HOME dependence); no MLX suite has run under the Runner's confined home yet \u2014 unblock after one green deep run; runs in the nightly all-tests and coverage passes"
         }
       ],
-      "expected_floor": 4284,
+      "expected_floor": 4285,
       "name": "unit",
-      "package_expected_floor": 1224,
+      "package_expected_floor": 1231,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",
@@ -45192,6 +45220,10 @@
         },
         {
           "name": "VideoScan/VideoScanTests/SoundGradeVerbMediaTests.swift",
+          "reason": "filesystem/global-state/subprocess isolation audit pending"
+        },
+        {
+          "name": "VideoScan/VideoScanTests/SoundGradeReview2Tests.swift",
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         },
         {
