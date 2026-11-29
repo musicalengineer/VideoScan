@@ -37,9 +37,14 @@ struct ClipRunTracker: Sendable, Equatable {
     static let pinned = Int32.max - 65_536
     static let minimumRun = 3
     var runs = MediaEventLog()
+    /// Per channel: samples inside the runs noted so far.
+    private(set) var clipped: [Int]
     private var lengths: [Int]
 
-    init(channels: Int) { lengths = Array(repeating: 0, count: channels) }
+    init(channels: Int) {
+        lengths = Array(repeating: 0, count: channels)
+        clipped = lengths
+    }
 
     /// Feed one sample; a run that just ended (≥ 3 long) is noted.
     mutating func observe(_ x: Int32, channel: Int, at seconds: Double) {
@@ -47,9 +52,15 @@ struct ClipRunTracker: Sendable, Equatable {
             lengths[channel] += 1
             return
         }
-        if lengths[channel] >= Self.minimumRun { runs.note(seconds) }
+        if lengths[channel] >= Self.minimumRun {
+            runs.note(seconds)
+            clipped[channel] += lengths[channel]
+        }
         lengths[channel] = 0
     }
+
+    /// Clipped samples on the worst channel.
+    var clippedFrames: Int { clipped.max() ?? 0 }
 }
 
 /// How the first two channels relate.
@@ -115,6 +126,9 @@ struct SoundLevelReport: Sendable, Equatable {
     var correlation: Double?
     var loudness = LoudnessSummary()
     var channelCount = 0
+    /// Sample frames inside clipped runs, on the worst channel (Sound Grade
+    /// grades the share of the sound that is clipped, not the run count).
+    var clippedFrames = 0
 }
 
 /// The three sample-level trackers, fed one sample at a time.
@@ -143,6 +157,6 @@ struct SoundLevelTracker {
         SoundLevelReport(dcOffsets: dc.offsets, clipRuns: clips.runs,
                          channels: channels >= 2 ? relation.kind : .notEnough,
                          correlation: channels >= 2 ? relation.correlation : nil,
-                         loudness: loudness, channelCount: channels)
+                         loudness: loudness, channelCount: channels, clippedFrames: clips.clippedFrames)
     }
 }

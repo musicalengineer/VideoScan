@@ -38488,6 +38488,32 @@
     {
       "blocked_reason": "filesystem/global-state/subprocess isolation audit pending",
       "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/SoundGradeEngineTests.swift",
+      "stage": "integration",
+      "suites": [
+        "SoundGradeAnalyzerTests",
+        "SoundGradeMeasurementsTests",
+        "SoundGradeProbeTests"
+      ],
+      "tests": [
+        "chunkingDoesNotMatter",
+        "cleanProgramme",
+        "clippedFramesCounted",
+        "cutOff",
+        "fault",
+        "healthy",
+        "humRidesTheDecode",
+        "mapping",
+        "narrowFixtureSaysSo",
+        "noSound",
+        "reconfiguredIsNotWhole",
+        "relation",
+        "silent"
+      ]
+    },
+    {
+      "blocked_reason": "filesystem/global-state/subprocess isolation audit pending",
+      "kind": "xcode",
       "path": "VideoScan/VideoScanTests/PictureFaultMatrixTests.swift",
       "stage": "integration",
       "suites": [
@@ -40445,6 +40471,25 @@
         "files",
         "noStrayThresholds",
         "pure"
+      ]
+    },
+    {
+      "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/SoundGradeReviewTests.swift",
+      "stage": "unit",
+      "suites": [
+        "SoundGradeReviewRedTests"
+      ],
+      "tests": [
+        "channelsBeyondTheCapAreSkippedNotSmeared",
+        "nanOffsetDoesNotHideARealOne",
+        "nearFloorPairIsNotDead",
+        "newerAnalyzerRowIsNotStale",
+        "newerClosedEnumsStillDecode",
+        "sameSoundSameAnswerAtAnotherRate",
+        "shortLoudClipIsNotSilent",
+        "steadyBroadbandProgrammeIsNotHiss",
+        "unmeasuredIsNotA"
       ]
     }
   ],
@@ -43244,7 +43289,7 @@
       ],
       "expected_floor": 4241,
       "name": "unit",
-      "package_expected_floor": 1195,
+      "package_expected_floor": 1204,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",
@@ -43392,7 +43437,8 @@
         "VideoScanCoreTests.SoundSpectrumIsolationTests",
         "VideoScanCoreTests.SoundQualityGraderTests",
         "VideoScanCoreTests.SoundGradeEndToEndTests",
-        "VideoScanCoreTests.SoundGradeSensorTests"
+        "VideoScanCoreTests.SoundGradeSensorTests",
+        "VideoScanCoreTests.SoundGradeReviewRedTests"
       ],
       "selectors": [
         "VideoScanTests/AVKitLinkSensorTests",
@@ -45023,6 +45069,10 @@
         },
         {
           "name": "VideoScan/VideoScanTests/SoundFaultMatrixTests.swift",
+          "reason": "filesystem/global-state/subprocess isolation audit pending"
+        },
+        {
+          "name": "VideoScan/VideoScanTests/SoundGradeEngineTests.swift",
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         },
         {

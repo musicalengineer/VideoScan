@@ -1,4 +1,5 @@
 import Foundation
+import VideoScanCore
 
 // MARK: - Check Media — "Sound continuity" (Rick 2026-10-07)
 //
@@ -78,6 +79,10 @@ struct SoundContinuityReport: Sendable, Equatable {
     /// changed): the detectors saw two differently-shaped streams as one,
     /// so nothing here is a measurement of the file (GH #515).
     var graphReconfigured = false
+    /// Hum, noise floor, garbage, bandwidth and per-channel levels from the
+    /// spectrum trackers riding this decode (Sound Grade, design §2). Nil
+    /// until `finish()`.
+    var spectrum: SoundSpectrumResult?
 
     /// Dropouts, replays and timing jumps — the stutter family.
     var stutterEvents: Int { dropouts.occurrences + repeatedBlocks.occurrences + timingJumps.occurrences }
@@ -351,6 +356,10 @@ struct SoundContinuityAnalyzer {
     private var levels: SoundLevelTracker
     private var quiet: QuietStretchTracker
     private var loudness = LoudnessSummary()
+    /// Hum, noise floor, garbage, bandwidth (Core's vDSP trackers). A class:
+    /// the analyzer is never copied while it runs (SoundContinuityTally
+    /// owns the one instance), so the reference is not shared.
+    private let spectrum: SoundSpectrum
     private var carry = Data()
     private var frame = 0
     private var lastClickFrame = Int.min / 2
@@ -364,6 +373,7 @@ struct SoundContinuityAnalyzer {
         clickers = Array(repeating: ClickTracker(sampleRate: self.sampleRate), count: self.channels)
         levels = SoundLevelTracker(channels: self.channels)
         quiet = QuietStretchTracker(channels: self.channels, sampleRate: self.sampleRate)
+        spectrum = SoundSpectrum(channels: self.channels, sampleRate: self.sampleRate)
     }
 
     private var edgeFrames: Int { Int(Self.edgeSeconds * Double(sampleRate)) }
@@ -383,8 +393,23 @@ struct SoundContinuityAnalyzer {
                 offset += frameBytes
             }
         }
+        feedSpectrum(wholeBytes: whole)
         carry.removeFirst(whole)
         commit(throughFrame: frame - edgeFrames)
+    }
+
+    /// The same whole frames to the spectrum trackers. Copied into an
+    /// aligned Int32 buffer first: `carry`'s bytes carry no alignment promise
+    /// (≈ C++: memcpy into an int32_t array rather than a reinterpret_cast).
+    /// s32le on a little-endian host — every Mac this builds for.
+    private func feedSpectrum(wholeBytes whole: Int) {
+        var samples = [Int32](repeating: 0, count: whole / 4)
+        samples.withUnsafeMutableBytes { target in
+            carry.withUnsafeBytes { raw in
+                target.copyMemory(from: UnsafeRawBufferPointer(rebasing: raw[0..<whole]))
+            }
+        }
+        samples.withUnsafeBufferPointer { spectrum.feed(interleavedS32: $0) }
     }
 
     private mutating func consumeFrame(_ raw: UnsafeRawBufferPointer, at offset: Int) {
@@ -469,6 +494,7 @@ struct SoundContinuityAnalyzer {
         report.seconds = seconds(frame)
         report.levels = levels.report(loudness: loudness)
         (report.allQuiet, report.oneSidedQuiet) = quiet.finish()
+        report.spectrum = spectrum.finish()
         pending.removeAll()
         return report
     }
