@@ -22,7 +22,7 @@ Read first: `docs/Purpose-and-Charter.md` (Rick's purpose, workflow and process 
 10. **Data-risk code** (`Archive/`, the delete/prune/relocate parts of `MediaOps/`, FamilyTree writers, `ArchiveAngel/Promote/`, volume retire; map in `docs/ARCHITECTURE.md` §Data-risk) follows the `safety-critical` skill and gets a scoped Codex pass before merge.
 11. **`~/dev/VideoScan` is Rick's checkout.** Never switch its branch, leave it dirty, or build into its DerivedData. Agents work in a `git worktree` with their own `-derivedDataPath`. Never force-push or rewrite main. Never delete work; move it to `.trash/` (on the SanDisk). Regenerable products — DerivedData, `.build`, module caches, result bundles, test scratch — are DELETED when their run is summarized; disk is a resource, allocate then free (DECISIONS 2026-11-23).
 12. **No new `extension VideoScanModel`.** New state lives in a feature store behind a seam (`#337`).
-13. **Privacy.** No family media or App Support data in git; nothing of living immediate family (pixels, audio) goes to a cloud model.
+13. **Privacy.** No family media or App Support data in git. Family media (pixels, audio) goes to a cloud model only for a case Rick has approved after a discussion of what is sent, to whom, the risks and mitigations, and the benefit over local analysis (DECISIONS 2026-11-29); never on an agent's own judgement. Local is the default.
 
 ## Ideas, rulings, state: where they go (not here, not in memory)
 - An **idea** → one line in `docs/BACKLOG.md` (or a GH issue labelled `idea`), then back to the task. Rick thinks out loud; parking is the correct response, not a design.
