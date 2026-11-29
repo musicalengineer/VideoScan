@@ -81,7 +81,8 @@ struct SoundGradeReview2TruthTests {
     func soundThatStops(_ name: String) async throws {
         let dir = try VerifyAudioTestMedia.makeScratchDir("sg2")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let fault = M.Fault(name: name, expr: try #require(Self.quietFaults[name]), expect: .flagged(.soundContinuity))
+        let expr: String = try #require(Self.quietFaults[name])
+        let fault = M.Fault(name: name, expr: expr, expect: .flagged(.soundContinuity))
         let path = try M.generate(fault, .mov, into: dir)
         let facts = try await CheckMediaProbe.facts(path: path).get()
         let continuity = try await CheckMediaProbe.soundContinuity(path: path, facts: facts)
