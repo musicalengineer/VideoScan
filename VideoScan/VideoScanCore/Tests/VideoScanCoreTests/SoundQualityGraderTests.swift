@@ -475,6 +475,54 @@ struct SoundQualityGraderTests {
         #expect(found[.veryQuiet]?.whereSeconds == nil)
     }
 
+    // Swift's Int(Double) TRAPS (kills the process) on NaN, infinity and out-of-range values, so these go
+    // at the helpers directly: a red run here is a failed expectation, not a dead test host.
+    @Test("no Double → Int conversion can trap: NaN, infinity and huge numbers are clamped or written as '?'")
+    func numbersNeverTrap() {
+        #expect(SoundNumber.int(.nan, in: 0...10, else: 7) == 7)
+        #expect(SoundNumber.int(.infinity, in: 0...10, else: 7) == 10 && SoundNumber.int(-.infinity, in: 0...10, else: 7) == 0)
+        #expect(SoundNumber.int(1e300, in: 0...10, else: 7) == 10 && SoundNumber.int(-1e300, in: -3...10, else: 7) == -3)
+        #expect(SoundNumber.int(3.99, in: 0...10, else: 7) == 3 && SoundNumber.int(-3.99, in: -10...10, else: 7) == -3)
+        #expect(SoundNumber.int(.infinity, in: Int.min...Int.max, else: 0) == 1 << 62)
+        #expect(SoundNumber.int(-1e300, in: Int.min...Int.max, else: 0) == -(1 << 62))
+        #expect(SoundNumber.int(.greatestFiniteMagnitude, in: 5...5, else: 0) == 5)
+
+        #expect(SoundWords.whole(.nan) == "?" && SoundWords.whole(.infinity) == "?" && SoundWords.whole(-.infinity) == "?")
+        #expect(SoundWords.whole(24.4) == "24" && SoundWords.whole(24.5) == "25" && SoundWords.whole(-0.4) == "0")
+        #expect(SoundWords.whole(-7.6) == "-8")
+        #expect(SoundWords.whole(1e300).count == 301 && SoundWords.whole(1e300).hasPrefix("1000000"))
+        #expect(SoundWords.whole(-1e19) == "-10000000000000000000")
+        #expect(SoundWords.whole(.greatestFiniteMagnitude).count == 309)
+
+        // The sentences that used a bare Int(): hum's "about N % of the file", and every whole-dB number.
+        var m = SoundGradeCases.clean()
+        m.spectrum?.hum = SoundHum(channel: 0, mainsHz: 60, lineDB: .infinity, levelDBFS: -1e300, underProgrammeDB: -1e300,
+                                   harmonics: .max, presentFraction: 0.7)
+        #expect(SoundQualityGrader.grade(m).findings.first?.sentence.contains("in about 70 % of the file") == true)
+        m.spectrum?.noise = SoundGradeCases.noise(-1e300)
+        m.clicks.count = .max
+        m.channels = SoundGradeCases.sides(1e300, -1e300)
+        m.durationSeconds = 1e-300
+        #expect(SoundQualityGrader.grade(m).grade == .c)
+
+        #expect(SoundWords.clock(.nan) == "?" && SoundWords.clock(.infinity) == "?" && SoundWords.clock(42) == "0:42")
+        #expect(SoundWords.clock(1e300) == SoundWords.clock(1e9) && SoundWords.clock(-1e300) == "0:00")
+        m = SoundGradeCases.clean()
+        m.spectrum?.garbage = SoundGarbage(channel: 0, totalSeconds: 1e300, longestSeconds: 1e300, longestStartSeconds: .nan, runs: .max)
+        #expect(SoundQualityGrader.grade(m).findings.first?.sentence.contains(" at ? ") == true)
+
+        // A poisoned policy cannot trap the trackers' set-up either.
+        for bad in [Double.nan, .infinity, -.infinity, 1e300, -1e300] {
+            var policy = SoundGradePolicy()
+            for field in SoundGradePolicy.fields { policy[keyPath: field.path] = bad }
+            let spectrum = SoundSpectrum(channels: 2, sampleRate: 48_000, policy: policy)
+            spectrum.feed(interleaved: [Float](repeating: 0.25, count: 2 * 20_000))
+            #expect(spectrum.finish().channels.count == 2)
+            #expect(SoundQualityGrader.grade(SoundGradeCases.clean(), policy: policy).notGraded != .noSound)
+        }
+        for rate in [Int.min, -1, 0, 1, Int.max] { #expect(SoundSpectrum.frameSize(sampleRate: rate) >= 64) }
+    }
+
     @Test("one side dead and an inverted pair say which and what")
     func deadAndInverted() {
         var m = SoundGradeCases.clean()

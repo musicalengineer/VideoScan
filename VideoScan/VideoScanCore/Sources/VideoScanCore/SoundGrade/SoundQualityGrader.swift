@@ -115,7 +115,7 @@ public enum SoundQualityGrader {
         guard let hum = m.spectrum?.hum, hum.lineDB >= p.humLineMinDB, hum.presentFraction >= p.humMinPresence,
               hum.underProgrammeDB <= p.humMinorWithinDB else { return nil }
         let span = hum.presentFraction >= 0.9 ? "through the whole file"
-                                              : "in about \(Int((hum.presentFraction * 100).rounded())) % of the file"
+                                              : "in about \(SoundWords.whole(hum.presentFraction * 100)) % of the file"
         return SoundFinding(
             kind: .hum, severity: hum.underProgrammeDB <= p.humMajorWithinDB ? .major : .minor,
             sentence: "Mains hum at \(hum.mainsHz) Hz, \(SoundWords.whole(hum.underProgrammeDB)) dB under the programme, \(span)",
@@ -157,7 +157,7 @@ public enum SoundQualityGrader {
         let more = g.runs > 1 ? " (\(SoundWords.seconds(g.totalSeconds)) in all, \(g.runs) stretches)" : ""
         return SoundFinding(
             kind: .garbage, severity: .major,
-            sentence: "Loud harsh noise for \(SoundWords.seconds(g.longestSeconds)) at \(AVSyncWords.clock(g.longestStartSeconds))\(side)\(more)",
+            sentence: "Loud harsh noise for \(SoundWords.seconds(g.longestSeconds)) at \(SoundWords.clock(g.longestStartSeconds))\(side)\(more)",
             evidence: [SoundEvidence("Longest stretch", SoundWords.seconds(g.longestSeconds)),
                        SoundEvidence("In all", SoundWords.seconds(g.totalSeconds)),
                        SoundEvidence("Share of the sound", SoundWords.percent(g.totalSeconds / m.soundingSeconds)),
@@ -289,9 +289,21 @@ struct SoundBreakWords: Sendable {
 
 /// The few formatting rules the sentences share.
 enum SoundWords {
-    /// "24" — a whole number of dB, clicks a minute.
+    /// "24" — a whole number of dB, clicks a minute, per cent. "?" for a
+    /// number that is not one; a number too large for an Int is still
+    /// written out in full (it never traps).
     static func whole(_ value: Double) -> String {
-        value.isFinite ? String(Int(value.rounded())) : "?"
+        guard value.isFinite else { return "?" }
+        let rounded = value.rounded()
+        guard abs(rounded) < 1e15 else { return String(format: "%.0f", rounded) }
+        return String(SoundNumber.int(rounded, in: -1_000_000_000_000_000...1_000_000_000_000_000, else: 0))
+    }
+
+    /// "0:42", "1:02:03" — AVSyncWords' clock, which converts with a bare
+    /// Int(): a time that is not a number reads "?", and one past any
+    /// file's length is held at a billion seconds before it gets there.
+    static func clock(_ seconds: Double) -> String {
+        seconds.isFinite ? AVSyncWords.clock(min(max(seconds, 0), 1e9)) : "?"
     }
 
     /// "31.0 dB"

@@ -145,7 +145,9 @@ struct SpectrumPlan {
         garbageFullScaleDB = policy.garbageFullScaleDBFS
         garbageFlatness = policy.garbageFlatness
         garbageHighFraction = policy.garbageHighBandFraction
-        garbageMinFrames = max(1, Int((policy.garbageMinRunSeconds * rate / Double(hop)).rounded(.up)))
+        // A minimum run that is not a number means nothing is called garbage (refuse, not guess).
+        garbageMinFrames = SoundNumber.int((policy.garbageMinRunSeconds * rate / Double(hop)).rounded(.up),
+                                           in: 1...Int(Int32.max), else: Int(Int32.max))
         lowBin = Self.clampedBin(20 / binHz, upTo: bins - 1, atLeast: 1)
         highBin = Self.clampedBin(policy.garbageHighBandHz / binHz, upTo: bins)
         let top = min(Self.flatnessBandHz.upperBound, 0.9 * rate / 2)
@@ -170,13 +172,13 @@ struct SpectrumPlan {
     static func frameLog2(sampleRate: Int) -> Int {
         let samples = frameSeconds * Double(max(sampleRate, 1))
         let nearest = log2(samples).rounded()   // finite: samples ≥ 0.085
-        return Int(min(max(nearest, Double(frameLog2Range.lowerBound)), Double(frameLog2Range.upperBound)))
+        return SoundNumber.int(nearest, in: frameLog2Range, else: frameLog2Range.lowerBound)
     }
 
     /// ceil(x) as a bin index inside 0…limit (x may be huge or not finite).
     private static func clampedBin(_ x: Double, upTo limit: Int, atLeast floor: Int = 0) -> Int {
         guard x.isFinite else { return limit }
-        return Int(min(max(x.rounded(.up), Double(floor)), Double(limit)))
+        return SoundNumber.int(x.rounded(.up), in: min(floor, limit)...limit, else: limit)
     }
 
     /// A Hann-windowed sinc cutting at the decimated Nyquist, unity gain at
@@ -202,7 +204,7 @@ struct SpectrumPlan {
     /// starting 1 Hz clear of the line's band (a Hann main lobe is ±2 bins).
     /// Empty when the bins do not reach (a sample rate under ~1 kHz).
     private static func lines(binHz: Double, bins: Int) -> [HumLine] {
-        func bin(_ hz: Double) -> Int { Int((hz / binHz).rounded()) }
+        func bin(_ hz: Double) -> Int { SoundNumber.int((hz / binHz).rounded(), in: -(1 << 30)...(1 << 30), else: -1) }
         var out: [HumLine] = []
         for (family, mains) in mainsHz.enumerated() {
             for harmonic in 1...6 {
@@ -353,7 +355,7 @@ struct LevelHistogram {
     private var flatSums = [Double](repeating: 0, count: bins)
 
     mutating func add(level: Double, flatness: Double) {
-        let index = min(Self.bins - 1, max(0, Int((level - Self.bottom) * Self.perDB)))
+        let index = SoundNumber.int((level - Self.bottom) * Self.perDB, in: 0...(Self.bins - 1), else: 0)
         counts[index] += 1
         levelSums[index] += level
         flatSums[index] += flatness
@@ -459,8 +461,7 @@ struct GarbageRuns {
     /// A count of steps as a table index: 0 … steps (steps = past the table;
     /// not a number → past the table: nothing is guessed).
     private static func step(_ value: Double) -> Int {
-        guard !value.isNaN else { return steps }
-        return Int(min(max(value, 0), Double(steps)))
+        SoundNumber.int(value, in: 0...steps, else: steps)
     }
 
     /// Every filed run whose level is at least `over` dB above the loud
