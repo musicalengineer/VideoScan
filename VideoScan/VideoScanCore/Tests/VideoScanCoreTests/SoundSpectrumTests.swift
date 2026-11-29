@@ -451,13 +451,68 @@ struct SoundSpectrumIsolationTests {
         }
     }
 
-    @Test("memory is O(1) in the file's length: an hour of state is the same size as a second's")
+    // The review's test-quality item: `stateBytes` was a formula over constants, so "it did not grow" could
+    // not fail. It now reads the allocator (malloc_size of every block) and every array's real capacity; the
+    // signal has garbage runs, hum and every level, so each tracker that could keep a list is exercised.
+    // (The hour-long run is in SoundGradeScaleTests.)
+    @Test("memory is O(1) in the stream's length: the heap held after 2 s and after 60 s of busy stereo is the same")
     func boundedState() {
         let spectrum = SoundSpectrum(channels: 2, sampleRate: SoundSynth.rate)
-        let before = spectrum.stateBytes
-        spectrum.feed(interleaved: Array(SoundFixtures.speech.prefix(10 * SoundSynth.rate)))
-        #expect(spectrum.stateBytes == before, "no buffer grew")
-        #expect(before > 2 * spectrum.frameSize * 4 && before < 2 * 300_000,
-                "at least a frame a channel, at most 300 KB a channel (documented in SoundSpectrum.swift)")
+        let empty = spectrum.stateBytes
+        var block = SoundSpectrumTests.chunkSignal                        // 8 s: speech + hum | music + garbage
+        for burst in 0..<6 {                                              // six more garbage runs, at six levels
+            let noise = SoundSynth.white(seconds: 0.6, seed: UInt64(70 + burst), amplitude: 1 - Float(burst) * 0.1)
+            for (i, x) in noise.enumerated() { block[2 * (burst * SoundSynth.rate + i)] = x }
+        }
+        spectrum.feed(interleaved: Array(block.prefix(2 * 2 * SoundSynth.rate)))
+        let early = spectrum.stateBytes
+        for _ in 0..<8 { spectrum.feed(interleaved: block) }
+        #expect(spectrum.finish().garbage.runs >= 8, "the stream really did keep making runs")
+        #expect(spectrum.stateBytes == early && early == empty, "no buffer grew: \(empty) → \(early) → \(spectrum.stateBytes) bytes")
+        #expect(empty > 2 * spectrum.frameSize * 4 && empty < 600_000,
+                "stereo at 48 kHz: at least a frame a channel, under 600 KB in all (SoundSpectrum.swift: 466 KB)")
+    }
+
+    @Test("the documented worst-case memory holds: 32 channels at 384 kHz stay under 18 MB; the measure is the allocator's")
+    func worstCaseMemory() {
+        let worst = SoundSpectrum(channels: 64, sampleRate: 384_000)
+        #expect(worst.frameSize == 32_768 && worst.channelCount == 32)
+        #expect(worst.stateBytes < 18 * 1_024 * 1_024, "\(worst.stateBytes) bytes (SoundSpectrum.swift: 16.4 MB)")
+        #expect(SoundSpectrum(channels: 64, sampleRate: 768_000).stateBytes <= worst.stateBytes + 1_024 * 1_024,
+                "a higher rate does not get a longer frame")
+        // The measure is real: a block reports what malloc holds, which is never less than what was asked for.
+        let block = Block<Float>(count: 1_000)
+        #expect(block.bytes >= 4_000 && block.bytes < 8_192)
+        print("SoundSpectrum memory: stereo 48 kHz \(SoundSpectrum(channels: 2, sampleRate: 48_000).stateBytes / 1_024) KB, "
+              + "mono 48 kHz \(SoundSpectrum(channels: 1, sampleRate: 48_000).stateBytes / 1_024) KB, "
+              + "32 ch 48 kHz \(SoundSpectrum(channels: 32, sampleRate: 48_000).stateBytes / 1_024) KB, "
+              + "32 ch 384 kHz \(worst.stateBytes / 1_024) KB")
+    }
+
+    @Test("raw s32le bytes with no alignment give the same result as aligned Int32 samples")
+    func rawBytes() {
+        var rng = SplitMix64(seed: 62)
+        let frames = 2 * SoundSynth.rate
+        let samples = (0..<(2 * frames)).map { i in
+            Int32(truncatingIfNeeded: Int((sin(Double(i / 2) * (i % 2 == 0 ? 0.05 : 0.011)) * 0.4 + (rng.unit() - 0.5) * 0.1) * 2_147_483_647))
+        }
+        let reference = SoundSpectrum(channels: 2, sampleRate: SoundSynth.rate)
+        samples.withUnsafeBufferPointer { reference.feed(interleavedS32: $0) }
+        #expect(reference.finish().analyzedSeconds > 1.9 && reference.finish().soundingSeconds > 1.9)
+
+        // The same samples as little-endian bytes, one byte into a buffer: every sample is misaligned.
+        var bytes = [UInt8](repeating: 0xAA, count: 1 + samples.count * 4 + 3)
+        for (i, sample) in samples.enumerated() {
+            let u = UInt32(bitPattern: sample)
+            for b in 0..<4 { bytes[1 + 4 * i + b] = UInt8((u >> (8 * UInt32(b))) & 0xFF) }
+        }
+        let raw = SoundSpectrum(channels: 2, sampleRate: SoundSynth.rate)
+        bytes.withUnsafeBytes { all in
+            let cut = 1 + 4 * 30_001                                 // a piece may end mid-frame (whole samples)
+            raw.feed(s32le: UnsafeRawBufferPointer(rebasing: all[1..<cut]))
+            raw.feed(s32le: UnsafeRawBufferPointer(rebasing: all[cut...]))   // …and carry 3 stray bytes: ignored
+            raw.feed(s32le: UnsafeRawBufferPointer(rebasing: all[0..<0]))
+        }
+        #expect(raw.finish() == reference.finish())
     }
 }

@@ -26,7 +26,8 @@ final class Block<Element: Numeric> {
 
     deinit { pointer.deallocate() }
 
-    var bytes: Int { count * MemoryLayout<Element>.stride }
+    /// What the allocator really holds for this block (at least count × stride).
+    var bytes: Int { malloc_size(pointer) }
 }
 
 // MARK: - The plan
@@ -390,7 +391,10 @@ struct LevelHistogram {
         return nil
     }
 
-    var stateBytes: Int { Self.bins * (MemoryLayout<Int>.stride + 2 * MemoryLayout<Double>.stride) }
+    /// The three tables' real capacity (they are sized once and only indexed).
+    var stateBytes: Int {
+        counts.capacity * MemoryLayout<Int>.stride + (levelSums.capacity + flatSums.capacity) * MemoryLayout<Double>.stride
+    }
 }
 
 /// The garbage runs that count, taken together.
@@ -528,7 +532,7 @@ final class HumTracker {
         logSums = Block(count: plan.humBins)
     }
 
-    var stateBytes: Int { carry.bytes + frame.bytes + logSums.bytes }
+    var stateBytes: Int { carry.bytes + frame.bytes + logSums.bytes + present.capacity * MemoryLayout<Int>.stride }
 
     /// One hop (plan.hop samples) of the channel at the stream's rate. The
     /// decimated stream — and so the hum result — does not depend on how

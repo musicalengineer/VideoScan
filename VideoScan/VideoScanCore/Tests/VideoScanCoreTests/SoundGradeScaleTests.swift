@@ -62,7 +62,8 @@ struct SoundGradeScaleTests {
         #expect(abs(result.analyzedSeconds - 3_600) < 0.1)
         #expect(result.hum?.mainsHz == 60 && result.hum?.channel == 0)
         #expect(report.grade == .b, "\(report.findings.map(\.sentence))")
-        #expect(spectrum.stateBytes == stateBefore, "an hour in, no buffer has grown")
+        // stateBytes reads the allocator and the arrays' real capacity (not a formula): see boundedState.
+        #expect(spectrum.stateBytes == stateBefore, "an hour in, no buffer has grown: \(stateBefore) → \(spectrum.stateBytes) bytes")
         expectWithinReferenceTimingBudget("SoundGrade spectrum + grade, 1 h 48 kHz stereo", measured: wall,
                                           budget: .seconds(6), loadBefore: loadBefore)
     }

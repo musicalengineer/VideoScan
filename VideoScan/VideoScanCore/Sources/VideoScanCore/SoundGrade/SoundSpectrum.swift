@@ -42,16 +42,18 @@
 //     programme passing through a bin does not hide a steady line and a
 //     bass note that comes and goes does not make one.
 //
-// MEMORY (independent of the file's length — the test `boundedState` holds
-// it). With F = the frame's samples: per channel 10·F bytes (half a frame
-// of staging, one frame, the mean spectrum) plus the decimator's carry
-// (≈ 2·F bytes), one hum frame and the hum log sums (≈ 23 KB), and the
-// level histogram (≈ 10 KB); shared scratch ≈ 23·F bytes plus the hum FFT's
-// (≈ 100 KB) and the two conversion buffers (64 KB).
-//   48 kHz (F = 4 096): ≈ 85 KB a channel + 260 KB shared; stereo ≈ 430 KB;
-//                       the 32-channel cap ≈ 3 MB.
-//   WORST CASE, 384 kHz and above (F = 32 768, the largest frame): ≈ 450 KB
-//                       a channel + 0.9 MB shared; 32 channels ≈ 15 MB.
+// MEMORY (independent of the file's length — the tests `boundedState` and
+// `worstCaseMemory` hold it, reading the allocator, not a formula). With
+// F = the frame's samples: per channel 10·F bytes (half a frame of staging,
+// one frame, the mean spectrum) plus the decimator's carry (≈ 2·F bytes),
+// one hum frame and the hum log sums (≈ 23 KB), the level histogram
+// (≈ 10 KB) and the garbage table (5 KB); shared scratch ≈ 23·F bytes plus
+// the hum FFT's (≈ 100 KB) and the three conversion buffers (96 KB).
+// Measured:
+//   48 kHz (F = 4 096): 91 KB a channel + 285 KB shared; stereo 466 KB;
+//                       the 32-channel cap 3.2 MB.
+//   WORST CASE, 384 kHz and above (F = 32 768, the largest frame): about
+//                       500 KB a channel + 1 MB shared; 32 channels 16.4 MB.
 // Nothing is buffered beyond one frame.
 //
 // A class, not a struct: it owns an FFT plan that must be destroyed once
@@ -97,6 +99,8 @@ public final class SoundSpectrum {
     private var hops = 0
     private var soundingFrames = 0
     private var converted: [Float]
+    /// Aligned home for raw s32le bytes on their way to `converted`.
+    private var integers: [Int32]
 
     /// `channels` is what the stream holds (at least 1); the first 32 are
     /// analysed. `sampleRate` is clamped to ≥ 1; the policy supplies the
@@ -114,6 +118,7 @@ public final class SoundSpectrum {
         self.channels = (0..<channelCount).map { _ in ChannelSpectrum(plan: plan) }
         staging = [Float](repeating: 0, count: channelCount * plan.hop)
         converted = [Float](repeating: 0, count: 8_192)
+        integers = [Int32](repeating: 0, count: 8_192)
     }
 
     // MARK: Feeding
@@ -153,6 +158,27 @@ public final class SoundSpectrum {
                 vDSP_vsmul(o, 1, &scale, o, 1, vDSP_Length(n))
                 feed(interleaved: UnsafeBufferPointer(start: o, count: n))
             }
+            at += n
+        }
+    }
+
+    /// Raw interleaved signed 32-bit little-endian PCM — ffmpeg's s32le pipe
+    /// bytes as they arrive. The bytes carry NO alignment promise (a `Data`
+    /// slice can start anywhere), so they are copied into an aligned buffer
+    /// first (≈ C++: memcpy into an int32_t array, never a reinterpret_cast
+    /// of the byte pointer). Whole samples are read; 1–3 bytes left over at
+    /// the end are ignored — the caller frames its bytes.
+    public func feed(s32le bytes: UnsafeRawBufferPointer) {
+        let total = bytes.count / MemoryLayout<Int32>.size
+        var at = 0
+        while at < total {
+            let n = min(integers.count, total - at)
+            let piece = UnsafeRawBufferPointer(rebasing: bytes[(at * 4)..<((at + n) * 4)])
+            integers.withUnsafeMutableBytes { $0.copyMemory(from: piece) }
+            #if _endian(big)
+            for i in 0..<n { integers[i] = Int32(littleEndian: integers[i]) }
+            #endif
+            integers.withUnsafeBufferPointer { feed(interleavedS32: UnsafeBufferPointer(rebasing: $0[0..<n])) }
             at += n
         }
     }
@@ -256,11 +282,16 @@ public final class SoundSpectrum {
             bandwidth: SpectrumReduce.bandwidth(summaries))
     }
 
-    /// Bytes of state held (every buffer is sized at init and never grows).
+    /// Bytes of heap this tracker holds NOW, as the allocator and the
+    /// arrays report them — `malloc_size` of every fixed block and the real
+    /// capacity of every array, not a formula — so a buffer that grew with
+    /// the stream would show (the tests compare it before and after an
+    /// hour). It counts the buffers the trackers declare; a new one must be
+    /// added to its owner's `stateBytes`.
     var stateBytes: Int {
-        let float = MemoryLayout<Float>.size
-        return (staging.count + converted.count) * float + fft.stateBytes + humScratch.stateBytes
-            + channels.reduce(0) { $0 + $1.stateBytes }
+        let float = MemoryLayout<Float>.stride
+        return (staging.capacity + converted.capacity + integers.capacity) * float + fft.stateBytes
+            + humScratch.stateBytes + channels.reduce(0) { $0 + $1.stateBytes }
     }
 }
 
