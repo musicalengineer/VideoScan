@@ -92,6 +92,44 @@ struct SoundGradeJobRulesTests {
                 == "clip.mov may have changed since its whole-file fingerprint was taken \u{2014} run Full Hashes again")
     }
 
+    @Test("the checks before a read run off the main thread and answer with the refusal, or the file's size and date")
+    @MainActor
+    func preflightOffMain() async {
+        let onMain = AVSyncCallCounter(), calls = AVSyncCallCounter()
+        let stat: AVSyncJob.Stat = { path in
+            calls.bump()
+            if Thread.isMainThread { onMain.bump() }
+            return J.steadyStat(path)
+        }
+        let vouch: AVSyncJob.Vouch = { _ in
+            calls.bump()
+            if Thread.isMainThread { onMain.bump() }
+            return true
+        }
+        let ok = await SoundGradeJob.preflight(J.file("clip.mov"), stat: stat, vouch: vouch)
+        #expect(ok.refusal == nil && ok.stamp == J.steadyStat("/Volumes/Test/clip.mov") && ok.stamp != nil)
+        let refused = await SoundGradeJob.preflight(J.file("clip.mov", digest: nil), stat: stat, vouch: vouch)
+        #expect(refused == SoundGradeJob.Preflight(
+            refusal: "clip.mov has no whole-file fingerprint yet \u{2014} run Full Hashes first", stamp: nil))
+        let after = await SoundGradeJob.stamp("/Volumes/Test/clip.mov", stat: stat)
+        #expect(after == ok.stamp)
+        #expect(calls.count >= 4 && onMain.count == 0, "\(onMain.count) of \(calls.count) file-system calls ran on the main thread")
+    }
+
+    @Test("the rows a start left out are named in one line: the menu's and the busy ones, three names a group")
+    func leftOutLine() {
+        typealias C = MediaFileOperationsCenter
+        #expect(C.soundGradeLeftOutLine(notEligible: [], busy: []) == nil)
+        #expect(C.soundGradeLeftOutLine(notEligible: ["mute.mov"], busy: [])
+                == "check sound quality: 1 selected file(s) left out \u{2014}"
+                + " 1 with no sound track or not on a connected drive (mute.mov)")
+        #expect(C.soundGradeLeftOutLine(notEligible: ["a", "b", "c", "d", "e"], busy: ["x.mov"])
+                == "check sound quality: 6 selected file(s) left out \u{2014}"
+                + " 5 with no sound track or not on a connected drive (a; b; c; and 2 more); 1 already being checked (x.mov)")
+        #expect(C.soundGradeLeftOutLine(notEligible: [], busy: ["x.mov", "y.mov"])
+                == "check sound quality: 2 selected file(s) left out \u{2014} 2 already being checked (x.mov; y.mov)")
+    }
+
     @Test("an outcome in words")
     func outcomeWords() {
         #expect(SoundGradeJob.Outcome.graded(F.report(.a)).words == "A: nothing found")
@@ -171,6 +209,7 @@ struct SoundGradeJobRunTests {
             .once(.hasPrefix("check sound quality: clip.mov \u{2014} grade B \u{2014} \(F.hiss); \(F.hum)"
                              + " [analyzer v1, policy v1, sha256 111111111111]")),
             .once(.hasPrefix("check sound quality done: clip.mov \u{2014} B: \(F.hiss) (and 1 more)")),
+            .never(.contains("left out")),
             .inOrder(.contains("sound quality of 1 file(s)"), .contains("grade B"), .hasPrefix("check sound quality done: "))
         ) {
             let job = start(center, [J.file("clip.mov")], J.grader(["clip.mov": .success(report)]))
@@ -303,6 +342,28 @@ struct SoundGradeJobRunTests {
         #expect(job.state == .finished(summary: "2 checked: 2 A, 0 B, 0 C, 0 not graded"))
     }
 
+    @Test("a decode that reports only 'alive' (no stated length) reaches the grade; the bar does not move on it")
+    func aliveWithoutAFraction() async throws {
+        let center = MediaFileOperationsCenter()
+        let latch = try await J.latch()
+        let ticked = AVSyncCallCounter()
+        let grader: SoundGradeJob.Grader = { _, _, progress in
+            for _ in 0..<50 { progress(nil) }
+            ticked.bump()
+            try await latch.wait()
+            await latch.signal()
+            return .success(F.report(.a))
+        }
+        let job = try #require(start(center, [J.file("clip.mov")], grader))
+        await J.until("the grader has reported") { ticked.count == 1 }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(job.fraction == 0 && job.subtitle == "Reading clip.mov (0 %)", "\(job.fraction) \(job.subtitle)")
+        #expect(job.state == .running && job.isWatchingForStall)
+        await latch.signal()
+        await job.task?.value
+        #expect(job.state == .finished(summary: "A: nothing found"))
+    }
+
     @Test("Stop mid-file: the read is cancelled, the row says Stopped, the next file is not read, nothing is kept")
     func stop() async throws {
         let center = MediaFileOperationsCenter()
@@ -360,8 +421,18 @@ struct SoundGradeJobRunTests {
             start(center, [a], J.grader())
         }
         #expect(second == nil && center.jobs.count == 1)
-        let third = try #require(start(center, [a, b], J.grader()))
-        await third.task?.value
+        // A start that leaves a row out says which, once (review round 2: it was dropped silently).
+        let (started, _) = await expectingLog(
+            .once(.hasPrefix("check sound quality: 2 selected file(s) left out \u{2014}"
+                             + " 1 with no sound track or not on a connected drive (mute.mov); 1 already being checked (a.mov)")),
+            .inOrder(.contains("sound quality of 1 file(s) \u{2014} b.mov"), .contains("selected file(s) left out"))
+        ) {
+            let job = center.startSoundGrade(files: [a, b], notEligible: ["mute.mov"], grader: J.grader(),
+                                             stat: J.steadyStat, vouch: J.vouched)
+            await job?.task?.value
+            return job
+        }
+        let third = try #require(started)
         #expect(third.items.map(\.file.filename) == ["b.mov"], "only the file not already being checked")
         await latch.signal()
         await first.task?.value

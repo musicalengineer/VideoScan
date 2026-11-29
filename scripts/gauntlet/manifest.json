@@ -38547,12 +38547,14 @@
         "SoundGradeJobRunTests"
       ],
       "tests": [
+        "aliveWithoutAFraction",
         "centerGates",
         "changedDuringRead",
         "duplicateStart",
         "failedFile",
         "gateHeldPerFile",
         "gradedFile",
+        "leftOutLine",
         "logLine",
         "logLineCarriesTheReportsVersions",
         "notGradedIsAnAnswer",
@@ -38561,6 +38563,7 @@
         "pauseResume",
         "plan",
         "poisonedFiles",
+        "preflightOffMain",
         "progress",
         "refusals",
         "refusedFile",
@@ -38578,15 +38581,18 @@
       "stage": "unit",
       "suites": [
         "SoundGradeMenuPlanTests",
-        "SoundGradeWiringSensorTests"
+        "SoundGradeWiringSensorTests",
+        "SoundGradeMenuLeftOutTests"
       ],
       "tests": [
         "boundaries",
         "kind",
+        "leftOutRowsAreLogged",
         "line",
         "menu",
         "needsLiveAndReachable",
         "needsSound",
+        "nothingLeftOut",
         "recordsBecomeOneJob",
         "scale",
         "startAndOutcome",
@@ -38613,11 +38619,18 @@
       "path": "VideoScan/VideoScanTests/SoundGradeReview2Tests.swift",
       "stage": "integration",
       "suites": [
-        "SoundGradeReview2TruthTests"
+        "SoundGradeReview2TruthTests",
+        "SoundGradeReview2JobTests"
       ],
       "tests": [
+        "livenessWithoutALength",
+        "meterFractionAndAlive",
+        "noFileSystemCallsOnMain",
         "secondTrackUnheard",
         "soundThatStops",
+        "stopDuringRefusals",
+        "tenThousandGraded",
+        "tenThousandRefusedDoNotHoldTheMainThread",
         "zeroedBytes"
       ]
     },
@@ -43424,7 +43437,7 @@
           "reason": "first gauntlet run pending: runs MLX on the GPU in the test host (a few-kilobyte SigLIP built by the test, no weights, no HOME dependence); no MLX suite has run under the Runner's confined home yet \u2014 unblock after one green deep run; runs in the nightly all-tests and coverage passes"
         }
       ],
-      "expected_floor": 4285,
+      "expected_floor": 4290,
       "name": "unit",
       "package_expected_floor": 1231,
       "package_selectors": [
@@ -44275,7 +44288,8 @@
         "VideoScanTests/SoundGradeJobRulesTests",
         "VideoScanTests/SoundGradeJobRunTests",
         "VideoScanTests/SoundGradeMenuPlanTests",
-        "VideoScanTests/SoundGradeWiringSensorTests"
+        "VideoScanTests/SoundGradeWiringSensorTests",
+        "VideoScanTests/SoundGradeMenuLeftOutTests"
       ]
     },
     {

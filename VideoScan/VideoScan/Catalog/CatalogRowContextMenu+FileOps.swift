@@ -178,7 +178,7 @@ extension CatalogContent {
             VolumeReachability.isReachable(path: $0)
         }
         Button(CatalogRowMenuText.checkSoundQuality) {
-            _ = fileOpsCenter.startedByUser { $0.startSoundGrade(records: targets) }
+            _ = fileOpsCenter.startedByUser { $0.startSoundGrade(records: targets, selected: activeRecs) }
             MediaFileOperationsWindowOpener.openBehindMain(openWindow)
         }
         .disabled(targets.isEmpty)

@@ -36,12 +36,16 @@ extension CheckMediaProbe {
     }
 
     /// Decodes every sound sample once. A failure is that row's "not run"
-    /// reason; only cancellation throws.
+    /// reason; only cancellation throws. `progress` gets the fraction when
+    /// the file states a length; `alive` is called (about once per decoded
+    /// second) while the decode moves and there is no new fraction to give —
+    /// a caller's stall watchdog listens to both.
     #if compiler(>=6.2)
     @concurrent
     #endif
     static func soundContinuity(path: String, facts: MediaFacts, control: ProcessControl? = nil,
-                                progress: (@Sendable (Double) -> Void)? = nil) async throws
+                                progress: (@Sendable (Double) -> Void)? = nil,
+                                alive: (@Sendable () -> Void)? = nil) async throws
         -> Result<SoundContinuityReport, CheckMediaSkip> {
         let ffmpeg = ToolLocator.ffmpegPath
         guard FileManager.default.isExecutableFile(atPath: ffmpeg) else {
@@ -55,7 +59,8 @@ extension CheckMediaProbe {
             return .failure(CheckMediaSkip(reason: "more than \(SoundContinuityAnalyzer.maxChannels) sound channels"))
         }
         let tally = SoundContinuityTally(channels: channels, sampleRate: rate)
-        let meter = ProgressMeter(totalSeconds: audio.durationSeconds ?? facts.durationSeconds ?? 0, report: progress)
+        let meter = ProgressMeter(totalSeconds: audio.durationSeconds ?? facts.durationSeconds ?? 0,
+                                  report: ProgressMeter.reporter(fraction: progress, alive: alive))
         let r = await ProcessRunner.runProcess(
             executable: ffmpeg, arguments: continuityArgs(input: path),
             stderrLine: { line in
@@ -95,27 +100,51 @@ extension CheckMediaProbe {
         return AudioShortDecode(missingSeconds: missing, statedSeconds: statedSeconds)
     }
 
-    /// Throttled progress: reports only when the fraction moves ≥ 0.5 %.
+    /// Throttled progress: reports the fraction when it moves ≥ 0.5 %, and
+    /// otherwise — the file states no length, or the decode is past it —
+    /// reports nil ("alive, no fraction") once per `aliveEverySeconds` of
+    /// decoded time, so a watchdog fed from here is kicked for as long as
+    /// the decode moves. (Before: no report at all in those two cases, and a
+    /// healthy long decode read as "Stalled" after five minutes.)
     /// (Lines arrive on one reader thread; the lock is belt and braces.)
     final class ProgressMeter: @unchecked Sendable {
+        /// Decoded seconds between two "alive" reports. A decode runs
+        /// hundreds of times real time, so this is many kicks a second of
+        /// wall time and still far fewer than one per decoded frame.
+        static let aliveEverySeconds = 1.0
+
         private let lock = NSLock()
         private let totalSeconds: Double
-        private let report: (@Sendable (Double) -> Void)?
+        private let report: (@Sendable (Double?) -> Void)?
         private var last = -1.0
+        /// The decoded time of the last report of either kind.
+        private var lastReportAt = 0.0
 
-        init(totalSeconds: Double, report: (@Sendable (Double) -> Void)?) {
+        init(totalSeconds: Double, report: (@Sendable (Double?) -> Void)?) {
             self.totalSeconds = totalSeconds
             self.report = report
         }
 
+        /// One reporter from the two callbacks a caller may give; nil when
+        /// it gave neither (then `note` does nothing).
+        static func reporter(fraction: (@Sendable (Double) -> Void)?,
+                             alive: (@Sendable () -> Void)?) -> (@Sendable (Double?) -> Void)? {
+            if fraction == nil && alive == nil { return nil }
+            return { f in
+                if let f { fraction?(f) } else { alive?() }
+            }
+        }
+
         func note(_ seconds: Double) {
-            guard let report, totalSeconds > 0 else { return }
-            let f = min(1, max(0, seconds / totalSeconds))
+            guard let report else { return }
+            let fraction: Double? = totalSeconds > 0 ? min(1, max(0, seconds / totalSeconds)) : nil
             lock.lock()
-            let due = f - last >= 0.005
-            if due { last = f }
+            let moved = fraction.map { $0 - last >= 0.005 } ?? false
+            let alive = !moved && abs(seconds - lastReportAt) >= Self.aliveEverySeconds
+            if moved, let fraction { last = fraction }
+            if moved || alive { lastReportAt = seconds }
             lock.unlock()
-            if due { report(f) }
+            if moved { report(fraction) } else if alive { report(nil) }
         }
     }
 }

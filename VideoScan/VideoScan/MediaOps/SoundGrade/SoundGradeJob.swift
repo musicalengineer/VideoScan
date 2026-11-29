@@ -28,6 +28,17 @@
 // child, and the stall watchdog is held while paused. Stop cancels the task;
 // ProcessRunner kills the child.
 //
+// MAIN ACTOR: no file-system call runs on it. The checks that can say no
+// (stat, the stamp's lstat) and the stat after the read run in `preflight` /
+// `stamp`, off the main actor, and are awaited — a sleeping drive answers in
+// seconds, and the UI must not wait for it. Each await is also where the job
+// yields, so a long run of refused files (10,000 rows with no fingerprint)
+// leaves the window live and Stop takes effect at the next file.
+//
+// WATCHDOG: kicked by every sign of life from the decode — a progress
+// fraction, or a bare "still decoding" (nil) when the file states no length
+// or the decode has passed it (AVSyncJob's reader does the same).
+//
 // MEMORY: nothing of the media is buffered here — the probe streams the
 // decode (O(channels) state). The job keeps one Outcome per file: a
 // SoundGradeReport of about 2–6 KB each, so a 10,000-file selection holds
@@ -77,8 +88,17 @@ final class SoundGradeJob: @MainActor MediaFileOperationJob, MediaFileOperationO
     }
 
     /// Test seam. Production: SoundGradeProbe.grade (one ffmpeg decode).
-    typealias Grader = @Sendable (String, ProcessControl, @escaping @Sendable (Double) -> Void) async throws
+    /// The progress callback takes the file's fraction, or nil for "alive,
+    /// no fraction to give" (no stated length, or past it).
+    typealias Grader = @Sendable (String, ProcessControl, @escaping @Sendable (Double?) -> Void) async throws
         -> Result<SoundGradeReport, CheckMediaSkip>
+
+    /// What the file system said of a file before it is read: why it is
+    /// refused, or its size and date to compare after the read.
+    struct Preflight: Sendable, Equatable {
+        let refusal: String?
+        let stamp: AVSyncJob.FileStamp?
+    }
 
     nonisolated static func realGrader(policy: SoundGradePolicy) -> Grader {
         { path, control, progress in
@@ -183,6 +203,7 @@ final class SoundGradeJob: @MainActor MediaFileOperationJob, MediaFileOperationO
 
     private func run() async {
         for index in items.indices {
+            // Stop lands here: every file suspends at least once (its preflight), refused or not.
             if Task.isCancelled || wasCancelled { break }
             let outcome = await grade(items[index].file, index: index)
             items[index].outcome = outcome
@@ -194,7 +215,12 @@ final class SoundGradeJob: @MainActor MediaFileOperationJob, MediaFileOperationO
 
     private func finish() {
         guard finishedAt == nil else { return }
-        for index in items.indices where items[index].outcome == nil { items[index].outcome = .cancelled }
+        // ONE write to the published array. Writing `items[i].outcome` in a loop copies the whole array
+        // per write (a @Published property is read, changed and stored back): Stop on a 10,000-file job
+        // with most still waiting held the main thread 4.6 s here (measured, review round 2).
+        var settled = items
+        for index in settled.indices where settled[index].outcome == nil { settled[index].outcome = .cancelled }
+        items = settled
         stallMonitor?.stop()
         stallMonitor = nil
         waitingForVolumeLabel = nil
@@ -219,8 +245,9 @@ final class SoundGradeJob: @MainActor MediaFileOperationJob, MediaFileOperationO
     /// One file: refuse before reading; read it under its volume's gate;
     /// refuse if it changed meanwhile; keep the grade.
     private func grade(_ file: AVSyncSide, index: Int) async -> Outcome {
-        if let why = Self.refusal(file, stat: stat, vouch: vouch) { return .refused(why) }
-        let stampBefore = stat(file.path)
+        let before = await Self.preflight(file, stat: stat, vouch: vouch)
+        if let why = before.refusal { return .refused(why) }
+        if Task.isCancelled || wasCancelled { return .cancelled }
         status = Self.readingStatus(file, index: index, of: items.count, fraction: 0)
         let monitor = StallMonitor(label: "check sound quality \(file.filename)") { [weak self] silent in
             Task { @MainActor [weak self] in self?.handleStall(silentFor: silent) }
@@ -232,7 +259,7 @@ final class SoundGradeJob: @MainActor MediaFileOperationJob, MediaFileOperationO
         }
         defer { monitor.stop(); if stallMonitor === monitor { stallMonitor = nil } }
         let control = pauseCoordinator.control
-        let onProgress: @Sendable (Double) -> Void = { [weak self] f in
+        let onProgress: @Sendable (Double?) -> Void = { [weak self] f in
             self?.progress(index: index, of: f, monitor: monitor)
         }
         do {
@@ -241,7 +268,9 @@ final class SoundGradeJob: @MainActor MediaFileOperationJob, MediaFileOperationO
                 return try await grader(file.path, control, onProgress)
             }
             try Task.checkCancellation()
-            guard stat(file.path) == stampBefore else { return .refused("the file changed while it was being read") }
+            guard await Self.stamp(file.path, stat: stat) == before.stamp else {
+                return .refused("the file changed while it was being read")
+            }
             switch result {
             case let .failure(skip):
                 return .failed(skip.reason)
@@ -263,9 +292,11 @@ final class SoundGradeJob: @MainActor MediaFileOperationJob, MediaFileOperationO
         pauseCoordinator.register(monitor)
     }
 
-    /// Called from ffmpeg's reader thread.
-    nonisolated private func progress(index: Int, of fileFraction: Double, monitor: StallMonitor) {
+    /// Called from ffmpeg's reader thread. Any call is a sign of life (the
+    /// watchdog is kicked); only a fraction moves the bar.
+    nonisolated private func progress(index: Int, of fraction: Double?, monitor: StallMonitor) {
         monitor.tick()
+        guard let fileFraction = fraction else { return }
         Task { @MainActor [weak self] in
             guard let self, self.state.isActive, self.items.indices.contains(index),
                   self.items[index].outcome == nil else { return }
@@ -306,7 +337,30 @@ final class SoundGradeJob: @MainActor MediaFileOperationJob, MediaFileOperationO
         return count > 1 ? "File \(index + 1) of \(count) \u{2014} r" + reading : "R" + reading
     }
 
-    /// The refusal for a file, or nil. Runs before anything is read.
+    /// The checks before a read — the refusal, else the file's size and date
+    /// — OFF the main actor: `stat` and `vouch` are file-system calls.
+    /// (For Rick: `@concurrent` ≈ "always run this on a worker thread, never
+    /// on the caller's" — std::async with launch::async.)
+    #if compiler(>=6.2)
+    @concurrent
+    #endif
+    nonisolated static func preflight(_ file: AVSyncSide, stat: AVSyncJob.Stat,
+                                      vouch: AVSyncJob.Vouch) async -> Preflight {
+        if let why = refusal(file, stat: stat, vouch: vouch) { return Preflight(refusal: why, stamp: nil) }
+        return Preflight(refusal: nil, stamp: stat(file.path))
+    }
+
+    /// The file's size and date now, off the main actor.
+    #if compiler(>=6.2)
+    @concurrent
+    #endif
+    nonisolated static func stamp(_ path: String, stat: AVSyncJob.Stat) async -> AVSyncJob.FileStamp? {
+        stat(path)
+    }
+
+    /// The refusal for a file, or nil. Runs before anything is read. Pure
+    /// but for `stat` and `vouch`, which touch the disk: call it through
+    /// `preflight`, never on the main actor.
     nonisolated static func refusal(_ file: AVSyncSide, stat: AVSyncJob.Stat,
                                     vouch: AVSyncJob.Vouch = { _ in true }) -> String? {
         if file.digest == nil {

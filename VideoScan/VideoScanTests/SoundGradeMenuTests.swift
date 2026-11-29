@@ -88,6 +88,40 @@ struct SoundGradeMenuPlanTests {
     }
 }
 
+@MainActor
+@Suite("Sound Grade — the menu-level start names the rows it leaves out", .serialized)
+struct SoundGradeMenuLeftOutTests {
+
+    @Test("selected rows the menu's rule leaves out (no sound, not connected) are named in the log, once")
+    func leftOutRowsAreLogged() async throws {
+        let center = MediaFileOperationsCenter()
+        let sounding = SoundGradeMenuPlanTests.rec(.videoAndAudio, 0), mute = SoundGradeMenuPlanTests.rec(.videoOnly, 1)
+        let offline = SoundGradeMenuPlanTests.rec(.videoAndAudio, 2)
+        let selection = [sounding, mute, offline]
+        let targets = CatalogRowMenuRules.soundGradeTargets(selection, reachable: { $0 == sounding.fullPath })
+        #expect(targets.map(\.id) == [sounding.id])
+        let (job, _) = await expectingLog(
+            .once(.hasPrefix("check sound quality: 2 selected file(s) left out \u{2014}"
+                             + " 2 with no sound track or not on a connected drive (clip1.mov; clip2.mov)"))
+        ) {
+            let job = center.startSoundGrade(records: targets, selected: selection)
+            await job?.task?.value
+            return job
+        }
+        #expect(job?.items.map(\.file.recordID) == [sounding.id])
+    }
+
+    @Test("a start that leaves nothing out writes no such line")
+    func nothingLeftOut() async throws {
+        let center = MediaFileOperationsCenter()
+        let a = SoundGradeMenuPlanTests.rec(.videoAndAudio, 0)
+        _ = await expectingLog(.never(.contains("selected file(s) left out"))) {
+            let job = center.startSoundGrade(records: [a], selected: [a])
+            await job?.task?.value
+        }
+    }
+}
+
 struct SoundGradeWiringSensorTests {
 
     @Test("Analyze ▸ Check Sound Quality sits under Check A/V Sync…, acts on the plan's targets and starts ONE job")
@@ -101,7 +135,8 @@ struct SoundGradeWiringSensorTests {
         #expect(menu.contains("CatalogRowMenuRules.soundGradeTargets(activeRecs"))
         #expect(menu.contains(".disabled(targets.isEmpty)"), "no sound: disabled, not hidden")
         #expect(menu.contains(".accessibilityIdentifier(\"catalog.row.checkSoundQuality\")"))
-        #expect(menu.components(separatedBy: "startSoundGrade(records: targets)").count == 2, "one start, the whole selection")
+        #expect(menu.components(separatedBy: "startSoundGrade(records: targets, selected: activeRecs)").count == 2,
+                "one start, the whole selection — and the selection itself, so the rows left out are named in the log")
         // Check A/V Sync… is exactly as it was.
         #expect(menu.contains("avSyncRequest = AVSyncSheetRequest(recordIDs: activeRecs.map(\\.id))"))
         #expect(menu.contains(".accessibilityIdentifier(\"catalog.row.checkAVSync\")"))

@@ -7,6 +7,50 @@ import Testing
 @_spi(Testing) import VideoScanCore
 @testable import VideoScan
 
+private final class SG2Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var n = 0
+    func bump() { lock.lock(); n += 1; lock.unlock() }
+    var count: Int { lock.lock(); defer { lock.unlock() }; return n }
+}
+
+/// Worst time the main queue took to answer a ping (main-actor starvation).
+/// A ping still waiting when `stop()` is called counts for as long as it has
+/// waited: without that, a test that asks right as the main thread comes free
+/// can read "5 ms" for a 4 s hold (seen: the answer raced the ping's return).
+private final class SG2MainStallProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var worst = 0.0
+    private var stopped = false
+    /// When the ping now waiting on the main queue was sent (uptime ns).
+    private var waitingSince: UInt64?
+
+    func start() {
+        Thread.detachNewThread { [self] in
+            while !isStopped {
+                let t0 = DispatchTime.now().uptimeNanoseconds
+                setWaiting(t0)
+                let sem = DispatchSemaphore(value: 0)
+                DispatchQueue.main.async { sem.signal() }
+                sem.wait()
+                note(Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e9)
+                usleep(2_000)
+            }
+        }
+    }
+    private var isStopped: Bool { lock.lock(); defer { lock.unlock() }; return stopped }
+    private func setWaiting(_ t: UInt64) { lock.lock(); waitingSince = t; lock.unlock() }
+    private func note(_ s: Double) { lock.lock(); worst = max(worst, s); waitingSince = nil; lock.unlock() }
+    func stop() -> Double {
+        lock.lock(); defer { lock.unlock() }
+        stopped = true
+        if let waitingSince {
+            worst = max(worst, Double(DispatchTime.now().uptimeNanoseconds - waitingSince) / 1e9)
+        }
+        return worst
+    }
+}
+
 private func sg2Say(_ line: String) {
     print("SG2NUM \(line)")
 }
@@ -104,5 +148,138 @@ struct SoundGradeReview2TruthTests {
         #expect(log == "grade A \u{2014} nothing found \u{00B7} track 1 of 2")
         #expect(report.quality.facts.map(\.kind) == [SoundFact.firstTrackOnly])
         #expect(report.measurements?.soundTrackCount == 2)
+    }
+}
+
+// MARK: - Job (no ffmpeg)
+
+@MainActor
+@Suite("SG2 review — the job", .serialized)
+struct SoundGradeReview2JobTests {
+    typealias J = SoundGradeJobFixture
+    typealias F = SoundGradeFixture
+
+    /// PINS SoundGradeJob.swift:222-224 (`refusal(file, stat:, vouch:)` and
+    /// `stat(file.path)` inside the @MainActor `grade`) and :244 (the
+    /// after-read stat): file-system calls on the UI thread. A sleeping drive
+    /// answers stat in seconds; the mount table (the menu's check) says it is
+    /// connected. (Inherited from AVSyncJob.swift:255-256/272.)
+    @Test("the job never stats a file (or asks the stamp) on the main thread")
+    func noFileSystemCallsOnMain() async throws {
+        let center = MediaFileOperationsCenter()
+        let statOnMain = SG2Flag(), vouchOnMain = SG2Flag(), calls = SG2Flag()
+        let stat: AVSyncJob.Stat = { path in
+            calls.bump()
+            if Thread.isMainThread { statOnMain.bump() }
+            return J.steadyStat(path)
+        }
+        let vouch: AVSyncJob.Vouch = { _ in
+            if Thread.isMainThread { vouchOnMain.bump() }
+            return true
+        }
+        let job = try #require(center.startSoundGrade(files: [J.file("clip.mov")], grader: J.grader(), stat: stat, vouch: vouch))
+        await job.task?.value
+        try #require(calls.count >= 2)
+        #expect(statOnMain.count == 0, "\(statOnMain.count) of \(calls.count) stat calls ran on the main thread")
+        #expect(vouchOnMain.count == 0, "the stamp check (lstat) ran on the main thread")
+    }
+
+    /// PINS SoundGradeJob.swift:185-193 (`run()`): a refused file returns
+    /// without one suspension, so N refusals are one unbroken main-actor run
+    /// (N stats, N log writes, N copies of the @Published items array).
+    @Test("10,000 selected files that are all refused: the main thread answers within 250 ms throughout",
+          .timeLimit(.minutes(3)))
+    func tenThousandRefusedDoNotHoldTheMainThread() async throws {
+        let center = MediaFileOperationsCenter()
+        let files = (0..<10_000).map { J.file("f\($0).mov", digest: nil) }
+        let probe = SG2MainStallProbe()
+        let clock = ContinuousClock(), started = clock.now
+        probe.start()
+        let job = try #require(center.startSoundGrade(files: files, grader: J.grader(), stat: J.steadyStat, vouch: J.vouched))
+        await job.task?.value
+        let worst = probe.stop()
+        sg2Say("10,000 refused: wall \(clock.now - started), worst main-thread stall \(String(format: "%.3f", worst)) s")
+        #expect(job.wasRefused)
+        #expect(worst < 0.25, "the main thread did not answer for \(String(format: "%.2f", worst)) s")
+    }
+
+    /// The fix for the test above, taken to its purpose: Stop must WORK
+    /// during a long run of refusals (before: `cancel()` could not run until
+    /// all 10,000 were done — the main actor never came free).
+    @Test("Stop during 10,000 refusals ends the job early: the rest read 'stopped', and the main thread stayed live",
+          .timeLimit(.minutes(3)))
+    func stopDuringRefusals() async throws {
+        let center = MediaFileOperationsCenter()
+        let files = (0..<10_000).map { J.file("f\($0).mov", digest: nil) }
+        let probe = SG2MainStallProbe()
+        probe.start()
+        let job = try #require(center.startSoundGrade(files: files, grader: J.grader(), stat: J.steadyStat, vouch: J.vouched))
+        await J.until("the first refusals land") { job.items[20].outcome != nil }
+        job.cancel()
+        await job.task?.value
+        let worst = probe.stop()
+        let refused = job.items.filter { if case .refused = $0.outcome { true } else { false } }.count
+        let stopped = job.items.filter { $0.outcome == .cancelled }.count
+        sg2Say("Stop during 10,000 refusals: \(refused) refused, \(stopped) stopped, worst main-thread stall \(String(format: "%.3f", worst)) s")
+        #expect(job.state == .cancelled && job.finishedAt != nil)
+        #expect(refused >= 21 && refused < 10_000 && refused + stopped == 10_000, "\(refused) refused, \(stopped) stopped")
+        #expect(stopped > 5_000, "Stop took effect promptly: \(stopped) of 10,000 never checked")
+        #expect(worst < 0.25, "the main thread did not answer for \(String(format: "%.2f", worst)) s")
+        #expect(!job.wasRefused && center.soundGrades.isEmpty)
+    }
+
+    @Test("SCALE: 10,000 files graded by a fake grader — the main thread stays live and the store holds its cap",
+          .timeLimit(.minutes(5)))
+    func tenThousandGraded() async throws {
+        let center = MediaFileOperationsCenter()
+        let files = (0..<10_000).map { J.file("f\($0).mov", digest: F.digest(50_000 + $0)) }
+        let probe = SG2MainStallProbe()
+        let clock = ContinuousClock(), started = clock.now
+        probe.start()
+        let job = try #require(center.startSoundGrade(files: files, grader: J.grader(), stat: J.steadyStat, vouch: J.vouched))
+        await job.task?.value
+        let worst = probe.stop()
+        sg2Say("10,000 graded (fake): wall \(clock.now - started), worst main-thread stall \(String(format: "%.3f", worst)) s")
+        #expect(center.soundGrades.count == SoundGradeResultStore.cap)
+        #expect(worst < 0.25, "the main thread did not answer for \(String(format: "%.2f", worst)) s")
+    }
+
+    /// PINS CheckMediaProbe+SoundContinuity.swift:111-119 (ProgressMeter) as
+    /// the ONLY kick of SoundGradeJob's watchdog (SoundGradeJob.swift:267-268):
+    /// no kick when the header states no length, none once the decode passes
+    /// the stated length. AVSyncJob's reader takes `Double?` and ticks with
+    /// nil (AVSyncJob.swift:84, 419-421) — the copy lost that.
+    @Test("a decode that is alive kicks the watchdog even when the length is unknown or exceeded")
+    func livenessWithoutALength() {
+        let unknown = SG2Flag(), past = SG2Flag()
+        let a = CheckMediaProbe.ProgressMeter(totalSeconds: 0, report: { _ in unknown.bump() })
+        for s in 1...600 { a.note(Double(s)) }
+        let b = CheckMediaProbe.ProgressMeter(totalSeconds: 10, report: { _ in past.bump() })
+        for s in 1...10 { b.note(Double(s)) }
+        let atEnd = past.count
+        for s in 11...600 { b.note(Double(s)) }
+        #expect(unknown.count > 0, "600 s of decoded sound, header states no length: the watchdog was never kicked")
+        #expect(past.count > atEnd, "590 s decoded past the stated length: the watchdog was never kicked again")
+    }
+
+    @Test("the meter says a fraction when it has one and 'alive' (nil) otherwise, about once per decoded second")
+    func meterFractionAndAlive() {
+        let fractions = SG2Flag(), alive = SG2Flag()
+        let reporter = CheckMediaProbe.ProgressMeter.reporter(fraction: { _ in fractions.bump() }, alive: { alive.bump() })
+        let meter = CheckMediaProbe.ProgressMeter(totalSeconds: 100, report: reporter)
+        for tenth in 1...1_000 { meter.note(Double(tenth) / 10) }          // 0.1 … 100 s: a fraction every 0.5 %
+        let atEnd = fractions.count
+        // About 200 (one per 0.5 %; a step can land a hair under 0.005 in floating point and wait for the next).
+        #expect((150...201).contains(atEnd) && alive.count == 0, "\(atEnd) fractions, \(alive.count) alive")
+        for tenth in 1_001...1_600 { meter.note(Double(tenth) / 10) }      // 60 s past the stated length
+        #expect(fractions.count <= atEnd + 1 && (58...61).contains(alive.count),
+                "\(fractions.count) fractions, \(alive.count) alive")
+        #expect(CheckMediaProbe.ProgressMeter.reporter(fraction: nil, alive: nil) == nil, "nobody listening: no reporter")
+        // Only a fraction listener (Check Media's progress bar): 'alive' goes nowhere and nothing breaks.
+        let only = SG2Flag()
+        let bar = CheckMediaProbe.ProgressMeter(totalSeconds: 0, report: .some(CheckMediaProbe.ProgressMeter.reporter(
+            fraction: { _ in only.bump() }, alive: nil)!))
+        for s in 1...50 { bar.note(Double(s)) }
+        #expect(only.count == 0, "no stated length: no fraction is invented")
     }
 }

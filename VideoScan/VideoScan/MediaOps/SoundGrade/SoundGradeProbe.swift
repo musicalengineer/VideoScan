@@ -80,7 +80,7 @@ enum SoundGradeProbe {
     @concurrent
     #endif
     static func grade(path: String, policy: SoundGradePolicy = .default, control: ProcessControl? = nil,
-                      progress: (@Sendable (Double) -> Void)? = nil,
+                      progress: (@Sendable (Double?) -> Void)? = nil,
                       now: Date = Date()) async throws -> Result<SoundGradeReport, CheckMediaSkip> {
         let facts: MediaFacts
         switch await CheckMediaProbe.facts(path: path) {
@@ -91,7 +91,19 @@ enum SoundGradeProbe {
         guard let audio = facts.audio else {
             return .success(report(SoundMeasurements(hasSound: false), policy: policy, now: now))
         }
-        switch try await CheckMediaProbe.soundContinuity(path: path, facts: facts, control: control, progress: progress) {
+        // A fraction when the decode has one; nil ("alive") when the file states no length or the
+        // decode is past it — the job's stall watchdog needs both.
+        let fraction: (@Sendable (Double) -> Void)?
+        let alive: (@Sendable () -> Void)?
+        if let progress {
+            fraction = { f in progress(f) }
+            alive = { progress(nil) }
+        } else {
+            fraction = nil
+            alive = nil
+        }
+        switch try await CheckMediaProbe.soundContinuity(path: path, facts: facts, control: control,
+                                                         progress: fraction, alive: alive) {
         case .failure(let skip):
             return .failure(skip)
         case .success(let continuity):
