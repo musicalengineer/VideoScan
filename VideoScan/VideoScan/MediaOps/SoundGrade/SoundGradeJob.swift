@@ -421,12 +421,16 @@ final class SoundGradeJob: @MainActor MediaFileOperationJob, MediaFileOperationO
     }
 
     /// "grade B — <every finding, '; ' between>", "grade A — nothing found",
-    /// or Core's "not graded: <reason>" — each ending " · track 1 of N" when
-    /// only the first of several sound tracks was heard.
+    /// or Core's "not graded: <reason>" — then " (noted: <quiet stretches
+    /// that are tolerated, not graded>)" when there are any, and
+    /// " · track 1 of N" when only the first of several sound tracks was
+    /// heard.
     nonisolated static func gradeWords(_ quality: SoundQualityReport) -> String {
         guard let grade = quality.grade else { return quality.sentence }
         let findings = quality.findings.isEmpty ? "nothing found" : quality.findings.map(\.sentence).joined(separator: "; ")
-        return quality.withTrackNote("grade \(grade.rawValue) \u{2014} \(findings)")
+        let notes = quality.quietNotes
+        let noted = notes.isEmpty ? "" : " (noted: " + notes.joined(separator: "; ") + ")"
+        return quality.withTrackNote("grade \(grade.rawValue) \u{2014} \(findings)\(noted)")
     }
 
     // MARK: Detail (double-click)

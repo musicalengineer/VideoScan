@@ -38535,7 +38535,8 @@
         "keyedByDigest",
         "noLetterNoReason",
         "notGraded",
-        "tint"
+        "tint",
+        "toleratedQuietStretch"
       ]
     },
     {
@@ -38621,7 +38622,8 @@
       "suites": [
         "SoundGradeReview2TruthTests",
         "SoundGradeReview2JobTests",
-        "SoundGradeReview2EngineTests"
+        "SoundGradeReview2EngineTests",
+        "SoundGradeReview2RealStopTests"
       ],
       "tests": [
         "analyzerIsNotCopyable",
@@ -38629,6 +38631,7 @@
         "meterFractionAndAlive",
         "moveKeepsStateAndAnalyzersAreIndependent",
         "noFileSystemCallsOnMain",
+        "realEnding",
         "secondTrackUnheard",
         "soundThatStops",
         "spectrumFeedEquivalence",
@@ -40583,6 +40586,7 @@
         "numbersNeverTrap",
         "oneSideStopsWords",
         "poisoned",
+        "quietFactTier",
         "quietStretchPoison",
         "sentences",
         "shortFileRates",
@@ -43441,9 +43445,9 @@
           "reason": "first gauntlet run pending: runs MLX on the GPU in the test host (a few-kilobyte SigLIP built by the test, no weights, no HOME dependence); no MLX suite has run under the Runner's confined home yet \u2014 unblock after one green deep run; runs in the nightly all-tests and coverage passes"
         }
       ],
-      "expected_floor": 4290,
+      "expected_floor": 4291,
       "name": "unit",
-      "package_expected_floor": 1231,
+      "package_expected_floor": 1232,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",

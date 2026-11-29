@@ -43,8 +43,11 @@ struct SoundGradePolicyTests {
         // it; garbage is near full scale or well over the file's own median (and its loud line rose from −20).
         "noiseMaxLoudFlatness": 0.6, "garbageOverMedianDB": 10, "garbageFullScaleDBFS": -6,
         // Review round 2 (still nothing stored, still version 1): sound that stops. 10 s is the continuity
-        // pass's own stretch length; over half the file quiet — every channel, or one side — is major.
-        "quietStretchMinSeconds": 10, "soundStopsMajorFraction": 0.5, "oneSideStopsMajorFraction": 0.5,
+        // pass's own stretch length. Rick 2026-11-29: brief silence is tolerated — stretches totalling 2 % of
+        // the file or less are a shown fact; over 2 % minor; over half the file major. Every channel, or one side.
+        "quietStretchMinSeconds": 10,
+        "soundStopsMinorFraction": 0.02, "soundStopsMajorFraction": 0.5,
+        "oneSideStopsMinorFraction": 0.02, "oneSideStopsMajorFraction": 0.5,
     ]
 
     @Test("the default policy is pinned to its version — change a default or add a field, bump the version")
@@ -196,6 +199,7 @@ struct SoundGradeReportTests {
             "soundStops", "oneSideStops",
         ])
         #expect(SoundFact.firstTrackOnly == "firstTrackOnly")
+        #expect(SoundFact.quietStretches == "quietStretches" && SoundFact.oneSideQuietStretches == "oneSideQuietStretches")
         #expect(SoundNotGraded.names.map(\.1) == ["noSound", "silent", "decodeStoppedEarly", "tooShort", "notMeasured"])
         #expect(SoundGrade.allCases.map(\.rawValue) == ["A", "B", "C"])
         // design §7: CHECK (sync IN ('good','suspicious','intermittent','bad','notEnoughEvidence'))

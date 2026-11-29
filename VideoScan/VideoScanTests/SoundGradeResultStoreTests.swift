@@ -182,6 +182,28 @@ struct SoundGradeLineWordsTests {
         #expect(SoundGradeResultStore.line(for: F.report(.a)) == "A \u{2014} nothing found")
     }
 
+    /// Rick 2026-11-29: brief silence is tolerated — recorded and said, the file not marked down.
+    @Test("a tolerated quiet stretch: the line stays 'A — nothing found'; the tooltip and the log line say it")
+    @MainActor
+    func toleratedQuietStretch() throws {
+        let fact = SoundFact(kind: SoundFact.quietStretches, sentence: "The sound stops for 15 s at 0:15")
+        let side = SoundFact(kind: SoundFact.oneSideQuietStretches,
+                             sentence: "The right channel goes quiet for 12 s at 0:09 while the left carries on")
+        let report = F.report(.a, facts: [fact])
+        #expect(SoundGradeResultStore.line(for: report) == "A \u{2014} nothing found")
+        #expect(SoundGradeJob.gradeWords(report.quality) == "grade A \u{2014} nothing found (noted: The sound stops for 15 s at 0:15)")
+        #expect(SoundGradeJob.gradeWords(F.report(.b, [F.hiss], facts: [fact, side, SoundFact.firstTrack(of: 2)]).quality)
+                == "grade B \u{2014} \(F.hiss) (noted: The sound stops for 15 s at 0:15;"
+                + " The right channel goes quiet for 12 s at 0:09 while the left carries on) \u{00B7} track 1 of 2")
+        let store = SoundGradeResultStore()
+        store.record(report, digest: F.digest(1), filename: "a.mov", at: F.when)
+        let help = SoundGradeResultStore.help(for: try #require(store.entry(forDigest: F.digest(1))))
+        #expect(help.components(separatedBy: "\n").contains("Also noted: The sound stops for 15 s at 0:15"))
+        // Dual mono is a fact too, but not a quiet note: the log line does not repeat it.
+        let dual = F.report(.a, facts: [SoundFact(kind: SoundFact.dualMono, sentence: "x")])
+        #expect(SoundGradeJob.gradeWords(dual.quality) == "grade A \u{2014} nothing found")
+    }
+
     @Test("colours and symbols: A green, B orange, C red, not graded secondary")
     func tint() {
         #expect(SoundGradeLine.tint(.a) == .green && SoundGradeLine.tint(.b) == .orange)

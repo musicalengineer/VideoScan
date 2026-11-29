@@ -216,6 +216,11 @@ public struct SoundFact: Codable, Sendable, Equatable {
     public static let monoInStereo = "monoInStereo"
     /// The file holds several sound tracks and only the first was decoded.
     public static let firstTrackOnly = "firstTrackOnly"
+    /// Every channel quiet for a stretch, 2 % of the file or less in all:
+    /// tolerated (Rick 2026-11-29) — said, never graded.
+    public static let quietStretches = "quietStretches"
+    /// One side quiet while the other carries on, 2 % of the file or less in all.
+    public static let oneSideQuietStretches = "oneSideQuietStretches"
 
     public var kind: String
     public var sentence: String
@@ -268,6 +273,12 @@ public struct SoundQualityReport: Codable, Sendable, Equatable {
     public var trackNote: String? {
         guard let fact = facts.first(where: { $0.kind == SoundFact.firstTrackOnly }) else { return nil }
         return fact.count.map { "track 1 of \($0)" } ?? "first track only"
+    }
+
+    /// The tolerated quiet stretches in words ("The sound stops for 15 s at
+    /// 0:15"), for the log line; empty when there are none.
+    public var quietNotes: [String] {
+        facts.filter { $0.kind == SoundFact.quietStretches || $0.kind == SoundFact.oneSideQuietStretches }.map(\.sentence)
     }
 
     /// `words` followed by " · track 1 of N" when only the first of several

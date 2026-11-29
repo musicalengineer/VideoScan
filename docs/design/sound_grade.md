@@ -93,8 +93,13 @@ Grade = the worst finding: no finding **A**; any minor **B**; any major **C**.
 | Garbage / screech | — | ≥ 2 s loud and flat/top-heavy, or > 5 % of sounding time |
 | Crackle | > 5 clicks / minute | > 60 / minute |
 | Dropouts, repeated blocks, timing jumps | any | > 1 per minute, or one ≥ 2 s |
-| The sound stops | every channel quiet for a stretch ≥ 10 s (the continuity pass's stretches; not re-detected) | the stretches total > half the file |
-| One side stops | one channel quiet ≥ 10 s while another carries on | that channel's stretches total > half the file |
+| The sound stops | every channel quiet for stretches ≥ 10 s (the continuity pass's; not re-detected) totalling > 2 % of the file | totalling > 50 % |
+| One side stops | one channel quiet ≥ 10 s while another carries on, totalling > 2 % of the file | totalling > 50 % |
+
+Three tiers for those two rows (Rick 2026-11-29: "silence for brief periods, maybe 15–20 or even 30 seconds in a
+video that is 1 hour long" is tolerated): stretches totalling **≤ 2 %** of the file are not a finding — a shown
+fact (`quietStretches` / `oneSideQuietStretches`, same sentence) in the tooltip's "Also noted" and the log line,
+grade unaffected; **> 2 % and ≤ 50 %** minor; **> 50 %** major. The shares are `SoundGradePolicy` fields.
 | Balance | stereo sides differ 6–12 dB | one side dead (existing class left/right only) |
 | Inverted channel | — | inverted (cancels in mono) |
 | DC offset | > 1 % of full scale | > 5 % |

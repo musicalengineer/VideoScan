@@ -48,7 +48,8 @@ public enum SoundQualityGrader {
         let found = rules.compactMap { $0(m, policy) }
         let findings = found.filter { $0.severity == .major } + found.filter { $0.severity == .minor }
         let grade: SoundGrade = findings.first.map { $0.severity == .major ? .c : .b } ?? .a
-        return SoundQualityReport(grade: grade, findings: findings, facts: channelFacts(m, policy) + trackFacts(m))
+        return SoundQualityReport(grade: grade, findings: findings,
+                                  facts: channelFacts(m, policy) + quietFacts(m, policy) + trackFacts(m))
     }
 
     /// The strongest reason first. `!(x > 0)` is also true for NaN.
@@ -206,42 +207,91 @@ public enum SoundQualityGrader {
             whereSeconds: whereHeard(events.firstSeconds))
     }
 
-    /// Every channel quiet together for 10 s or more (the continuity pass's
-    /// stretches): minor; major when they total more than half the file.
-    /// A file quiet from end to end never gets here — it is "not graded:
-    /// silent throughout".
-    static func soundStops(_ m: SoundMeasurements, _ p: SoundGradePolicy) -> SoundFinding? {
+    // MARK: Sound that stops (three tiers — Rick 2026-11-29)
+    //
+    // Brief silence is tolerated: "maybe 15–20 or even 30 seconds in a video
+    // that is 1 hour long" is observed and recorded, the person informed,
+    // and the file not marked down. So a quiet stretch (the continuity
+    // pass's: 10 s or more) is judged by how much of the file all such
+    // stretches take together:
+    //   total ≤ 2 % of the file    a shown FACT — the grade is unaffected
+    //   total > 2 % and ≤ 50 %     minor
+    //   total > 50 %               major
+    // The same three tiers for every channel quiet together and for one side
+    // quiet while the other carries on; the sentence is the same in each
+    // tier. A share that is not a number (a file of no length) is a fact.
+
+    /// What was heard, in words, before it is judged.
+    struct QuietObservation {
+        let sentence: String
+        let evidence: [SoundEvidence]
+        let whereSeconds: [Double]?
+        /// The stretches' total as a share of the file's length.
+        let share: Double
+    }
+
+    /// Every channel quiet together for 10 s or more. A file quiet from end
+    /// to end never gets here — it is "not graded: silent throughout".
+    static func soundStopsObservation(_ m: SoundMeasurements, _ p: SoundGradePolicy) -> QuietObservation? {
         let quiet = m.quietStretches
         guard quiet.count >= 1, quiet.longestSeconds >= p.quietStretchMinSeconds else { return nil }
-        let major = quiet.totalSeconds > p.soundStopsMajorFraction * m.durationSeconds
-        return SoundFinding(
-            kind: .soundStops, severity: major ? .major : .minor,
+        return QuietObservation(
             sentence: "The sound stops for \(SoundWords.wholeSeconds(quiet.longestSeconds)) at "
                 + SoundWords.clock(quiet.longestStartSeconds) + SoundWords.stretches(quiet),
             evidence: SoundWords.quietEvidence(quiet, m),
-            whereSeconds: whereHeard(quiet.firstStartSeconds))
+            whereSeconds: whereHeard(quiet.firstStartSeconds),
+            share: quiet.totalSeconds / m.durationSeconds)
     }
 
     /// One channel quiet for 10 s or more while another carries on — the
-    /// channel with the most such time: minor; major when its stretches
-    /// total more than half the file. (A channel that never sounds at all
+    /// channel with the most such time. (A channel that never sounds at all
     /// has no stretch here: that is balance's "silent" finding.)
-    static func oneSideStops(_ m: SoundMeasurements, _ p: SoundGradePolicy) -> SoundFinding? {
+    static func oneSideStopsObservation(_ m: SoundMeasurements, _ p: SoundGradePolicy) -> QuietObservation? {
         let heard = m.oneSidedQuiet.indices.filter {
             m.oneSidedQuiet[$0].count >= 1 && m.oneSidedQuiet[$0].longestSeconds >= p.quietStretchMinSeconds
         }
         guard let worst = heard.max(by: { m.oneSidedQuiet[$0].totalSeconds < m.oneSidedQuiet[$1].totalSeconds })
         else { return nil }
         let quiet = m.oneSidedQuiet[worst], sides = m.oneSidedQuiet.count
-        let major = quiet.totalSeconds > p.oneSideStopsMajorFraction * m.durationSeconds
         let who = sides == 2 ? "The \(SoundWords.channel(worst, of: 2)) channel" : "Channel \(worst + 1)"
         let other = sides == 2 ? "the \(SoundWords.channel(1 - worst, of: 2)) carries on" : "others carry on"
-        return SoundFinding(
-            kind: .oneSideStops, severity: major ? .major : .minor,
+        return QuietObservation(
             sentence: "\(who) goes quiet for \(SoundWords.wholeSeconds(quiet.longestSeconds)) at "
                 + "\(SoundWords.clock(quiet.longestStartSeconds)) while \(other)" + SoundWords.stretches(quiet),
             evidence: SoundWords.quietEvidence(quiet, m) + [SoundEvidence("Channel", SoundWords.channel(worst, of: sides))],
-            whereSeconds: whereHeard(quiet.firstStartSeconds))
+            whereSeconds: whereHeard(quiet.firstStartSeconds),
+            share: quiet.totalSeconds / m.durationSeconds)
+    }
+
+    /// The sound stops: over 2 % of the file minor, over 50 % major.
+    static func soundStops(_ m: SoundMeasurements, _ p: SoundGradePolicy) -> SoundFinding? {
+        guard let heard = soundStopsObservation(m, p),
+              let severity = severity(heard.share, over: p.soundStopsMinorFraction, p.soundStopsMajorFraction)
+        else { return nil }
+        return SoundFinding(kind: .soundStops, severity: severity, sentence: heard.sentence, evidence: heard.evidence,
+                            whereSeconds: heard.whereSeconds)
+    }
+
+    /// One side stops: over 2 % of the file minor, over 50 % major.
+    static func oneSideStops(_ m: SoundMeasurements, _ p: SoundGradePolicy) -> SoundFinding? {
+        guard let heard = oneSideStopsObservation(m, p),
+              let severity = severity(heard.share, over: p.oneSideStopsMinorFraction, p.oneSideStopsMajorFraction)
+        else { return nil }
+        return SoundFinding(kind: .oneSideStops, severity: severity, sentence: heard.sentence, evidence: heard.evidence,
+                            whereSeconds: heard.whereSeconds)
+    }
+
+    /// The tolerated tier: quiet stretches that are heard but are no finding
+    /// (2 % of the file or less in all) — shown, recorded, never graded.
+    static func quietFacts(_ m: SoundMeasurements, _ p: SoundGradePolicy) -> [SoundFact] {
+        var facts: [SoundFact] = []
+        if let heard = soundStopsObservation(m, p), soundStops(m, p) == nil {
+            facts.append(SoundFact(kind: SoundFact.quietStretches, sentence: heard.sentence))
+        }
+        if let heard = oneSideStopsObservation(m, p), oneSideStops(m, p) == nil {
+            facts.append(SoundFact(kind: SoundFact.oneSideQuietStretches, sentence: heard.sentence))
+        }
+        return facts
     }
 
     /// A stereo pair's sides 6–12 dB apart; beyond that, or one side dead, major.

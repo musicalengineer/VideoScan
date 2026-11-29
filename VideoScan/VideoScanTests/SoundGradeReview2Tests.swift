@@ -258,7 +258,7 @@ struct SoundGradeReview2JobTests {
         for s in 1...10 { b.note(Double(s)) }
         let atEnd = past.count
         for s in 11...600 { b.note(Double(s)) }
-        #expect(unknown.count > 0, "600 s of decoded sound, header states no length: the watchdog was never kicked")
+        #expect(unknown.count >= 1, "600 s of decoded sound, header states no length: the watchdog was never kicked")
         #expect(past.count > atEnd, "590 s decoded past the stated length: the watchdog was never kicked again")
     }
 
@@ -378,5 +378,98 @@ struct SoundGradeReview2EngineTests {
         #expect(report.spectrum == r1, "the pass's spectrum equals a stand-alone tracker fed the same samples")
         #expect(r1 == r2, "feed(s32le:) gives the same answer as the per-chunk [Int32] copy")
         #expect(abs((report.spectrum?.analyzedSeconds ?? 0) - 60) < 0.2)
+    }
+}
+
+// MARK: - Stop, Pause and the watchdog against a REAL ffmpeg (characterization)
+
+@MainActor
+@Suite("SG2 review — Stop / Pause / stall with real ffmpeg", .serialized)
+struct SoundGradeReview2RealStopTests {
+    typealias J = SoundGradeJobFixture
+
+    static func pids(matching needle: String) -> [String] {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
+        p.arguments = ["-f", needle]
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return [] }
+        let out = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        p.waitUntilExit()
+        return out.split(separator: "\n").map(String.init)
+    }
+
+    static func processState(_ pid: String) -> String {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/ps")
+        p.arguments = ["-o", "state=", "-p", pid]
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        guard (try? p.run()) != nil else { return "" }
+        let out = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        p.waitUntilExit()
+        return out.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// A long file: one hour of stereo FLAC (small on disk, slow enough to catch mid-read).
+    static func longFile(in dir: URL, name: String) throws -> AVSyncSide {
+        let out = dir.appendingPathComponent(name).path
+        try CleanupTestMedia.runFFmpeg(
+            ["-f", "lavfi", "-i", "aevalsrc=\(SoundGradeReview2TruthTests.left)|\(SoundGradeReview2TruthTests.right):s=48000:d=3600",
+             "-c:a", "flac"], output: out)
+        let size = ((try FileManager.default.attributesOfItem(atPath: out))[.size] as? NSNumber)?.int64Value ?? 0
+        return AVSyncSide(recordID: UUID(), filename: name, path: out, sizeBytes: size, durationSeconds: 3_600,
+                          digest: String(repeating: "d", count: 64))
+    }
+
+    enum Ending: String, CaseIterable, Sendable { case stop, stopWhilePaused, stall }
+
+    @Test("mid-read with real ffmpeg: Pause stops the child, and Stop / Stop-while-paused / a stall kill it, keep nothing, free the drive",
+          .enabled(if: VerifyAudioTestMedia.toolsAvailable), .timeLimit(.minutes(5)), arguments: Ending.allCases)
+    func realEnding(_ ending: Ending) async throws {
+        let dir = try VerifyAudioTestMedia.makeScratchDir("sg2")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let name = "test_sg2_long_\(UUID().uuidString.prefix(8)).flac"
+        let file = try Self.longFile(in: dir, name: name)
+        let gate = MediaVolumeGate(root: "/Volumes/Test", label: "Test", semaphore: AsyncSemaphore(limit: 1))
+        let store = SoundGradeResultStore()
+        let second = J.file("never.mov", digest: SoundGradeFixture.digest(2))
+        let job = SoundGradeJob(files: [file, second], store: store, gatesFor: { _ in [gate] })
+        job.start()
+        await J.until("real progress arrives") { job.fraction > 0.01 }
+        let children = Self.pids(matching: name)
+        try #require(!children.isEmpty, "no ffmpeg child found for \(name)")
+
+        if ending == .stopWhilePaused {
+            job.pause()
+            try await Task.sleep(for: .milliseconds(300))
+            let before = job.fraction
+            try await Task.sleep(for: .milliseconds(700))
+            #expect(job.fraction == before, "a paused read made progress")
+            #expect(children.allSatisfy { Self.processState($0).hasPrefix("T") }, "the child is not stopped: \(children.map(Self.processState))")
+            #expect(!job.isWatchingForStall)
+        }
+        switch ending {
+        case .stop, .stopWhilePaused: job.cancel()
+        case .stall: job.handleStall(silentFor: 300)
+        }
+        await job.task?.value
+        for _ in 0..<200 where !Self.pids(matching: name).isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(Self.pids(matching: name).isEmpty, "ffmpeg outlived the job")
+        #expect(store.isEmpty, "nothing may be kept")
+        #expect(job.items.map(\.outcome) == [.cancelled, .cancelled], "\(job.items.map { $0.outcome?.words ?? "-" })")
+        #expect(job.fraction == 1 && job.finishedAt != nil && !job.isWatchingForStall)
+        if ending == .stall {
+            guard case let .failed(message) = job.state else { Issue.record("expected failed: \(job.state)"); return }
+            #expect(message.hasPrefix("Stalled \u{2014} no progress for 300s."), "\(message)")
+        } else {
+            #expect(job.state == .cancelled)
+        }
+        let free = SG2Flag()
+        let taker = Task { try await gate.semaphore.wait(); free.bump() }
+        await J.until("the drive is free") { free.count == 1 }
+        taker.cancel()
     }
 }

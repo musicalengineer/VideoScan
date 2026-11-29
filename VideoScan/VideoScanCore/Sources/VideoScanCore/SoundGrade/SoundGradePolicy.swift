@@ -112,15 +112,22 @@ public struct SoundGradePolicy: Sendable, Equatable, Codable {
     public var breakMajorPerMinute: Double = 1
     public var breakMajorSeconds: Double = 2
 
-    // MARK: The sound stops / one side stops (§4: a quiet stretch ≥ 10 s minor; over half the file major)
+    // MARK: The sound stops / one side stops (§4: quiet stretches ≥ 10 s — up to 2 % of the file a
+    // shown fact, over 2 % minor, over 50 % major; Rick 2026-11-29: brief silence is tolerated)
 
     /// A quiet stretch at least this long is a finding. The continuity
     /// pass's own rule (QuietStretchTracker.minimumSeconds, 10 s) — the
     /// grader does not re-detect, so a lower number here finds nothing more.
     public var quietStretchMinSeconds: Double = 10
-    /// Every channel quiet for more than this share of the file's length: major.
+    /// Every channel quiet for more than this share of the file's length in
+    /// all: minor. At or under it (72 s in an hour) the stretches are a
+    /// shown fact and the grade is unaffected.
+    public var soundStopsMinorFraction: Double = 0.02
+    /// …and for more than this share: major.
     public var soundStopsMajorFraction: Double = 0.5
-    /// One side quiet (the other carrying on) for more than this share: major.
+    /// One side quiet (the other carrying on) for more than this share: minor…
+    public var oneSideStopsMinorFraction: Double = 0.02
+    /// …and for more than this share: major.
     public var oneSideStopsMajorFraction: Double = 0.5
 
     // MARK: Balance (§4: sides differ 6–12 dB minor; beyond, or one side dead, major)
@@ -191,7 +198,9 @@ public struct SoundGradePolicy: Sendable, Equatable, Codable {
         ("garbageOverMedianDB", \.garbageOverMedianDB), ("garbageFullScaleDBFS", \.garbageFullScaleDBFS),
         // Added by the second review (sound that stops), still before anything was stored:
         ("quietStretchMinSeconds", \.quietStretchMinSeconds),
+        ("soundStopsMinorFraction", \.soundStopsMinorFraction),
         ("soundStopsMajorFraction", \.soundStopsMajorFraction),
+        ("oneSideStopsMinorFraction", \.oneSideStopsMinorFraction),
         ("oneSideStopsMajorFraction", \.oneSideStopsMajorFraction),
     ]
 
