@@ -38512,6 +38512,95 @@
       ]
     },
     {
+      "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/SoundGradeResultStoreTests.swift",
+      "stage": "unit",
+      "suites": [
+        "SoundGradeResultStoreTests",
+        "SoundGradeLineWordsTests"
+      ],
+      "tests": [
+        "cap",
+        "currentRulesOnly",
+        "freshReplaces",
+        "grades",
+        "help",
+        "keyedByDigest",
+        "noLetterNoReason",
+        "notGraded",
+        "tint"
+      ]
+    },
+    {
+      "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/SoundGradeJobTests.swift",
+      "stage": "unit",
+      "suites": [
+        "SoundGradeJobRulesTests",
+        "SoundGradeJobRunTests"
+      ],
+      "tests": [
+        "centerGates",
+        "changedDuringRead",
+        "duplicateStart",
+        "failedFile",
+        "gateHeldPerFile",
+        "gradedFile",
+        "logLine",
+        "logLineCarriesTheReportsVersions",
+        "notGradedIsAnAnswer",
+        "nothingToCheck",
+        "outcomeWords",
+        "pauseResume",
+        "plan",
+        "poisonedFiles",
+        "progress",
+        "refusals",
+        "refusedFile",
+        "scale",
+        "severalFiles",
+        "staleStampIsRefused",
+        "stop",
+        "summary",
+        "thrownError"
+      ]
+    },
+    {
+      "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/SoundGradeMenuTests.swift",
+      "stage": "unit",
+      "suites": [
+        "SoundGradeMenuPlanTests",
+        "SoundGradeWiringSensorTests"
+      ],
+      "tests": [
+        "boundaries",
+        "kind",
+        "line",
+        "menu",
+        "needsLiveAndReachable",
+        "needsSound",
+        "recordsBecomeOneJob",
+        "scale",
+        "startAndOutcome",
+        "wholeSelection",
+        "wording"
+      ]
+    },
+    {
+      "blocked_reason": "filesystem/global-state/subprocess isolation audit pending",
+      "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/SoundGradeVerbMediaTests.swift",
+      "stage": "integration",
+      "suites": [
+        "SoundGradeVerbMediaTests"
+      ],
+      "tests": [
+        "changedFileIsRefused",
+        "endToEnd"
+      ]
+    },
+    {
       "blocked_reason": "filesystem/global-state/subprocess isolation audit pending",
       "kind": "xcode",
       "path": "VideoScan/VideoScanTests/PictureFaultMatrixTests.swift",
@@ -43287,7 +43376,7 @@
           "reason": "first gauntlet run pending: runs MLX on the GPU in the test host (a few-kilobyte SigLIP built by the test, no weights, no HOME dependence); no MLX suite has run under the Runner's confined home yet \u2014 unblock after one green deep run; runs in the nightly all-tests and coverage passes"
         }
       ],
-      "expected_floor": 4241,
+      "expected_floor": 4284,
       "name": "unit",
       "package_expected_floor": 1204,
       "package_selectors": [
@@ -44132,7 +44221,13 @@
         "VideoScanTests/AVSyncOriginalsTests",
         "VideoScanTests/AVSyncResultStoreTests",
         "VideoScanTests/AVSyncWiringSensorTests",
-        "VideoScanTests/AVSyncEvidenceCacheTests"
+        "VideoScanTests/AVSyncEvidenceCacheTests",
+        "VideoScanTests/SoundGradeResultStoreTests",
+        "VideoScanTests/SoundGradeLineWordsTests",
+        "VideoScanTests/SoundGradeJobRulesTests",
+        "VideoScanTests/SoundGradeJobRunTests",
+        "VideoScanTests/SoundGradeMenuPlanTests",
+        "VideoScanTests/SoundGradeWiringSensorTests"
       ]
     },
     {
@@ -45073,6 +45168,10 @@
         },
         {
           "name": "VideoScan/VideoScanTests/SoundGradeEngineTests.swift",
+          "reason": "filesystem/global-state/subprocess isolation audit pending"
+        },
+        {
+          "name": "VideoScan/VideoScanTests/SoundGradeVerbMediaTests.swift",
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         },
         {
