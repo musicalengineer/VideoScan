@@ -40361,14 +40361,20 @@
         "identity",
         "identityOfAnotherVersion",
         "missingFieldDecodesToDefault",
+        "noiseFloorWithoutLoudFlatness",
         "pinned",
         "rawStrings",
         "stale",
+        "staleByAnalyzerVersion",
         "summary",
         "tableIsComplete",
         "unknownFindingKind",
+        "unknownGrade",
         "unknownInsideReport",
-        "unknownKeyIgnored"
+        "unknownKeyIgnored",
+        "unknownRelation",
+        "unknownSeverity",
+        "unknownSyncState"
       ]
     },
     {
@@ -40391,8 +40397,11 @@
         "degenerateSignals",
         "droneIsNotHum",
         "finishTwice",
+        "frameFollowsTheRate",
         "garbageInsideSpeech",
         "garbageOnOneChannel",
+        "garbageWellOverAQuietFile",
+        "harshStretchOverLoudMusicIsMissed",
         "hissUnderContinuousMusicIsMissed",
         "hissUnderSpeech",
         "humAlone",
@@ -40407,11 +40416,14 @@
         "oddShapes",
         "pureSineHum",
         "quietNoiseIsNotGarbage",
+        "rawBytes",
         "shortBurst",
         "silence",
+        "steadyLoudNoise",
         "tooShort",
         "topHeavyGarbage",
-        "twoStretches"
+        "twoStretches",
+        "worstCaseMemory"
       ]
     },
     {
@@ -40439,6 +40451,7 @@
         "manyMajors",
         "narrow",
         "notGraded",
+        "numbersNeverTrap",
         "poisoned",
         "sentences",
         "shortFileRates",
@@ -40478,18 +40491,25 @@
       "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/SoundGradeReviewTests.swift",
       "stage": "unit",
       "suites": [
-        "SoundGradeReviewRedTests"
+        "SoundGradeReviewTests"
       ],
       "tests": [
         "channelsBeyondTheCapAreSkippedNotSmeared",
+        "fullScaleGarbageIsStillC",
+        "hissUnderSpeechIsStillAFloor",
+        "humAtEveryRate",
         "nanOffsetDoesNotHideARealOne",
         "nearFloorPairIsNotDead",
         "newerAnalyzerRowIsNotStale",
         "newerClosedEnumsStillDecode",
+        "sameSoundAtEveryRate",
         "sameSoundSameAnswerAtAnotherRate",
         "shortLoudClipIsNotSilent",
+        "speechOverRoomTone",
         "steadyBroadbandProgrammeIsNotHiss",
-        "unmeasuredIsNotA"
+        "steadyNoiseIsProgramme",
+        "unmeasuredIsNotA",
+        "wholeFileOfGarbageIsC"
       ]
     }
   ],
@@ -43289,7 +43309,7 @@
       ],
       "expected_floor": 4241,
       "name": "unit",
-      "package_expected_floor": 1204,
+      "package_expected_floor": 1224,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",
@@ -43438,7 +43458,7 @@
         "VideoScanCoreTests.SoundQualityGraderTests",
         "VideoScanCoreTests.SoundGradeEndToEndTests",
         "VideoScanCoreTests.SoundGradeSensorTests",
-        "VideoScanCoreTests.SoundGradeReviewRedTests"
+        "VideoScanCoreTests.SoundGradeReviewTests"
       ],
       "selectors": [
         "VideoScanTests/AVKitLinkSensorTests",

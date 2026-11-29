@@ -1,6 +1,8 @@
-// SoundGradeReviewRedTests.swift — reviewer's RED tests for Sound Grade stage 1
-// (review of d6a1268aa..5801a7efb, 2026-11-29). Each FAILS on the code as it
-// stands and names the file:line it pins. Uses SoundGradeSignals.swift.
+// SoundGradeReviewTests.swift — the stage-1 review's tests for Sound Grade
+// (review of d6a1268aa..5801a7efb, 2026-11-29). The first nine (R1–R9) were
+// the reviewer's RED tests: each failed on the code as reviewed and names
+// the file:line it pinned then; the fixes turned them green. The rest were
+// added with the fixes. Uses SoundGradeSignals.swift.
 
 import Foundation
 import Testing
@@ -29,7 +31,7 @@ private enum Review {
     }
 }
 
-struct SoundGradeReviewRedTests {
+struct SoundGradeReviewTests {
 
     // R1 — SoundQualityGrader.swift:121-123 (noiseFloor) with SoundSpectrumTrackers.swift:603-608 (noiseFact):
     // "loudest tenth − quietest tenth" is small for ANY steady sound, and a broadband one is "flat",
