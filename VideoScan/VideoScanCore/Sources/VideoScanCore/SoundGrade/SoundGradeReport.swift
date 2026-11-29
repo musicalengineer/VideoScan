@@ -251,10 +251,15 @@ public struct SoundGradeReport: Codable, Sendable, Equatable {
         self.measurements = measurements
     }
 
-    /// True when this row was written by an older analyzer or judged by
-    /// another policy: still shown, marked, and due a re-measure.
+    /// True when this row was written by an OLDER analyzer, or by this one
+    /// under another policy: still shown, marked, and due a re-measure.
+    /// A row a NEWER analyzer wrote is never stale here (design §6: "newest
+    /// analyzer wins"): an older build must not re-measure over it — the
+    /// newer build would then re-measure again, for ever. Its policy is not
+    /// compared either: this build cannot know what a newer policy means.
     public func isStale(against policy: SoundGradePolicy = .default) -> Bool {
-        analyzerVersion != Self.currentAnalyzerVersion || policyIdentity != policy.identity
+        if analyzerVersion != Self.currentAnalyzerVersion { return analyzerVersion < Self.currentAnalyzerVersion }
+        return policyIdentity != policy.identity
     }
 }
 

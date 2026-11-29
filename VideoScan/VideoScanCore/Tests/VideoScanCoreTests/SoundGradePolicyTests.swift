@@ -248,6 +248,22 @@ struct SoundGradeReportTests {
         #expect(report.isStale(against: tuned))
     }
 
+    @Test("stale by analyzer version: older is stale, this one is not, a NEWER one is never stale here (review R4)",
+          arguments: [(0, true), (SoundGradeReport.currentAnalyzerVersion, false),
+                      (SoundGradeReport.currentAnalyzerVersion + 1, false)])
+    func staleByAnalyzerVersion(version: Int, stale: Bool) {
+        var report = Self.sampleReport()
+        report.analyzerVersion = version
+        #expect(report.isStale() == stale)
+        // Another policy makes this analyzer's row stale; it cannot make a newer analyzer's row stale,
+        // and an older analyzer's row is stale whatever the policy.
+        var tuned = SoundGradePolicy()
+        tuned.clipMajorFraction = 0.02
+        #expect(report.isStale(against: tuned) == (version <= SoundGradeReport.currentAnalyzerVersion))
+        report.policyIdentity = "v9"
+        #expect(report.isStale() == (version <= SoundGradeReport.currentAnalyzerVersion))
+    }
+
     @Test("the one-line summary: the letter and the worst finding, or why there is no letter")
     func summary() {
         #expect(SoundQualityReport(grade: .a).sentence == "A: nothing found")
