@@ -72,7 +72,7 @@ extension CheckMediaProbe {
         // The meters take a 0…1 fraction here (total 1), whichever basis.
         // Picture = first 85 % of this pass's bar (it is most of the bytes).
         if facts.video != nil {
-            let meter = ProgressMeter(totalSeconds: 1, report: { progress?(0.85 * $0) })
+            let meter = ProgressMeter(totalSeconds: 1, report: { f in if let f { progress?(0.85 * f) } })
             let r = await ProcessRunner.runProcess(
                 executable: ffprobe, arguments: censusArgs(input: path, stream: "v:0"),
                 stdoutLine: { if let p = tally.notePicture($0), let f = basis?.fraction(of: p) { meter.note(f) } },
@@ -83,7 +83,7 @@ extension CheckMediaProbe {
             }
         }
         if facts.audio != nil {
-            let meter = ProgressMeter(totalSeconds: 1, report: { progress?(0.85 + 0.15 * $0) })
+            let meter = ProgressMeter(totalSeconds: 1, report: { f in if let f { progress?(0.85 + 0.15 * f) } })
             let r = await ProcessRunner.runProcess(
                 executable: ffprobe, arguments: censusArgs(input: path, stream: "a:0"),
                 stdoutLine: { if let p = tally.noteSound($0), let f = basis?.fraction(of: p) { meter.note(f) } },

@@ -1,4 +1,5 @@
 import Foundation
+import VideoScanCore
 
 // MARK: - Check Media — "Sound continuity" (Rick 2026-10-07)
 //
@@ -78,21 +79,28 @@ struct SoundContinuityReport: Sendable, Equatable {
     /// changed): the detectors saw two differently-shaped streams as one,
     /// so nothing here is a measurement of the file (GH #515).
     var graphReconfigured = false
+    /// Hum, noise floor, garbage, bandwidth and per-channel levels from the
+    /// spectrum trackers riding this decode (Sound Grade, design §2). Nil
+    /// until `finish()`.
+    var spectrum: SoundSpectrumResult?
 
     /// Dropouts, replays and timing jumps — the stutter family.
     var stutterEvents: Int { dropouts.occurrences + repeatedBlocks.occurrences + timingJumps.occurrences }
 }
 
-/// Counted quiet stretches plus the longest one.
+/// Counted quiet stretches plus the longest one, and when the first few
+/// began (at most `MediaEventLog.kept`, whatever the file's length).
 struct QuietLog: Sendable, Equatable {
     var stretches = 0
     var totalSeconds = 0.0
     var longestSeconds = 0.0
     var longestStartSeconds = 0.0
+    var firstStartSeconds: [Double] = []
 
     mutating func note(start: Double, seconds: Double) {
         stretches += 1
         totalSeconds += seconds
+        if firstStartSeconds.count < MediaEventLog.kept { firstStartSeconds.append(start) }
         if seconds > longestSeconds {
             longestSeconds = seconds
             longestStartSeconds = start
@@ -329,9 +337,16 @@ struct SoundTimeline {
 // MARK: The analyzer
 
 /// Streams raw interleaved s32le PCM and `ashowinfo` lines into the
-/// detectors. A value type — wrap it in `SoundContinuityTally` to share it
-/// across the pipe threads.
-struct SoundContinuityAnalyzer {
+/// detectors. Wrap it in `SoundContinuityTally` to share it across the pipe
+/// threads.
+///
+/// `~Copyable`: there is exactly one analyzer per decode and the compiler
+/// keeps it so. It holds a reference (`spectrum`, Core's class), so a copy
+/// of a plain struct would have had its own counters and SHARED the one
+/// spectrum tracker — two "independent" analyzers feeding one hum estimate.
+/// `var b = a` is now a move: using `a` afterwards does not compile.
+/// (≈ C++: a class with a deleted copy constructor and a defaulted move.)
+struct SoundContinuityAnalyzer: ~Copyable {
     static let maxChannels = 32
     static let edgeSeconds = 0.100
     static let dropoutMin = 0.005
@@ -351,6 +366,9 @@ struct SoundContinuityAnalyzer {
     private var levels: SoundLevelTracker
     private var quiet: QuietStretchTracker
     private var loudness = LoudnessSummary()
+    /// Hum, noise floor, garbage, bandwidth (Core's vDSP trackers). A class;
+    /// this analyzer cannot be copied, so the reference is never shared.
+    private let spectrum: SoundSpectrum
     private var carry = Data()
     private var frame = 0
     private var lastClickFrame = Int.min / 2
@@ -364,6 +382,7 @@ struct SoundContinuityAnalyzer {
         clickers = Array(repeating: ClickTracker(sampleRate: self.sampleRate), count: self.channels)
         levels = SoundLevelTracker(channels: self.channels)
         quiet = QuietStretchTracker(channels: self.channels, sampleRate: self.sampleRate)
+        spectrum = SoundSpectrum(channels: self.channels, sampleRate: self.sampleRate)
     }
 
     private var edgeFrames: Int { Int(Self.edgeSeconds * Double(sampleRate)) }
@@ -383,8 +402,20 @@ struct SoundContinuityAnalyzer {
                 offset += frameBytes
             }
         }
+        feedSpectrum(wholeBytes: whole)
         carry.removeFirst(whole)
         commit(throughFrame: frame - edgeFrames)
+    }
+
+    /// The same whole frames to the spectrum trackers, through Core's
+    /// raw-bytes door: `feed(s32le:)` copies them into ITS OWN fixed aligned
+    /// buffer (`carry`'s bytes carry no alignment promise), so nothing is
+    /// allocated per chunk here. (Before: one [Int32] the size of the chunk
+    /// was allocated, filled and freed for every pipe chunk.)
+    private func feedSpectrum(wholeBytes whole: Int) {
+        carry.withUnsafeBytes { raw in
+            spectrum.feed(s32le: UnsafeRawBufferPointer(rebasing: raw[0..<whole]))
+        }
     }
 
     private mutating func consumeFrame(_ raw: UnsafeRawBufferPointer, at offset: Int) {
@@ -469,6 +500,7 @@ struct SoundContinuityAnalyzer {
         report.seconds = seconds(frame)
         report.levels = levels.report(loudness: loudness)
         (report.allQuiet, report.oneSidedQuiet) = quiet.finish()
+        report.spectrum = spectrum.finish()
         pending.removeAll()
         return report
     }

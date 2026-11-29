@@ -161,8 +161,29 @@ extension CatalogContent {
             .help("Compare a processed file (an upscale, a repair, a re-encode) with its original and say whether its sound still lines up with its picture — in sync, a constant offset, a drift, or a jump. Reads both files; changes nothing.")
             .accessibilityIdentifier("catalog.row.checkAVSync")
 
+            soundQualityItem(activeRecs: activeRecs)
+
             transcriptionItems(rec: rec)
         }
+    }
+
+    /// Analyze ▸ Check Sound Quality (2026-11-29, design sound_grade §6): one
+    /// decode of each selected file's sound, graded A / B / C with its
+    /// findings — ONE job for the whole selection, no sheet. Greyed (not
+    /// hidden) when no selected file has sound on a connected drive.
+    /// O(selection), once per menu open.
+    @ViewBuilder
+    private func soundQualityItem(activeRecs: [VideoRecord]) -> some View {
+        let targets = CatalogRowMenuRules.soundGradeTargets(activeRecs) {
+            VolumeReachability.isReachable(path: $0)
+        }
+        Button(CatalogRowMenuText.checkSoundQuality) {
+            _ = fileOpsCenter.startedByUser { $0.startSoundGrade(records: targets, selected: activeRecs) }
+            MediaFileOperationsWindowOpener.openBehindMain(openWindow)
+        }
+        .disabled(targets.isEmpty)
+        .help(CatalogRowMenuText.checkSoundQualityHelp(enabled: !targets.isEmpty))
+        .accessibilityIdentifier("catalog.row.checkSoundQuality")
     }
 
     /// Transcode ▸ and Clean Up Video ▸ submenus.

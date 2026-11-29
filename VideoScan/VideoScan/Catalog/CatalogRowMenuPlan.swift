@@ -86,6 +86,16 @@ enum CatalogRowMenuText {
     /// "Analyze ▸ Check A/V Sync…" (2026-11-27): the ellipsis is earned —
     /// the sheet shows (or asks for) each file's original first.
     static let checkAVSync = "Check A/V Sync\u{2026}"
+    /// "Analyze ▸ Check Sound Quality" (2026-11-29, docs/design/sound_grade.md
+    /// §6): no ellipsis — nothing is asked first; the job starts at once.
+    static let checkSoundQuality = "Check Sound Quality"
+    /// The item's tooltip; when disabled it says why (greyed, never hidden).
+    static func checkSoundQualityHelp(enabled: Bool) -> String {
+        enabled
+            ? "Read each selected file's sound once and grade it A, B or C \u{2014} a machine estimate, with what it "
+                + "found (hum, hiss, clipping, dropouts and more) in words. Reads the files; changes nothing."
+            : "No selected file has sound to check: a file needs a sound track and its drive connected."
+    }
     static func removeFromCatalog(count: Int) -> String {
         count > 1 ? "Remove \(count) from Catalog" : "Remove from Catalog"
     }
@@ -196,6 +206,13 @@ enum CatalogRowMenuRules {
     /// Transcribe Audio is greyed (not hidden) without an audio stream.
     static func hasAudio(_ streamType: StreamType) -> Bool {
         streamType == .videoAndAudio || streamType == .audioOnly
+    }
+    /// The rows Check Sound Quality acts on: live, with a sound stream, on a
+    /// connected drive — in selection order. Empty = the item is greyed (not
+    /// hidden). `reachable` is passed in so the tests need no volume.
+    /// O(selection).
+    static func soundGradeTargets(_ records: [VideoRecord], reachable: (String) -> Bool) -> [VideoRecord] {
+        records.filter { hasAudio($0.streamType) && $0.removal == nil && reachable($0.fullPath) }
     }
     // (familyMusicMarkable / familyMusicMarked retired with the Mark as
     // Family Music… item, 2026-10-07 — Rick: "this app is not going to

@@ -84,6 +84,10 @@ struct InspectorPanel: View {
     /// the "Sound & picture timing" line under Audio, shown only for a result
     /// measured on this file's current digest. nil = no line (previews).
     var avSyncResults: AVSyncResultStore?
+    /// Check Sound Quality's session grades (MediaFileOperationsCenter.soundGrades):
+    /// the "Sound quality" line under the timing line, shown only for a grade
+    /// measured on this file's current digest. nil = no line (previews).
+    var soundGrades: SoundGradeResultStore?
 
     // The sections, top to bottom. Each builder lives in
     // InspectorPanel+Sections.swift and decides its own visibility through
@@ -118,6 +122,11 @@ struct InspectorPanel: View {
                     audioSection(rec)
                     if let avSyncResults {
                         AVSyncTimingLine(store: avSyncResults, digest: contentDigest, font: .caption)
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 6)
+                    }
+                    if let soundGrades {
+                        SoundGradeLine(store: soundGrades, digest: contentDigest, font: .caption)
                             .padding(.horizontal, 16)
                             .padding(.bottom, 6)
                     }

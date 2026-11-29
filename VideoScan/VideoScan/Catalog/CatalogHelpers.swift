@@ -724,7 +724,8 @@ struct CatalogContent: View {
             provenanceFields: model.provenanceFields,
             provenanceDateLocked: selectedRecord.map { model.isDateReadOnly($0) } ?? false,
             fileDossiers: FileDossierLoader.production(model: model),
-            avSyncResults: fileOpsCenter.avSyncResults
+            avSyncResults: fileOpsCenter.avSyncResults,
+            soundGrades: fileOpsCenter.soundGrades
         )
         .frame(minWidth: 260, idealWidth: 300, maxWidth: 400)
     }

@@ -535,6 +535,15 @@ struct MediaFileOperationKind: Hashable, Sendable, CustomStringConvertible {
     static let checkAVSync = Self("checkAVSync", hasDetailView: true,
         style: .init(badge: "A/V Sync", logVerb: "check a/v sync", fill: .init(0.60, 0.35, 1.00)))
 
+    // Check Sound Quality (2026-11-29, docs/design/sound_grade.md) — dark
+    // maroon: a reading verb that writes no media and no catalog row (grades
+    // are session memory + videoscan.log until the sound_grades table is
+    // built). Δ = 0.30 from every other fill, contrast vs white ≈ 17.
+    /// "Analyze ▸ Check Sound Quality": one decode of each selected file's
+    /// sound, graded A / B / C with its findings. SoundGradeJob.
+    static let gradeSound = Self("gradeSound", hasDetailView: true,
+        style: .init(badge: "Sound Quality", logVerb: "check sound quality", fill: .init(0.25, 0.00, 0.00)))
+
     /// Every kind, in declaration order — what `CaseIterable.allCases` was.
     /// A new kind goes here too (MediaFileOperationKindTests.allPinsEveryKindInDeclarationOrder
     /// pins the list and count).
@@ -545,7 +554,7 @@ struct MediaFileOperationKind: Hashable, Sendable, CustomStringConvertible {
         .findSimilarFootage, .bindFixity, .lockArchive, .compareFootage, .fingerprintBackfill,
         .showAgain, .checkCopies, .fillFullHashes, .cleanupTrash, .fingerprintSound, .auditCatalog,
         .verifyCatalog, .validateCatalog, .findMaster, .indexFrames, .estimateProvenance,
-        .remeasureSoundLevels, .findMovedCopies, .checkAVSync,
+        .remeasureSoundLevels, .findMovedCopies, .checkAVSync, .gradeSound,
     ]
 
     /// Badge text — rendered in small caps by the row view.
@@ -973,6 +982,9 @@ final class MediaFileOperationsCenter: ObservableObject {
     let avSyncResults = AVSyncResultStore()
     /// Each file's A/V sync signals, kept for the app session (one read per original).
     let avSyncEvidence = AVSyncEvidenceCache()
+    /// Check Sound Quality's grades this session (the feature's store, #337 —
+    /// SoundGradeResultStore.swift); Media Info and the Inspector read it.
+    let soundGrades = SoundGradeResultStore()
 
     /// Keep at most this many non-active jobs around.
     static let finishedCap = 50

@@ -38,10 +38,13 @@ extension MediaFileOperationKind {
     /// `.checkAVSync` (2026-11-27) reads two files and writes nothing to the
     /// catalog: its results live in AVSyncResultStore (session memory) and
     /// videoscan.log until a table for them is approved.
+    /// `.gradeSound` (2026-11-29) reads one file's sound and writes nothing
+    /// to the catalog: its grades live in SoundGradeResultStore (session
+    /// memory) and videoscan.log until the sound_grades table is built.
     static let notCatalogWriters: Set<MediaFileOperationKind> = [
         .combine, .compare, .extract, .ripFrames, .reformat, .transcode, .cleanup, .trim,
         .balanceAudio, .rebuildAudio, .compareFootage, .findMaster, .indexFrames, .findMovedCopies,
-        .checkAVSync,
+        .checkAVSync, .gradeSound,
     ]
 
     var writesCatalog: Bool { Self.catalogWriters.contains(self) }

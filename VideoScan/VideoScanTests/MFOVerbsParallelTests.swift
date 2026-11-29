@@ -98,6 +98,7 @@ enum MFOParallelInventory {
         "remeasureSoundLevels": .parallelSafeWithIsolation,
         "findMovedCopies": .parallelSafe,
         "checkAVSync": .parallelSafe,
+        "gradeSound": .parallelSafe,
     ]
 
     /// Verbs the concurrent test does not start, with the reason. Everything
@@ -309,8 +310,24 @@ enum MFOVerbFixtures {
     static func all() -> [MFOVerbScenario] {
         [compare(), transcode(), trim(4), reformat(), cleanup(), balanceAudio(), rebuildAudio(4), verifyAudio(), verifyVideo(),
          checkMedia(), repair(), fillFullHashes(), fingerprintSound(4), checkCopies(), showAgain(), findSimilarFootage(),
-         validateCatalog(), promote(), verifyArchive(), lockArchive(), deleteDuplicates(), checkAVSync()]
+         validateCatalog(), promote(), verifyArchive(), lockArchive(), deleteDuplicates(), checkAVSync(), gradeSound()]
     }
+
+    /// Check Sound Quality reads one file's sound once and writes nothing:
+    /// the grade is session memory and a log line. (The digest is stated:
+    /// the job keys the grade by it and never hashes.)
+    static func gradeSound(_ len: Int = 3) -> MFOVerbScenario { MFOVerbScenario(kind: .gradeSound) {
+        let sb = try sandbox("soundgrade")
+        let file = try media(.mp4H264, in: sb.files, stem: "test_sg", seconds: len)
+        let side = AVSyncSide(recordID: UUID(), filename: file.lastPathComponent, path: file.path,
+                              sizeBytes: RepairFixtures.size(file), durationSeconds: Double(len),
+                              digest: String(repeating: "c", count: 64))
+        let before = MFOVerbHarness.sha256(file.path)
+        return MFOVerbRun(start: { $0.startSoundGrade(files: [side]) },
+                          facts: { MFOVerbHarness.state($0, root: sb.root)
+                                   + " | file same=\(MFOVerbHarness.sha256(file.path) == before)" },
+                          cleanup: sb.cleanup)
+    } }
 
     /// Check A/V Sync reads two files and writes nothing. A 3 s pair is
     /// shorter than one 20 s window, so the outcome is a fixed "could not
