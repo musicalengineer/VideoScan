@@ -204,10 +204,10 @@ struct SoundGradeLineWordsTests {
         #expect(SoundGradeJob.gradeWords(dual.quality) == "grade A \u{2014} nothing found")
     }
 
-    @Test("colours and symbols: A green, B orange, C red, not graded secondary")
+    @Test("colours: A green, B yellow, C orange; red is kept for damaged or broken sound (Rick 2026-11-29); not graded secondary")
     func tint() {
-        #expect(SoundGradeLine.tint(.a) == .green && SoundGradeLine.tint(.b) == .orange)
-        #expect(SoundGradeLine.tint(.c) == .red && SoundGradeLine.tint(nil) == .secondary)
+        #expect(SoundGradeLine.tint(.a) == .green && SoundGradeLine.tint(.b) == .yellow)
+        #expect(SoundGradeLine.tint(.c) == .orange && SoundGradeLine.tint(nil) == .secondary)
         #expect(SoundGradeLine.symbol(.a) == "checkmark.circle" && SoundGradeLine.symbol(.b) == "exclamationmark.triangle")
         #expect(SoundGradeLine.symbol(.c) == "xmark.octagon" && SoundGradeLine.symbol(nil) == "questionmark.circle")
     }

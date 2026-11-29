@@ -48,12 +48,13 @@ struct SoundGradeLine: View {
         }
     }
 
-    /// A green, B orange, C red; not graded secondary.
+    /// A green, B yellow, C orange; not graded secondary. Red is kept for
+    /// sound that is damaged or could not be read (Rick 2026-11-29).
     static func tint(_ grade: SoundGrade?) -> Color {
         switch grade {
         case .a: return .green
-        case .b: return .orange
-        case .c: return .red
+        case .b: return .yellow
+        case .c: return .orange
         case nil: return .secondary
         }
     }

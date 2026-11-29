@@ -294,7 +294,8 @@ public enum SoundQualityGrader {
         return facts
     }
 
-    /// A stereo pair's sides 6–12 dB apart; beyond that, or one side dead, major.
+    /// A stereo pair's sides 6–12 dB apart is minor; further apart, major.
+    /// One side dead is minor: the fix is one verb and loses nothing.
     /// Dual mono has no balance; more than two channels are not a pair.
     /// "Dead" is a side under the programme floor AND at least the major
     /// distance from the other: the levels are whole-file RMS, so a sparse
@@ -309,8 +310,14 @@ public enum SoundQualityGrader {
                         SoundEvidence("Right", SoundWords.level(levels[1], "dBFS"))]
         let apart = levels[loud] - levels[quiet]
         if levels[quiet] < p.programmeFloorDBFS, apart >= p.balanceMajorDB {
-            return SoundFinding(kind: .balance, severity: .major,
-                                sentence: "The \(SoundWords.channel(quiet, of: 2)) channel is silent", evidence: evidence)
+            // Minor, not major (Rick 2026-11-29): all the sound is there and
+            // Balance Audio repairs it; C is for sound that is spoiled.
+            let side = SoundWords.channel(loud, of: 2)
+            return SoundFinding(
+                kind: .balance, severity: .minor,
+                sentence: "\(side.prefix(1).uppercased() + side.dropFirst()) channel only: the "
+                    + "\(SoundWords.channel(quiet, of: 2)) channel is silent. Balance Audio can fix this",
+                evidence: evidence)
         }
         guard apart >= p.balanceMinorDB else { return nil }
         return SoundFinding(

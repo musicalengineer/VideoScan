@@ -100,7 +100,7 @@ Three tiers for those two rows (Rick 2026-11-29: "silence for brief periods, may
 video that is 1 hour long" is tolerated): stretches totalling **≤ 2 %** of the file are not a finding — a shown
 fact (`quietStretches` / `oneSideQuietStretches`, same sentence) in the tooltip's "Also noted" and the log line,
 grade unaffected; **> 2 % and ≤ 50 %** minor; **> 50 %** major. The shares are `SoundGradePolicy` fields.
-| Balance | stereo sides differ 6–12 dB | one side dead (existing class left/right only) |
+| Balance | stereo sides differ 6–12 dB; one side dead ("Left channel only: … Balance Audio can fix this" — minor: nothing is lost and one verb repairs it, Rick 2026-11-29) | sides more than 12 dB apart, neither dead |
 | Inverted channel | — | inverted (cancels in mono) |
 | DC offset | > 1 % of full scale | > 5 % |
 | Very quiet | integrated < −36 LUFS | < −50 LUFS |
@@ -188,6 +188,8 @@ re-analyzed. Writes go through `commitSideTables` from `SoundGradeStore` (the `P
 Hallie can count them without parsing.
 
 ## 8. What Rick sees
+
+Colours (Rick 2026-11-29): **A green, B yellow, C orange**; red is kept for sound that is damaged, broken or could not be read.
 
 - **One catalog column, "Sound":** the letter and the sync word — `A · Good`, `B · Not Enough Evidence` (shown short: `B · ?`), `C · Bad`; empty
   when not analyzed or the file has no sound. Sortable (C first), tooltip = the top finding in words. (One column, not two: the table is at its
