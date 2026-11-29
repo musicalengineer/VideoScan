@@ -190,10 +190,10 @@ enum SoundGradeCases {
         .init("balance: exactly 6 dB apart is minor", .balance, .minor) { m, _ in m.channels = sides(-20, -26) },
         .init("balance: exactly 12 dB apart is still minor", .balance, .minor) { m, _ in m.channels = sides(-32, -20) },
         .init("balance: 12.1 dB apart is major", .balance, .major) { m, _ in m.channels = sides(-20, -32.1) },
-        .init("balance: one side dead is major", .balance, .major) { m, _ in m.channels = sides(-20, SoundDB.floor) },
-        .init("balance: one side under the programme floor is dead", .balance, .major) { m, _ in m.channels = sides(-61, -20) },
+        .init("balance: one side dead is minor — all the sound is there and Balance Audio fixes it (Rick 2026-11-29)", .balance, .minor) { m, _ in m.channels = sides(-20, SoundDB.floor) },
+        .init("balance: one side under the programme floor is dead (minor)", .balance, .minor) { m, _ in m.channels = sides(-61, -20) },
         // Review R6: a side under the floor is dead only when it is also the major distance from the other.
-        .init("balance: a side under the floor exactly 12 dB from the other is dead", .balance, .major) { m, _ in
+        .init("balance: a side under the floor exactly 12 dB from the other is dead (minor)", .balance, .minor) { m, _ in
             m.channels = sides(-48.5, -60.5) },
         .init("balance: a side under the floor 11.5 dB from the other is quieter (minor), not dead", .balance, .minor) { m, _ in
             m.channels = sides(-49, -60.5) },
@@ -704,7 +704,9 @@ struct SoundQualityGraderTests {
     func deadAndInverted() {
         var m = SoundGradeCases.clean()
         m.channels = SoundGradeCases.sides(SoundDB.floor, -20)
-        #expect(SoundQualityGrader.grade(m).findings.first?.sentence == "The left channel is silent")
+        #expect(SoundQualityGrader.grade(m).findings.first?.sentence
+            == "Right channel only: the left channel is silent. Balance Audio can fix this")
+        #expect(SoundQualityGrader.grade(m).grade == .b)
         m = SoundGradeCases.clean()
         m.relation = .inverted
         #expect(SoundQualityGrader.grade(m).findings.first?.sentence
