@@ -372,9 +372,17 @@ struct SoundSpectrumIsolationTests {
         #expect(none.channelCount == 1, "clamped to at least one channel")
         try expectFinite(none.finish(), "0 channels")
         let many = SoundSpectrum(channels: 40, sampleRate: 48_000)
-        #expect(many.channelCount == SoundSpectrum.maxChannels)
-        many.feed(interleaved: [Float](repeating: 0.25, count: 32 * 10_000))
+        #expect(many.channelCount == SoundSpectrum.maxChannels && many.streamChannels == 40)
+        many.feed(interleaved: [Float](repeating: 0.25, count: 40 * 10_000))
         try expectFinite(many.finish(), "40 channels")
+        // Review R9: past the cap the stream's real width is still what a frame is stepped by — also when a
+        // chunk splits a frame (35 channels: a tone on channel 2 only, fed whole and in 7-sample pieces).
+        var wide = [Float](repeating: 0, count: 35 * 12_000)
+        for i in 0..<12_000 { wide[i * 35 + 1] = Float(0.25 * sin(Double(i) * 0.3)); wide[i * 35 + 34] = 0.9 }
+        let whole = SoundFixtures.analyse(wide, channels: 35, chunk: wide.count)
+        #expect(whole.channels.count == 32 && abs(whole.channels[1].rmsDBFS + 15.05) < 0.1)
+        #expect(whole.channels[0].rmsDBFS == SoundDB.floor && whole.channels[2].rmsDBFS == SoundDB.floor)
+        #expect(SoundFixtures.analyse(wide, channels: 35, chunk: 7) == whole)
         for rate in [8_000, 96_000] {
             let r = SoundFixtures.analyse(Array(SoundFixtures.speech.prefix(6 * 48_000)), rate: rate)
             try expectFinite(r, "rate \(rate)")

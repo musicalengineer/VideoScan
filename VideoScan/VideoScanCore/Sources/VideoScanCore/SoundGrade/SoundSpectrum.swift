@@ -54,7 +54,12 @@ public final class SoundSpectrum {
     /// More channels than this are ignored (the continuity pass's own cap).
     public static let maxChannels = 32
 
+    /// The channels analysed: the stream's first 32 at most.
     public let channelCount: Int
+    /// The channels the stream HOLDS: what an interleaved frame is stepped
+    /// by. Past 32 they differ — the extra channels are skipped, never read
+    /// as if they were the next frame's first ones.
+    public let streamChannels: Int
     public let sampleRate: Int
 
     private let plan: SpectrumPlan
@@ -70,10 +75,12 @@ public final class SoundSpectrum {
     private var soundingFrames = 0
     private var converted: [Float]
 
-    /// `channels` is clamped to 1…32 and `sampleRate` to ≥ 1; the policy
-    /// supplies the floors and the garbage and hum thresholds.
+    /// `channels` is what the stream holds (at least 1); the first 32 are
+    /// analysed. `sampleRate` is clamped to ≥ 1; the policy supplies the
+    /// floors and the garbage and hum thresholds.
     public init(channels: Int, sampleRate: Int, policy: SoundGradePolicy = .default) {
-        channelCount = min(max(channels, 1), Self.maxChannels)
+        streamChannels = max(channels, 1)
+        channelCount = min(streamChannels, Self.maxChannels)
         self.sampleRate = max(sampleRate, 1)
         let plan = SpectrumPlan(sampleRate: self.sampleRate, policy: policy)
         self.plan = plan
@@ -93,9 +100,9 @@ public final class SoundSpectrum {
             put(base[at])
             at += 1
         }
-        let whole = (samples.count - at) / channelCount
+        let whole = (samples.count - at) / streamChannels
         stageInterleaved(base + at, frames: whole)
-        at += whole * channelCount
+        at += whole * streamChannels
         while at < samples.count {
             put(base[at])
             at += 1
@@ -124,8 +131,9 @@ public final class SoundSpectrum {
         }
     }
 
-    /// One array per channel, all the same length (the shortest wins; a
-    /// call with fewer arrays than channels is ignored).
+    /// One array per channel, all the same length (the shortest of the
+    /// analysed ones wins; arrays past the cap are not read; a call with
+    /// fewer arrays than analysed channels is ignored).
     public func feed(planar samples: [[Float]]) {
         guard samples.count >= channelCount, let frames = samples.prefix(channelCount).map(\.count).min() else { return }
         var done = 0
@@ -141,11 +149,11 @@ public final class SoundSpectrum {
         }
     }
 
-    /// One sample of a split frame.
+    /// One sample of a split frame (a channel past the cap is skipped).
     private func put(_ x: Float) {
-        staging[phase * Self.hopSize + staged] = x
+        if phase < channelCount { staging[phase * Self.hopSize + staged] = x }
         phase += 1
-        if phase == channelCount {
+        if phase == streamChannels {
             phase = 0
             advance(by: 1)
         }
@@ -157,7 +165,7 @@ public final class SoundSpectrum {
         while done < frames {
             let n = min(frames - done, Self.hopSize - staged)
             for c in 0..<channelCount {
-                copy(source + done * channelCount + c, stride: channelCount, count: n, into: c)
+                copy(source + done * streamChannels + c, stride: streamChannels, count: n, into: c)
             }
             advance(by: n)
             done += n
