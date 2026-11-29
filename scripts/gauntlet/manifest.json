@@ -38620,14 +38620,18 @@
       "stage": "integration",
       "suites": [
         "SoundGradeReview2TruthTests",
-        "SoundGradeReview2JobTests"
+        "SoundGradeReview2JobTests",
+        "SoundGradeReview2EngineTests"
       ],
       "tests": [
+        "analyzerIsNotCopyable",
         "livenessWithoutALength",
         "meterFractionAndAlive",
+        "moveKeepsStateAndAnalyzersAreIndependent",
         "noFileSystemCallsOnMain",
         "secondTrackUnheard",
         "soundThatStops",
+        "spectrumFeedEquivalence",
         "stopDuringRefusals",
         "tenThousandGraded",
         "tenThousandRefusedDoNotHoldTheMainThread",

@@ -337,9 +337,16 @@ struct SoundTimeline {
 // MARK: The analyzer
 
 /// Streams raw interleaved s32le PCM and `ashowinfo` lines into the
-/// detectors. A value type — wrap it in `SoundContinuityTally` to share it
-/// across the pipe threads.
-struct SoundContinuityAnalyzer {
+/// detectors. Wrap it in `SoundContinuityTally` to share it across the pipe
+/// threads.
+///
+/// `~Copyable`: there is exactly one analyzer per decode and the compiler
+/// keeps it so. It holds a reference (`spectrum`, Core's class), so a copy
+/// of a plain struct would have had its own counters and SHARED the one
+/// spectrum tracker — two "independent" analyzers feeding one hum estimate.
+/// `var b = a` is now a move: using `a` afterwards does not compile.
+/// (≈ C++: a class with a deleted copy constructor and a defaulted move.)
+struct SoundContinuityAnalyzer: ~Copyable {
     static let maxChannels = 32
     static let edgeSeconds = 0.100
     static let dropoutMin = 0.005
@@ -359,9 +366,8 @@ struct SoundContinuityAnalyzer {
     private var levels: SoundLevelTracker
     private var quiet: QuietStretchTracker
     private var loudness = LoudnessSummary()
-    /// Hum, noise floor, garbage, bandwidth (Core's vDSP trackers). A class:
-    /// the analyzer is never copied while it runs (SoundContinuityTally
-    /// owns the one instance), so the reference is not shared.
+    /// Hum, noise floor, garbage, bandwidth (Core's vDSP trackers). A class;
+    /// this analyzer cannot be copied, so the reference is never shared.
     private let spectrum: SoundSpectrum
     private var carry = Data()
     private var frame = 0
@@ -401,18 +407,15 @@ struct SoundContinuityAnalyzer {
         commit(throughFrame: frame - edgeFrames)
     }
 
-    /// The same whole frames to the spectrum trackers. Copied into an
-    /// aligned Int32 buffer first: `carry`'s bytes carry no alignment promise
-    /// (≈ C++: memcpy into an int32_t array rather than a reinterpret_cast).
-    /// s32le on a little-endian host — every Mac this builds for.
+    /// The same whole frames to the spectrum trackers, through Core's
+    /// raw-bytes door: `feed(s32le:)` copies them into ITS OWN fixed aligned
+    /// buffer (`carry`'s bytes carry no alignment promise), so nothing is
+    /// allocated per chunk here. (Before: one [Int32] the size of the chunk
+    /// was allocated, filled and freed for every pipe chunk.)
     private func feedSpectrum(wholeBytes whole: Int) {
-        var samples = [Int32](repeating: 0, count: whole / 4)
-        samples.withUnsafeMutableBytes { target in
-            carry.withUnsafeBytes { raw in
-                target.copyMemory(from: UnsafeRawBufferPointer(rebasing: raw[0..<whole]))
-            }
+        carry.withUnsafeBytes { raw in
+            spectrum.feed(s32le: UnsafeRawBufferPointer(rebasing: raw[0..<whole]))
         }
-        samples.withUnsafeBufferPointer { spectrum.feed(interleavedS32: $0) }
     }
 
     private mutating func consumeFrame(_ raw: UnsafeRawBufferPointer, at offset: Int) {

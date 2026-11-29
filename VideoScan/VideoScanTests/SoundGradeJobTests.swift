@@ -113,7 +113,7 @@ struct SoundGradeJobRulesTests {
             refusal: "clip.mov has no whole-file fingerprint yet \u{2014} run Full Hashes first", stamp: nil))
         let after = await SoundGradeJob.stamp("/Volumes/Test/clip.mov", stat: stat)
         #expect(after == ok.stamp)
-        #expect(calls.count >= 4 && onMain.count == 0, "\(onMain.count) of \(calls.count) file-system calls ran on the main thread")
+        #expect(calls.count >= 4 && onMain.count < 1, "\(onMain.count) of \(calls.count) file-system calls ran on the main thread")
     }
 
     @Test("the rows a start left out are named in one line: the menu's and the busy ones, three names a group")

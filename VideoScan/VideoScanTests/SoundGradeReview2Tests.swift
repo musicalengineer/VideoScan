@@ -180,8 +180,8 @@ struct SoundGradeReview2JobTests {
         let job = try #require(center.startSoundGrade(files: [J.file("clip.mov")], grader: J.grader(), stat: stat, vouch: vouch))
         await job.task?.value
         try #require(calls.count >= 2)
-        #expect(statOnMain.count == 0, "\(statOnMain.count) of \(calls.count) stat calls ran on the main thread")
-        #expect(vouchOnMain.count == 0, "the stamp check (lstat) ran on the main thread")
+        #expect(statOnMain.count < 1, "\(statOnMain.count) of \(calls.count) stat calls ran on the main thread")
+        #expect(vouchOnMain.count < 1, "the stamp check (lstat) ran on the main thread")
     }
 
     /// PINS SoundGradeJob.swift:185-193 (`run()`): a refused file returns
@@ -270,16 +270,113 @@ struct SoundGradeReview2JobTests {
         for tenth in 1...1_000 { meter.note(Double(tenth) / 10) }          // 0.1 … 100 s: a fraction every 0.5 %
         let atEnd = fractions.count
         // About 200 (one per 0.5 %; a step can land a hair under 0.005 in floating point and wait for the next).
-        #expect((150...201).contains(atEnd) && alive.count == 0, "\(atEnd) fractions, \(alive.count) alive")
+        #expect((150...201).contains(atEnd) && alive.count < 1, "\(atEnd) fractions, \(alive.count) alive")
         for tenth in 1_001...1_600 { meter.note(Double(tenth) / 10) }      // 60 s past the stated length
         #expect(fractions.count <= atEnd + 1 && (58...61).contains(alive.count),
                 "\(fractions.count) fractions, \(alive.count) alive")
         #expect(CheckMediaProbe.ProgressMeter.reporter(fraction: nil, alive: nil) == nil, "nobody listening: no reporter")
         // Only a fraction listener (Check Media's progress bar): 'alive' goes nowhere and nothing breaks.
         let only = SG2Flag()
-        let bar = CheckMediaProbe.ProgressMeter(totalSeconds: 0, report: .some(CheckMediaProbe.ProgressMeter.reporter(
-            fraction: { _ in only.bump() }, alive: nil)!))
+        let bar = CheckMediaProbe.ProgressMeter(totalSeconds: 0, report: CheckMediaProbe.ProgressMeter.reporter(
+            fraction: { _ in only.bump() }, alive: nil))
         for s in 1...50 { bar.note(Double(s)) }
-        #expect(only.count == 0, "no stated length: no fraction is invented")
+        #expect(only.count < 1, "no stated length: no fraction is invented")
+    }
+}
+
+// MARK: - Engine (no ffmpeg)
+
+@Suite("SG2 review — the engine")
+struct SoundGradeReview2EngineTests {
+    typealias PCM = SoundGradeTestPCM
+
+    /// PINNED SoundContinuity.swift's `private let spectrum: SoundSpectrum`
+    /// in a copyable struct: a copy of the analyzer shared the one tracker
+    /// (the reviewer's test: the original heard 5 s, its spectrum said 10 s).
+    ///
+    /// The fix is a COMPILE-TIME guarantee, so the reviewer's test cannot be
+    /// written any more: the analyzer is `~Copyable`, and
+    ///     var b = a          // a move
+    ///     b.consume(five)
+    ///     a.finish()         // error: 'a' used after consume
+    /// does not compile. What can still be tested: the declaration (a
+    /// sensor), that a MOVED analyzer carries its whole state with it, and
+    /// that two analyzers share nothing.
+    @Test("the analyzer cannot be copied: it is declared ~Copyable (a copy shared one spectrum tracker)")
+    func analyzerIsNotCopyable() throws {
+        let source = SourceTree.strippingComments(try SourceTree.appSource(named: "SoundContinuity.swift"))
+        #expect(source.contains("struct SoundContinuityAnalyzer: ~Copyable {"))
+        #expect(source.contains("final class SoundContinuityTally"), "the one owner that is shared across threads is a class")
+    }
+
+    @Test("a moved analyzer carries all it heard, and two analyzers share nothing")
+    func moveKeepsStateAndAnalyzersAreIndependent() {
+        let five = PCM.stereo(seconds: 5)
+        var a = SoundContinuityAnalyzer(channels: 2, sampleRate: 48_000)
+        a.consume(five)
+        var moved = a                       // not a copy: `a` is gone from here on
+        moved.consume(five)
+        var other = SoundContinuityAnalyzer(channels: 2, sampleRate: 48_000)
+        other.consume(five)
+        let ten = moved.finish(), alone = other.finish()
+        #expect(abs(ten.seconds - 10) < 0.01 && abs((ten.spectrum?.analyzedSeconds ?? -1) - 10) < 0.2)
+        #expect(abs(alone.seconds - 5) < 0.01)
+        #expect(abs((alone.spectrum?.analyzedSeconds ?? -1) - 5) < 0.2,
+                "it heard 5 s; its spectrum says \(alone.spectrum?.analyzedSeconds ?? -1) s")
+    }
+
+    /// The pass feeds the spectrum through Core's feed(s32le:) (no [Int32]
+    /// allocated per pipe chunk). One minute of sound in 64 KB chunks: the
+    /// pass's spectrum equals a stand-alone tracker fed the same bytes
+    /// either way. Memory: 23 MB of generated PCM, freed with the test.
+    @Test("the pass's spectrum equals a stand-alone tracker fed the same bytes, by either door",
+          .timeLimit(.minutes(5)))
+    func spectrumFeedEquivalence() {
+        let ten = PCM.stereo(seconds: 10)
+        var data = Data(capacity: ten.count * 6)
+        for _ in 0..<6 { data.append(ten) }
+        let chunk = 65_536
+        let clock = ContinuousClock()
+
+        var t = clock.now
+        let report = PCM.analyze(data, chunk: chunk)
+        let whole = clock.now - t
+
+        // The feed as it was written before (one [Int32] per chunk).
+        t = clock.now
+        let s1 = SoundSpectrum(channels: 2, sampleRate: 48_000)
+        var offset = 0
+        while offset < data.count {
+            let end = min(offset + chunk, data.count)
+            let n = end - offset
+            var samples = [Int32](repeating: 0, count: n / 4)
+            samples.withUnsafeMutableBytes { target in
+                data.withUnsafeBytes { raw in
+                    target.copyMemory(from: UnsafeRawBufferPointer(rebasing: raw[offset..<(offset + n / 4 * 4)]))
+                }
+            }
+            samples.withUnsafeBufferPointer { s1.feed(interleavedS32: $0) }
+            offset = end
+        }
+        let r1 = s1.finish()
+        let copied = clock.now - t
+
+        // Core's raw-bytes door, as the pass now feeds it.
+        t = clock.now
+        let s2 = SoundSpectrum(channels: 2, sampleRate: 48_000)
+        offset = 0
+        while offset < data.count {
+            let end = min(offset + chunk, data.count)
+            data.withUnsafeBytes { raw in s2.feed(s32le: UnsafeRawBufferPointer(rebasing: raw[offset..<end])) }
+            offset = end
+        }
+        let r2 = s2.finish()
+        let rawDoor = clock.now - t
+
+        sg2Say("1 min 48k stereo (\(data.count / 1_000_000) MB), this build config: continuity pass WITH spectrum \(whole);"
+               + " spectrum alone by per-chunk [Int32] \(copied); by feed(s32le:) \(rawDoor)")
+        #expect(report.spectrum == r1, "the pass's spectrum equals a stand-alone tracker fed the same samples")
+        #expect(r1 == r2, "feed(s32le:) gives the same answer as the per-chunk [Int32] copy")
+        #expect(abs((report.spectrum?.analyzedSeconds ?? 0) - 60) < 0.2)
     }
 }
