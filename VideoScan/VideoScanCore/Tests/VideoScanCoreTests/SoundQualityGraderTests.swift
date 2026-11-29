@@ -74,8 +74,9 @@ enum SoundGradeCases {
             m.spectrum?.hum = hum(under: 5, present: 0.59) },
     ]
 
-    static func noise(_ snr: Double, flatness: Double = 0.7) -> SoundNoiseFloor {
-        SoundNoiseFloor(channel: 0, quietLevelDBFS: -14 - snr, loudLevelDBFS: -14, snrDB: snr, quietFlatness: flatness)
+    static func noise(_ snr: Double, flatness: Double = 0.7, loudFlatness: Double? = nil) -> SoundNoiseFloor {
+        SoundNoiseFloor(channel: 0, quietLevelDBFS: -14 - snr, loudLevelDBFS: -14, snrDB: snr, quietFlatness: flatness,
+                        loudFlatness: loudFlatness)
     }
 
     static let noiseCases: [SoundGradeCase] = [
@@ -88,6 +89,15 @@ enum SoundGradeCases {
             m.spectrum?.noise = noise(10, flatness: 0.4) },
         .init("noise: quiet frames 0.39 flat are programme, not a noise floor", .noiseFloor, nil) { m, _ in
             m.spectrum?.noise = noise(10, flatness: 0.39) },
+        // Review R1: a noise floor needs a programme above it.
+        .init("noise: loud frames 0.59 flat are programme over a floor — judged", .noiseFloor, .major) { m, _ in
+            m.spectrum?.noise = noise(10, loudFlatness: 0.59) },
+        .init("noise: loud frames exactly 0.6 flat — the sound IS noise (rain, surf): no finding", .noiseFloor, nil) { m, _ in
+            m.spectrum?.noise = noise(2, flatness: 0.95, loudFlatness: 0.6) },
+        .init("noise: loud frames 0.95 flat: no finding however close the tenths", .noiseFloor, nil) { m, _ in
+            m.spectrum?.noise = noise(0.1, flatness: 0.95, loudFlatness: 0.95) },
+        .init("noise: a row with no loud flatness recorded is judged without it", .noiseFloor, .minor) { m, _ in
+            m.spectrum?.noise = noise(20, loudFlatness: nil) },
     ]
 
     static func garbage(longest: Double, total: Double) -> SoundGarbage {
@@ -147,6 +157,13 @@ enum SoundGradeCases {
         .init("balance: 12.1 dB apart is major", .balance, .major) { m, _ in m.channels = sides(-20, -32.1) },
         .init("balance: one side dead is major", .balance, .major) { m, _ in m.channels = sides(-20, SoundDB.floor) },
         .init("balance: one side under the programme floor is dead", .balance, .major) { m, _ in m.channels = sides(-61, -20) },
+        // Review R6: a side under the floor is dead only when it is also the major distance from the other.
+        .init("balance: a side under the floor exactly 12 dB from the other is dead", .balance, .major) { m, _ in
+            m.channels = sides(-48.5, -60.5) },
+        .init("balance: a side under the floor 11.5 dB from the other is quieter (minor), not dead", .balance, .minor) { m, _ in
+            m.channels = sides(-49, -60.5) },
+        .init("balance: both sides at the floor half a dB apart is nothing", .balance, nil) { m, _ in
+            m.channels = sides(-59.8, -60.3) },
         .init("balance: dual mono has no balance to judge", .balance, nil) { m, _ in
             m.channels = sides(-20, -20); m.relation = .identical },
         .init("balance: 5.1 is not judged as a stereo pair", .balance, nil) { m, _ in
@@ -288,8 +305,13 @@ struct SoundQualityGraderTests {
     func notGraded() {
         var none = SoundGradeCases.clean()
         none.hasSound = false
+        // Review R3: "silent" is said from the levels — no channel reaches the programme floor.
         var silent = SoundGradeCases.clean()
         silent.soundingSeconds = 0
+        silent.channels = SoundGradeCases.sides(SoundDB.floor, -60.1)
+        // No sounding time but a loud channel (a clip shorter than one frame): too short, never "silent".
+        var loudButUnframed = SoundGradeCases.clean()
+        loudButUnframed.soundingSeconds = 0
         var stopped = SoundGradeCases.clean()
         stopped.decodeStoppedEarly = true
         stopped.clicks.count = 5_000      // a fault measured on the part that was read
@@ -300,7 +322,9 @@ struct SoundQualityGraderTests {
 
         let expectations: [(SoundMeasurements, SoundNotGraded?)] = [
             (none, .noSound), (silent, .silent), (stopped, .decodeStoppedEarly), (short, .tooShort), (enough, nil),
-            (SoundMeasurements(), .silent), (SoundMeasurements(hasSound: false), .noSound),
+            (loudButUnframed, .tooShort),
+            (SoundMeasurements(spectrum: SoundSpectrumResult()), .silent), (SoundMeasurements(hasSound: false), .noSound),
+            (SoundMeasurements(), .notMeasured),
         ]
         for (m, reason) in expectations {
             let report = SoundQualityGrader.grade(m)
@@ -311,18 +335,30 @@ struct SoundQualityGraderTests {
         // The strongest reason wins.
         var both = stopped
         both.soundingSeconds = 0
+        both.channels = []
         #expect(SoundQualityGrader.grade(both).notGraded == .decodeStoppedEarly)
         both.hasSound = false
         #expect(SoundQualityGrader.grade(both).notGraded == .noSound)
     }
 
-    @Test("no spectrum (the trackers did not run): the other rules still grade")
+    // Review R5: this test used to pin "A" here. With no spectrum, hum, hiss, garbage and bandwidth were
+    // never looked for, so "A: nothing found" was a fact with no evidence behind it.
+    @Test("no spectrum (the trackers did not run): no letter — 'the sound was not fully measured'")
     func withoutSpectrum() {
         var m = SoundGradeCases.clean()
         m.spectrum = nil
-        #expect(SoundQualityGrader.grade(m).grade == .a)
-        m.relation = .inverted
-        #expect(SoundQualityGrader.grade(m).grade == .c)
+        var report = SoundQualityGrader.grade(m)
+        #expect(report.grade == nil && report.notGraded == .notMeasured && report.findings.isEmpty)
+        #expect(report.sentence == "not graded: the sound was not fully measured")
+        m.relation = .inverted                 // a fault another tracker found does not make a letter either
+        report = SoundQualityGrader.grade(m)
+        #expect(report.grade == nil && report.notGraded == .notMeasured)
+        // The stronger reasons still win.
+        m.decodeStoppedEarly = true
+        #expect(SoundQualityGrader.grade(m).notGraded == .decodeStoppedEarly)
+        // The stored string is stable and round-trips.
+        #expect(SoundNotGraded.notMeasured.rawValue == "notMeasured")
+        #expect(SoundNotGraded(rawValue: "notMeasured") == .notMeasured)
     }
 
     @Test("poisoned numbers (NaN, infinity, negative time, missing channels) never crash and never invent a grade A fault-free")
@@ -343,9 +379,13 @@ struct SoundQualityGraderTests {
         #expect(report.grade != nil)
         #expect(report.findings.contains { $0.kind == .overFullScale })
         m = SoundGradeCases.clean()
+        // No usable sounding time: never a letter. Which reason is said comes from the levels (review R3):
+        // loud channels → too short; no level reaching the floor (or NaN levels) → silent.
         m.soundingSeconds = -.infinity
-        #expect(SoundQualityGrader.grade(m).notGraded == .silent)
+        #expect(SoundQualityGrader.grade(m).notGraded == .tooShort)
         m.soundingSeconds = .nan
+        #expect(SoundQualityGrader.grade(m).notGraded == .tooShort)
+        m.channels = [SoundChannelLevel(rmsDBFS: .nan, peakDBFS: .nan), SoundChannelLevel(rmsDBFS: -80, peakDBFS: -70)]
         #expect(SoundQualityGrader.grade(m).notGraded == .silent)
     }
 
@@ -433,6 +473,54 @@ struct SoundQualityGraderTests {
         #expect(found[.dropouts]?.whereSeconds == [10, 20, 30])
         #expect(found[.timingJumps]?.whereSeconds == [100, 200])
         #expect(found[.veryQuiet]?.whereSeconds == nil)
+    }
+
+    // Swift's Int(Double) TRAPS (kills the process) on NaN, infinity and out-of-range values, so these go
+    // at the helpers directly: a red run here is a failed expectation, not a dead test host.
+    @Test("no Double → Int conversion can trap: NaN, infinity and huge numbers are clamped or written as '?'")
+    func numbersNeverTrap() {
+        #expect(SoundNumber.int(.nan, in: 0...10, else: 7) == 7)
+        #expect(SoundNumber.int(.infinity, in: 0...10, else: 7) == 10 && SoundNumber.int(-.infinity, in: 0...10, else: 7) == 0)
+        #expect(SoundNumber.int(1e300, in: 0...10, else: 7) == 10 && SoundNumber.int(-1e300, in: -3...10, else: 7) == -3)
+        #expect(SoundNumber.int(3.99, in: 0...10, else: 7) == 3 && SoundNumber.int(-3.99, in: -10...10, else: 7) == -3)
+        #expect(SoundNumber.int(.infinity, in: Int.min...Int.max, else: 0) == 1 << 62)
+        #expect(SoundNumber.int(-1e300, in: Int.min...Int.max, else: 0) == -(1 << 62))
+        #expect(SoundNumber.int(.greatestFiniteMagnitude, in: 5...5, else: 0) == 5)
+
+        #expect(SoundWords.whole(.nan) == "?" && SoundWords.whole(.infinity) == "?" && SoundWords.whole(-.infinity) == "?")
+        #expect(SoundWords.whole(24.4) == "24" && SoundWords.whole(24.5) == "25" && SoundWords.whole(-0.4) == "0")
+        #expect(SoundWords.whole(-7.6) == "-8")
+        #expect(SoundWords.whole(1e300).count == 301 && SoundWords.whole(1e300).hasPrefix("1000000"))
+        #expect(SoundWords.whole(-1e19) == "-10000000000000000000")
+        #expect(SoundWords.whole(.greatestFiniteMagnitude).count == 309)
+
+        // The sentences that used a bare Int(): hum's "about N % of the file", and every whole-dB number.
+        var m = SoundGradeCases.clean()
+        m.spectrum?.hum = SoundHum(channel: 0, mainsHz: 60, lineDB: .infinity, levelDBFS: -1e300, underProgrammeDB: -1e300,
+                                   harmonics: .max, presentFraction: 0.7)
+        #expect(SoundQualityGrader.grade(m).findings.first?.sentence.contains("in about 70 % of the file") == true)
+        m.spectrum?.noise = SoundGradeCases.noise(-1e300)
+        m.clicks.count = .max
+        m.channels = SoundGradeCases.sides(1e300, -1e300)
+        m.durationSeconds = 1e-300
+        #expect(SoundQualityGrader.grade(m).grade == .c)
+
+        #expect(SoundWords.clock(.nan) == "?" && SoundWords.clock(.infinity) == "?" && SoundWords.clock(42) == "0:42")
+        #expect(SoundWords.clock(1e300) == SoundWords.clock(1e9) && SoundWords.clock(-1e300) == "0:00")
+        m = SoundGradeCases.clean()
+        m.spectrum?.garbage = SoundGarbage(channel: 0, totalSeconds: 1e300, longestSeconds: 1e300, longestStartSeconds: .nan, runs: .max)
+        #expect(SoundQualityGrader.grade(m).findings.first?.sentence.contains(" at ? ") == true)
+
+        // A poisoned policy cannot trap the trackers' set-up either.
+        for bad in [Double.nan, .infinity, -.infinity, 1e300, -1e300] {
+            var policy = SoundGradePolicy()
+            for field in SoundGradePolicy.fields { policy[keyPath: field.path] = bad }
+            let spectrum = SoundSpectrum(channels: 2, sampleRate: 48_000, policy: policy)
+            spectrum.feed(interleaved: [Float](repeating: 0.25, count: 2 * 20_000))
+            #expect(spectrum.finish().channels.count == 2)
+            #expect(SoundQualityGrader.grade(SoundGradeCases.clean(), policy: policy).notGraded != .noSound)
+        }
+        for rate in [Int.min, -1, 0, 1, Int.max] { #expect(SoundSpectrum.frameSize(sampleRate: rate) >= 64) }
     }
 
     @Test("one side dead and an inverted pair say which and what")

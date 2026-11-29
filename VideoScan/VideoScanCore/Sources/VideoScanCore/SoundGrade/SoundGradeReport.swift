@@ -8,15 +8,22 @@
 // its findings and every finding carries its numbers.
 //
 // STORED AS JSON. Two rules keep an older build reading a newer row:
-//   * `SoundFindingKind` and `SoundNotGraded` decode a raw string they do
-//     not know into `.unknown("…")` instead of failing the whole report;
+//   * every enum in the stored JSON is OPEN: a raw string this build does
+//     not know never fails the whole report, and is never shown as a value
+//     this build does know —
+//       SoundFindingKind, SoundNotGraded, SoundFinding.Severity,
+//       SoundSyncState      → `.unknown("…")`, written back unchanged;
+//       SoundGrade (a letter beyond A/B/C) → no letter here: the report
+//                             decodes as not graded, keeps the letter in
+//                             `unreadGrade` and writes it back unchanged;
+//       SoundChannelRelation (SoundMeasurements.swift) → `.notEnough`;
 //   * a field added later is Optional (see SoundMeasurements.swift).
 // The raw strings below are the storage format: never rename one.
 //
 // (For Rick: `enum … case unknown(String)` ≈ a C++ enum plus a fallback
 // std::string in a std::variant — an open set that still switches cleanly.)
 //
-// Why these two enums are NOT `RawRepresentable`: that protocol brings its
+// Why the open enums are NOT `RawRepresentable`: that protocol brings its
 // own `==` (compare the raw values), and `rawValue` here looks itself up in
 // a table with `==` — the two would call each other forever. So `rawValue`
 // and `init(rawValue:)` are plain members and Codable is written by hand
@@ -46,12 +53,15 @@ public enum SoundNotGraded: Hashable, Sendable, Codable {
     case decodeStoppedEarly
     /// Less sounding time than the policy needs.
     case tooShort
+    /// The spectrum trackers did not run: hum, hiss, garbage and bandwidth
+    /// were never looked for, so "nothing found" would not be evidence.
+    case notMeasured
     /// A reason a newer analyzer wrote.
     case unknown(String)
 
     static let names: [(SoundNotGraded, String)] = [
         (.noSound, "noSound"), (.silent, "silent"), (.decodeStoppedEarly, "decodeStoppedEarly"),
-        (.tooShort, "tooShort"),
+        (.tooShort, "tooShort"), (.notMeasured, "notMeasured"),
     ]
 
     /// Never fails: a string this build does not know becomes `.unknown`.
@@ -69,6 +79,7 @@ public enum SoundNotGraded: Hashable, Sendable, Codable {
             (.noSound, "no sound track"), (.silent, "silent throughout"),
             (.decodeStoppedEarly, "the sound could not be read to the end"),
             (.tooShort, "too little sound to judge"),
+            (.notMeasured, "the sound was not fully measured"),
         ]
         return table.first { $0.0 == self }?.1 ?? "not graded (\(rawValue))"
     }
@@ -127,12 +138,44 @@ public struct SoundEvidence: Codable, Sendable, Equatable {
 
 /// One fault, with its numbers.
 public struct SoundFinding: Codable, Sendable, Equatable {
-    public enum Severity: String, Codable, Sendable, CaseIterable, Comparable {
+    /// Open, like `SoundFindingKind` (and not `RawRepresentable`, for the
+    /// reason in the file header).
+    public enum Severity: Hashable, Sendable, Codable, Comparable {
         /// A listener would notice (B).
         case minor
         /// It spoils the sound (C).
         case major
-        public static func < (l: Severity, r: Severity) -> Bool { l == .minor && r == .major }
+        /// A severity a newer analyzer wrote. It keeps its string, and it
+        /// ranks with minor: this build never calls it major.
+        case unknown(String)
+
+        /// The severities this build knows (the grader makes no other).
+        public static let allCases: [Severity] = [.minor, .major]
+
+        /// Never fails: a string this build does not know becomes `.unknown`.
+        public init(rawValue: String) {
+            switch rawValue {
+            case "minor": self = .minor
+            case "major": self = .major
+            default: self = .unknown(rawValue)
+            }
+        }
+
+        public var rawValue: String {
+            switch self {
+            case .minor: return "minor"
+            case .major: return "major"
+            case .unknown(let raw): return raw
+            }
+        }
+
+        private var rank: Int {
+            if case .major = self { return 1 }
+            return 0
+        }
+
+        /// Major is worse than everything else; minor and unknown rank together.
+        public static func < (l: Severity, r: Severity) -> Bool { l.rank < r.rank }
     }
 
     public var kind: SoundFindingKind
@@ -179,6 +222,11 @@ public struct SoundQualityReport: Codable, Sendable, Equatable {
     public var grade: SoundGrade?
     /// Set exactly when `grade` is nil.
     public var notGraded: SoundNotGraded?
+    /// A stored letter this build does not know (a newer analyzer's "D"):
+    /// `grade` is then nil and `notGraded` says so — it is never shown as
+    /// A, B or C — and the letter is written back unchanged. Only decoding
+    /// sets it.
+    public private(set) var unreadGrade: String?
     /// Worst first; within a severity, in the order of the rules table.
     public var findings: [SoundFinding]
     public var facts: [SoundFact]
@@ -196,6 +244,7 @@ public struct SoundQualityReport: Codable, Sendable, Equatable {
 
     /// "A: nothing found" / "B: <top finding>" / "not graded: silent throughout".
     public var sentence: String {
+        if let unreadGrade { return "not graded here: a newer VideoScan graded this \(unreadGrade)" }
         guard let grade else { return "not graded: " + (notGraded?.words ?? "not analyzed") }
         guard let top = topFinding else { return "\(grade.rawValue): nothing found" }
         let more = findings.count - 1
@@ -204,12 +253,33 @@ public struct SoundQualityReport: Codable, Sendable, Equatable {
 }
 
 /// Sound Sync. The raw strings are the `sound_grades.sync` column's values (§7).
-public enum SoundSyncState: String, Codable, Sendable, CaseIterable {
+/// Open, like `SoundFindingKind`.
+public enum SoundSyncState: Hashable, Sendable, Codable {
     case good
     case suspicious
     case intermittent
     case bad
     case notEnoughEvidence
+    /// A state a newer analyzer wrote: shown as unknown, never as one above.
+    case unknown(String)
+
+    static let names: [(SoundSyncState, String)] = [
+        (.good, "good"), (.suspicious, "suspicious"), (.intermittent, "intermittent"), (.bad, "bad"),
+        (.notEnoughEvidence, "notEnoughEvidence"),
+    ]
+
+    /// Every state this build knows.
+    public static var allCases: [SoundSyncState] { names.map(\.0) }
+
+    /// Never fails: a string this build does not know becomes `.unknown`.
+    public init(rawValue: String) {
+        self = Self.names.first { $0.1 == rawValue }?.0 ?? .unknown(rawValue)
+    }
+
+    public var rawValue: String {
+        if case let .unknown(raw) = self { return raw }
+        return Self.names.first { $0.0 == self }?.1 ?? ""
+    }
 }
 
 /// Stage 1 holds only the state and its reasons; the judge is stage 5.
@@ -251,10 +321,15 @@ public struct SoundGradeReport: Codable, Sendable, Equatable {
         self.measurements = measurements
     }
 
-    /// True when this row was written by an older analyzer or judged by
-    /// another policy: still shown, marked, and due a re-measure.
+    /// True when this row was written by an OLDER analyzer, or by this one
+    /// under another policy: still shown, marked, and due a re-measure.
+    /// A row a NEWER analyzer wrote is never stale here (design §6: "newest
+    /// analyzer wins"): an older build must not re-measure over it — the
+    /// newer build would then re-measure again, for ever. Its policy is not
+    /// compared either: this build cannot know what a newer policy means.
     public func isStale(against policy: SoundGradePolicy = .default) -> Bool {
-        analyzerVersion != Self.currentAnalyzerVersion || policyIdentity != policy.identity
+        if analyzerVersion != Self.currentAnalyzerVersion { return analyzerVersion < Self.currentAnalyzerVersion }
+        return policyIdentity != policy.identity
     }
 }
 
@@ -279,5 +354,65 @@ extension SoundFindingKind {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.singleValueContainer()
         try container.encode(rawValue)
+    }
+}
+
+extension SoundFinding.Severity {
+    public init(from decoder: Decoder) throws {
+        self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
+extension SoundSyncState {
+    public init(from decoder: Decoder) throws {
+        self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
+// MARK: - A letter this build does not know
+
+extension SoundQualityReport {
+    enum CodingKeys: String, CodingKey {
+        case grade, notGraded, findings, facts
+    }
+
+    /// The reason shown in place of a letter a newer analyzer wrote.
+    static func unread(_ letter: String) -> SoundNotGraded { .unknown("grade " + letter) }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let letter = try container.decodeIfPresent(String.self, forKey: .grade)
+        let known = letter.flatMap(SoundGrade.init(rawValue:))
+        var reason = try container.decodeIfPresent(SoundNotGraded.self, forKey: .notGraded)
+        var unread: String?
+        if let letter, known == nil {
+            unread = letter
+            reason = reason ?? Self.unread(letter)
+        }
+        self.init(grade: known, notGraded: reason,
+                  findings: try container.decodeIfPresent([SoundFinding].self, forKey: .findings) ?? [],
+                  facts: try container.decodeIfPresent([SoundFact].self, forKey: .facts) ?? [])
+        unreadGrade = unread
+    }
+
+    /// Writes back exactly what was read: an unread letter goes out as the
+    /// letter, without the stand-in reason decoding gave it.
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(grade?.rawValue ?? unreadGrade, forKey: .grade)
+        let standIn = unreadGrade.map(Self.unread)
+        if notGraded != standIn { try container.encodeIfPresent(notGraded, forKey: .notGraded) }
+        try container.encode(findings, forKey: .findings)
+        try container.encode(facts, forKey: .facts)
     }
 }

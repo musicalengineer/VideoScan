@@ -49,9 +49,20 @@ public enum SoundQualityGrader {
     static func notGraded(_ m: SoundMeasurements, _ p: SoundGradePolicy) -> SoundNotGraded? {
         if !m.hasSound { return .noSound }
         if m.decodeStoppedEarly { return .decodeStoppedEarly }
-        if !(m.soundingSeconds > 0) { return .silent }
+        // No spectrum: hum, hiss, garbage and bandwidth were never looked for (and the sounding time
+        // is theirs to measure), so neither a letter nor "silent" would be evidence (hard rule 1).
+        if m.spectrum == nil { return .notMeasured }
+        if !(m.soundingSeconds > 0) { return isSilent(m, p) ? .silent : .tooShort }
         if m.soundingSeconds < p.minSoundingSeconds { return .tooShort }
         return nil
+    }
+
+    /// "Silent throughout" is said from the levels, not from the sounding
+    /// time alone: a clip shorter than one analysis frame has no sounding
+    /// time however loud it is. Silent = no channel's RMS reaches the
+    /// programme floor (no levels at all: nothing was heard).
+    static func isSilent(_ m: SoundMeasurements, _ p: SoundGradePolicy) -> Bool {
+        !m.channels.contains { $0.rmsDBFS >= p.programmeFloorDBFS }
     }
 
     /// Shown, never graded: most VHS and DV family tape is mono.
@@ -104,7 +115,7 @@ public enum SoundQualityGrader {
         guard let hum = m.spectrum?.hum, hum.lineDB >= p.humLineMinDB, hum.presentFraction >= p.humMinPresence,
               hum.underProgrammeDB <= p.humMinorWithinDB else { return nil }
         let span = hum.presentFraction >= 0.9 ? "through the whole file"
-                                              : "in about \(Int((hum.presentFraction * 100).rounded())) % of the file"
+                                              : "in about \(SoundWords.whole(hum.presentFraction * 100)) % of the file"
         return SoundFinding(
             kind: .hum, severity: hum.underProgrammeDB <= p.humMajorWithinDB ? .major : .minor,
             sentence: "Mains hum at \(hum.mainsHz) Hz, \(SoundWords.whole(hum.underProgrammeDB)) dB under the programme, \(span)",
@@ -118,8 +129,13 @@ public enum SoundQualityGrader {
     }
 
     /// Signal-to-noise estimate < 30 dB, the quiet frames noise-like; < 15 dB major.
+    /// A noise floor needs a programme above it: when the loud frames are
+    /// noise-like too, the sound IS noise (rain, surf, applause) — any steady
+    /// sound has its loudest tenth close to its quietest — and there is no
+    /// finding. A row with no loud flatness recorded is judged without it.
     static func noiseFloor(_ m: SoundMeasurements, _ p: SoundGradePolicy) -> SoundFinding? {
         guard let noise = m.spectrum?.noise, noise.quietFlatness >= p.noiseMinFlatness,
+              !((noise.loudFlatness ?? 0) >= p.noiseMaxLoudFlatness),
               let severity = severity(-noise.snrDB, over: -p.noiseMinorSNRDB, -p.noiseMajorSNRDB) else { return nil }
         return SoundFinding(
             kind: .noiseFloor, severity: severity,
@@ -128,6 +144,7 @@ public enum SoundQualityGrader {
                        SoundEvidence("Quietest tenth", SoundWords.level(noise.quietLevelDBFS, "dBFS")),
                        SoundEvidence("Loudest tenth", SoundWords.level(noise.loudLevelDBFS, "dBFS")),
                        SoundEvidence("Flatness of the quiet parts", String(format: "%.2f", noise.quietFlatness))]
+                + (noise.loudFlatness.map { [SoundEvidence("Flatness of the loud parts", String(format: "%.2f", $0))] } ?? [])
                 + SoundWords.channelEvidence(noise.channel, m))
     }
 
@@ -140,7 +157,7 @@ public enum SoundQualityGrader {
         let more = g.runs > 1 ? " (\(SoundWords.seconds(g.totalSeconds)) in all, \(g.runs) stretches)" : ""
         return SoundFinding(
             kind: .garbage, severity: .major,
-            sentence: "Loud harsh noise for \(SoundWords.seconds(g.longestSeconds)) at \(AVSyncWords.clock(g.longestStartSeconds))\(side)\(more)",
+            sentence: "Loud harsh noise for \(SoundWords.seconds(g.longestSeconds)) at \(SoundWords.clock(g.longestStartSeconds))\(side)\(more)",
             evidence: [SoundEvidence("Longest stretch", SoundWords.seconds(g.longestSeconds)),
                        SoundEvidence("In all", SoundWords.seconds(g.totalSeconds)),
                        SoundEvidence("Share of the sound", SoundWords.percent(g.totalSeconds / m.soundingSeconds)),
@@ -179,6 +196,10 @@ public enum SoundQualityGrader {
 
     /// A stereo pair's sides 6–12 dB apart; beyond that, or one side dead, major.
     /// Dual mono has no balance; more than two channels are not a pair.
+    /// "Dead" is a side under the programme floor AND at least the major
+    /// distance from the other: the levels are whole-file RMS, so a sparse
+    /// file (an hour holding a minute of talk) sits near the floor on BOTH
+    /// sides, and half a dB between them is not a dead channel.
     static func balance(_ m: SoundMeasurements, _ p: SoundGradePolicy) -> SoundFinding? {
         guard m.channelCount == 2, m.channels.count >= 2, m.relation != .identical else { return nil }
         let levels = [m.channels[0].rmsDBFS, m.channels[1].rmsDBFS]
@@ -186,11 +207,11 @@ public enum SoundQualityGrader {
         guard levels[loud] >= p.programmeFloorDBFS else { return nil }
         let evidence = [SoundEvidence("Left", SoundWords.level(levels[0], "dBFS")),
                         SoundEvidence("Right", SoundWords.level(levels[1], "dBFS"))]
-        if levels[quiet] < p.programmeFloorDBFS {
+        let apart = levels[loud] - levels[quiet]
+        if levels[quiet] < p.programmeFloorDBFS, apart >= p.balanceMajorDB {
             return SoundFinding(kind: .balance, severity: .major,
                                 sentence: "The \(SoundWords.channel(quiet, of: 2)) channel is silent", evidence: evidence)
         }
-        let apart = levels[loud] - levels[quiet]
         guard apart >= p.balanceMinorDB else { return nil }
         return SoundFinding(
             kind: .balance, severity: apart > p.balanceMajorDB ? .major : .minor,
@@ -207,9 +228,13 @@ public enum SoundQualityGrader {
             evidence: [SoundEvidence("Correlation", m.correlation.map { String(format: "%.2f", $0) } ?? "not measured")])
     }
 
-    /// > 1 % of full scale on any channel; > 5 % major.
+    /// > 1 % of full scale on any channel; > 5 % major. A channel whose
+    /// offset is not a number is left out of the search for the worst: NaN
+    /// compares false every way, so `max` would stop on it and hide a real
+    /// offset on another channel.
     static func dcOffset(_ m: SoundMeasurements, _ p: SoundGradePolicy) -> SoundFinding? {
-        guard let worst = m.channels.indices.max(by: { abs(m.channels[$0].dcOffset) < abs(m.channels[$1].dcOffset) }),
+        let measured = m.channels.indices.filter { m.channels[$0].dcOffset.isFinite }
+        guard let worst = measured.max(by: { abs(m.channels[$0].dcOffset) < abs(m.channels[$1].dcOffset) }),
               let severity = severity(abs(m.channels[worst].dcOffset), over: p.dcMinorFraction, p.dcMajorFraction)
         else { return nil }
         let offset = abs(m.channels[worst].dcOffset)
@@ -264,9 +289,21 @@ struct SoundBreakWords: Sendable {
 
 /// The few formatting rules the sentences share.
 enum SoundWords {
-    /// "24" — a whole number of dB, clicks a minute.
+    /// "24" — a whole number of dB, clicks a minute, per cent. "?" for a
+    /// number that is not one; a number too large for an Int is still
+    /// written out in full (it never traps).
     static func whole(_ value: Double) -> String {
-        value.isFinite ? String(Int(value.rounded())) : "?"
+        guard value.isFinite else { return "?" }
+        let rounded = value.rounded()
+        guard abs(rounded) < 1e15 else { return String(format: "%.0f", rounded) }
+        return String(SoundNumber.int(rounded, in: -1_000_000_000_000_000...1_000_000_000_000_000, else: 0))
+    }
+
+    /// "0:42", "1:02:03" — AVSyncWords' clock, which converts with a bare
+    /// Int(): a time that is not a number reads "?", and one past any
+    /// file's length is held at a billion seconds before it gets there.
+    static func clock(_ seconds: Double) -> String {
+        seconds.isFinite ? AVSyncWords.clock(min(max(seconds, 0), 1e9)) : "?"
     }
 
     /// "31.0 dB"

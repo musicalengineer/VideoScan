@@ -71,11 +71,20 @@ public struct SoundGradePolicy: Sendable, Equatable, Codable {
     /// The quiet frames must be at least this flat (0…1) to be called noise:
     /// hiss is flat; a held chord or room tone is not (design §2).
     public var noiseMinFlatness: Double = 0.4
+    /// A noise floor needs a programme above it. When the LOUD frames are
+    /// at least this flat the sound itself is noise (rain, surf, applause,
+    /// wind) and there is no noise-floor finding. Measured on the synthetic
+    /// fixtures: speech peaks over hiss read 0.07–0.34 (hiss 35 … 0 dB under
+    /// them), steady pink noise 0.76, white 0.95.
+    public var noiseMaxLoudFlatness: Double = 0.6
 
     // MARK: Garbage / screech (§4: ≥ 2 s, or > 5 % of sounding time — major)
 
-    /// A frame at or above this level (RMS, dBFS) is loud…
-    public var garbageLoudDBFS: Double = -20
+    /// A frame at or above this level (RMS, dBFS) is loud… (wrongly decoded
+    /// PCM sits near full scale: uniform random samples read −4.8 dBFS. At
+    /// the first value, −20, steady white noise at −15 dBFS — loud rain —
+    /// read "Loud harsh noise for 30 s".)
+    public var garbageLoudDBFS: Double = -9
     /// …and is garbage when its spectrum (300 Hz–4 kHz) is at least this flat…
     public var garbageFlatness: Double = 0.85
     /// …or at least this share of its energy lies above `garbageHighBandHz`.
@@ -85,6 +94,13 @@ public struct SoundGradePolicy: Sendable, Equatable, Codable {
     public var garbageMinRunSeconds: Double = 0.5
     public var garbageMajorSeconds: Double = 2
     public var garbageMajorFraction: Double = 0.05
+    /// A loud, flat or top-heavy stretch is garbage only when it also stands
+    /// out of the file: its level is at least this far (dB) over the file's
+    /// own median frame level…
+    public var garbageOverMedianDB: Double = 10
+    /// …or it is at or above this level (RMS, dBFS): near full scale, where
+    /// no programme sits for seconds at a time.
+    public var garbageFullScaleDBFS: Double = -6
 
     // MARK: Crackle (§4: > 5 clicks a minute minor, > 60 major)
 
@@ -159,6 +175,9 @@ public struct SoundGradePolicy: Sendable, Equatable, Codable {
         ("truePeakMinorDBTP", \.truePeakMinorDBTP),
         ("bandwidthNegligibleDB", \.bandwidthNegligibleDB), ("narrowBandwidthHz", \.narrowBandwidthHz),
         ("monoCorrelation", \.monoCorrelation),
+        // Added by the stage-1 review (R1), before anything was stored:
+        ("noiseMaxLoudFlatness", \.noiseMaxLoudFlatness),
+        ("garbageOverMedianDB", \.garbageOverMedianDB), ("garbageFullScaleDBFS", \.garbageFullScaleDBFS),
     ]
 
     /// What a stored grade is keyed by: "v1" for the current defaults,

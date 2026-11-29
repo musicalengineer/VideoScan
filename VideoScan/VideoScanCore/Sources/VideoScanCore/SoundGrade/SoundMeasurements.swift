@@ -38,6 +38,24 @@ public enum SoundDB {
     }
 }
 
+/// Double → Int that cannot trap. Swift's `Int(x)` is a runtime trap — the
+/// process dies — when x is NaN, infinite or outside Int's range (≈ C++:
+/// undefined behaviour on the same cast, made a guaranteed abort). A stored
+/// number or a policy value can be any of those, so every such conversion in
+/// this module goes through here.
+public enum SoundNumber {
+    /// The widest span used: every Double inside it converts exactly.
+    static let widest = -0x1p62...0x1p62
+
+    /// `value` truncated toward zero and held inside `range`; `fallback`
+    /// when it is not a number.
+    public static func int(_ value: Double, in range: ClosedRange<Int>, else fallback: Int) -> Int {
+        guard !value.isNaN else { return fallback }
+        let low = max(Double(range.lowerBound), widest.lowerBound), high = min(Double(range.upperBound), widest.upperBound)
+        return min(max(Int(min(max(value, low), high)), range.lowerBound), range.upperBound)
+    }
+}
+
 /// One channel's levels over the whole stream.
 public struct SoundChannelLevel: Codable, Sendable, Equatable {
     /// RMS level, dBFS (a full-scale sine reads −3.01).
@@ -63,6 +81,14 @@ public enum SoundChannelRelation: String, Codable, Sendable, CaseIterable {
     case independent
     /// One channel, or too little sound to say.
     case notEnough
+
+    /// A relation a newer analyzer wrote (say "midSide") reads as
+    /// `.notEnough` — "cannot say" — instead of failing the whole stored
+    /// row: no rule and no fact is drawn from `.notEnough`.
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = SoundChannelRelation(rawValue: raw) ?? .notEnough
+    }
 }
 
 /// A counted kind of event: how many, the longest, and the first few times
@@ -123,13 +149,21 @@ public struct SoundNoiseFloor: Codable, Sendable, Equatable {
     public var snrDB: Double
     /// Spectral flatness (0…1) of the quiet frames: hiss ≈ 1, tones ≈ 0.
     public var quietFlatness: Double
+    /// Spectral flatness (0…1) of the LOUD frames. A noise floor needs a
+    /// programme above it: when the loudest frames are noise-like too, the
+    /// sound IS the noise (rain, surf, applause, wind) and the estimate
+    /// above says nothing about a floor. Optional: added after the first
+    /// rows' shape (nil = not recorded; the estimate is judged without it).
+    public var loudFlatness: Double?
 
-    public init(channel: Int, quietLevelDBFS: Double, loudLevelDBFS: Double, snrDB: Double, quietFlatness: Double) {
+    public init(channel: Int, quietLevelDBFS: Double, loudLevelDBFS: Double, snrDB: Double, quietFlatness: Double,
+                loudFlatness: Double? = nil) {
         self.channel = channel
         self.quietLevelDBFS = quietLevelDBFS
         self.loudLevelDBFS = loudLevelDBFS
         self.snrDB = snrDB
         self.quietFlatness = quietFlatness
+        self.loudFlatness = loudFlatness
     }
 }
 

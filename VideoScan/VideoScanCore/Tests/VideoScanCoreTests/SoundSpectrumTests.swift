@@ -182,12 +182,45 @@ struct SoundSpectrumTests {
         #expect(abs((r.garbage.firstStartSeconds.first ?? 0) - 8) <= 0.1)
     }
 
+    // Review R1 changed this fixture: it was peak 0.9 (−8.7 dBFS) inside music at −14 dBFS, which the first
+    // loud line (−20 dBFS) called garbage. Garbage now has to stand out of the file — near full scale, or
+    // 10 dB over the file's median — so the same stretch (peak 1.0, −7.8 dBFS) sits in quieter music (−24).
     @Test("three seconds of top-heavy noise (not flat, nearly all above 8 kHz) is garbage too")
     func topHeavyGarbage() {
-        let garbage = SoundSynth.topHeavyNoise(seconds: 3, seed: 42, amplitude: 0.9)
-        let r = SoundFixtures.analyse(SoundSynth.replacing(SoundFixtures.music, at: 12, with: garbage))
+        let garbage = SoundSynth.topHeavyNoise(seconds: 3, seed: 42, amplitude: 1)
+        #expect(abs(SoundSynth.rmsDB(garbage) + 7.8) < 0.1, "level \(SoundSynth.rmsDB(garbage))")
+        let quietMusic = SoundSynth.atLevel(SoundFixtures.music, dBFS: -24)
+        let r = SoundFixtures.analyse(SoundSynth.replacing(quietMusic, at: 12, with: garbage))
         #expect(abs(r.garbage.totalSeconds - 3) <= 0.15, "total \(r.garbage.totalSeconds)")
         #expect(abs(r.garbage.longestStartSeconds - 12) <= 0.1)
+    }
+
+    @Test("KNOWN LIMIT: the same top-heavy stretch only 6 dB over LOUD music, and short of full scale, is not called garbage")
+    func harshStretchOverLoudMusicIsMissed() {
+        // −7.8 dBFS over music whose median frame is about −14: neither 10 dB over the file nor at −6 dBFS.
+        // The price of not calling loud steady noise (rain at −15 dBFS) garbage; calibrate on real files.
+        let garbage = SoundSynth.topHeavyNoise(seconds: 3, seed: 42, amplitude: 1)
+        let r = SoundFixtures.analyse(SoundSynth.replacing(SoundFixtures.music, at: 12, with: garbage))
+        #expect(r.garbage.totalSeconds == 0, "if this now reads as garbage the limit is gone: update the report and this test")
+    }
+
+    @Test("garbage must stand out of the file: steady white noise is not garbage until it sits at full scale",
+          arguments: [(-15.0, false), (-8.0, false), (-6.5, false), (-5.5, true), (-4.77, true)])
+    func steadyLoudNoise(dBFS: Double, garbage: Bool) {
+        // Its own median: never "10 dB over the file". From −6 dBFS up nothing tells it from wrongly decoded PCM.
+        let r = SoundFixtures.analyse(SoundSynth.hiss(seconds: 10, seed: 48, dBFS: dBFS))
+        #expect((r.garbage.totalSeconds > 9.5) == garbage, "\(dBFS) dBFS: \(r.garbage)")
+        if !garbage { #expect(r.garbage == SoundGarbage()) }
+    }
+
+    @Test("a quiet file's garbage need not reach full scale: 3 s of noise at −8 dBFS inside speech is far over the file")
+    func garbageWellOverAQuietFile() {
+        let noise = SoundSynth.hiss(seconds: 3, seed: 49, dBFS: -8)
+        let r = SoundFixtures.analyse(SoundSynth.replacing(SoundFixtures.speech, at: 8, with: noise))
+        #expect(abs(r.garbage.totalSeconds - 3) <= 0.15 && r.garbage.runs == 1, "\(r.garbage)")
+        // …and the same noise at −12 dBFS is under the loud line: not garbage at any distance from the file.
+        let softer = SoundSynth.hiss(seconds: 3, seed: 49, dBFS: -12)
+        #expect(SoundFixtures.analyse(SoundSynth.replacing(SoundFixtures.speech, at: 8, with: softer)).garbage.totalSeconds == 0)
     }
 
     @Test("two stretches of garbage: both counted, the longer one named, the first few listed")
@@ -219,13 +252,24 @@ struct SoundSpectrumTests {
         #expect(r.garbage.channel == 1 && abs(r.garbage.totalSeconds - 3) <= 0.15)
     }
 
+    // Review R1 raised the loud line to −9 dBFS, over this fixture's −14: it would now pass on level alone.
+    // What the test is FOR is the shape (cymbals are neither flat nor top-heavy for half a second), so it
+    // also runs under a policy whose loud and full-scale lines are the old −20 dBFS: level out of the way.
     @Test("bright music with a cymbal on every beat is NOT garbage, though it is loud")
     func cymbalsAreNotGarbage() {
-        #expect(SoundSynth.rmsDB(SoundFixtures.brightMusic) > SoundGradePolicy.default.garbageLoudDBFS + 3)
+        var byShapeAlone = SoundGradePolicy()
+        byShapeAlone.garbageLoudDBFS = -20
+        byShapeAlone.garbageFullScaleDBFS = -20
+        #expect(SoundSynth.rmsDB(SoundFixtures.brightMusic) > byShapeAlone.garbageLoudDBFS + 3)
         #expect(SoundSynth.peak(SoundFixtures.brightMusic) < 1)
-        let r = SoundFixtures.analyse(SoundFixtures.brightMusic)
-        #expect(r.garbage.totalSeconds == 0 && r.garbage.runs == 0, "garbage \(r.garbage)")
-        #expect(!standsAsHum(r.hum))
+        for policy in [byShapeAlone, .default] {
+            let r = SoundFixtures.analyse(SoundFixtures.brightMusic, policy: policy)
+            #expect(r.garbage.totalSeconds == 0 && r.garbage.runs == 0, "garbage \(r.garbage)")
+            #expect(!standsAsHum(r.hum))
+        }
+        // The level really is out of the way under that policy: white noise at this music's level is garbage there.
+        let noise = SoundFixtures.analyse(SoundSynth.hiss(seconds: 10, seed: 50, dBFS: -14), policy: byShapeAlone)
+        #expect(noise.garbage.totalSeconds > 9.5)
     }
 
     // MARK: Bandwidth
@@ -295,6 +339,23 @@ struct SoundSpectrumTests {
             integer.feed(interleavedS32: UnsafeBufferPointer(rebasing: all[20_000...]))
         }
         #expect(integer.finish() == reference)
+    }
+
+    @Test("a frame is sized by time: the power of two nearest 85 ms at each rate, hopped by half (review R2)")
+    func frameFollowsTheRate() {
+        let expected = [8_000: 512, 11_025: 1_024, 16_000: 1_024, 22_050: 2_048, 32_000: 2_048, 44_100: 4_096,
+                        48_000: 4_096, 88_200: 8_192, 96_000: 8_192, 192_000: 16_384, 384_000: 32_768]
+        for (rate, frame) in expected {
+            #expect(SoundSpectrum.frameSize(sampleRate: rate) == frame, "\(rate) Hz")
+            let milliseconds = 1_000 * Double(frame) / Double(rate)
+            #expect(milliseconds >= 60 && milliseconds <= 121, "\(rate) Hz: \(milliseconds) ms")
+            let spectrum = SoundSpectrum(channels: 1, sampleRate: rate)
+            #expect(spectrum.frameSize == frame && spectrum.hopSize == frame / 2)
+        }
+        // The ends: never under 64 samples, never over 32 768 (which bounds the memory).
+        #expect(SoundSpectrum.frameSize(sampleRate: 1) == 64 && SoundSpectrum.frameSize(sampleRate: 0) == 64)
+        #expect(SoundSpectrum.frameSize(sampleRate: -5) == 64)
+        #expect(SoundSpectrum.frameSize(sampleRate: 768_000) == 32_768 && SoundSpectrum.frameSize(sampleRate: .max) == 32_768)
     }
 
     @Test("finish is the end: asking twice gives the same answer")
@@ -372,9 +433,17 @@ struct SoundSpectrumIsolationTests {
         #expect(none.channelCount == 1, "clamped to at least one channel")
         try expectFinite(none.finish(), "0 channels")
         let many = SoundSpectrum(channels: 40, sampleRate: 48_000)
-        #expect(many.channelCount == SoundSpectrum.maxChannels)
-        many.feed(interleaved: [Float](repeating: 0.25, count: 32 * 10_000))
+        #expect(many.channelCount == SoundSpectrum.maxChannels && many.streamChannels == 40)
+        many.feed(interleaved: [Float](repeating: 0.25, count: 40 * 10_000))
         try expectFinite(many.finish(), "40 channels")
+        // Review R9: past the cap the stream's real width is still what a frame is stepped by — also when a
+        // chunk splits a frame (35 channels: a tone on channel 2 only, fed whole and in 7-sample pieces).
+        var wide = [Float](repeating: 0, count: 35 * 12_000)
+        for i in 0..<12_000 { wide[i * 35 + 1] = Float(0.25 * sin(Double(i) * 0.3)); wide[i * 35 + 34] = 0.9 }
+        let whole = SoundFixtures.analyse(wide, channels: 35, chunk: wide.count)
+        #expect(whole.channels.count == 32 && abs(whole.channels[1].rmsDBFS + 15.05) < 0.1)
+        #expect(whole.channels[0].rmsDBFS == SoundDB.floor && whole.channels[2].rmsDBFS == SoundDB.floor)
+        #expect(SoundFixtures.analyse(wide, channels: 35, chunk: 7) == whole)
         for rate in [8_000, 96_000] {
             let r = SoundFixtures.analyse(Array(SoundFixtures.speech.prefix(6 * 48_000)), rate: rate)
             try expectFinite(r, "rate \(rate)")
@@ -382,13 +451,68 @@ struct SoundSpectrumIsolationTests {
         }
     }
 
-    @Test("memory is O(1) in the file's length: an hour of state is the same size as a second's")
+    // The review's test-quality item: `stateBytes` was a formula over constants, so "it did not grow" could
+    // not fail. It now reads the allocator (malloc_size of every block) and every array's real capacity; the
+    // signal has garbage runs, hum and every level, so each tracker that could keep a list is exercised.
+    // (The hour-long run is in SoundGradeScaleTests.)
+    @Test("memory is O(1) in the stream's length: the heap held after 2 s and after 60 s of busy stereo is the same")
     func boundedState() {
         let spectrum = SoundSpectrum(channels: 2, sampleRate: SoundSynth.rate)
-        let before = spectrum.stateBytes
-        spectrum.feed(interleaved: Array(SoundFixtures.speech.prefix(10 * SoundSynth.rate)))
-        #expect(spectrum.stateBytes == before, "no buffer grew")
-        #expect(before > 2 * SoundSpectrum.frameSize * 4 && before < 2 * 300_000,
-                "at least a frame a channel, at most 300 KB a channel (documented in SoundSpectrum.swift)")
+        let empty = spectrum.stateBytes
+        var block = SoundSpectrumTests.chunkSignal                        // 8 s: speech + hum | music + garbage
+        for burst in 0..<6 {                                              // six more garbage runs, at six levels
+            let noise = SoundSynth.white(seconds: 0.6, seed: UInt64(70 + burst), amplitude: 1 - Float(burst) * 0.1)
+            for (i, x) in noise.enumerated() { block[2 * (burst * SoundSynth.rate + i)] = x }
+        }
+        spectrum.feed(interleaved: Array(block.prefix(2 * 2 * SoundSynth.rate)))
+        let early = spectrum.stateBytes
+        for _ in 0..<8 { spectrum.feed(interleaved: block) }
+        #expect(spectrum.finish().garbage.runs >= 8, "the stream really did keep making runs")
+        #expect(spectrum.stateBytes == early && early == empty, "no buffer grew: \(empty) → \(early) → \(spectrum.stateBytes) bytes")
+        #expect(empty > 2 * spectrum.frameSize * 4 && empty < 600_000,
+                "stereo at 48 kHz: at least a frame a channel, under 600 KB in all (SoundSpectrum.swift: 466 KB)")
+    }
+
+    @Test("the documented worst-case memory holds: 32 channels at 384 kHz stay under 18 MB; the measure is the allocator's")
+    func worstCaseMemory() {
+        let worst = SoundSpectrum(channels: 64, sampleRate: 384_000)
+        #expect(worst.frameSize == 32_768 && worst.channelCount == 32)
+        #expect(worst.stateBytes < 18 * 1_024 * 1_024, "\(worst.stateBytes) bytes (SoundSpectrum.swift: 16.4 MB)")
+        #expect(SoundSpectrum(channels: 64, sampleRate: 768_000).stateBytes <= worst.stateBytes + 1_024 * 1_024,
+                "a higher rate does not get a longer frame")
+        // The measure is real: a block reports what malloc holds, which is never less than what was asked for.
+        let block = Block<Float>(count: 1_000)
+        #expect(block.bytes >= 4_000 && block.bytes < 8_192)
+        print("SoundSpectrum memory: stereo 48 kHz \(SoundSpectrum(channels: 2, sampleRate: 48_000).stateBytes / 1_024) KB, "
+              + "mono 48 kHz \(SoundSpectrum(channels: 1, sampleRate: 48_000).stateBytes / 1_024) KB, "
+              + "32 ch 48 kHz \(SoundSpectrum(channels: 32, sampleRate: 48_000).stateBytes / 1_024) KB, "
+              + "32 ch 384 kHz \(worst.stateBytes / 1_024) KB")
+    }
+
+    @Test("raw s32le bytes with no alignment give the same result as aligned Int32 samples")
+    func rawBytes() {
+        var rng = SplitMix64(seed: 62)
+        let frames = 2 * SoundSynth.rate
+        let samples = (0..<(2 * frames)).map { i in
+            Int32(truncatingIfNeeded: Int((sin(Double(i / 2) * (i % 2 == 0 ? 0.05 : 0.011)) * 0.4 + (rng.unit() - 0.5) * 0.1) * 2_147_483_647))
+        }
+        let reference = SoundSpectrum(channels: 2, sampleRate: SoundSynth.rate)
+        samples.withUnsafeBufferPointer { reference.feed(interleavedS32: $0) }
+        #expect(reference.finish().analyzedSeconds > 1.9 && reference.finish().soundingSeconds > 1.9)
+
+        // The same samples as little-endian bytes, one byte into a buffer: every sample is misaligned.
+        var bytes = [UInt8](repeating: 0xAA, count: 1 + samples.count * 4 + 3)
+        for (i, sample) in samples.enumerated() {
+            let u = UInt32(bitPattern: sample)
+            for b in 0..<4 { bytes[1 + 4 * i + b] = UInt8((u >> (8 * UInt32(b))) & 0xFF) }
+        }
+        let raw = SoundSpectrum(channels: 2, sampleRate: SoundSynth.rate)
+        bytes.withUnsafeBytes { all in
+            let cut = 1 + 4 * 30_001                                 // a piece may end mid-frame (whole samples)
+            raw.feed(s32le: UnsafeRawBufferPointer(rebasing: all[1..<cut]))
+            raw.feed(s32le: UnsafeRawBufferPointer(rebasing: all[cut...]))   // …and carry 3 stray bytes: ignored
+            raw.feed(s32le: UnsafeRawBufferPointer(rebasing: all[0..<0]))
+        }
+        #expect(raw.finish() == reference.finish())
     }
 }
