@@ -38518,6 +38518,20 @@
       ]
     },
     {
+      "blocked_reason": "overnight survey driver: runs only when VS_SOUND_SURVEY_LIST is set; reads real media",
+      "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/SoundGradeSurveyDriver.swift",
+      "stage": "integration",
+      "suites": [
+        "SoundGradeSurveyDriver"
+      ],
+      "tests": [
+        "line",
+        "parse",
+        "run"
+      ]
+    },
+    {
       "kind": "xcode",
       "path": "VideoScan/VideoScanTests/SoundGradeResultStoreTests.swift",
       "stage": "unit",
@@ -45239,6 +45253,10 @@
         {
           "name": "VideoScan/VideoScanTests/SoundGradeEngineTests.swift",
           "reason": "filesystem/global-state/subprocess isolation audit pending"
+        },
+        {
+          "name": "VideoScan/VideoScanTests/SoundGradeSurveyDriver.swift",
+          "reason": "overnight survey driver: runs only when VS_SOUND_SURVEY_LIST is set; reads real media"
         },
         {
           "name": "VideoScan/VideoScanTests/SoundGradeVerbMediaTests.swift",
