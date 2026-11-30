@@ -40520,7 +40520,8 @@
         "unknownKeyIgnored",
         "unknownRelation",
         "unknownSeverity",
-        "unknownSyncState"
+        "unknownSyncState",
+        "version1JSONStillDecodes"
       ]
     },
     {
@@ -40585,14 +40586,18 @@
         "boundary",
         "clean",
         "cleanIsA",
+        "clippingWords",
         "codable",
         "deadAndInverted",
         "everyKindCovered",
         "facts",
+        "fewBreaksAreFacts",
         "garbage",
         "hiss",
+        "hissInAShortClip",
         "hum",
         "humAlone",
+        "humInAShortClip",
         "humWords",
         "manyMajors",
         "narrow",
@@ -40601,11 +40606,13 @@
         "oneSideStopsWords",
         "poisoned",
         "quietFactTier",
+        "quietIsAFact",
         "quietStretchPoison",
         "sentences",
         "shortFileRates",
         "silence",
         "soundStopsWords",
+        "steadySoundIsAFact",
         "stereo",
         "trackFact",
         "tunedPolicy",
@@ -40636,6 +40643,19 @@
         "files",
         "noStrayThresholds",
         "pure"
+      ]
+    },
+    {
+      "blocked_reason": "regrade driver: its RUN test is on only when VS_SOUND_REGRADE_IN names a survey file and is skipped everywhere else (a skip fails a gauntlet stage); its always-on test runs in swift test and the nightly all-tests pass",
+      "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/SoundGradeRegradeDriver.swift",
+      "stage": "integration",
+      "suites": [
+        "SoundGradeRegradeDriver"
+      ],
+      "tests": [
+        "regradesALine",
+        "run"
       ]
     },
     {
@@ -43461,7 +43481,7 @@
       ],
       "expected_floor": 4291,
       "name": "unit",
-      "package_expected_floor": 1232,
+      "package_expected_floor": 1239,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",
@@ -45257,6 +45277,10 @@
         {
           "name": "VideoScan/VideoScanTests/SoundGradeSurveyDriver.swift",
           "reason": "overnight survey driver: runs only when VS_SOUND_SURVEY_LIST is set; reads real media"
+        },
+        {
+          "name": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/SoundGradeRegradeDriver.swift",
+          "reason": "regrade driver: its RUN test is on only when VS_SOUND_REGRADE_IN names a survey file and is skipped everywhere else (a skip fails a gauntlet stage); its always-on test runs in swift test and the nightly all-tests pass"
         },
         {
           "name": "VideoScan/VideoScanTests/SoundGradeVerbMediaTests.swift",

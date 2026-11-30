@@ -3,14 +3,21 @@
 // few the spectrum trackers measure by — in one versioned value, so a change
 // of policy is data and a stored grade can be told from a current one.
 //
-// Design: docs/design/sound_grade.md §4 (the rules table). These are FIRST
-// values, to be tuned on real files Rick names (§10) before the background
-// pass grades the corpus.
+// Design: docs/design/sound_grade.md §4 (the rules table).
+//
+// POLICY v2 (2026-11-30) — PRELIMINARY. v1 was first values. The first
+// corpus survey (4,241 real family files, read-only) marked 70 % of them
+// down, because several v1 rules fired on ordinary home-video sound: a
+// loudness number alone, decoder overshoot under 1 dB, a few clipped
+// milliseconds, a "noise floor" read from clips too short to hold one, a
+// single 33 ms dropout. v2 retunes those rules from the surveyed numbers.
+// It is still NOT calibrated against Rick's ears (§10): no grade here has
+// been checked against a file he knows to be bad.
 //
 // VERSIONING (the AVSyncPolicy pattern): `version` names the DEFAULT values.
 // SoundGradePolicyTests pins every default to the version, so changing a
 // default — or adding a field — without bumping the version is a red test.
-// `identity` is what a stored grade is keyed by: "v1" for the current
+// `identity` is what a stored grade is keyed by: "v2" for the current
 // defaults, otherwise the version plus every value.
 //
 // ONE TABLE (`fields`): each threshold is a property AND one row of `fields`
@@ -27,7 +34,7 @@ import Foundation
 public struct SoundGradePolicy: Sendable, Equatable, Codable {
     /// Bump when a DEFAULT below changes or a field is added
     /// (SoundGradePolicyTests pins them).
-    public static let currentVersion = 1
+    public static let currentVersion = 2
 
     public var version: Int = SoundGradePolicy.currentVersion
 
@@ -41,13 +48,21 @@ public struct SoundGradePolicy: Sendable, Equatable, Codable {
     public var digitalSilenceDBFS: Double = -90
     /// Less sounding time than this cannot be graded.
     public var minSoundingSeconds: Double = 1
+    /// Less sounding time than this is graded, but the two rules that need
+    /// material to judge by are not applied: the noise floor (a quiet tenth
+    /// and a loud tenth of a 15-second clip are a few frames each) and very
+    /// quiet (loudness alone is not a fault of a short clip). Survey: the
+    /// median clip is 15 s. (v2)
+    public var minJudgeSeconds: Double = 30
 
-    // MARK: Clipping (§4: > 0.01 % of sounding seconds minor, > 1 % major)
+    // MARK: Clipping (§4: > 0.1 % of sounding seconds minor, > 1 % major)
 
-    public var clipMinorFraction: Double = 0.0001
+    /// v2: 0.1 % (v1: 0.01 %, which fired on 258 surveyed files whose 99th
+    /// percentile share was 0.05 % — a few clipped milliseconds).
+    public var clipMinorFraction: Double = 0.001
     public var clipMajorFraction: Double = 0.01
 
-    // MARK: Hum (§4: line ≥ 20 dB over neighbours; within 30 / 12 dB of programme)
+    // MARK: Hum (§4: line ≥ 20 dB over neighbours; within 30 / 12 dB of programme; 10 s or more analysed)
 
     /// The strongest mains line must stand this far over its neighbours.
     public var humLineMinDB: Double = 20
@@ -61,13 +76,24 @@ public struct SoundGradePolicy: Sendable, Equatable, Codable {
     public var humMinorWithinDB: Double = 30
     /// …and this close is major.
     public var humMajorWithinDB: Double = 12
+    /// Hum is not judged on less analysed sound than this: a mains line
+    /// cannot be resolved (or called steady) in a few seconds. (v2; v1 fired
+    /// on 71 surveyed clips under 5 s.)
+    public var humMinSeconds: Double = 10
 
-    // MARK: Noise floor (§4: estimate < 30 dB minor, < 15 dB major)
+    // MARK: Noise floor (§4: estimate < 20 dB and ≥ 10 dB minor; no major; 30 s of sound or more)
 
     /// The share of frames taken as "the quietest" and "the loudest".
     public var noisePercentile: Double = 0.10
-    public var noiseMinorSNRDB: Double = 30
-    public var noiseMajorSNRDB: Double = 15
+    /// v2: 20 dB (v1: 30). There is NO major line in v2 (v1: 15 dB): no
+    /// example of sound spoiled by hiss has been heard yet, so noise is
+    /// minor only for now.
+    public var noiseMinorSNRDB: Double = 20
+    /// An estimate under this is not a noise floor at all: the loud tenth
+    /// and the quiet tenth are this close, so the sound is steady (a tone,
+    /// ambience, a music bed) and has no quiet parts to judge a background
+    /// by — a shown fact, no finding. (v2)
+    public var noiseSteadyRangeDB: Double = 10
     /// The quiet frames must be at least this flat (0…1) to be called noise:
     /// hiss is flat; a held chord or room tone is not (design §2).
     public var noiseMinFlatness: Double = 0.4
@@ -107,8 +133,15 @@ public struct SoundGradePolicy: Sendable, Equatable, Codable {
     public var crackleMinorPerMinute: Double = 5
     public var crackleMajorPerMinute: Double = 60
 
-    // MARK: Dropouts, repeated blocks, timing jumps (§4: any minor; > 1 a minute or one ≥ 2 s major)
+    // MARK: Dropouts, repeated blocks, timing jumps (§4: two or more AND > 0.2 a minute, or one ≥ 0.5 s,
+    // minor; > 1 a minute or one ≥ 2 s major; anything less a shown fact)
 
+    /// v2 (v1: any break was minor — one 33 ms dropout, or the 5 ms timing
+    /// jump of a camera pause point, made a B). Minor needs at least two
+    /// AND more than this many a minute…
+    public var breakMinorPerMinute: Double = 0.2
+    /// …or one at least this long.
+    public var breakMinorSeconds: Double = 0.5
     public var breakMajorPerMinute: Double = 1
     public var breakMajorSeconds: Double = 2
 
@@ -140,14 +173,21 @@ public struct SoundGradePolicy: Sendable, Equatable, Codable {
     public var dcMinorFraction: Double = 0.01
     public var dcMajorFraction: Double = 0.05
 
-    // MARK: Very quiet (§4: integrated < −36 LUFS minor, < −50 major)
+    // MARK: Very quiet (§4: integrated < −36 LUFS a shown fact; < −50 LUFS with 30 s of sound minor; no major)
 
-    public var quietMinorLUFS: Double = -36
-    public var quietMajorLUFS: Double = -50
+    /// Integrated loudness under this is said ("Quiet: −44.1 LUFS") and the
+    /// grade is unaffected. Survey: the corpus median is −33 LUFS and its
+    /// 10th percentile −51 — v1's "minor under −36" fired on 1,756 files.
+    public var quietFactLUFS: Double = -36
+    /// v2: under this AND `minJudgeSeconds` of sound is minor (v1: −36
+    /// minor, −50 major). Never major.
+    public var quietMinorLUFS: Double = -50
 
-    // MARK: Over full scale (§4: true peak > 0 dBTP minor)
+    // MARK: Over full scale (§4: true peak > +1 dBTP minor)
 
-    public var truePeakMinorDBTP: Double = 0
+    /// v2: +1 dBTP (v1: 0, which fired on 649 files — the survey's 90th
+    /// percentile is +0.1 dBTP: overs under 1 dB are ordinary decoder overshoot).
+    public var truePeakMinorDBTP: Double = 1
 
     // MARK: Narrow bandwidth (§4: nothing above 5 kHz minor)
 
@@ -171,7 +211,9 @@ public struct SoundGradePolicy: Sendable, Equatable, Codable {
     typealias Field = (name: String, path: WritableKeyPath<SoundGradePolicy, Double> & Sendable)
 
     /// Every threshold, once, in a fixed order — `identity` spells the values
-    /// out in this order, so only ever APPEND (with a version bump).
+    /// out in this order, so only ever APPEND (with a version bump). (v2
+    /// removed two rows and appended six while nothing was stored yet; from
+    /// the first stored grade on, append only.)
     static let fields: [Field] = [
         ("programmeFloorDBFS", \.programmeFloorDBFS), ("digitalSilenceDBFS", \.digitalSilenceDBFS),
         ("minSoundingSeconds", \.minSoundingSeconds),
@@ -180,7 +222,7 @@ public struct SoundGradePolicy: Sendable, Equatable, Codable {
         ("humMinPresence", \.humMinPresence), ("humMinorWithinDB", \.humMinorWithinDB),
         ("humMajorWithinDB", \.humMajorWithinDB),
         ("noisePercentile", \.noisePercentile), ("noiseMinorSNRDB", \.noiseMinorSNRDB),
-        ("noiseMajorSNRDB", \.noiseMajorSNRDB), ("noiseMinFlatness", \.noiseMinFlatness),
+        ("noiseMinFlatness", \.noiseMinFlatness),
         ("garbageLoudDBFS", \.garbageLoudDBFS), ("garbageFlatness", \.garbageFlatness),
         ("garbageHighBandFraction", \.garbageHighBandFraction), ("garbageHighBandHz", \.garbageHighBandHz),
         ("garbageMinRunSeconds", \.garbageMinRunSeconds), ("garbageMajorSeconds", \.garbageMajorSeconds),
@@ -189,8 +231,7 @@ public struct SoundGradePolicy: Sendable, Equatable, Codable {
         ("breakMajorPerMinute", \.breakMajorPerMinute), ("breakMajorSeconds", \.breakMajorSeconds),
         ("balanceMinorDB", \.balanceMinorDB), ("balanceMajorDB", \.balanceMajorDB),
         ("dcMinorFraction", \.dcMinorFraction), ("dcMajorFraction", \.dcMajorFraction),
-        ("quietMinorLUFS", \.quietMinorLUFS), ("quietMajorLUFS", \.quietMajorLUFS),
-        ("truePeakMinorDBTP", \.truePeakMinorDBTP),
+        ("quietMinorLUFS", \.quietMinorLUFS), ("truePeakMinorDBTP", \.truePeakMinorDBTP),
         ("bandwidthNegligibleDB", \.bandwidthNegligibleDB), ("narrowBandwidthHz", \.narrowBandwidthHz),
         ("monoCorrelation", \.monoCorrelation),
         // Added by the stage-1 review (R1), before anything was stored:
@@ -202,9 +243,13 @@ public struct SoundGradePolicy: Sendable, Equatable, Codable {
         ("soundStopsMajorFraction", \.soundStopsMajorFraction),
         ("oneSideStopsMinorFraction", \.oneSideStopsMinorFraction),
         ("oneSideStopsMajorFraction", \.oneSideStopsMajorFraction),
+        // Policy v2 (2026-11-30, the first corpus survey), still before anything was stored:
+        ("minJudgeSeconds", \.minJudgeSeconds), ("quietFactLUFS", \.quietFactLUFS),
+        ("noiseSteadyRangeDB", \.noiseSteadyRangeDB), ("humMinSeconds", \.humMinSeconds),
+        ("breakMinorPerMinute", \.breakMinorPerMinute), ("breakMinorSeconds", \.breakMinorSeconds),
     ]
 
-    /// What a stored grade is keyed by: "v1" for the current defaults,
+    /// What a stored grade is keyed by: "v2" for the current defaults,
     /// otherwise "v<version>~" followed by every value in table order — a
     /// tuned policy has its own key. Default values under ANOTHER version
     /// number are spelled out too: this build cannot know that version's

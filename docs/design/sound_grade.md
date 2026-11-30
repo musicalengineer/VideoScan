@@ -81,37 +81,64 @@ A finding is `{ kind, severity (.minor | .major), sentence, evidence[label: valu
 check later (§9) is one tracker + one rule + its tests; the report, the table and the UI do not change. That is
 the "placeholder for more advanced tech".
 
-## 4. Sound Quality: the rules (policy v1, to be tuned on real files — §10)
+## 4. Sound Quality: the rules — policy v2 (2026-11-30), from the first corpus survey; preliminary
 
 Grade = the worst finding: no finding **A**; any minor **B**; any major **C**.
 
-| Finding | Minor (B) | Major (C) |
-|---|---|---|
-| Clipping | clipped runs in > 0.01 % of sounding seconds | > 1 % |
-| Hum | hum line ≥ 20 dB over neighbours and within 30 dB of programme | within 12 dB of programme |
-| Noise floor | signal-to-noise estimate < 30 dB | < 15 dB |
-| Garbage / screech | — | ≥ 2 s loud and flat/top-heavy, or > 5 % of sounding time |
-| Crackle | > 5 clicks / minute | > 60 / minute |
-| Dropouts, repeated blocks, timing jumps | any | > 1 per minute, or one ≥ 2 s |
-| The sound stops | every channel quiet for stretches ≥ 10 s (the continuity pass's; not re-detected) totalling > 2 % of the file | totalling > 50 % |
-| One side stops | one channel quiet ≥ 10 s while another carries on, totalling > 2 % of the file | totalling > 50 % |
+Policy v1 was first values. The first corpus survey (2026-11-29/30: the real engine over 4,241 graded family
+files, read-only, report file only) gave A 1,287 · B 2,130 · C 824 — far too many marked down, because several
+rules fired on ordinary home-video sound. v2 retunes those rules from the surveyed numbers; the same stored
+measurements graded again under v2 give A 3,807 · B 352 · C 82. **Still preliminary:** no grade has been checked
+against a file Rick knows to be bad (§10).
 
-Three tiers for those two rows (Rick 2026-11-29: "silence for brief periods, maybe 15–20 or even 30 seconds in a
-video that is 1 hour long" is tolerated): stretches totalling **≤ 2 %** of the file are not a finding — a shown
-fact (`quietStretches` / `oneSideQuietStretches`, same sentence) in the tooltip's "Also noted" and the log line,
-grade unaffected; **> 2 % and ≤ 50 %** minor; **> 50 %** major. The shares are `SoundGradePolicy` fields.
-| Balance | stereo sides differ 6–12 dB; one side dead ("Left channel only: … Balance Audio can fix this" — minor: nothing is lost and one verb repairs it, Rick 2026-11-29) | sides more than 12 dB apart, neither dead |
-| Inverted channel | — | inverted (cancels in mono) |
-| DC offset | > 1 % of full scale | > 5 % |
-| Very quiet | integrated < −36 LUFS | < −50 LUFS |
-| Over full scale | true peak > 0 dBTP | — |
-| Narrow bandwidth | nothing above 5 kHz | — |
+| Finding | Minor (B) | Major (C) | Observed, said, not marked down (a shown fact) |
+|---|---|---|---|
+| Clipping | clipped runs in > 0.1 % of sounding seconds (v1: 0.01 %) | > 1 % | — |
+| Hum | hum line ≥ 20 dB over neighbours and within 30 dB of programme; **not judged on under 10 s of analysed sound** | within 12 dB of programme | — |
+| Noise floor | signal-to-noise estimate (loud tenth − quiet tenth) < 20 dB and ≥ 10 dB, the quiet frames noise-like and the loud ones not (v1: < 30 dB). **Not judged** on under 30 s of sound, or when the quiet tenth is under the programme floor | — (v1: < 15 dB; no example of sound spoiled by hiss has been heard yet) | estimate < 10 dB: "Steady sound throughout: no quiet parts to judge the background noise by" (`steadySound`) |
+| Garbage / screech | — | ≥ 2 s loud and flat/top-heavy, or > 5 % of sounding time | — |
+| Crackle | > 5 clicks / minute | > 60 / minute | — |
+| Dropouts, repeated blocks, timing jumps (each on its own count) | two or more AND > 0.2 per minute, or one ≥ 0.5 s (v1: any) | > 1 per minute, or one ≥ 2 s | anything less — one 33 ms dropout, the 5 ms jump of a camera pause point: the same sentence plus where, "1 dropout to silence, the longest 33 ms, at 12:03" (`fewDropouts` / `fewRepeatedBlocks` / `fewTimingJumps`) |
+| The sound stops | every channel quiet for stretches ≥ 10 s (the continuity pass's; not re-detected) totalling > 2 % of the file | totalling > 50 % | totalling ≤ 2 % (`quietStretches`) |
+| One side stops | one channel quiet ≥ 10 s while another carries on, totalling > 2 % of the file | totalling > 50 % | totalling ≤ 2 % (`oneSideQuietStretches`) |
+| Balance | stereo sides differ 6–12 dB; one side dead ("Left channel only: … Balance Audio can fix this" — minor: nothing is lost and one verb repairs it, Rick 2026-11-29) | sides more than 12 dB apart, neither dead | — |
+| Inverted channel | — | inverted (cancels in mono) | — |
+| DC offset | > 1 % of full scale | > 5 % | — |
+| Very quiet | integrated < −50 LUFS AND 30 s of sound or more (v1: < −36 LUFS) | — (v1: < −50 LUFS) | integrated < −36 LUFS: "Quiet: −44.1 LUFS" (`quiet`). Loudness alone is not a fault |
+| Over full scale | true peak > +1 dBTP (v1: > 0) | — | — |
+| Narrow bandwidth | nothing above 5 kHz | — | — |
+
+A rate is per minute of the file, with the file counted as at least one minute. A thing is a finding or a fact,
+never both. Facts are shown in the tooltip's "Also noted" and do not change the letter.
+
+Why each v1 rule moved (survey, 4,241 graded files):
+
+- **Very quiet** fired on 1,756 files: the corpus median is −33 LUFS, its 10th percentile −51, and the median
+  clip is 15 s. Under v2 the finding fires on 1 file and the `quiet` fact is said on 1,755.
+- **Over full scale** fired on 649: the 90th percentile of true peak is +0.1 dBTP, the 99th +1.4 — overs under
+  1 dB are ordinary decoder overshoot.
+- **Clipping** fired on 258 ("for 0.0 s in all"): the 99th percentile share is 0.05 %. The words now give a short
+  time in milliseconds.
+- **Noise floor** ("Steady hiss") fired on 1,022, mostly clips under 30 s (too little material for a quiet tenth
+  and a loud tenth) or steady sound with no quiet parts (range under 10 dB: ambience or a tone, not hiss under a
+  programme). The sentence is now "Background noise: the quiet parts are only 16 dB under the loud parts".
+- **Hum** fired on 71 clips under 5 s — too short to resolve a mains line.
+- **Breaks:** one 33 ms dropout or one 5 ms timing jump made a B.
+
+Three tiers for the two "stops" rows (Rick 2026-11-29: "silence for brief periods, maybe 15–20 or even 30
+seconds in a video that is 1 hour long" is tolerated): stretches totalling **≤ 2 %** of the file are not a
+finding — a shown fact, same sentence, in the tooltip's "Also noted" and the log line, grade unaffected;
+**> 2 % and ≤ 50 %** minor; **> 50 %** major. The shares are `SoundGradePolicy` fields.
 
 Dual mono and mono-in-stereo are **facts, not faults** (most VHS and DV family tape is mono); they are shown and
-do not lower the grade. Every number above lives in `SoundGradePolicy`; a test pins defaults to the version.
+do not lower the grade. Every number above lives in `SoundGradePolicy`; a test pins defaults to the version
+(`currentVersion` 2, identity "v2").
 
 Not graded: no sound track; digital silence throughout; decode stopped early (#470's "not checked" — reported with
-its numbers, grade empty).
+its numbers, grade empty); under a second of sound; the spectrum trackers did not run.
+
+Trying a policy change on the corpus needs no second decode: `SoundGradeRegradeDriver` (Core tests, off unless
+`VS_SOUND_REGRADE_IN` names a survey file) grades the survey's stored measurements again in seconds.
 
 ## 5. Sound Sync without an original
 
@@ -221,10 +248,11 @@ finding kind; none changes the table or the column.
 | 5 | Sync: structure pass, reference mapping, pair results persisted | ffprobe-made fixtures for each proof and hint; mapping table; #540–#542 folded in where they touch | stage 3 |
 | 6 | Lip-sync network (CoreML), injection experiment | parity with the Python reference; injected offsets on known-good files per source class; phase-1 pairs as the real-footage check | research verdict; Rick's go |
 
-**Calibration on real files (stage 2, read-only):** the thresholds in §4 are first values. Before the background
-pass grades the corpus, the engine runs over a sample Rick names — files he knows are screechy, crackly, hummy or
-fine — and the table of what it measured decides the numbers. A grade nobody checked against a known-bad file is
-not trusted.
+**Calibration on real files (stage 2, read-only):** the thresholds in §4 are policy v2 — retuned once from a
+corpus-wide survey of what the rules fired on (2026-11-30), which shows what is ORDINARY, not what is BAD. Before
+the background pass grades the corpus, the engine still runs over a sample Rick names — files he knows are
+screechy, crackly, hummy or fine — and the table of what it measured decides the numbers. A grade nobody checked
+against a known-bad file is not trusted.
 
 ## 11. Performance
 

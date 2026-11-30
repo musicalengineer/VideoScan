@@ -235,6 +235,14 @@ struct SoundGradeProbeTests {
     enum Expectation: Sendable, Equatable {
         /// Graded B or C, and this finding is among the reasons.
         case finding(SoundFindingKind)
+        /// Policy v2: observed, said, not marked down — a letter, this shown
+        /// fact (`SoundFact.kind`) among the facts, and no finding but the
+        /// fixture's own narrow band.
+        case fact(String)
+        /// Said one way or the other: this finding (then B or C), or this
+        /// fact (then no finding but the fixture's narrow band). For a
+        /// fixture that sits on a policy line.
+        case findingOrFact(SoundFindingKind, String)
         /// No letter, for this reason.
         case notGraded(SoundNotGraded)
         /// No report at all: the sound did not decode to its end.
@@ -270,12 +278,17 @@ struct SoundGradeProbeTests {
         "left channel dead all through": Row(.finding(.balance)),
         "right channel dies halfway": Row(.finding(.oneSideStops)),
         "right channel out for 12 s mid-file": Row(.finding(.oneSideStops)),
-        "50 ms dropout on both channels": Row(.finding(.dropouts)),
+        // Policy v2 (2026-11-30): one short dropout is said, with where, and not marked down.
+        "50 ms dropout on both channels": Row(.fact(SoundFact.fewDropouts)),
         "clipped": Row(.finding(.clipping)),
         "DC offset": Row(.finding(.dcOffset)),
         "one channel inverted": Row(.finding(.invertedChannel)),
-        "very quiet programme (-50 dBFS)": Row(.finding(.veryQuiet)),
-        "hiss only (-40 dBFS noise)": Row(.finding(.veryQuiet)),
+        // Policy v2 (2026-11-30): loudness alone is not a fault. Under −50 LUFS with 30 s of sound is the
+        // "very quiet" finding; the matrix file is 30 s long, so which side of that line its sounding time
+        // falls on depends on the container's last frame — either way the loudness is said.
+        "very quiet programme (-50 dBFS)": Row(.findingOrFact(.veryQuiet, SoundFact.quiet)),
+        // About −40 LUFS: over the −50 line — the `quiet` fact, grade unaffected.
+        "hiss only (-40 dBFS noise)": Row(.fact(SoundFact.quiet)),
         "both channels die halfway": Row(.finding(.soundStops)),
         "both channels out for 12 s mid-file": Row(.finding(.soundStops)),
         "mains hum only (60 Hz, -26 dBFS)": Row(.finding(.hum)),
@@ -343,6 +356,13 @@ struct SoundGradeProbeTests {
         case .finding(let kind):
             #expect(quality.findings.contains { $0.kind == kind }, "\(said)")
             #expect(quality.grade == .b || quality.grade == .c, "\(said)")
+        case .findingOrFact(let kind, let fact):
+            let found = quality.findings.contains { $0.kind == kind }, noted = quality.facts.contains { $0.kind == fact }
+            #expect(found != noted, "\(said) — facts \(quality.facts.map(\.sentence)): a finding or a fact, never both or neither")
+            #expect(quality.findings.allSatisfy { $0.kind == kind || $0.kind == .narrowBandwidth }, "\(said)")
+        case .fact(let kind):
+            #expect(quality.facts.contains { $0.kind == kind }, "\(said) — facts \(quality.facts.map(\.sentence))")
+            #expect(quality.grade != nil && quality.findings.allSatisfy { $0.kind == .narrowBandwidth }, "\(said)")
         case .nothing:
             // The matrix's programme tops out at 1.3 kHz: its own narrow band is the only finding allowed.
             #expect(quality.grade != nil && quality.findings.allSatisfy { $0.kind == .narrowBandwidth }, "\(said)")

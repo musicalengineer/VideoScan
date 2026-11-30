@@ -335,6 +335,10 @@ enum SoundSynth {
 enum SoundFixtures {
     static let seconds = 24.0
     static let speech = SoundSynth.speech(seconds: seconds, seed: 11)
+    /// Policy v2 judges a background (and "very quiet") only from 30 s of
+    /// sound: the same speech, 36 s of it (its first 24 s are `speech`).
+    static let longSeconds = 36.0
+    static let longSpeech = SoundSynth.speech(seconds: longSeconds, seed: 11)
     static let music = SoundSynth.music(seconds: seconds, seed: 12)
     static let brightMusic = SoundSynth.music(seconds: seconds, seed: 13, cymbals: true)
     /// Bright music over a faint tape-like hiss (31 dB under it): broadband,
