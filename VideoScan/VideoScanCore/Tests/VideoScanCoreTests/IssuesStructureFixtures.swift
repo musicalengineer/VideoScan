@@ -59,9 +59,10 @@ enum IssuesProbe {
         StructureDetector.run(try input(json, size: size), now: now)
     }
 
-    static func run(stderr: String, size: Int64 = 250_000_000, fork: Int64? = nil,
+    /// ffprobe ran, exited `status` and wrote `stderr`.
+    static func run(stderr: String, status: Int32 = 1, size: Int64 = 250_000_000, fork: Int64? = nil,
                     avid: Bool = false) -> DetectorRun {
-        StructureDetector.run(StructureInput(probe: .unreadable(stderr: stderr), fileSizeBytes: size,
+        StructureDetector.run(StructureInput(probe: .unreadable(exitStatus: status, stderr: stderr), fileSizeBytes: size,
                                              resourceForkBytes: fork, isAvidMediaHalf: avid), now: now)
     }
 
@@ -127,7 +128,7 @@ enum IssuesShapes {
 
     static func inputs() throws -> [(name: String, input: StructureInput)] {
         func unreadable(_ stderr: String, fork: Int64? = nil, avid: Bool = false) -> StructureInput {
-            StructureInput(probe: .unreadable(stderr: stderr), fileSizeBytes: 48_112_640,
+            StructureInput(probe: .unreadable(exitStatus: 1, stderr: stderr), fileSizeBytes: 48_112_640,
                            resourceForkBytes: fork, isAvidMediaHalf: avid)
         }
         return [

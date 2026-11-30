@@ -19,7 +19,13 @@
 // Every threshold is a `StructurePolicy` field; every number in a sentence
 // is also in its evidence (IssuesStructureSensorTests holds both).
 //
-// NOT HERE (v1): "Protected (DRM)" — ffprobe's header facts as MediaFacts
+// v2 (2026-11-30, after the first run on all 6,029 files): a file with no
+// picture and no sound stream is not applicable; a bit rate needs a stated
+// length of a second; the variable-frame-rate note is gone (1,401 of 5,050
+// files: noise); `.unreadable` carries ffprobe's exit status and is refused
+// (outcome `failed`) when that is zero or ffprobe said nothing.
+//
+// NOT HERE: "Protected (DRM)" — ffprobe's header facts as MediaFacts
 // reads them carry no codec tag (`drms`), so it cannot be known; and
 // "trimmed by an edit list" — the probe does not ask for the edit list.
 //
@@ -34,8 +40,13 @@ public struct StructureInput: Sendable, Equatable {
     public enum Probe: Sendable, Equatable {
         /// ffprobe read the header.
         case facts(MediaFacts)
-        /// ffprobe could not: what it wrote to stderr.
-        case unreadable(stderr: String)
+        /// ffprobe RAN, exited with a non-zero status and said why. Only that:
+        /// a probe that could not be started, timed out or was killed is a
+        /// failure of the tool and says nothing about the file (hard rule
+        /// 1) — its caller reports the outcome `failed` and builds no input.
+        /// The status is asked for so that this cannot be built by accident,
+        /// and the detector refuses a zero status or an answer with no words.
+        case unreadable(exitStatus: Int32, stderr: String)
     }
 
     public var probe: Probe
@@ -62,9 +73,10 @@ public struct StructureInput: Sendable, Equatable {
 public enum StructureDetector {
     public static let name = "structure"
     /// Bump on any change to what is measured or how it is judged (design §7).
-    public static let version = 1
+    public static let version = 2
 
     static let avidReason = "an Avid media half: read by the app's own reader"
+    static let noMediaReason = "no picture or sound"
 
     public static func run(_ input: StructureInput, policy: StructurePolicy = .default, now: Date) -> DetectorRun {
         var run = DetectorRun(detector: name, version: version, policy: policy.identity, outcome: .looked,
@@ -72,12 +84,42 @@ public enum StructureDetector {
         switch input.probe {
         case .unreadable where input.isAvidMediaHalf:
             run.outcome = .notApplicable(reason: avidReason)
-        case .unreadable(let stderr):
-            run.issues = [unreadable(stderr: stderr, input: input)]
+        case .unreadable(let status, let stderr):
+            if let refusal = notARefusal(exitStatus: status, stderr: stderr) {
+                run.outcome = .failed(reason: refusal)
+            } else {
+                run.issues = [unreadable(stderr: stderr, input: input)]
+            }
+        case .facts(let facts) where !holdsPictureOrSound(facts):
+            // A project file, a sidecar, cover art alone: not a recording.
+            run.outcome = .notApplicable(reason: noMediaReason)
         case .facts(let facts):
             run.issues = worstFirst(found(Context(facts: facts, input: input, p: policy)))
         }
         return run
+    }
+
+    /// A picture stream (not cover art) or a sound stream whose codec ffprobe
+    /// can name. A stream it calls "unknown" is ffprobe guessing at a file
+    /// that is not media (a project file taken for MPEG: one such stream,
+    /// 11 µs long).
+    static func holdsPictureOrSound(_ facts: MediaFacts) -> Bool {
+        let unnamed: Set<String> = ["", "unknown", "none"]
+        return facts.streams.contains { stream in
+            let isMedia = stream.kind == .audio || (stream.kind == .video && !stream.isAttachedPicture)
+            return isMedia && !unnamed.contains(stream.codec)
+        }
+    }
+
+    /// Why an "unreadable" probe is not evidence about the file, or nil when
+    /// it is: ffprobe must have exited non-zero AND said something. Refuse
+    /// rather than guess — "broken" is never built from a silent tool.
+    static func notARefusal(exitStatus: Int32, stderr: String) -> String? {
+        if exitStatus == 0 { return "the probe did not refuse the file: nothing to judge" }
+        if StructureWords.ffprobeWords(stderr) == StructureWords.noReason {
+            return "ffprobe exited \(exitStatus) and gave no reason"
+        }
+        return nil
     }
 
     /// One file's facts as every rule sees them.
@@ -89,13 +131,12 @@ public enum StructureDetector {
         var containers: Set<Substring> { Set(facts.formatName.split(separator: ",")) }
         /// MPEG-TS (AVCHD's .MTS included): fixed start offsets, field rates.
         var isTransportStream: Bool { containers.contains("mpegts") }
-        var isRawDV: Bool { containers.contains("dv") }
     }
 
     /// The rules in the design's table order (§5); the notes after them.
     static func found(_ c: Context) -> [MediaIssue] {
         [cutShort(c), unfinishedHeader(c), endApart(c), impossibleTiming(c), referenceMovie(c),
-         variableFrameRate(c), soundStartsLate(c), soundTracks(c), slideshow(c)].compactMap { $0 }
+         soundStartsLate(c), soundTracks(c), slideshow(c)].compactMap { $0 }
     }
 
     /// Worst first; equals keep the table order (an explicit tie-break: the
@@ -224,11 +265,20 @@ public enum StructureDetector {
 
     /// The highest bit rate stated for the container, the first picture
     /// stream or the first sound stream — the streams every other rule
-    /// reads. Not every stream: a stray thumbnail stream (3 JPEG frames in
-    /// 33 µs, not flagged as attached) states 60 Gb/s and means nothing
-    /// (survey v1, 2026-11-30).
+    /// reads — each only when ITS OWN stated length is long enough to carry
+    /// a rate. Not every stream: a stray thumbnail stream (3 JPEG frames in
+    /// 33 µs, not flagged as attached) states 60 Gb/s; and not over a
+    /// near-zero length: 2.7 MB "lasting" 11 µs is 1,948.8 Gb/s of nothing
+    /// (surveys of 2026-11-30).
     static func worstBitRate(_ c: Context) -> Double? {
-        [c.facts.bitRate, c.facts.video?.bitRate, c.facts.audio?.bitRate].compactMap { $0 }.max().map(Double.init)
+        let candidates: [(rate: Int64?, length: Double?)] = [
+            (c.facts.bitRate, c.facts.durationSeconds),
+            (c.facts.video?.bitRate, c.facts.video?.statedSeconds),
+            (c.facts.audio?.bitRate, c.facts.audio?.statedSeconds),
+        ]
+        return candidates
+            .filter { (stated($0.length) ?? 0) >= c.p.bitRateMinStatedSeconds }
+            .compactMap(\.rate).max().map(Double.init)
     }
 
     static func impossibleTiming(_ c: Context) -> MediaIssue? {
@@ -245,6 +295,11 @@ public enum StructureDetector {
 
     // MARK: Notes (§5 rows 7–9): facts, not faults
 
+    /// Size against what the header describes cannot refine this: a
+    /// reference movie's header holds the whole sample table, so its streams
+    /// state megabits the file does not hold (all 49 in the corpus describe
+    /// more than 10× their size). Telling "elsewhere" from "missing" needs
+    /// the data reference itself, which the header probe does not report.
     static func referenceMovie(_ c: Context) -> MediaIssue? {
         guard c.containers.contains("mov"), Double(c.input.fileSizeBytes) < c.p.referenceMaxBytes,
               let length = stated(c.facts.durationSeconds), length >= c.p.referenceMinSeconds else { return nil }
@@ -252,18 +307,6 @@ public enum StructureDetector {
                           sentence: "A reference movie: its media is in another file",
                           evidence: [IssueEvidence(label: "File size", value: StructureWords.bytes(c.input.fileSizeBytes)),
                                      IssueEvidence(label: "Stated length", value: StructureWords.length(length))])
-    }
-
-    static func variableFrameRate(_ c: Context) -> MediaIssue? {
-        guard !c.isRawDV, !c.isTransportStream, let video = c.facts.video,
-              let nominal = saneRate(video.rFrameRate, c.p), let average = saneRate(video.avgFrameRate, c.p),
-              average >= c.p.slideshowMaxFramesPerSecond,
-              abs(nominal - average) > c.p.variableRateMinFraction * max(nominal, average) else { return nil }
-        let words = StructureWords.rate(average)
-        return MediaIssue(kind: "structure.variableFrameRate", severity: .note,
-                          sentence: "Variable frame rate: \(words) on average",
-                          evidence: [IssueEvidence(label: "Average rate", value: words),
-                                     IssueEvidence(label: "Stated rate", value: StructureWords.rate(nominal))])
     }
 
     static func soundStartsLate(_ c: Context) -> MediaIssue? {

@@ -40746,7 +40746,6 @@
         "avchd",
         "avidHalfIsNotApplicable",
         "cannotBeRead",
-        "cannotBeReadNoWords",
         "cannotBeReadPathFirst",
         "cleanRun",
         "coverArt",
@@ -40763,6 +40762,7 @@
         "everyFieldIsListed",
         "identity",
         "impossibleBitRate",
+        "impossibleBitRateNeedsALength",
         "impossibleBitRateSentence",
         "impossibleFrameRate",
         "impossibleFrameRateBoundary",
@@ -40771,12 +40771,17 @@
         "longVariableRateClip",
         "noMovieHeader",
         "noMovieHeaderWithFork",
+        "noPictureOrSoundIsNotApplicable",
+        "noVariableFrameRateNote",
+        "noWordsIsFailedNotBroken",
         "nonFinite",
+        "onePictureOrSoundIsEnough",
         "order",
         "rawDV",
         "readableAvidHalfIsJudged",
         "referenceBoundary",
         "referenceMovie",
+        "referenceMovieStatesItsMedia",
         "shortClip",
         "slideshow",
         "slideshow",
@@ -40790,9 +40795,26 @@
         "unfinishedHeader",
         "unfinishedIsNotAlsoApart",
         "unfinishedRateFallback",
-        "variableFrameRate",
-        "variableFrameRateExclusions",
-        "variableFrameRateSentence"
+        "unnamedCodecIsNotMedia",
+        "zeroStatusIsNotARefusal"
+      ]
+    },
+    {
+      "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/IssuesStructureProbeTests.swift",
+      "stage": "unit",
+      "suites": [
+        "IssuesStructureProbeTests"
+      ],
+      "tests": [
+        "classify",
+        "failedLaunchesLeakNothing",
+        "finishedProbesLeakNothing",
+        "launchFailureIsFailedNotAnIssue",
+        "realProcesses",
+        "resultToRun",
+        "retryOnlyAToolFailure",
+        "summaryCountsFailed"
       ]
     },
     {
@@ -43630,7 +43652,7 @@
       ],
       "expected_floor": 4292,
       "name": "unit",
-      "package_expected_floor": 1317,
+      "package_expected_floor": 1329,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",
@@ -43786,7 +43808,8 @@
         "VideoScanCoreTests.IssuesStructureNotesTests",
         "VideoScanCoreTests.IssuesStructureFalseAlarmTests",
         "VideoScanCoreTests.IssuesStructurePolicyTests",
-        "VideoScanCoreTests.IssuesStructureSensorTests"
+        "VideoScanCoreTests.IssuesStructureSensorTests",
+        "VideoScanCoreTests.IssuesStructureProbeTests"
       ],
       "selectors": [
         "VideoScanTests/AVKitLinkSensorTests",
