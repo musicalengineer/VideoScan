@@ -62,21 +62,6 @@ private func loaded(_ digest: String, _ run: DetectorRun, attempts: Int = 1, rea
     IssueStore.Loaded(digest: digest, decoded: CatalogRow.IssueRunDecoded(run: run, attempts: attempts, readable: readable))
 }
 
-/// The stage-2 shape: a store that lives for the session only. Here so the
-/// seam is proven with two implementations, not one.
-@MainActor
-private final class SessionIssueRuns: IssueRunStoring {
-    private var held: [String: [String: DetectorRun]] = [:]
-    var isKnown: Bool { true }
-    func runs(for digest: String) -> [DetectorRun] {
-        (held[digest.lowercased()] ?? [:]).values.sorted { $0.detector < $1.detector }
-    }
-    func set(_ runs: [DetectorRun], for digest: String) -> String? {
-        for run in runs { held[digest.lowercased(), default: [:]][run.detector] = run }
-        return nil
-    }
-}
-
 /// A store attached to a door that takes every write and stores nothing —
 /// for the pure projection tests, where `needs` must see a session that
 /// CAN store (an unattached store asks for no work). The repository is
@@ -111,7 +96,7 @@ struct IssueStoreLogicTests {
         var lines: [String] = []
         store.note = { lines.append($0) }
         #expect(store.runs(for: hex(1)).isEmpty)
-        #expect(!store.isKnown, "nothing has been read: an empty answer is 'not known', never 'not checked yet'")
+        #expect(store.isKnown, "no catalog is behind it: there are no stored results to be unread")
         #expect(store.stored(for: hex(1), detector: "structure") == nil)
         #expect(!store.needs("structure", currentVersion: 1, for: hex(1)), "an unloaded store never asks for work it cannot see was done")
         #expect(store.writeRefusal == "the catalog is not open for writing in this session")
@@ -156,10 +141,13 @@ struct IssueStoreLogicTests {
     @Test("ISOLATION: unreadable rows are counted, shown as the failed stand-in, and each said once — not once per load")
     func unreadableSaidOnce() {
         let store = writableStore()
+        store.currentVersions = ["sound": 2]
         var lines: [String] = []
         store.note = { lines.append($0) }
-        let stand = run("sound", version: 2, outcome: .failed(reason: CatalogRow.IssueRunReading.unreadableReason))
-        let rows = [loaded(hex(1), stand, readable: false), loaded(hex(2), run("sound", version: 2))]
+        let stored = run("sound", version: 2, outcome: .failed(reason: CatalogRow.IssueRunReading.unreadableReason))
+        // What shows: the reason, and — because the rule WILL ask (failed once at this build's version) — the promise.
+        let stand = run("sound", version: 2, outcome: .failed(reason: "the stored result could not be read; it will be analyzed again"))
+        let rows = [loaded(hex(1), stored, readable: false), loaded(hex(2), run("sound", version: 2))]
         #expect(store.apply(rows, takenAt: store.commitEpoch))
         #expect(store.apply(rows, takenAt: store.commitEpoch))
         #expect(store.unreadable == 1)
@@ -167,6 +155,14 @@ struct IssueStoreLogicTests {
         #expect(store.runs(for: hex(1)) == [stand])
         #expect(store.needs("sound", currentVersion: 2, for: hex(1)), "it is analyzed again")
         #expect(lines.filter { $0.contains("could not be read") }.count == 1)
+        // A row the rule has given up on, or a newer build's, promises nothing.
+        store.apply([loaded(hex(1), stored, attempts: 3, readable: false)], takenAt: store.commitEpoch)
+        #expect(store.runs(for: hex(1)) == [stored], "three failures at this version: no promise")
+        store.currentVersions = ["sound": 1]
+        store.apply([loaded(hex(1), stored, attempts: 1, readable: false)], takenAt: store.commitEpoch)
+        #expect(store.runs(for: hex(1)) == [stored], "a newer version's row: this build will not redo it")
+        store.currentVersions = [:]
+        #expect(store.runs(for: hex(1)) == [stored], "a detector this build does not have")
     }
 
     @Test("needs is false whenever the answer could not be stored: not loaded, or the session refuses writes — and true again when it can")
@@ -407,7 +403,8 @@ struct IssueStoreTruthTests {
         #expect(await store.load() == nil)
         #expect(store.unreadable == 1)
         let shown = try #require(store.runs(for: d).first)
-        #expect(shown.outcome == .failed(reason: CatalogRow.IssueRunReading.unreadableReason))
+        #expect(shown.outcome == .failed(reason: "the stored result could not be read; it will be analyzed again"),
+                "structure v2 is this build's version and the row had not failed: the rule will ask again, so the words say so")
         #expect(shown.detector == "structure")
         #expect(shown.version == 2)
         #expect(shown.issues.isEmpty, "an unreadable row never shows a verdict")

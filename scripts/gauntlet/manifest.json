@@ -41040,6 +41040,7 @@
         "derived",
         "givenUpAtThisVersion",
         "need",
+        "replacement",
         "roundTrip",
         "theWordsFollowTheRule",
         "threeFailuresThenGiveUp",
@@ -41059,6 +41060,7 @@
       "tests": [
         "aDigestInAnyCaseIsTheSameContent",
         "aDigestThatIsNotContentAndARunTheTableCannotHoldLandNothingAndTheRestOfTheBatchStillLands",
+        "aFailedRunNeverReplacesAGoodAnswerOfTheSameVersionAndBumpsNoAttempts",
         "aFailureAtTheLastStatementRollsBackTheFirstTwo",
         "aFreshCatalogIsEighteenAndReopensQuietly",
         "aPopulatedSeventeenFileMigratesWithEveryRowKept",
@@ -41122,6 +41124,27 @@
         "theWiring",
         "unattachedShowsNothingAndRefuses",
         "unreadableSaidOnce"
+      ]
+    },
+    {
+      "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/IssuesCatalogKeeperTests.swift",
+      "stage": "unit",
+      "suites": [
+        "IssuesCatalogKeeperTests",
+        "IssuesCatalogKeeperSensorTests"
+      ],
+      "tests": [
+        "aContentTheCatalogDoesNotHold",
+        "aFailedCheckInAViewerSessionKeepsTheStoredAnswerShowing",
+        "acrossAViewerMasterFlip",
+        "anUnreadableStoredRowShowsTheRulesWords",
+        "duringAWriteHold",
+        "insideTheDebounceWindow",
+        "storedResultsThatCouldNotBeRead",
+        "theSessionKeeperFollowsTheOneRule",
+        "theVerbsRowsSurviveARelaunchAndTheCopySharesThem",
+        "theWiring"
       ]
     }
   ],
@@ -43919,9 +43942,9 @@
           "reason": "first gauntlet run pending: runs MLX on the GPU in the test host (a few-kilobyte SigLIP built by the test, no weights, no HOME dependence); no MLX suite has run under the Runner's confined home yet \u2014 unblock after one green deep run; runs in the nightly all-tests and coverage passes"
         }
       ],
-      "expected_floor": 4359,
+      "expected_floor": 4369,
       "name": "unit",
-      "package_expected_floor": 1392,
+      "package_expected_floor": 1393,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",
@@ -44795,7 +44818,9 @@
         "VideoScanTests/IssueStoreTruthTests",
         "VideoScanTests/IssueStoreScaleTests",
         "VideoScanTests/IssueStoreSensorTests",
-        "VideoScanTests/IssueStoreReviewTests"
+        "VideoScanTests/IssueStoreReviewTests",
+        "VideoScanTests/IssuesCatalogKeeperTests",
+        "VideoScanTests/IssuesCatalogKeeperSensorTests"
       ]
     },
     {
@@ -45275,7 +45300,7 @@
       ],
       "expected_floor": 1263,
       "name": "regression",
-      "package_expected_floor": 433,
+      "package_expected_floor": 434,
       "package_selectors": [
         "VideoScanCoreTests.GRDBCatalogRepositoryTests",
         "VideoScanCoreTests.GRDBCatalogRepositoryLedgerTests",

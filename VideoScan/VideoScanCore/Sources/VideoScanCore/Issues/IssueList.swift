@@ -42,6 +42,14 @@ public enum IssueDetectors {
     /// version is a DECISIONS line plus this constant.
     public static let checkedThrough: [String: Int] = [:]
 
+    /// The version of each detector THIS BUILD runs — what a stored row's
+    /// version is compared with (IssueRunNeed.need; the words of a stored
+    /// row that cannot be read). A detector not named here is one this
+    /// build does not have.
+    public static var currentVersions: [String: Int] {
+        [structure: StructureDetector.version, sound: SoundGradeReport.currentAnalyzerVersion, checkMedia: CheckMediaIssueAdapter.version]
+    }
+
     /// The standing checks every file is due. The stored report card
     /// (Verify) is not one: it is on demand, and is named only when a card exists.
     public static let standing = [picture, sound, structure]

@@ -159,8 +159,8 @@ struct CatalogIssueRunsTests {
         #expect(try await rows(repository, 1).first?.attempts == 3)
         #expect(await record(repository, [(1, run("sound", version: 2, [.minor]))]) == [.recorded(attempts: 4)],
                 "the stored row was a failure at this version: the run that finally looked is the fourth attempt")
-        #expect(await record(repository, [(1, failed)]) == [.recorded(attempts: 1)], "the stored row was not a failure: reset")
-        #expect(await record(repository, [(1, failed)]) == [.recorded(attempts: 2)])
+        #expect(await record(repository, [(1, failed)]) == [.keptEarlier], "the stored row is now a good answer of this version: a failure does not replace it")
+        #expect(try await rows(repository, 1).first?.attempts == 4)
         #expect(await record(repository, [(1, run("sound", version: 3, outcome: .failed(reason: "timed out")))]) == [.recorded(attempts: 1)],
                 "another version: reset")
         // Both in ONE transaction: the second sees the first.
@@ -181,6 +181,31 @@ struct CatalogIssueRunsTests {
         #expect(try await rows(repository, 1).first?.decoded(using: JSONDecoder()).run == newer, "the newer answer is kept")
         #expect(await record(repository, [(1, run("structure", version: 3, []))]) == [.recorded(attempts: 1)],
                 "the same version replaces (a fresh look wins)")
+        await repository.close()
+    }
+
+    @Test func aFailedRunNeverReplacesAGoodAnswerOfTheSameVersionAndBumpsNoAttempts() async throws {
+        let fixture = try await StoreFixture.make(.grdb, generation: 0)
+        defer { fixture.remove() }
+        try seedContent(fixture.url, count: 2)
+        let repository = try await openStore(fixture)
+        let good = run("sound", version: 2, [.minor], summary: "B")
+        let failed = run("sound", version: 2, outcome: .failed(reason: "the drive went away"))
+        _ = await record(repository, [(1, good)])
+        #expect(await record(repository, [(1, failed), (2, failed)]) == [.keptEarlier, .recorded(attempts: 1)],
+                "the good answer stays; the content with no answer records the failure")
+        let kept = try await rows(repository, 1)
+        #expect(kept.first?.decoded(using: JSONDecoder()).run == good)
+        #expect(kept.first?.attempts == 1, "attempts are not bumped")
+        // A NEWER version's failure is recorded over the older good answer (else it is retried for ever).
+        #expect(await record(repository, [(1, run("sound", version: 3, outcome: .failed(reason: "timed out")))]) == [.recorded(attempts: 1)])
+        #expect(try await rows(repository, 1).first?.outcome == "failed")
+        // A stored row that says 'looked' but cannot be READ is no good answer: the failure replaces it
+        // (so the attempts are counted and the retries end).
+        _ = await record(repository, [(2, good)])
+        #expect(refusal(fixture.url, "UPDATE issue_runs SET report = 'not json' WHERE digest = '\(hex(2))'") == nil)
+        #expect(await record(repository, [(2, failed)]) == [.recorded(attempts: 1)])
+        #expect(await record(repository, [(2, failed)]) == [.recorded(attempts: 2)])
         await repository.close()
     }
 

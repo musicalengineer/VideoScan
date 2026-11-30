@@ -53,6 +53,37 @@ public enum IssueRunNeed {
         return stored.version == currentVersion && stored.failed && stored.attempts < attemptLimit
     }
 
+    /// What becomes of a new run when one is already held for the same
+    /// (content, detector).
+    public enum Replacement: Sendable, Equatable {
+        /// The new run is stored (replacing what was held, if anything).
+        case store
+        /// The earlier answer stays; the new run is not stored and no
+        /// attempt is counted.
+        case keepEarlier
+        /// What is held came from a HIGHER detector version: never replaced.
+        case olderVersion
+    }
+
+    /// THE ONE REPLACEMENT RULE — the catalog door and the session keeper
+    /// both ask it (Rick's coordinator, 2026-11-30):
+    ///   - nothing held → store;
+    ///   - held by a HIGHER version → `olderVersion`;
+    ///   - the new run FAILED, and what is held is a good (not failed,
+    ///     readable) answer of the SAME version → `keepEarlier`: "could not
+    ///     check" never erases an answer about the same bytes;
+    ///   - otherwise → store. That includes a newer version's failure over
+    ///     an older good answer: it must be recorded, or `need` (stored
+    ///     version lower) would ask for it for ever and the three-attempt
+    ///     limit would never be reached.
+    /// `storedFailed`: true also for a held row that cannot be read.
+    public static func replacement(storedVersion: Int?, storedFailed: Bool, newVersion: Int, newFailed: Bool) -> Replacement {
+        guard let storedVersion else { return .store }
+        if storedVersion > newVersion { return .olderVersion }
+        if newFailed, !storedFailed, storedVersion == newVersion { return .keepEarlier }
+        return .store
+    }
+
     /// The `attempts` a row written by a run at `version` carries when it
     /// replaces `stored`: one more than the stored count when the stored row
     /// is a FAILED run at the same version, else 1. The count SATURATES at

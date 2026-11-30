@@ -210,6 +210,10 @@ extension CatalogRow {
         /// The stored row came from a HIGHER detector version: a newer
         /// answer is never overwritten by an older detector's.
         case olderVersion(stored: Int)
+        /// The run FAILED and the stored row is a good, readable answer of
+        /// the same detector version: the earlier answer stays, attempts
+        /// are not bumped (`IssueRunNeed.replacement`).
+        case keptEarlier
         /// The run itself cannot be stored (`IssueRunUnstorable`'s words).
         case unstorable(String)
     }

@@ -48,6 +48,9 @@
 //
 // Outcomes of a record (each tested, none reported as stored unless it was):
 //   .recorded(attempts:)  the row now holds this run;
+//   .keptEarlier          the run failed and a good answer of the same
+//                         detector version is stored: that answer stays
+//                         (Core's one replacement rule); not a refusal;
 //   .refused(words)       nothing written for THIS run — no catalog, a
 //                         read-only or viewer session, a hold, a blocked
 //                         store, a content catalog.sqlite does not hold, a
@@ -121,6 +124,9 @@ final class IssueStore: ObservableObject, IssueRunStoring {
 
     enum RecordOutcome: Equatable {
         case recorded(attempts: Int)
+        /// The run failed and a good answer of the same version is stored:
+        /// the earlier answer stays (the one replacement rule). Not a refusal.
+        case keptEarlier
         case refused(String)
     }
 
@@ -140,6 +146,8 @@ final class IssueStore: ObservableObject, IssueRunStoring {
 
     /// Bumped after every load and every commit — what a view observes.
     @Published private(set) var revision = 0
+    /// Fires after every load and every commit (what `IssueRunStore` hears).
+    var changes: AnyPublisher<Void, Never> { $revision.dropFirst().map { _ in }.eraseToAnyPublisher() }
     /// DISPLAY ONLY: digest → that content's entries, in detector order.
     private var index: [String: [Entry]] = [:]
     /// Rows whose report this build could not read (counted at load).
@@ -149,8 +157,15 @@ final class IssueStore: ObservableObject, IssueRunStoring {
     /// True once a whole-table snapshot has been applied since the last
     /// attach, and no later read of the table has failed.
     private(set) var isLoaded = false
-    /// IssueRunStoring: whether an empty answer means "not checked".
-    var isKnown: Bool { isLoaded }
+    /// IssueRunStoring: whether an empty answer means "not checked". False
+    /// while the attached catalog's table has not been read, or could not
+    /// be. With NO catalog behind the store (a launch on catalog.json) there
+    /// are no stored results to be unread: true.
+    var isKnown: Bool { backing == nil || isLoaded }
+    /// The version of each detector this build runs: what the words of an
+    /// unreadable stored row are decided with (a new look is promised only
+    /// where `IssueRunNeed.need` will ask for one). A test may set it.
+    var currentVersions: [String: Int] = IssueDetectors.currentVersions
     /// Digests the door refused as not in catalog.sqlite since the last
     /// (re)load: no work is asked for them again in this session. Bounded by
     /// the refusals of one session (64 bytes each).
@@ -294,8 +309,19 @@ final class IssueStore: ObservableObject, IssueRunStoring {
 
     /// Every detector's latest run for this content, in detector order.
     /// Empty = nothing has looked at it. O(1) in the catalog's size.
+    /// A stored row this build cannot read is the failed stand-in, saying
+    /// whether it will be analyzed again (the need rule's answer for this
+    /// build's version of that detector; a detector this build does not
+    /// have promises nothing).
     func runs(for digest: String) -> [DetectorRun] {
-        entries(for: digest).map(\.run)
+        entries(for: digest).map { entry in
+            guard !entry.readable else { return entry.run }
+            var run = entry.run
+            let stored = IssueRunNeed.Stored(version: run.version, outcome: run.outcome.state, attempts: entry.attempts)
+            run.outcome = .failed(reason: CatalogRow.IssueRunReading.unreadableWords(
+                stored: stored, currentVersion: currentVersions[run.detector] ?? 0))
+            return run
+        }
     }
 
     /// The same, with each row's attempts and whether it could be read.
@@ -368,7 +394,8 @@ final class IssueStore: ObservableObject, IssueRunStoring {
             for item in items { landings.append(try tx.recordIssueRun(item.run, digest: item.digest)) }
             guard landings.contains(where: \.isRecorded) else {
                 noneStored = true          // roll back: no empty generation for a batch that stored nothing
-                throw IssueRunsNothingStored(description: Self.words(landings[0], items[0]))
+                let first = landings.firstIndex { $0 != .keptEarlier } ?? 0
+                throw IssueRunsNothingStored(description: Self.words(landings[first], items[first]))
             }
             // The read-back of every touched content, inside the commit.
             for (item, landing) in zip(items, landings) where landing.isRecorded {
@@ -380,7 +407,7 @@ final class IssueStore: ObservableObject, IssueRunStoring {
         if let refusal {
             if noneStored, landings.count == items.count {
                 // Our own roll-back: every run was refused on its own and each keeps its reason. Nothing was written.
-                let outcomes = zip(items, landings).map { RecordOutcome.refused(Self.words($0.1, $0.0)) }
+                let outcomes = zip(items, landings).map { Self.outcome($0.1, $0.0) }
                 sayRefusals(items, outcomes)
                 return outcomes
             }
@@ -404,14 +431,21 @@ final class IssueStore: ObservableObject, IssueRunStoring {
         }
         commitEpoch &+= 1
         revision &+= 1
-        let outcomes: [RecordOutcome] = zip(items, landings).map { item, landing in
-            if case .recorded(let attempts) = landing { return .recorded(attempts: attempts) }
-            return .refused(Self.words(landing, item))
-        }
+        let outcomes: [RecordOutcome] = zip(items, landings).map { Self.outcome($0.1, $0.0) }
         let stored = landings.count(where: \.isRecorded)
         sayRefusals(items, outcomes)
-        note("OUTCOME record \(scope): \(stored) stored for \(after.count) content\(after.count == 1 ? "" : "s"), \(items.count - stored) refused")
+        let earlier = landings.count { $0 == .keptEarlier }
+        note("OUTCOME record \(scope): \(stored) stored for \(after.count) content\(after.count == 1 ? "" : "s"), "
+             + "\(items.count - stored - earlier) refused" + (earlier > 0 ? ", \(earlier) left as the earlier answer" : ""))
         return outcomes
+    }
+
+    nonisolated private static func outcome(_ landing: CatalogRow.IssueRunLanding, _ item: Item) -> RecordOutcome {
+        switch landing {
+        case .recorded(let attempts): .recorded(attempts: attempts)
+        case .keptEarlier: .keptEarlier
+        default: .refused(words(landing, item))
+        }
     }
 
     // MARK: Words
@@ -420,6 +454,7 @@ final class IssueStore: ObservableObject, IssueRunStoring {
     nonisolated static func words(_ landing: CatalogRow.IssueRunLanding, _ item: Item) -> String {
         switch landing {
         case .recorded: "stored"
+        case .keptEarlier: "the earlier answer of \(item.run.detector) version \(item.run.version) stays: a check that could not finish does not replace it"
         case .contentMissing: "content \(item.digest.prefix(12))… is not in catalog.sqlite (its row may still be being saved)"
         case .olderVersion(let stored):
             "catalog.sqlite already holds an answer from \(item.run.detector) version \(stored), newer than this version \(item.run.version)"

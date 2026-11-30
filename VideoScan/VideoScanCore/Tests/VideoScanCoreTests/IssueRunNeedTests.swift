@@ -67,6 +67,31 @@ struct IssueRunNeedTests {
         }
     }
 
+    /// THE ONE REPLACEMENT RULE, for the catalog door and the session keeper
+    /// alike. (stored version, stored is a failure or unreadable)?, new
+    /// version, new is a failure → what happens.
+    static let replacementTable: [((Int, Bool)?, Int, Bool, IssueRunNeed.Replacement, String)] = [
+        (nil, 2, false, .store, "nothing held"),
+        (nil, 2, true, .store, "nothing held: a failure is recorded (it counts an attempt)"),
+        ((2, false), 2, false, .store, "a fresh look replaces a look"),
+        ((2, true), 2, false, .store, "a look replaces a failure"),
+        ((2, true), 2, true, .store, "a failure replaces a failure (the attempts climb)"),
+        ((2, false), 2, true, .keepEarlier, "a failure never replaces a good answer of the same version"),
+        ((1, false), 2, true, .store, "a NEWER version's failure is recorded even over an older good answer — else it would be retried for ever"),
+        ((1, true), 2, true, .store, "newer version"),
+        ((1, false), 2, false, .store, "newer version"),
+        ((3, false), 2, false, .olderVersion, "an older detector never replaces a newer answer"),
+        ((3, true), 2, true, .olderVersion, "nor a newer failure"),
+        ((3, false), 2, true, .olderVersion, "nor with a failure"),
+    ]
+
+    @Test("replacement: a failed run is kept out only by a good answer of the SAME version; an older detector never replaces a newer row; everything else is stored")
+    func replacement() {
+        for (stored, version, failed, expected, why) in Self.replacementTable {
+            #expect(IssueRunNeed.replacement(storedVersion: stored?.0, storedFailed: stored?.1 ?? false, newVersion: version, newFailed: failed) == expected, "\(why)")
+        }
+    }
+
     @Test("the rule and the count agree: three failures at one version, and the fourth look is not asked for")
     func threeFailuresThenGiveUp() {
         var row: IssueRunNeed.Stored?

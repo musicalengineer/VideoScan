@@ -199,10 +199,11 @@ struct IssueRunStoreTests {
     }
 
     /// Stage 3's swap, rehearsed: any keeper behind the same store, and the views' calls do not change.
-    final class RecordingKeeper: IssueRunKeeping {
+    final class RecordingKeeper: IssueRunStoring {
         var asked: [String] = [], held: [String: [DetectorRun]] = [:]
+        var isKnown: Bool { true }
         func runs(for digest: String) -> [DetectorRun] { asked.append(digest); return held[digest] ?? [] }
-        func set(_ runs: [DetectorRun], for digest: String) { held[digest] = runs }
+        func set(_ runs: [DetectorRun], for digest: String) -> String? { held[digest] = runs; return nil }
     }
 
     @Test("the seam: another keeper behind the same store — the store forwards, and only by digest")

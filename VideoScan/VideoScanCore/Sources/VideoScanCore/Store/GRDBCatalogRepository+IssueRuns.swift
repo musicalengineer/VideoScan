@@ -8,6 +8,11 @@
 // first (CatalogStoreSensorTests forbids its spelling). Nothing here
 // DELETEs.
 //
+// Which run stays when one is already stored is ONE rule,
+// `IssueRunNeed.replacement`, shared with the session keeper: a failed run
+// never replaces a good answer of the same version (`.keptEarlier`, no
+// attempt counted); an older detector never replaces a newer row.
+//
 // Order inside the door (refuse before mutating): the run is derived and
 // checked, the content is looked up, the stored row is read — and only then
 // is the one statement run. Each refusal is a returned landing, not a
@@ -80,7 +85,21 @@ extension GRDBTransaction: CatalogIssueRunWriting {
         let stored = try Row.fetchOne(before, arguments: [columns.digest, columns.detector]).map {
             IssueRunNeed.Stored(version: $0[0], outcome: $0[1], attempts: $0[2])
         }
-        if let stored, stored.version > columns.detectorVersion { return .olderVersion(stored: stored.version) }
+        // The one replacement rule (IssueRunNeed.replacement). Whether the
+        // stored row can be READ is asked only when it decides — a failed
+        // run over a same-version row whose column says it did not fail.
+        var storedFailed = stored?.failed ?? false
+        let newFailed = columns.outcome == "failed"
+        if let stored, newFailed, !storedFailed, stored.version == columns.detectorVersion {
+            let held = try issueRuns(digest: columns.digest).first { $0.detector == columns.detector }
+            storedFailed = held?.decoded(using: JSONDecoder()).readable != true
+        }
+        switch IssueRunNeed.replacement(storedVersion: stored?.version, storedFailed: storedFailed,
+                                        newVersion: columns.detectorVersion, newFailed: newFailed) {
+        case .olderVersion: return .olderVersion(stored: stored?.version ?? columns.detectorVersion)
+        case .keepEarlier: return .keptEarlier
+        case .store: break
+        }
         let attempts = IssueRunNeed.attempts(replacing: stored, withVersion: columns.detectorVersion)
         let upsert = try db.cachedStatement(sql: """
             INSERT INTO issue_runs (digest, detector, detector_version, policy, outcome, worst, issue_count, summary, attempts, report, analyzed_at)
