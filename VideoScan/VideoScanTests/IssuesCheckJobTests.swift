@@ -152,7 +152,7 @@ struct IssuesCheckJobRulesTests {
         #expect(ok.refusal == nil && ok.stamp == J.steadyStat("/Volumes/Test/clip.mov") && ok.stamp != nil)
         let refused = await IssuesCheckJob.preflight(J.file("clip.mov", digest: nil), stat: stat, vouch: vouch)
         #expect(refused == IssuesCheckJob.Preflight(
-            refusal: "clip.mov has no whole-file fingerprint yet \u{2014} run Full Hashes first", stamp: nil))
+            refusal: "clip.mov has no whole-file fingerprint yet \u{2014} run Full Hashes first", stamp: nil, gate: .noDigest))
         let after = await IssuesCheckJob.stamp("/Volumes/Test/clip.mov", stat: stat)
         #expect(after == ok.stamp)
         #expect(calls.count >= 4 && onMain.count < 1, "\(onMain.count) of \(calls.count) file-system calls ran on the main thread")

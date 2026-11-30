@@ -427,6 +427,18 @@ extension CatalogContent {
                     duplicateCell(rec)
                 }
                 .width(min: 80, ideal: 95)
+
+                // Issues (docs/design/issues.md §8.3): a coloured dot and the
+                // count of what the detectors found in this file's content.
+                // Ascending = worst first, more issues first, files not
+                // checked last. The key is one Int per content, read from
+                // IssueSortKeyBoard — O(1), no JSON, no file
+                // (CatalogIssuesColumn.swift). Always shown, like every
+                // column here: this table has no per-user column hiding.
+                TableColumn("Issues", value: \VideoRecord.issueSortKey) { rec in
+                    issuesCell(rec)
+                }
+                .width(min: 50, ideal: 64)
             }
         } rows: {
             ForEach(tableData) { rec in
@@ -527,6 +539,12 @@ extension CatalogContent {
             .font(CatalogTableFonts.compact)
             .lineLimit(1)
             .help(rec.resolvedPlaceHelp)
+    }
+
+    /// The Issues cell: the list for the record's CURRENT whole-file digest,
+    /// as a dot and a count. O(1) per cell.
+    func issuesCell(_ rec: VideoRecord) -> some View {
+        CatalogIssuesCell(store: fileOpsCenter.issueRuns, digest: CatalogCommit.digest(of: rec))
     }
 
     func duplicateCell(_ rec: VideoRecord) -> some View {

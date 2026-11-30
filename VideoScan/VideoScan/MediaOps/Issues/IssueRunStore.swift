@@ -47,6 +47,23 @@
 // files) ⇒ worst case ≈ 18 MB, typically well under 2 MB. The catalog
 // keeper states its own (IssueStore.swift).
 //
+// THE CATALOG COLUMN (stage 4, design §8.3): `cell(for:)` is the column's
+// value — the SAME list the Inspector shows, as a dot and a count, O(1) per
+// row. The column's SORT cannot ask this store per comparison (a table sort
+// is a KeyPathComparator over VideoRecord, off this object), so the store
+// keeps ONE Int per checked content in `sortKeys` (IssueSortKeyBoard):
+// rebuilt whole when the keeper's projection is replaced (`.all`: a load, a
+// reload — one pass over the stored contents, in that event's handler, never
+// in a view body), and for exactly the contents a commit rewrote
+// (`.contents`). A comparison is then two dictionary reads; no JSON is
+// decoded and no list is built during a sort. While the keeper does not know
+// what is stored, no content has a key: every file sorts as "not checked".
+// The folder view sorts a SNAPSHOT of each row's keys (FootageFolders.SortKeys,
+// taken when the folders are joined): its Issues order is as of the last
+// join, like its other columns'; the cells themselves are always live.
+// MEMORY: one entry per checked content (a 64-character key and an Int,
+// ≈ 150 bytes) ⇒ ≈ 15 MB at 100,000 contents.
+//
 // (For Rick: `IssueRunStore` ≈ a thin model object holding a pointer to the
 // abstract keeper plus a small std::map of "could not be saved" results and
 // a change signal SwiftUI subscribes to.)
@@ -107,6 +124,9 @@ final class SessionIssueRuns: IssueRunStoring {
     /// Whether anything is held for `digest`. O(1).
     func holds(_ digest: String) -> Bool { byDigest[digest.lowercased()] != nil }
 
+    /// Every digest held (at most `cap`).
+    var digests: [String] { order }
+
     /// Let go of one content's runs.
     func forget(_ digest: String) {
         let digest = digest.lowercased()
@@ -135,6 +155,11 @@ final class IssueRunStore: ObservableObject {
     /// Runs the keeper refused, this session only (FIFO-capped like any session keeper).
     private let unsaved = SessionIssueRuns()
     private var keeperChanges: AnyCancellable?
+    private var rowChanges: AnyCancellable?
+    /// The Catalog column's sort keys, one per checked content. A private
+    /// board by default; the app's one store is given the shared one the
+    /// table's key path reads (`follow`).
+    private(set) var sortKeys = IssueSortKeyBoard()
 
     init(keeper: any IssueRunStoring = SessionIssueRuns()) {
         self.keeper = keeper
@@ -147,6 +172,52 @@ final class IssueRunStore: ObservableObject {
         self.keeper = keeper
         keeperChanges = changes.sink { [weak self] in self?.revision &+= 1 }
         revision &+= 1
+    }
+
+    /// Stage 4: follow the keeper's rows so the Catalog column sorts by what
+    /// is stored. `rows` says which contents' rows changed; `stored` lists
+    /// every content with a stored run (asked after `.all` only). `board` is
+    /// where the keys are kept — the app passes the shared one
+    /// `VideoRecord.issueSortKey` reads.
+    func follow(rows: AnyPublisher<IssueRowsChange, Never>, stored: @escaping @MainActor () -> [String],
+                sortKeys board: IssueSortKeyBoard) {
+        sortKeys = board
+        rowChanges = rows.sink { [weak self] change in
+            guard let self else { return }
+            switch change {
+            case .all:
+                self.rebuildSortKeys(stored: stored())
+            case .contents(let digests):
+                // A later successful store drops the content's session-only check: what is stored now shows.
+                for digest in digests { self.unsaved.forget(digest) }
+                for digest in digests { self.refreshSortKey(digest) }
+            }
+        }
+        rebuildSortKeys(stored: stored())
+    }
+
+    /// Every stored content's key (and this session's unsaved checks), in
+    /// one pass. O(contents); an event handler's work, never a view body's.
+    private func rebuildSortKeys(stored: [String]) {
+        var fresh: [String: Int] = [:]
+        if keeper.isKnown {
+            fresh.reserveCapacity(stored.count)
+            for digest in stored { fresh[digest] = cell(for: digest).sortKey }
+        }
+        for digest in unsaved.digests { fresh[digest] = cell(for: digest).sortKey }
+        sortKeys.replaceAll(fresh)
+    }
+
+    private func refreshSortKey(_ digest: String) {
+        let key = digest.lowercased()
+        sortKeys.set(isKnown || unsaved.holds(key) ? cell(for: key).sortKey : nil, for: key)
+    }
+
+    /// The Catalog column's value for the file's CURRENT digest: the list
+    /// the Inspector shows, as a dot and a count. O(1) in the number of
+    /// files. Without a digest, and for a content nothing looked at: not checked.
+    func cell(for digest: String?) -> IssueCell {
+        IssueCell(list: list(for: digest))
     }
 
     /// False when the keeper could not read what is stored: an empty answer
@@ -176,6 +247,9 @@ final class IssueRunStore: ObservableObject {
             // Seeded with what is stored, so the replacement rule is applied against the stored answers.
             if !unsaved.holds(key) { unsaved.set(keeper.runs(for: digest), for: key) }
             unsaved.set(runs, for: key)
+            // A session-only check sorts as it shows. (A run the keeper TOOK moves its key through the
+            // keeper's own row change — `follow` — so a kept write costs no extra lookup here.)
+            refreshSortKey(key)
             return .sessionOnly(why)
         }
         unsaved.forget(key)

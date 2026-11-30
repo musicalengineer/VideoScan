@@ -45,12 +45,12 @@ import VideoScanCore
 
 enum CatalogFreshnessRows {
 
-    /// One FreshnessRow per registry kind, in registry order.
+    /// One FreshnessRow per registry kind the band judges, in registry order.
     /// `running` = kinds with a pass in flight (sampled by the caller).
     static func rows(report: AnalyzeCoverageReport,
                      facts: CatalogFreshnessFacts,
                      running: Set<AnalyzeCycler>) -> [FreshnessRow] {
-        AnalyzeCycler.allCases.map { row($0, report: report, facts: facts, running: running) }
+        AnalyzeCycler.judgedForFreshness.map { row($0, report: report, facts: facts, running: running) }
     }
 
     static func row(_ cycler: AnalyzeCycler, report: AnalyzeCoverageReport,
@@ -159,6 +159,8 @@ enum CatalogFreshnessRows {
             return .init(unit: "file", uncovered: "unpaired")
         case .dateInference:
             return .init(unit: "file", uncovered: "without an inferred date")
+        case .issues:
+            return .init(unit: "file", uncovered: "not yet checked for issues")
         case .duplicates, .footage, .sceneCaptions, .ocr, .transcribe, .fileSignatures, .embeddedDates:
             return .init(unit: "file", uncovered: "not yet \(verb(cycler))")
         }
@@ -465,6 +467,7 @@ final class CatalogFreshnessSnapshot: ObservableObject {
             else if job is AudioFingerprintBackfillJob { s.insert(.soundPrints) }
             else if job is VerifyCatalogJob { s.insert(.integrity) }
             else if job is FindSimilarFootageJob { s.insert(.footage) }
+            else if job is IssuesBackgroundJob { s.insert(.issues) }
         }
         return s
     }

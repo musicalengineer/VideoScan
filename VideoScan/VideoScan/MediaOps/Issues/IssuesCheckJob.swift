@@ -117,6 +117,32 @@ final class IssuesCheckJob: @MainActor MediaFileOperationJob, MediaFileOperation
     struct Preflight: Sendable, Equatable {
         let refusal: String?
         let stamp: AVSyncJob.FileStamp?
+        /// Which gate said no (the background pass counts by it); nil when none did.
+        var gate: Gate?
+    }
+
+    /// The gates before a read, in the order they are asked. The verb and
+    /// the background pass share them (`refusal`); only the background pass
+    /// needs to know WHICH said no — a file that is not reachable is not an
+    /// attempt and not a failure.
+    enum Gate: Sendable, Equatable {
+        case noDigest
+        case notReachable
+        case sizeChanged(now: Int64)
+        case stampChanged
+
+        func words(_ file: AVSyncSide) -> String {
+            switch self {
+            case .noDigest:
+                "\(file.filename) has no whole-file fingerprint yet \u{2014} run Full Hashes first"
+            case .notReachable:
+                "\(file.filename) is not reachable \u{2014} connect its drive"
+            case .sizeChanged(let now):
+                "\(file.filename) changed since it was catalogued (\(now) bytes, catalog says \(file.sizeBytes))"
+            case .stampChanged:
+                "\(file.filename) may have changed since its whole-file fingerprint was taken \u{2014} run Full Hashes again"
+            }
+        }
     }
 
     nonisolated static let realChecker: Checker = { request, control, progress in
@@ -383,7 +409,7 @@ final class IssuesCheckJob: @MainActor MediaFileOperationJob, MediaFileOperation
     #endif
     nonisolated static func preflight(_ file: AVSyncSide, stat: AVSyncJob.Stat,
                                       vouch: AVSyncJob.Vouch) async -> Preflight {
-        if let why = refusal(file, stat: stat, vouch: vouch) { return Preflight(refusal: why, stamp: nil) }
+        if let gate = gate(file, stat: stat, vouch: vouch) { return Preflight(refusal: gate.words(file), stamp: nil, gate: gate) }
         return Preflight(refusal: nil, stamp: stat(file.path))
     }
 
@@ -400,20 +426,18 @@ final class IssuesCheckJob: @MainActor MediaFileOperationJob, MediaFileOperation
     /// `preflight`, never on the main actor.
     nonisolated static func refusal(_ file: AVSyncSide, stat: AVSyncJob.Stat,
                                     vouch: AVSyncJob.Vouch = { _ in true }) -> String? {
-        if file.digest == nil {
-            return "\(file.filename) has no whole-file fingerprint yet \u{2014} run Full Hashes first"
-        }
-        guard let stamp = stat(file.path) else {
-            return "\(file.filename) is not reachable \u{2014} connect its drive"
-        }
-        if stamp.size != file.sizeBytes {
-            return "\(file.filename) changed since it was catalogued (\(stamp.size) bytes, catalog says \(file.sizeBytes))"
-        }
+        gate(file, stat: stat, vouch: vouch)?.words(file)
+    }
+
+    /// The gate that says no, or nil — `refusal`'s rule, typed.
+    nonisolated static func gate(_ file: AVSyncSide, stat: AVSyncJob.Stat,
+                                 vouch: AVSyncJob.Vouch = { _ in true }) -> Gate? {
+        if file.digest == nil { return .noDigest }
+        guard let stamp = stat(file.path) else { return .notReachable }
+        if stamp.size != file.sizeBytes { return .sizeChanged(now: stamp.size) }
         // The digest is evidence only while its stamp still describes the
         // file (device, inode, size, mtime, ctime) — the #523 precedent.
-        if !vouch(file) {
-            return "\(file.filename) may have changed since its whole-file fingerprint was taken \u{2014} run Full Hashes again"
-        }
+        if !vouch(file) { return .stampChanged }
         return nil
     }
 

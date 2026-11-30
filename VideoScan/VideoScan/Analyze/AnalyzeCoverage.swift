@@ -365,7 +365,9 @@ struct AnalyzeCoverageReport: Sendable, Equatable {
     /// "x of y" line would be a guess. Footage (singletons carry nothing);
     /// File Presence (the audit keeps one run marker, not a stamp per row —
     /// its "covered" is supplied by CatalogFreshnessRows from that marker).
-    static let coverageUnknown: Set<AnalyzeCycler> = [.footage, .filePresence, .integrity]
+    /// Issues (stage 4): its answers are kept per CONTENT in issue_runs, read
+    /// by the Issues column; this per-record pass does not count them.
+    static let coverageUnknown: Set<AnalyzeCycler> = [.footage, .filePresence, .integrity, .issues]
 
     /// The analyzers whose stamps say "analyzed" — Catalog Status's Content
     /// counts. Embedded Dates and Inferred Dates are not here: a file whose
@@ -384,6 +386,7 @@ struct AnalyzeCoverageReport: Sendable, Equatable {
     func menuSummary(_ c: AnalyzeCycler, now: Date = Date()) -> String {
         if c == .correlate { return correlate.line }
         let k = counts(c)
+        if c == .issues { return "by hand \u{2014} checks every file without a current answer" }
         if !coverageKnown(c) {
             var s = "\(k.secondary.formatted()) grouped"
             if let d = k.newestStamp { s += " · last run \(AnalyzeRowStateRule.relative(d, now: now))" }
@@ -587,6 +590,8 @@ enum AnalyzeCoverageCalculator {
             // prints: anything with bytes, like Signatures.
             tally(.filePresence, root: root, reachable: reachable, applies: true, covered: false)
             tally(.integrity, root: root, reachable: reachable, applies: true, covered: false)
+            // Issues is NOT tallied here: its answers are per content, in issue_runs (coverageUnknown) — its
+            // counts stay zero, so no sum over the kinds can read a file as "left" for want of one.
             report.soundGaveUp += r.soundGaveUpCount
             report.soundNoDigest += r.soundNoDigestCount
 
