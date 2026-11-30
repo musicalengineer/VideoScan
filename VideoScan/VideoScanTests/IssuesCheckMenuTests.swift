@@ -165,20 +165,24 @@ struct IssuesCheckWiringSensorTests {
         #expect(menu.contains(".accessibilityIdentifier(\"catalog.row.checkAVSync\")"))
     }
 
-    @Test("the Inspector shows Issues FIRST — above every other section, the Dossier included — from the store, by digest")
+    @Test("Issues is the Inspector's first section AND the dossier's first twist-down, above Technical (Rick 2026-11-30)")
     func inspectorSection() throws {
         let inspector = try SourceTree.appSource(named: "InspectorPanel.swift")
         let issues = try #require(inspector.range(of: "issuesSection(rec)"))
-        for later in ["carrySection(rec)", "generalSection(rec)", "videoSection(rec)", "audioSection(rec)",
-                      "historySection(rec)", "dossierSection(rec)", "timestampsSection(rec)", "locationSection(rec)"] {
+        for later in ["carrySection(rec)", "generalSection(rec)", "dossierSection(rec)"] {
             let other = try #require(inspector.range(of: later), "\(later) is not in the body")
             #expect(issues.lowerBound < other.lowerBound, "Issues must come before \(later)")
         }
-        let header = try #require(inspector.range(of: "headerSection(rec)"))
-        #expect(header.lowerBound < issues.lowerBound, "the file's name stays on top")
         let sections = try SourceTree.appSource(named: "InspectorPanel+Sections.swift")
         #expect(sections.contains("inspectorSection(\"Issues\""))
-        #expect(sections.contains("IssuesSectionView(store: issueRuns, digest: contentDigest"))
+        #expect(sections.contains("InspectorDossierView(record: rec, loader: fileDossiers, issues: issuesInput(rec))"))
+        #expect(sections.contains("IssuesDossierInput(store: store, digest: contentDigest"))
+        let dossier = try SourceTree.appSource(named: "FileDossierView.swift")
+        let group = try #require(dossier.range(of: "IssuesDossierGroup(input: issues"))
+        let layers = try #require(dossier.range(of: "ForEach(dossier.sections)"))
+        #expect(group.lowerBound < layers.lowerBound, "Issues comes before Technical and the other groups")
+        let view = try SourceTree.appSource(named: "IssuesSectionView.swift")
+        #expect(view.contains("DisclosureGroup(isExpanded: $isExpanded)"), "a twist-down like the others")
         #expect(try SourceTree.appSource(named: "CatalogHelpers.swift").contains("issueRuns: fileOpsCenter.issueRuns"))
     }
 

@@ -347,8 +347,8 @@ struct FileDossierSensorTests {
     @Test func theFourCallSitesGoThroughOneDoor() throws {
         // 1. The inspector: the host passes the door; the section shows the one view.
         #expect(try code("CatalogHelpers.swift").contains("fileDossiers: FileDossierLoader.production(model: model)"))
-        #expect(try code("InspectorPanel+Sections.swift").contains("InspectorDossierView(record: rec, loader: fileDossiers)"))
-        #expect(try code("InspectorDossierView.swift").contains("FileDossierView(fileID: record.id, loader: loader).equatable()"))
+        #expect(try code("InspectorPanel+Sections.swift").contains("InspectorDossierView(record: rec, loader: fileDossiers, issues: issuesInput(rec))"))
+        #expect(try code("InspectorDossierView.swift").contains("FileDossierView(fileID: record.id, loader: loader, issues: issues).equatable()"))
         // 2. The Dossier window: a completed row opens in place; the door is taken once, at init.
         #expect(try code("DossierDashboardView.swift").contains("FileDossierView(fileID: opened, loader: dossiers).equatable()"))
         #expect(try code("DossierDashboardView.swift").contains("self.dossiers = FileDossierLoader.production(model: model)"))

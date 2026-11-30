@@ -210,9 +210,10 @@ extension InspectorPanel {
     }
 
     // Issues — every problem any detector found in this file, worst first
-    // (docs/design/issues.md §8.1): the first section, above everything the
-    // catalog merely knows. The list observes its store and looks the file
-    // up O(1) by digest; nil store = previews.
+    // (docs/design/issues.md §8.1), in TWO places (Rick 2026-11-30): the
+    // Inspector's first section, and the dossier's first twist-down, above
+    // Technical. Both observe the store and look the file up O(1) by digest;
+    // nil store = previews.
     @ViewBuilder
     func issuesSection(_ rec: VideoRecord) -> some View {
         if let issueRuns {
@@ -225,6 +226,14 @@ extension InspectorPanel {
         }
     }
 
+    func issuesInput(_ rec: VideoRecord) -> IssuesDossierInput? {
+        issueRuns.map { store in
+            IssuesDossierInput(store: store, digest: contentDigest, card: rec.mediaReportCard,
+                               fileSizeBytes: rec.sizeBytes,
+                               onFix: onFixIssue.map { fix in { verb in fix(rec, verb) } })
+        }
+    }
+
     // Dossier — the file dossier view (Technical · Patterns & events ·
     // Across the collection), for every file: Technical always has the
     // stored probe facts, and a missing analyzer says why. nil loader =
@@ -233,7 +242,7 @@ extension InspectorPanel {
     func dossierSection(_ rec: VideoRecord) -> some View {
         if let fileDossiers {
             inspectorSection("Dossier", systemImage: "doc.text.magnifyingglass") {
-                InspectorDossierView(record: rec, loader: fileDossiers)
+                InspectorDossierView(record: rec, loader: fileDossiers, issues: issuesInput(rec))
             }
         }
     }

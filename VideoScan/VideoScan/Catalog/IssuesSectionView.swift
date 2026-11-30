@@ -1,7 +1,8 @@
 // IssuesSectionView.swift
-// The "Issues" list of one file — the Inspector's first section and the
-// same list in Get Info above the report card (docs/design/issues.md §8.1,
-// §8.2): a header with the worst colour as a dot, the count and
+// The "Issues" list of one file — the first twist-down of the file dossier,
+// above Technical (Rick 2026-11-30: "at the top of Observations… ahead of
+// Technical, as a twist down list like the others"), and the same list in
+// Get Info above the report card (docs/design/issues.md §8.1, §8.2): a header with the worst colour as a dot, the count and
 // "preliminary"; one row per issue in its severity's colour, with its fix as
 // a button where the app has that verb (otherwise the words); the facts
 // under a "Notes" disclosure; and a last line saying which checks ran.
@@ -175,6 +176,9 @@ struct IssuesSectionView: View {
     /// Starts a fix verb (the host opens Repair…). nil = the fix is shown as words.
     var onFix: ((String) -> Void)?
     var font: Font = .system(size: 11)
+    /// false inside the dossier's Issues group, whose label already carries
+    /// the dot and the headline.
+    var showsHeader = true
 
     var body: some View {
         // O(1) by digest; the list is this one file's few runs.
@@ -182,7 +186,7 @@ struct IssuesSectionView: View {
         // The column's own predicate (IssueRunStore.knows): one rule for what is shown as known.
         let model = IssuesSectionModel(list: IssueList(runs: runs), storedKnown: store.knows(digest))
         VStack(alignment: .leading, spacing: 5) {
-            header(model)
+            if showsHeader { header(model) }
             ForEach(model.rows) { row in
                 issueRow(row)
             }
@@ -258,5 +262,64 @@ struct IssuesSectionView: View {
             }
         }
         .accessibilityIdentifier("issues.row")
+    }
+}
+
+/// What the dossier needs to draw its Issues group: the store and the file's
+/// identity. Equal when it would draw the same thing (the dossier view is
+/// `.equatable()`; the group itself observes the store, so a check that
+/// finishes while it is open still appears).
+struct IssuesDossierInput: Equatable {
+    let store: IssueRunStore
+    let digest: String?
+    let card: MediaReportCard?
+    let fileSizeBytes: Int64
+    var onFix: ((String) -> Void)?
+
+    static func == (a: IssuesDossierInput, b: IssuesDossierInput) -> Bool {
+        a.store === b.store && a.digest == b.digest && a.card == b.card && a.fileSizeBytes == b.fileSizeBytes
+            && (a.onFix == nil) == (b.onFix == nil)
+    }
+}
+
+/// The dossier's first group: "Issues — 3 issues · preliminary" with the
+/// worst colour as a dot, collapsed like the other groups (Rick 11/05); open,
+/// it is the list without its own header.
+struct IssuesDossierGroup: View {
+    @ObservedObject var store: IssueRunStore
+    let input: IssuesDossierInput
+    @Binding var isExpanded: Bool
+
+    init(input: IssuesDossierInput, isExpanded: Binding<Bool>) {
+        self.input = input
+        self._store = ObservedObject(wrappedValue: input.store)
+        self._isExpanded = isExpanded
+    }
+
+    var body: some View {
+        // O(1) by digest, as the list itself.
+        let runs = IssuesSectionModel.currentRuns(stored: store.runs(for: input.digest), card: input.card,
+                                                  fileSizeBytes: input.fileSizeBytes)
+        let model = IssuesSectionModel(list: IssueList(runs: runs), storedKnown: store.knows(input.digest))
+        DisclosureGroup(isExpanded: $isExpanded) {
+            IssuesSectionView(store: store, digest: input.digest, card: input.card,
+                              fileSizeBytes: input.fileSizeBytes, onFix: input.onFix, showsHeader: false)
+                .padding(.leading, 4)
+                .padding(.top, 4)
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Circle()
+                    .fill(IssuesSectionModel.color(model.worst) ?? Color.secondary.opacity(0.4))
+                    .frame(width: 8, height: 8)
+                    .accessibilityLabel("Worst: \(IssuesSectionModel.colorName(model.worst))")
+                Text("Issues").font(.system(size: 12, weight: .semibold))
+                Text("\u{2014} " + model.header)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .help(model.isPreliminary ? IssuesSectionModel.preliminaryHelp : model.headline)
+            }
+        }
+        .accessibilityIdentifier("fileDossier.group.issues")
     }
 }
