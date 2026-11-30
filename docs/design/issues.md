@@ -1,6 +1,6 @@
 # Issues: every problem any analyzer finds in a file, in one list
 
-*Design, 2026-11-30. Ruling: DECISIONS 2026-11-29 ("Issues"). Status: PROPOSED — §6 (the table) needs Rick's approval before it is built (hard rule 6). Everything the detectors say is PRELIMINARY until Rick declares a version checked.*
+*Design, 2026-11-30. Ruling: DECISIONS 2026-11-29 ("Issues"). Status: APPROVED 2026-11-30 (the table, §6). Everything the detectors say is PRELIMINARY until Rick declares a version checked.*
 
 ## 1. What it is
 
@@ -12,7 +12,7 @@ It is not a gate and not a probability. It never changes a file. It does not rep
 
 | Severity | Colour | Means | Examples |
 |---|---|---|---|
-| `broken` | red | The file cannot be used as it is. | No movie header; cannot be read; recording cut short; sound silent throughout on a file with a sound track. |
+| `broken` | red | The file cannot be used as it is. | No movie header; cannot be read; recording cut short. |
 | `significant` | orange | Usable, clearly flawed. | Many dropouts or timing jumps; picture ends 42 s before the sound; sound grade C. |
 | `minor` | yellow | Usable; you should know. | One side only (Balance Audio fixes it); hum; sound grade B findings. |
 | `note` | secondary text | A fact, not a fault. | Mono; quiet (−44 LUFS); trimmed by an edit list; one 33 ms dropout at 12:03; slideshow. |
@@ -53,7 +53,7 @@ A detector is a pure function from measurements to a `DetectorRun`. The measurin
 | Detector | Input | Cost | Finds |
 |---|---|---|---|
 | `structure` v1 | the header probe (`MediaFacts`, one ffprobe, ~0.1 s) + a stat of the resource fork | none | rules in §5 |
-| `sound` v2 | Sound Grade's one decode (`SoundGradeReport`) | ~1 s per minute of sound | every Sound Grade finding (minor → yellow, major → orange), facts → notes; "silent throughout" on a file of a minute or more → red |
+| `sound` v2 | Sound Grade's one decode (`SoundGradeReport`) | ~1 s per minute of sound | every Sound Grade finding (minor → yellow, major → orange), facts → notes; silent throughout → "No sound", yellow |
 | `checkMedia` v1 | a stored report card, when one exists | none (already measured) | each `problem` → orange/red, each `warning` → yellow (repeated frames, freeze, decode stops…) |
 
 Later: `sync` (Sound Sync structure evidence, then the lip-sync network), `picture` (repeated frames and freezes measured in the background rather than only on demand).
@@ -127,8 +127,8 @@ Each detector has `version` (bumped on any change to what it measures or how it 
 4. The column; the background cycler (`AnalyzeCycler.issues`, the backfill "need" rule).
 5. The corpus view; Hallie reads.
 
-## 10. Open, for Rick
+## 10. Settled (Rick 2026-11-30, DECISIONS)
 
-- §6: approve the table.
-- A silent sound track on a long video: red or orange? (Proposed: red.)
-- Music-session audio (Pro Tools / Avid stems) fills the list with "dropouts" that are edit boundaries. Proposed: audio-only files are checked for structure only until there is a rule that knows a stem from a damaged recording.
+- §6: the table is approved.
+- A sound track that is silent throughout is the issue "No sound", yellow (`minor`), the Archive tab's words and colour; no sound track at all is "Video only", not an issue.
+- Audio-only files get the structure check only; the sound detector reports `notApplicable("audio-only: structure check only")` in the background. The verb, asked for by hand, still grades them.
