@@ -13,7 +13,8 @@
 //     issue, whatever its `issues` array holds; it is named in the last line
 //     with its reason.
 //   * No run at all reads "Not checked yet". "No issues found" is said only
-//     when at least one detector looked and found none.
+//     when at least one detector looked and found none — and then with the
+//     name of any detector that could not check beside it.
 //   * One answer a detector: a later run of the same detector replaces an
 //     earlier one (the `issue_runs` key is (digest, detector)).
 //
@@ -182,9 +183,28 @@ public struct IssueList: Sendable, Equatable {
 
     // MARK: Words
 
-    /// "Not checked yet" · "3 issues" · "No issues found" · "Could not be
-    /// checked" · "Nothing to check".
+    /// The detectors that could not finish, by display name.
+    public var couldNotCheck: [String] {
+        checks.compactMap { check in
+            guard case .failed = check.outcome else { return nil }
+            return IssueDetectors.displayName(check.detector)
+        }
+    }
+
+    /// What a person reads first. `plainHeadline`, and — because "No issues
+    /// found" beside a check that could not run would overclaim — the
+    /// detectors that failed: "No issues found · sound could not be checked".
     public var headline: String {
+        let plain = plainHeadline
+        let failed = couldNotCheck
+        guard issues.isEmpty, !failed.isEmpty, checks.contains(where: { $0.outcome == .looked }) else { return plain }
+        return "\(plain) \u{00B7} \(failed.joined(separator: ", ")) could not be checked"
+    }
+
+    /// "Not checked yet" · "3 issues" · "No issues found" · "Could not be
+    /// checked" · "Nothing to check" — for a line that names what could not
+    /// be checked itself (the job's row, the log).
+    public var plainHeadline: String {
         guard isChecked else { return "Not checked yet" }
         if !issues.isEmpty { return count == 1 ? "1 issue" : "\(count) issues" }
         if checks.contains(where: { $0.outcome == .looked }) { return "No issues found" }

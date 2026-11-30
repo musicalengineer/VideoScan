@@ -111,6 +111,23 @@ struct IssuesCheckMediaAdapterTests {
         #expect(stale.issues.isEmpty && stale.summary == nil)
     }
 
+    @Test("REVIEW 3: a path in a card's words never reaches an issue; a slash that is not a path is left alone")
+    func noPathFromACard() {
+        let unopenable = MediaCheck(kind: .truncation, verdict: .problem,
+                                    sentence: "It can't be opened: /Volumes/Synthetic/1998 Christmas/clip.mkv: End of file.",
+                                    evidence: [MediaEvidence("Example", "/Volumes/Synthetic/1998 Christmas/clip.mkv: End of file")],
+                                    fix: "Look for another copy of ~/Movies/Old Tapes/clip.mkv: it may be whole.")
+        let issue = CheckMediaIssueAdapter.run(C.card([unopenable])).issues[0]
+        #expect(issue.sentence == "It can't be opened: End of file." && issue.severity == .broken)
+        for text in [issue.sentence, issue.fix ?? ""] + issue.evidence.map(\.value) {
+            #expect(!text.contains("/") && !text.contains("Synthetic") && !text.contains("clip"), "\(text)")
+        }
+        let rate = MediaCheck(kind: .frameRate, verdict: .warning, sentence: "Stored at 30000/1001 frames a second, played at 25/1.",
+                              evidence: [MediaEvidence("Stored", "30000/1001")], fix: "Re-wrap at 30000/1001.")
+        let kept = CheckMediaIssueAdapter.run(C.card([rate])).issues[0]
+        #expect(kept.sentence == rate.sentence && kept.fix == rate.fix && kept.evidence.map(\.value) == ["30000/1001"])
+    }
+
     // MARK: Isolation
 
     @Test("ISOLATION: poisoned card JSON is FAILED, never a crash and never 'no issues'", arguments: [

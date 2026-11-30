@@ -41,13 +41,13 @@ struct IssuesProbeRulesTests {
         (IssuesProbeRulesTests.result(stderr: "moov atom not found", exit: 1, launched: false), "could not start ffprobe"),
         (IssuesProbeRulesTests.result(stderr: "moov atom not found", exit: 15, timedOut: true), "the drive did not answer in 30 s"),
         (IssuesProbeRulesTests.result(stderr: "/Volumes/Synthetic/a.mov: Input/output error", exit: 1),
-         "ffprobe could not reach the file (exit 1): the drive may be unavailable"),
+         "ffprobe exited 1 and did not blame the file"),   // its words hold a slash: not quoted (a slash could be a path)
         (IssuesProbeRulesTests.result(stderr: "/Volumes/Synthetic/a.mov: No such file or directory", exit: 1),
-         "ffprobe could not reach the file (exit 1): the drive may be unavailable"),
+         "ffprobe exited 1 and did not blame the file: No such file or directory"),
         (IssuesProbeRulesTests.result(stderr: "/Volumes/Synthetic/a.mov: Operation not permitted", exit: 1),
-         "ffprobe could not reach the file (exit 1): the drive may be unavailable"),
+         "ffprobe exited 1 and did not blame the file: Operation not permitted"),
         (IssuesProbeRulesTests.result(stderr: "/Volumes/Synthetic/a.mov: Permission denied", exit: 1),
-         "ffprobe could not reach the file (exit 1): the drive may be unavailable"),
+         "ffprobe exited 1 and did not blame the file: Permission denied"),
     ])
     func toolFailures(result: ProcessRunner.Result, reason: String) {
         #expect(IssuesProbe.classify(result) == .toolFailed(reason: reason))

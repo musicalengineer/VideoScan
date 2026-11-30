@@ -62,7 +62,7 @@ struct IssuesListTests {
         ])
         #expect(list.checkedLine == "Checked: structure (v2). Not applicable: sound (audio-only: structure check only)."
                 + " Could not check: Verify (the stored report card could not be read). Not checked: picture.")
-        #expect(list.headline == "No issues found")
+        #expect(list.headline == "No issues found \u{00B7} Verify could not be checked" && list.plainHeadline == "No issues found")
         let failed = IssueList(runs: [F.run("structure", .failed(reason: "ffprobe did not answer in 30 s"))])
         #expect(failed.headline == "Could not be checked" && failed.count < 1 && failed.worst == nil)
         #expect(failed.checkedLine == "Could not check: structure (ffprobe did not answer in 30 s). Not checked: picture, sound.")
@@ -70,6 +70,21 @@ struct IssuesListTests {
                                        F.run("sound", .notApplicable(reason: "video only: no sound track"))])
         #expect(nothing.headline == "Nothing to check")
         #expect(!failed.headline.contains("No issues") && !nothing.headline.contains("No issues"))
+    }
+
+    @Test("REVIEW 5: 'No issues found' is not said bare when a detector could not check — the headline names it")
+    func headlineSaysWhatCouldNotBeChecked() {
+        let list = IssueList(runs: [F.run("structure"), F.run("sound", .failed(reason: "the decode stopped"))])
+        #expect(list.headline != "No issues found")
+        #expect(list.headline == "No issues found \u{00B7} sound could not be checked")
+        let two = IssueList(runs: [F.run("structure"), F.run("sound", .failed(reason: "x")),
+                                   F.run("checkMedia", v: 1, .failed(reason: "y"))])
+        #expect(two.headline == "No issues found \u{00B7} sound, Verify could not be checked")
+        // Not applicable is not a failure; and a count is not a claim of a clean file.
+        #expect(IssueList(runs: [F.run("structure"), F.run("sound", .notApplicable(reason: "video only"))]).headline
+                == "No issues found")
+        #expect(IssueList(runs: [F.run("structure", [F.issue(.minor, "m")]), F.run("sound", .failed(reason: "x"))]).headline
+                == "1 issue")
     }
 
     @Test("issues are sorted worst first across the runs; ties keep structure, sound, the report card, then each run's own order")
@@ -202,7 +217,7 @@ struct IssuesListTests {
         let list = IssueList(runs: [run, F.run("structure")])
         #expect(list.checkedLine == "Checked: structure (v2). Could not check: lipSync (unknown outcome: deferred)."
                 + " Not checked: picture, sound.")
-        #expect(list.headline == "No issues found")
+        #expect(list.headline == "No issues found \u{00B7} lipSync could not be checked")
     }
 
     @Test("ISOLATION: poisoned runs — empty names, empty sentences, absurd versions — never trap")

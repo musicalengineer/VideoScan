@@ -8,8 +8,9 @@
 // card said, at no cost (the card is already measured and stored).
 //
 // AN ADAPTER, NOT A JUDGE (hard rule 4): nothing is re-derived. A row's
-// sentence, evidence and suggested fix are carried over unchanged, and its
-// verdict alone decides the colour:
+// sentence, evidence and suggested fix are carried over unchanged — except
+// that a path in them is removed (a card can quote ffprobe's raw line) —
+// and its verdict alone decides the colour:
 //   Problem → .significant — and .broken where the row's own sentence says
 //             the file cannot be opened, played or read (the card Check
 //             Media writes for a file ffprobe cannot open: "It can't be
@@ -84,8 +85,14 @@ public enum CheckMediaIssueAdapter {
         case .warning: severity = .minor
         case .ok, .notRun: return nil
         }
-        return MediaIssue(kind: "checkMedia." + check.kind.rawValue, severity: severity, sentence: check.sentence,
-                          evidence: check.evidence.map { IssueEvidence(label: $0.label, value: $0.value) },
-                          fix: check.fix.isEmpty ? nil : check.fix)
+        // The card's own words — minus a path. A card can quote ffprobe's raw line ("/Volumes/…/clip.mkv: End
+        // of file"); an issue's words are stored and may be shared, so they never hold one (hard rule 13).
+        let fix = StructureWords.withoutAbsolutePath(check.fix)
+        return MediaIssue(kind: "checkMedia." + check.kind.rawValue, severity: severity,
+                          sentence: StructureWords.withoutAbsolutePath(check.sentence),
+                          evidence: check.evidence.map {
+                              IssueEvidence(label: $0.label, value: StructureWords.withoutAbsolutePath($0.value))
+                          },
+                          fix: fix.isEmpty ? nil : fix)
     }
 }

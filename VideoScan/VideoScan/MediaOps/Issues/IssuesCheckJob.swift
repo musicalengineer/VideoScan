@@ -416,7 +416,7 @@ final class IssuesCheckJob: @MainActor MediaFileOperationJob, MediaFileOperation
     /// "2 issues (significant): <the worst one> (and 1 more) · sound C",
     /// and " · could not check: sound (<why>)" when a detector failed.
     nonisolated static func words(_ list: IssueList) -> String {
-        var said = list.headline
+        var said = list.plainHeadline
         if let top = list.issues.first, let worst = list.worst {
             let more = list.count - 1
             said += " (\(worst.rawValue)): \(top.issue.sentence)" + (more > 0 ? " (and \(more) more)" : "")
@@ -434,37 +434,67 @@ final class IssuesCheckJob: @MainActor MediaFileOperationJob, MediaFileOperation
     }
 
     /// The row's summary: one file → its answer in words; several → counts.
-    /// "5 checked: 2 with issues (1 broken, 1 minor), 3 with none found".
+    /// "5 checked: 2 with issues (1 broken, 1 minor), 3 with none found; 1
+    /// not checked, 1 failed". "N checked" counts only the files that WERE
+    /// checked; the refused, failed and stopped ones follow the semicolon.
     nonisolated static func summary(_ outcomes: [Outcome]) -> String {
         if outcomes.count == 1, let only = outcomes.first { return only.words }
+        return Tally(outcomes).words
+    }
+
+    /// How a job's files ended, counted. (For Rick: a plain struct of counters with one formatter.)
+    struct Tally: Equatable {
+        /// Checked files with an issue, by their worst one.
         var byWorst: [IssueSeverity: Int] = [:]
-        var none = 0, nothingLooked = 0, refused = 0, failed = 0, stopped = 0
-        for outcome in outcomes {
-            switch outcome {
-            case let .checked(runs):
-                let list = IssueList(runs: runs)
-                if let worst = list.worst {
-                    byWorst[worst, default: 0] += 1
-                } else if list.checks.contains(where: { $0.outcome == .looked }) {
-                    none += 1
-                } else {
-                    nothingLooked += 1
+        /// Checked, a detector looked, nothing found.
+        var none = 0
+        /// Checked, but no detector had anything to look at.
+        var nothingLooked = 0
+        var refused = 0, failed = 0, stopped = 0
+
+        init(_ outcomes: [Outcome]) {
+            for outcome in outcomes {
+                switch outcome {
+                case let .checked(runs): count(IssueList(runs: runs))
+                case .refused: refused += 1
+                case .failed: failed += 1
+                case .cancelled: stopped += 1
                 }
-            case .refused: refused += 1
-            case .failed: failed += 1
-            case .cancelled: stopped += 1
             }
         }
-        let withIssues = byWorst.values.reduce(0, +)
-        let breakdown = [IssueSeverity.broken, .significant, .minor]
-            .compactMap { severity in byWorst[severity].map { "\($0) \(severity.rawValue)" } }
-        var parts = ["\(withIssues) with issues" + (breakdown.isEmpty ? "" : " (" + breakdown.joined(separator: ", ") + ")"),
-                     "\(none) with none found"]
-        if nothingLooked > 0 { parts.append("\(nothingLooked) with nothing to check") }
-        if refused > 0 { parts.append("\(refused) not checked") }
-        if failed > 0 { parts.append("\(failed) failed") }
-        if stopped > 0 { parts.append("\(stopped) stopped") }
-        return "\(outcomes.count) checked: " + parts.joined(separator: ", ")
+
+        private mutating func count(_ list: IssueList) {
+            if let worst = list.worst {
+                byWorst[worst, default: 0] += 1
+            } else if list.checks.contains(where: { $0.outcome == .looked }) {
+                none += 1
+            } else {
+                nothingLooked += 1
+            }
+        }
+
+        var withIssues: Int { byWorst.values.reduce(0, +) }
+        /// Only the files that WERE checked.
+        var checked: Int { withIssues + none + nothingLooked }
+
+        /// "2 with issues (1 broken, 1 minor), 3 with none found".
+        var checkedWords: String {
+            let breakdown = [IssueSeverity.broken, .significant, .minor]
+                .compactMap { severity in byWorst[severity].map { "\($0) \(severity.rawValue)" } }
+            let issues = "\(withIssues) with issues" + (breakdown.isEmpty ? "" : " (" + breakdown.joined(separator: ", ") + ")")
+            let nothing = nothingLooked > 0 ? ["\(nothingLooked) with nothing to check"] : []
+            return ([issues, "\(none) with none found"] + nothing).joined(separator: ", ")
+        }
+
+        /// "1 not checked, 1 failed, 1 stopped"; empty when every file was checked.
+        var otherWords: String {
+            [(refused, "not checked"), (failed, "failed"), (stopped, "stopped")]
+                .filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }.joined(separator: ", ")
+        }
+
+        var words: String {
+            "\(checked) checked" + (checked > 0 ? ": " + checkedWords : "") + (otherWords.isEmpty ? "" : "; " + otherWords)
+        }
     }
 
     /// One videoscan.log line per file — the runs' record until the catalog
@@ -477,7 +507,7 @@ final class IssuesCheckJob: @MainActor MediaFileOperationJob, MediaFileOperation
             return "check for issues: \(file.filename) \u{2014} \(outcome.words) [sha256 \(digest)]"
         }
         let list = IssueList(runs: runs)
-        var said = list.headline
+        var said = list.plainHeadline
         if let worst = list.worst {
             said += " (\(worst.rawValue)): " + list.issues.map(\.issue.sentence).joined(separator: "; ")
         }
@@ -507,10 +537,14 @@ struct IssuesCheckJobDetailView: View {
                         .font(.callout.weight(.medium))
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    Text(item.outcome?.words ?? "waiting\u{2026}")
-                        .font(.callout)
-                        .foregroundStyle(Self.color(item.outcome))
-                        .textSelection(.enabled)
+                    // The colour is a dot; the words stay readable (yellow text cannot be read on white).
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        Circle().fill(Self.color(item.outcome)).frame(width: 7, height: 7)
+                        Text(item.outcome?.words ?? "waiting\u{2026}")
+                            .font(.callout)
+                            .foregroundStyle(item.outcome == nil ? Color.secondary : Color.primary)
+                            .textSelection(.enabled)
+                    }
                 }
             }
         }
@@ -518,14 +552,12 @@ struct IssuesCheckJobDetailView: View {
         .accessibilityIdentifier("mfo.checkIssues.detail")
     }
 
-    /// The worst issue's colour; a file with none is primary text (not
-    /// green: nothing found by preliminary detectors is not a clean bill).
+    /// The dot: the worst issue's colour; grey for a file with none (not
+    /// green: nothing found by preliminary detectors is not a clean bill),
+    /// for one not checked, and for a tool failure (red is the FILE's colour).
     static func color(_ outcome: IssuesCheckJob.Outcome?) -> Color {
-        guard let outcome else { return .secondary }
-        switch outcome {
-        case let .checked(runs): return IssuesSectionModel.color(IssueList(runs: runs).worst) ?? .primary
-        case .refused, .cancelled: return .secondary
-        case .failed: return .red
-        }
+        let grey = Color.secondary.opacity(0.4)
+        guard case let .checked(runs)? = outcome else { return grey }
+        return IssuesSectionModel.color(IssueList(runs: runs).worst) ?? grey
     }
 }

@@ -38664,6 +38664,24 @@
       ]
     },
     {
+      "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/IssuesReviewTests.swift",
+      "stage": "unit",
+      "suites": [
+        "IssuesReviewFindingsTests"
+      ],
+      "tests": [
+        "checkedCountsOnlyChecked",
+        "colourIsADotNotTheText",
+        "contentComplaintsAreRefusals",
+        "currentCardWins",
+        "noPathInASentence",
+        "pathIsNotPartOfTheComplaint",
+        "silentExitFailsTheFile",
+        "toolTroubleIsNotARefusal"
+      ]
+    },
+    {
       "blocked_reason": "filesystem/global-state/subprocess isolation audit pending",
       "kind": "xcode",
       "path": "VideoScan/VideoScanTests/IssuesCheckVerbMediaTests.swift",
@@ -40918,6 +40936,7 @@
         "brokenWhenItCannotBeUsed",
         "cardsOwnWords",
         "everyKind",
+        "noPathFromACard",
         "nothingRan",
         "poisonedJSON",
         "severities",
@@ -40939,6 +40958,7 @@
         "checkedLineOutcomes",
         "checkedThrough",
         "everythingPreliminaryToday",
+        "headlineSaysWhatCouldNotBeChecked",
         "newestRunPerDetector",
         "notCheckedYet",
         "notesApart",
@@ -43797,9 +43817,9 @@
           "reason": "first gauntlet run pending: runs MLX on the GPU in the test host (a few-kilobyte SigLIP built by the test, no weights, no HOME dependence); no MLX suite has run under the Runner's confined home yet \u2014 unblock after one green deep run; runs in the nightly all-tests and coverage passes"
         }
       ],
-      "expected_floor": 4323,
+      "expected_floor": 4331,
       "name": "unit",
-      "package_expected_floor": 1376,
+      "package_expected_floor": 1378,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",
@@ -44664,7 +44684,8 @@
         "VideoScanTests/IssuesCheckWiringSensorTests",
         "VideoScanTests/IssuesProbeRulesTests",
         "VideoScanTests/IssueRunStoreTests",
-        "VideoScanTests/IssuesSectionModelTests"
+        "VideoScanTests/IssuesSectionModelTests",
+        "VideoScanTests/IssuesReviewFindingsTests"
       ]
     },
     {

@@ -195,7 +195,8 @@ struct IssuesCheckWiringSensorTests {
     @Test("the list view does no O(records) work: one lookup by digest, and it reads no file, catalog or model")
     func viewIsCheap() throws {
         let view = SourceTree.strippingComments(try SourceTree.appSource(named: "IssuesSectionView.swift"))
-        #expect(view.components(separatedBy: "store.list(for: digest)").count == 2, "one lookup a render")
+        #expect(view.components(separatedBy: "store.runs(for: digest)").count == 2, "one lookup a render")
+        #expect(!view.contains("store.list("), "the list is built from the one lookup, with the card as it is now")
         for token in ["VideoScanModel", "model.records", ".records", "FileManager", "catalogStore", "CatalogStore", "sqlite3",
                       "Process(", "URL(fileURLWithPath", ".task {", "Task {", "extension VideoScanModel"] {
             #expect(!view.contains(token), "IssuesSectionView.swift contains \(token)")

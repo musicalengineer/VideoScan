@@ -9,7 +9,7 @@
 // file name — and builds its answer with the REAL pure rule
 // (IssuesProbe.answer) from a header probe and a sound result, so the runs
 // are the ones production would keep. Media-level truth is
-// SoundGradeEngineTests (the sound probe), IssuesProbeTests (the header) and
+// SoundGradeEngineTests (the sound probe), IssuesProbeRulesTests (the header) and
 // IssuesCheckVerbMediaTests (the verb, real ffmpeg).
 
 import Foundation
@@ -213,7 +213,7 @@ struct IssuesCheckJobRulesTests {
                          .checked(J.runs(.success(F.report(.c, [F.hum])))), .checked(broken)]
         #expect(IssuesCheckJob.summary(five) == "5 checked: 3 with issues (1 broken, 1 significant, 1 minor), 2 with none found")
         #expect(IssuesCheckJob.summary([.checked(J.runs()), .refused("x"), .failed("y"), .cancelled])
-                == "4 checked: 0 with issues, 1 with none found, 1 not checked, 1 failed, 1 stopped")
+                == "1 checked: 0 with issues, 1 with none found; 1 not checked, 1 failed, 1 stopped")
         // A file where no detector had anything to look at is not "none found".
         let notMedia = [DetectorRun(detector: "structure", version: 2, policy: "v2",
                                     outcome: .notApplicable(reason: "no picture or sound"), analyzedAt: F.when)]
@@ -367,8 +367,8 @@ struct IssuesCheckJobRunTests {
                              + " Not applicable: sound (video only: no sound track).")),
             .once(.hasPrefix("check for issues: f.mov \u{2014} failed: structure: the drive did not answer in 30 s;"
                              + " sound: the file's header could not be read: the drive did not answer in 30 s [sha256 ")),
-            .once(.hasPrefix("check for issues done: 6 files \u{2014} 6 checked: 1 with issues (1 significant),"
-                             + " 3 with none found, 1 not checked, 1 failed"))
+            .once(.hasPrefix("check for issues done: 6 files \u{2014} 4 checked: 1 with issues (1 significant),"
+                             + " 3 with none found; 1 not checked, 1 failed"))
         ) {
             let job = start(center, files, J.checker(sounds, headers: headers, calls: calls))
             await job?.task?.value

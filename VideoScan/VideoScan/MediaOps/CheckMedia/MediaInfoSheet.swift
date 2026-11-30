@@ -123,6 +123,7 @@ struct MediaInfoSheet: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Issues").font(.callout.weight(.semibold))
                 IssuesSectionView(store: store, digest: request.contentDigest,
+                                  card: request.record.mediaReportCard, fileSizeBytes: request.record.sizeBytes,
                                   onFix: request.onRepair.map { repair in { _ in handOff { repair(nil) } } },
                                   font: .callout)
             }

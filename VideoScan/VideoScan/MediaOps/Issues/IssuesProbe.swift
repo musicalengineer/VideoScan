@@ -12,8 +12,8 @@
 //
 // A TOOL FAILURE IS NOT A VERDICT (hard rule 1). ffprobe's answer is read
 // by `classify`, and only one ending is evidence about the FILE: it ran,
-// exited non-zero, said why, the words do not blame the drive, and the file
-// can still be read. A probe that could not start, timed out, answered
+// exited non-zero, its words blame the file's contents (an allowlist), and
+// the file can still be read. A probe that could not start, timed out, answered
 // something unreadable, or failed because the drive went away is
 // `toolFailed`: the structure run is `failed` with the reason and no issue.
 //
@@ -58,20 +58,15 @@ enum IssuesProbe {
 
     static let headerDeadlineSeconds = 30.0
 
-    /// ffprobe words that blame the way to the file, not the file: a drive
-    /// that went away, a consent that was not given. Lowercase.
-    static let driveComplaints = [
-        "input/output error", "no such file", "operation timed out", "permission denied",
-        "operation not permitted", "device not configured", "resource temporarily unavailable",
-    ]
-
-    static func blamesTheDrive(_ stderr: String) -> Bool {
-        let words = stderr.lowercased()
-        return driveComplaints.contains { words.contains($0) }
-    }
-
     /// How a finished ffprobe is read. Pure. `refused` here still needs the
     /// caller's "the file can be read" check (`header` makes it).
+    ///
+    /// AN ALLOWLIST: a non-zero exit is the file's refusal only when
+    /// ffprobe's words blame the file's CONTENTS — the one classifier Verify
+    /// uses (`VerifyVideoRules.stderrBlamesContent`, rule 4). Anything else
+    /// — no words, the drive, memory, descriptors, words nobody has seen —
+    /// is the tool's trouble. The path is removed before the words are read:
+    /// a folder can be named like a complaint.
     static func classify(_ r: ProcessRunner.Result, deadlineSeconds: Double = headerDeadlineSeconds) -> Header {
         if !r.launched { return .toolFailed(reason: "could not start ffprobe") }
         if r.exitCode == 0 {
@@ -81,8 +76,13 @@ enum IssuesProbe {
             return .facts(facts)
         }
         if r.timedOut { return .toolFailed(reason: "the drive did not answer in \(Int(deadlineSeconds)) s") }
-        if blamesTheDrive(r.stderr) {
-            return .toolFailed(reason: "ffprobe could not reach the file (exit \(r.exitCode)): the drive may be unavailable")
+        if r.stderr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return .toolFailed(reason: "ffprobe exited \(r.exitCode) and gave no reason")
+        }
+        guard VerifyVideoRules.stderrBlamesContent(StructureDetector.wordsWithoutPaths(r.stderr)) else {
+            // Its first words, when they can be quoted without a path ("Input/output error" cannot: a slash).
+            let said = StructureDetector.firstWords(r.stderr).map { ": \($0)" } ?? ""
+            return .toolFailed(reason: "ffprobe exited \(r.exitCode) and did not blame the file\(said)")
         }
         return .refused(exitStatus: r.exitCode, stderr: r.stderr)
     }

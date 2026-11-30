@@ -18,8 +18,9 @@
 // finishes while the Inspector or the sheet is open appears without a
 // re-select.
 //
-// COLOURS (design §2): broken red, significant orange, minor yellow; a note
-// is secondary text. A file with no issue gets a grey dot, not a green one:
+// COLOURS (design §2): broken red, significant orange, minor yellow — as a
+// DOT beside each row, the words in the primary colour (yellow text cannot
+// be read on a light background; review 2026-11-30); a note is secondary text. A file with no issue gets a grey dot, not a green one:
 // "nothing found" by detectors that are still preliminary is not a clean
 // bill of health.
 //
@@ -115,6 +116,24 @@ struct IssuesSectionModel: Equatable {
                    isPreliminary: row.isPreliminary)
     }
 
+    /// The runs to show NOW: the stored ones, with the report card's run
+    /// taken from the card as the record holds it at this moment. Verify can
+    /// be run again after a check; the list must not show an older card's
+    /// rows above the newer card (review 2026-11-30). A file nothing has
+    /// checked stays "Not checked yet": a card alone does not make a list.
+    /// Pure; O(rows of one card).
+    static func currentRuns(stored: [DetectorRun], card: MediaReportCard?, fileSizeBytes: Int64) -> [DetectorRun] {
+        guard !stored.isEmpty, let card else { return stored }
+        let current = CheckMediaIssueAdapter.run(card, fileSizeBytes: fileSizeBytes)
+        if let index = stored.firstIndex(where: { $0.detector == CheckMediaIssueAdapter.name }) {
+            guard stored[index] != current else { return stored }
+            var runs = stored
+            runs[index] = current
+            return runs
+        }
+        return stored + [current]
+    }
+
     /// Broken red, significant orange, minor yellow; nil (no colour) for a
     /// note and for no issue at all.
     static func color(_ severity: IssueSeverity?) -> Color? {
@@ -143,13 +162,18 @@ struct IssuesSectionView: View {
     @ObservedObject var store: IssueRunStore
     /// The selected file's whole-file digest (CatalogCommit.digest), nil = none.
     let digest: String?
+    /// The record's report card as it is now, and the file's size: the
+    /// card's rows are read from it at display time (never an older run's).
+    var card: MediaReportCard?
+    var fileSizeBytes: Int64 = 0
     /// Starts a fix verb (the host opens Repair…). nil = the fix is shown as words.
     var onFix: ((String) -> Void)?
     var font: Font = .system(size: 11)
 
     var body: some View {
         // O(1) by digest; the list is this one file's few runs.
-        let model = IssuesSectionModel(list: store.list(for: digest))
+        let runs = IssuesSectionModel.currentRuns(stored: store.runs(for: digest), card: card, fileSizeBytes: fileSizeBytes)
+        let model = IssuesSectionModel(list: IssueList(runs: runs))
         VStack(alignment: .leading, spacing: 5) {
             header(model)
             ForEach(model.rows) { row in
@@ -202,11 +226,18 @@ struct IssuesSectionView: View {
 
     private func issueRow(_ row: IssuesSectionModel.Row) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(row.text)
-                .foregroundStyle(IssuesSectionModel.color(row.severity) ?? Color.primary)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .help(row.help)
+            // The colour is a dot; the words stay in the primary colour (yellow text cannot be read on white).
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Circle()
+                    .fill(IssuesSectionModel.color(row.severity) ?? Color.secondary.opacity(0.4))
+                    .frame(width: 7, height: 7)
+                    .accessibilityLabel(row.severity.rawValue)
+                Text(row.text)
+                    .foregroundStyle(.primary)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .help(row.help)
             if let verb = row.fixVerb, let onFix {
                 Button(verb + "\u{2026}") { onFix(verb) }
                     .buttonStyle(.link)

@@ -76,6 +76,39 @@ enum StructureWords {
         return words.isEmpty ? noReason : String(words.prefix(maxQuotedCharacters))
     }
 
+    /// Every line of ffprobe's stderr with its log prefix and any path
+    /// removed: what a classifier may read. A path is the user's own words
+    /// (a folder can be named "No Such File Yet"), never the tool's.
+    static func withoutPaths(_ stderr: String) -> String {
+        stderr.split(whereSeparator: \.isNewline)
+            .map { withoutPath(withoutLogPrefix($0.trimmingCharacters(in: .whitespaces))) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n")
+    }
+
+    /// True when `text` holds a path that STARTS a word: "/Volumes/…" or
+    /// "~/Movies/…" at the start, or after a space, a quote or a bracket. A
+    /// slash inside a word ("30000/1001") is not a path.
+    static func holdsAbsolutePath(_ text: String) -> Bool {
+        let starts: Set<Character> = [" ", "'", "\"", "(", "\u{201C}", "\u{2018}"]
+        var previous: Character?, beforeThat: Character?
+        for character in text {
+            if character == "/" {
+                if previous == nil || starts.contains(previous ?? " ") { return true }
+                if previous == "~", beforeThat == nil || starts.contains(beforeThat ?? " ") { return true }
+            }
+            beforeThat = previous
+            previous = character
+        }
+        return false
+    }
+
+    /// `text` with its path removed when it holds one that starts a word;
+    /// otherwise unchanged (another analyzer's sentence, quoted as it is).
+    static func withoutAbsolutePath(_ text: String) -> String {
+        holdsAbsolutePath(text) ? withoutPath(text) : text
+    }
+
     /// "[mov,mp4,m4a,3gp,3g2,mj2 @ 0x14f6a0b70] words" → "words".
     static func withoutLogPrefix(_ line: String) -> String {
         var rest = Substring(line)

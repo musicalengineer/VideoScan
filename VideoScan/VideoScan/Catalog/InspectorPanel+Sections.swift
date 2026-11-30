@@ -218,6 +218,7 @@ extension InspectorPanel {
         if let issueRuns {
             inspectorSection("Issues", systemImage: "exclamationmark.bubble") {
                 IssuesSectionView(store: issueRuns, digest: contentDigest,
+                                  card: rec.mediaReportCard, fileSizeBytes: rec.sizeBytes,
                                   onFix: onFixIssue.map { fix in { verb in fix(rec, verb) } })
             }
             .accessibilityIdentifier("inspector.issues")
