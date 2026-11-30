@@ -82,7 +82,7 @@ Structure v2 (2026-11-30, after the first run on all 6,029 files):
 - **No variable-frame-rate note**: it fired on 1,401 of 5,050 files.
 - **Size against described media cannot tell a reference movie from a truncated file.** A reference movie's header holds its whole sample table, so its streams state megabits the file does not hold: all 49 in the corpus describe more than 10× their size, and ffprobe's trace shows an alias data reference to another file in every one (a 166 KB file describing 212 MB is the ordinary shape). A "most of it is missing" rule on that ratio would be wrong 49 times out of 49; it needs the data reference itself (`dref`), which the header probe does not report.
 
-## 6. Storage — FOR RICK'S APPROVAL (replaces `sound_grades`; schema 18 in one bump with `av_sync_results`, already approved)
+## 6. Storage — APPROVED 2026-11-30, built (replaces `sound_grades`; schema 18 in one bump with `av_sync_results`, already approved)
 
 ```sql
 -- One row per content per detector: what that detector found, and with which version.
