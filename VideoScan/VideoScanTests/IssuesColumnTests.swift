@@ -471,3 +471,41 @@ struct IssuesColumnSensorTests {
         for token in ["IssueList", "issueRuns", "runs(for", "store."] { #expect(!body.contains(token), "the sort key reads \(token)") }
     }
 }
+
+
+// MARK: - REVIEW 2026-11-30 (the reviewer's tests: red on 2a6778e97, green since)
+
+@Suite("Catalog Issues column — review 2026-11-30", .serialized)
+@MainActor
+struct IssuesColumnReviewTests {
+
+    @Test("RED IssuesSectionView.swift:181 / IssueRunStore.swift:260 — after a reload that FAILS the column is blank, yet the Inspector's two steps still show the rows read before the failure for the same digest")
+    func theInspectorAgreesWithABlankCell() async throws {
+        let scene = try CutoverScene.make("issues_review_inspector"); defer { scene.cleanup() }
+        let (store, views) = try await launch(scene)
+        let d = try digest(scene, .healthy)
+        #expect(store.record(run("structure"), for: d) == .recorded(attempts: 1))
+        if let committer = scene.model.catalogCutover.committer { await committer.repository.close() }
+        #expect(await store.load() != nil && !views.isKnown)
+        let cell = CatalogIssuesCellModel(store: views, digest: d, card: nil, fileSizeBytes: 0)
+        #expect(cell.help == CatalogIssuesCellModel.unknownHelp && cell.dot == nil)
+        // IssuesSectionView.body, line for line.
+        let runs = IssuesSectionModel.currentRuns(stored: views.runs(for: d), card: nil, fileSizeBytes: 0)
+        let inspector = IssuesSectionModel(list: IssueList(runs: runs), storedKnown: views.isKnown)
+        #expect(inspector.headline == IssuesSectionModel.unknownHeadline,
+                "the Inspector says '\(inspector.headline)' where the column says '\(cell.help)'")
+        #expect(!inspector.isChecked, "rows read before the failed reload are shown as a fact")
+    }
+
+    @Test("RED IssueRunStore.swift:281 — a session-only check evicted from the session keeper (cap 2,000) keeps its sort key: the row sorts as 'broken' while its cell is not checked")
+    func anEvictedSessionCheckKeepsNoKey() {
+        let keeper = IssueStore()
+        let store = IssueRunStore()
+        store.adopt(keeper: keeper, changes: keeper.changes)
+        store.follow(rows: keeper.rowChanges, stored: { keeper.storedDigests }, sortKeys: IssueSortKeyBoard())
+        for n in 1...(SessionIssueRuns.cap + 1) { _ = store.keep([run("structure", [.broken])], for: hex(n)) }
+        #expect(store.cell(for: hex(1)) == .notChecked, "the oldest check was evicted")
+        #expect(store.sortKeys.key(for: hex(1)) == store.cell(for: hex(1)).sortKey, "the key outlived the check it was made from")
+        #expect(store.sortKeys.count == SessionIssueRuns.cap)
+    }
+}

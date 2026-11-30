@@ -41093,10 +41093,12 @@
       "suites": [
         "IssuesCellTests",
         "IssuesBackfillRulesTests",
-        "IssuesCellScaleTests"
+        "IssuesCellScaleTests",
+        "IssuesCellReviewTests"
       ],
       "tests": [
         "aliveVolume",
+        "aPartlyFailedCheckIsNotTheGreyOfNoneFound",
         "batch",
         "cellFromRuns",
         "dots",
@@ -41117,10 +41119,12 @@
         "IssuesColumnTests",
         "IssuesColumnStoreTests",
         "IssuesColumnScaleTests",
-        "IssuesColumnSensorTests"
+        "IssuesColumnSensorTests",
+        "IssuesColumnReviewTests"
       ],
       "tests": [
         "aFailedReloadBlanksTheColumn",
+        "anEvictedSessionCheckKeepsNoKey",
         "aRefusedRecheckNeverRevivesRowsFromBeforeAFailedReload",
         "cellEqualsTheInspectorsList",
         "dots",
@@ -41132,6 +41136,7 @@
         "poisonedRowAndSessionOnly",
         "sortThroughTheKeyPath",
         "theCellUsesTheCurrentReportCard",
+        "theInspectorAgreesWithABlankCell",
         "theWiring",
         "unknownAndNoDigest",
         "unknownStoreHasNoKeys"
@@ -41143,16 +41148,20 @@
       "stage": "unit",
       "suites": [
         "IssuesBackgroundJobTests",
+        "IssuesBackgroundStopPauseTests",
         "IssuesBackgroundWriterTests",
         "IssuesBackgroundScaleTests",
-        "IssuesBackgroundSensorTests"
+        "IssuesBackgroundSensorTests",
+        "IssuesBackgroundReviewTests"
       ],
       "tests": [
         "aByHandGradeIsNotReplaced",
         "aByHandGradeStoredMidPassStays",
+        "aContentReadAtAnotherCopyIsNotCountedUnread",
         "acrossAViewerMasterFlip",
         "anotherCopyIsReadWhenTheFirstCannotBe",
         "aPassThenNothingIsDue",
+        "aToolFailureOnOneCopyTriesTheByteCopy",
         "audioOnlyIsNotDecoded",
         "batches",
         "disappearsMidPass",
@@ -41164,12 +41173,14 @@
         "oneAttemptAPass",
         "oneEngine",
         "oneJobThroughTheCenter",
+        "pauseBetweenFiles",
         "planningAHundredThousand",
         "poisonedRowIsRepaired",
         "refusals",
         "registryAndWiring",
         "replacedDuringTheRead",
         "silentVolumeStoresNothing",
+        "stopMidSoundRoundStoresWhatIsComplete",
         "stopWhileWaitingForAVolume",
         "twoSilencesThenAnAnswer",
         "unreachableIsNotAnAttempt",
@@ -44048,9 +44059,9 @@
           "reason": "first gauntlet run pending: runs MLX on the GPU in the test host (a few-kilobyte SigLIP built by the test, no weights, no HOME dependence); no MLX suite has run under the Runner's confined home yet \u2014 unblock after one green deep run; runs in the nightly all-tests and coverage passes"
         }
       ],
-      "expected_floor": 4413,
+      "expected_floor": 4419,
       "name": "unit",
-      "package_expected_floor": 1404,
+      "package_expected_floor": 1405,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",
@@ -44217,7 +44228,8 @@
         "VideoScanCoreTests.IssueRunUnreadableWordsReviewTests",
         "VideoScanCoreTests.IssuesCellTests",
         "VideoScanCoreTests.IssuesBackfillRulesTests",
-        "VideoScanCoreTests.IssuesCellScaleTests"
+        "VideoScanCoreTests.IssuesCellScaleTests",
+        "VideoScanCoreTests.IssuesCellReviewTests"
       ],
       "selectors": [
         "VideoScanTests/AVKitLinkSensorTests",
@@ -44934,10 +44946,13 @@
         "VideoScanTests/IssuesColumnStoreTests",
         "VideoScanTests/IssuesColumnScaleTests",
         "VideoScanTests/IssuesColumnSensorTests",
+        "VideoScanTests/IssuesColumnReviewTests",
         "VideoScanTests/IssuesBackgroundJobTests",
         "VideoScanTests/IssuesBackgroundWriterTests",
         "VideoScanTests/IssuesBackgroundScaleTests",
-        "VideoScanTests/IssuesBackgroundSensorTests"
+        "VideoScanTests/IssuesBackgroundSensorTests",
+        "VideoScanTests/IssuesBackgroundReviewTests",
+        "VideoScanTests/IssuesBackgroundStopPauseTests"
       ]
     },
     {

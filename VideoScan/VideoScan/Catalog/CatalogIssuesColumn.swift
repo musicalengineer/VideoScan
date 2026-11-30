@@ -2,7 +2,8 @@
 // The Catalog table's "Issues" column (docs/design/issues.md §8.3): a
 // coloured dot and the count for each file's content — minor yellow,
 // significant orange, broken red; grey when a detector looked and found
-// none; nothing at all for a file nothing has looked at — with the list's
+// none (a HOLLOW grey when another detector could not check); nothing at all
+// for a file nothing has looked at — with the list's
 // headline as the tooltip, sortable worst first.
 //
 // THREE PIECES, each small:
@@ -176,7 +177,7 @@ struct CatalogIssuesCellModel: Equatable {
         case .red: IssuesSectionModel.color(.broken) ?? .red
         case .orange: IssuesSectionModel.color(.significant) ?? .orange
         case .yellow: IssuesSectionModel.color(.minor) ?? .yellow
-        case .grey: Color.secondary.opacity(0.4)
+        case .grey, .greyHollow: Color.secondary.opacity(0.4)
         }
     }
 }
@@ -195,8 +196,14 @@ struct CatalogIssuesCell: View {
         let model = CatalogIssuesCellModel(store: store, digest: digest, card: card, fileSizeBytes: fileSizeBytes)
         HStack(spacing: 4) {
             if let dot = model.dot {
-                Circle().fill(CatalogIssuesCellModel.color(dot)).frame(width: 8, height: 8)
-                    .accessibilityLabel(dot.rawValue)
+                // Hollow: nothing found by what looked, but a detector could not check (the tooltip names it).
+                if dot == .greyHollow {
+                    Circle().strokeBorder(Color.secondary.opacity(0.7), lineWidth: 1.5).frame(width: 8, height: 8)
+                        .accessibilityLabel("partly checked")
+                } else {
+                    Circle().fill(CatalogIssuesCellModel.color(dot)).frame(width: 8, height: 8)
+                        .accessibilityLabel(dot.rawValue)
+                }
             }
             Text(model.text)
                 .font(CatalogTableFonts.compact)

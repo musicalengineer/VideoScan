@@ -643,8 +643,85 @@ struct IssuesBackgroundJobTests {
         await latch.signal()
         await held.task?.value
         #expect(held.state == .cancelled && held.subtitle.hasPrefix("Stopped"))
+        // Stopped inside its first read: nothing was answered, so nothing is stored and every content is "not reached".
+        #expect(session.store.contentCount == 0 && held.batchesWritten == 0)
+        #expect(held.totals.stopped == held.totals.planned && held.totals.checked == 0 && held.totals.failed == 0)
+        #expect(held.subtitle.contains("\(held.totals.planned) not reached"))
         #expect(held.kind == .checkIssues && held.kind.writesCatalog)
         #expect(AnalyzeCycler.issues.isPausable && !AnalyzeCycler.issues.autoRunsToday && AnalyzeCycler.jobBacked.contains(.issues))
+        await session.close()
+    }
+}
+
+// MARK: - Stop and Pause
+
+@Suite("Issues in the background — Stop and Pause", .serialized)
+@MainActor
+struct IssuesBackgroundStopPauseTests {
+
+    @Test("Stop in the middle of the sound round with a batch waiting: what is complete is stored (one batch), then the pass stops — no sound run of the read that was cut")
+    func stopMidSoundRoundStoresWhatIsComplete() async throws {
+        let session = try await launch("issues_bg_stop_sound"); defer { session.scene.cleanup() }
+        let plan = session.plan()
+        let latch = try await J.latch()
+        let log = RequestLog()
+        let canned = engine(log)
+        let gate = J.held(latch)
+        let job = session.job()
+        // Every header answers; the FIRST sound read waits until the test lets it go.
+        job.checker = { request, control, progress in
+            if request.listens { _ = try await gate(request, control, progress) }
+            return try await canned(request, control, progress)
+        }
+        let before = session.generation
+        job.start()
+        try await waitUntil { job.soundReads == 1 }
+        #expect(job.headerReads == plan.items.count && job.batchesWritten == 0, "the header answers are still waiting for their batch")
+        #expect(session.store.contentCount == 0 && session.generation == before)
+        job.cancel()
+        await job.task?.value
+        await latch.signal()
+        #expect(job.state == .cancelled)
+        #expect(job.batchesWritten == 1 && session.generation == before + 1, "the deliberate rule: flush what is complete, then stop")
+        for item in plan.items {
+            #expect(session.store.runs(for: item.digest).map(\.detector) == ["structure"], "the header answer is kept; no sound run")
+            #expect(session.store.needs("sound", currentVersion: SoundGradeReport.currentAnalyzerVersion, for: item.digest), "still due")
+        }
+        #expect(job.totals.checked == plan.items.count && job.totals.notStored == 0, "\(job.subtitle)")
+        #expect(session.scene.sandbox.catalogLogText().contains("Issues (background): OUTCOME stopped at "))
+        await session.close()
+    }
+
+    @Test("Pause takes effect between files: the read in flight finishes, no further file is opened and nothing more is asked of the drive until Resume — then the pass finishes")
+    func pauseBetweenFiles() async throws {
+        let session = try await launch("issues_bg_pause"); defer { session.scene.cleanup() }
+        let plan = session.plan()
+        try #require(plan.items.count >= 2)
+        let latch = try await J.latch()
+        let log = RequestLog()
+        let canned = engine(log)
+        let gate = J.held(latch)
+        let first = RequestCounter()
+        let job = session.job()
+        job.checker = { request, control, progress in
+            if first.bump() == 1 { _ = try await gate(request, control, progress) }
+            return try await canned(request, control, progress)
+        }
+        job.start()
+        try await waitUntil { job.headerReads == 1 }
+        #expect(job.canPause)
+        job.pause()
+        #expect(job.isPaused && job.subtitle.hasPrefix("Pausing after the current file"))
+        await latch.signal()                                   // the read in flight finishes
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(job.headerReads == 1 && log.all.count == 1, "paused: no second file was opened (\(log.all.count))")
+        #expect(job.state == .running && job.isPaused && session.store.contentCount == 0, "nothing is written while paused before a batch is due")
+        job.pause()                                            // idempotent
+        job.resume()
+        #expect(!job.isPaused)
+        await job.task?.value
+        guard case .finished = job.state else { Issue.record("expected finished: \(job.state)"); return }
+        #expect(job.totals.checked == plan.items.count && log.all.count == plan.items.count * 2)
         await session.close()
     }
 }
@@ -893,5 +970,54 @@ struct IssuesBackgroundSensorTests {
         let job = try SourceTree.appCode(named: "Issues/IssuesBackgroundJob.swift")
         #expect(job.contains("IssuesBackgroundJob(store: model.issueStore"))
         #expect(job.contains("$0.state.isActive && $0 is IssuesBackgroundJob"), "one pass at a time")
+    }
+}
+
+
+// MARK: - REVIEW 2026-11-30 (the reviewer's tests: red on 2a6778e97, green since)
+
+@Suite("Issues in the background — review 2026-11-30", .serialized)
+@MainActor
+struct IssuesBackgroundReviewTests {
+
+    @Test("RED IssuesBackgroundJob.swift:639 (and :627) — a volume left in the SOUND round lists its held files twice: a content then read and STORED at its copy on another drive is still counted 'not read', and is missing from 'checked'")
+    func aContentReadAtAnotherCopyIsNotCountedUnread() async throws {
+        let session = try await launch("issues_review_left_twice"); defer { session.scene.cleanup() }
+        let shared = try digest(session, .curatedConflictA)
+        let twins = try #require(session.plan().items.first { $0.digest == shared }?.copies)
+        try #require(twins.count == 2 && twins[0].filename != twins[1].filename)
+        // The second copy lives on another drive.
+        let moved = try #require(session.model.records.first { $0.id == twins[1].recordID })
+        moved.fullPath = "/Volumes/OtherDrive/\(moved.filename)"
+        let plan = session.plan()
+        let n = plan.items.count
+        try #require(plan.items.first { $0.digest == shared }?.copies.first?.recordID == twins[0].recordID, "the first drive's copy is read first")
+        // Every file on the first drive runs to the probe's deadline; the other drive answers.
+        let quiet = Dictionary(session.model.records.filter { $0.id != moved.id }.map { ($0.filename, silent) },
+                               uniquingKeysWith: { a, _ in a })
+        let job = session.job(headers: quiet)
+        job.silenceLimit = n + 1          // every header probe is held; the volume is left on the first read of the sound round
+        await session.run(job)
+        #expect(session.store.runs(for: shared).count == 2, "read and stored at the copy on the other drive")
+        #expect(job.totals.checked == 1, "a stored content is a checked one: \(words(job.state))")
+        #expect(job.totals.volumeSilent == n - 1, "a content that was read is not 'not read': \(words(job.state))")
+        let left = job.problems.first { $0.words.contains(IssueBackfillRules.volumeSilentWords) }?.words ?? ""
+        #expect(left.contains("\(n) file(s) there were left"), "each file is listed once: \(left)")
+        await session.close()
+    }
+
+    @Test("RED IssuesBackgroundJob.swift:573 — the tool fails on the first copy while its drive is there: the readable byte copy is never tried and the CONTENT takes a failed attempt (three passes and it is given up)")
+    func aToolFailureOnOneCopyTriesTheByteCopy() async throws {
+        let session = try await launch("issues_review_tool_copy"); defer { session.scene.cleanup() }
+        let shared = try digest(session, .curatedConflictA)
+        let copies = try #require(session.plan().items.first { $0.digest == shared }?.copies.map(\.filename))
+        try #require(copies.count == 2 && copies[0] != copies[1])
+        let log = RequestLog()
+        let bad = IssuesProbe.Header.toolFailed(reason: "ffprobe exited 1 and did not blame the file: Input/output error")
+        await session.run(session.job(log, headers: [copies[0]: bad]))
+        #expect(log.all.contains { ($0.path as NSString).lastPathComponent == copies[1] }, "the byte copy that can be read is opened")
+        #expect(session.store.stored(for: shared, detector: "structure")?.outcome == "looked",
+                "any copy's bytes are the content's: \(String(describing: session.store.stored(for: shared, detector: "structure")))")
+        await session.close()
     }
 }

@@ -85,6 +85,8 @@ final class SessionIssueRuns: IssueRunStoring {
     private var byDigest: [String: [String: DetectorRun]] = [:]
     /// Oldest first.
     private var order: [String] = []
+    /// The digests the LAST `set` evicted at the cap (their runs are gone).
+    private(set) var lastEvicted: [String] = []
 
     var count: Int { byDigest.count }
 
@@ -100,6 +102,7 @@ final class SessionIssueRuns: IssueRunStoring {
 
     @discardableResult
     func set(_ runs: [DetectorRun], for digest: String) -> String? {
+        lastEvicted = []
         guard !runs.isEmpty else { return nil }
         let digest = digest.lowercased()            // letter case is not identity (the seam's contract)
         var held = byDigest[digest] ?? [:]
@@ -117,6 +120,7 @@ final class SessionIssueRuns: IssueRunStoring {
         if order.count > Self.cap {
             // One pass, however far over: removeFirst(n) is O(count) once.
             let excess = order.count - Self.cap
+            lastEvicted = Array(order.prefix(excess))
             for evicted in order.prefix(excess) { byDigest[evicted] = nil }
             order.removeFirst(excess)
         }
@@ -257,11 +261,14 @@ final class IssueRunStore: ObservableObject {
     func runs(for digest: String?) -> [DetectorRun] {
         guard let digest, !digest.isEmpty else { return [] }
         let key = digest.lowercased()
+        // ONE "known" rule for every reader (the column, the Inspector, Get Info): when the keeper does
+        // not know what is stored (its table is unread, or a reload failed) the rows it still holds are
+        // NOT answered — only what this session measured itself is a fact (`knows`; review 2026-11-30,
+        // Codex #410 F2).
+        guard keeper.isKnown else { return unsaved.runs(for: key) }
         guard unsaved.holds(key) else { return keeper.runs(for: digest) }
-        // This session's own runs, over what is stored WHILE that is known. When the keeper does not know
-        // what is stored (a reload failed), the rows it still holds are not mixed in: only what was
-        // measured here is shown as a fact (Codex #410 F2).
-        return SessionIssueRuns.merged(stored: keeper.isKnown ? keeper.runs(for: digest) : [], own: unsaved.runs(for: key))
+        // This session's own runs, laid over what is stored by the one replacement rule.
+        return SessionIssueRuns.merged(stored: keeper.runs(for: digest), own: unsaved.runs(for: key))
     }
 
     /// The list a view shows for the file's current digest.
@@ -279,6 +286,8 @@ final class IssueRunStore: ObservableObject {
             // ONLY this session's own runs are held; what is stored is merged in when the content is read
             // (`runs(for:)`), so the one replacement rule is still applied against the stored answers.
             unsaved.set(runs, for: key)
+            // A check evicted at the session cap is no longer shown: its sort key goes with it.
+            for evicted in unsaved.lastEvicted { refreshSortKey(evicted) }
             // A session-only check sorts as it shows. (A run the keeper TOOK moves its key through the
             // keeper's own row change — `follow` — so a kept write costs no extra lookup here.)
             refreshSortKey(key)

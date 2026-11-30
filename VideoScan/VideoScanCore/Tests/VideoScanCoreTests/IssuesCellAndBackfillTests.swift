@@ -62,6 +62,7 @@ struct IssuesCellTests {
             ("not checked", .notChecked),
             ("nothing looked", IssueCell(runs: [run("structure", outcome: .failed(reason: "x"))])),
             ("none", IssueCell(runs: [run("structure")])),
+            ("partly", IssueCell(runs: [run("structure"), run("sound", outcome: .failed(reason: "x"))])),
             ("1 minor", IssueCell(runs: [run("sound", [.minor])])),
             ("3 minor", IssueCell(runs: [run("sound", [.minor, .minor, .minor])])),
             ("1 significant", IssueCell(runs: [run("sound", [.significant])])),
@@ -71,7 +72,12 @@ struct IssuesCellTests {
         ]
         let sorted = cells.shuffled().sorted { $0.1.sortKey < $1.1.sortKey }.map(\.0)
         #expect(sorted == ["4 broken", "1 broken", "2 significant", "1 significant", "3 minor", "1 minor",
-                           "none", "nothing looked", "not checked"])
+                           "none", "partly", "nothing looked", "not checked"])
+        // Rick 2026-11-30: partly checked is a HOLLOW grey dot; a detector that does not apply is not a failure.
+        #expect(IssueCell(runs: [run("structure"), run("sound", outcome: .failed(reason: "x"))]).dot == .greyHollow)
+        #expect(IssueCell(runs: [run("structure"), run("sound", outcome: .notApplicable(reason: "video only"))]).dot == .grey)
+        #expect(IssueCell(runs: [run("structure", [.minor]), run("sound", outcome: .failed(reason: "x"))]).dot == .yellow,
+                "an issue keeps its colour")
         #expect(IssueCell.notChecked.sortKey == IssueCell.notCheckedSortKey)
         // A count past the stride never spills into the next rank.
         let huge = IssueCell(worst: .minor, count: 5_000_000, checked: true, looked: true)
@@ -190,5 +196,20 @@ struct IssuesCellScaleTests {
         #expect(order < .seconds(1), "ordering 100k reads twice took \(order)")
         #expect(header.count == n && sound.count == n)
         #expect(items[sound[0]].sizeBytes <= items[sound[n - 1]].sizeBytes)
+    }
+}
+
+
+// MARK: - REVIEW 2026-11-30 (the reviewer's test: red on 2a6778e97, green since)
+
+struct IssuesCellReviewTests {
+
+    @Test("RED IssueCell.swift:79 — one detector looked, another could NOT check: the cell is the same bare grey dot as a file every detector cleared (the list's own headline refuses to say 'No issues found' alone)")
+    func aPartlyFailedCheckIsNotTheGreyOfNoneFound() {
+        let clean = IssueCell(runs: [run("structure"), run("sound")])
+        let partly = IssueCell(runs: [run("structure"), run("sound", outcome: .failed(reason: "ffmpeg could not decode the sound (exit 1)"))])
+        #expect(IssueList(runs: [run("structure"), run("sound", outcome: .failed(reason: "x"))]).headline != "No issues found")
+        #expect((partly.dot, partly.text) != (clean.dot, clean.text), "what is drawn cannot be told from 'none found'")
+        #expect(partly.sortKey != clean.sortKey, "and it sorts among the files with none found")
     }
 }

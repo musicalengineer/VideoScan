@@ -52,11 +52,20 @@
 // volumes. A volume that is not mounted is not read: its contents are
 // counted "drive not connected" — not an attempt, not a failure.
 //
+// WHAT TIES A RUN TO ITS DIGEST: the stamp the digest was taken under must
+// vouch for the file before the read and again after it. A row whose digest
+// has NO stamp (it came from an archive fixity) is vouched for as it is by
+// the verb (`AVSyncJob.realVouch`): for such rows the size check — the file
+// is still the catalogued size, before and after the read — is what ties
+// the run to the digest.
+//
 // A FILE THAT CANNOT BE READ NOW IS NOT A FAILED ATTEMPT: not reachable,
 // missing at its path, another size than the catalog's, a stamp that no
 // longer vouches for the digest, changed during the read, or its drive gone
 // mid-pass — each is counted and nothing is stored. A FAILED run is stored
-// only when the tool tried and could not finish (the engine's `failed`);
+// only when the tool tried and could not finish (the engine's `failed`) —
+// and, for a header the tool could not read, only at the LAST copy of the
+// content that can be reached (any copy's bytes are the content's);
 // the store counts attempts, and after IssueRunNeed.attemptLimit the
 // content is left with its failed row.
 //
@@ -364,16 +373,21 @@ final class IssuesBackgroundJob: @MainActor MediaFileOperationJob, MediaFileOper
     /// copy's reason (said once).
     private func giveUpOnCopy(_ index: Int, _ fate: Fate, _ words: String?) async {
         if let file = chosen[index], let words, firstRefusal[index] == nil { firstRefusal[index] = (fate, words, file.filename) }
-        let oldRoot = root(of: index)
-        if await moveToNextCopy(index) {
-            if let oldRoot { addPlanned(-1, root: oldRoot) }
-            if let newRoot = root(of: index) { addPlanned(1, root: newRoot) }
-            requeue.append(index)
-            return
-        }
+        if await moveToAnotherCopy(index) { return }
         let first = firstRefusal[index]
         settle(index, first?.fate ?? fate)
         if let first { addProblem(first.name, "not read: \(first.words)") }
+    }
+
+    /// Point the content at its next readable copy and queue it for a
+    /// follow-up group of the same round. False when there is no other copy.
+    private func moveToAnotherCopy(_ index: Int) async -> Bool {
+        let oldRoot = root(of: index)
+        guard await moveToNextCopy(index) else { return false }
+        if let oldRoot { addPlanned(-1, root: oldRoot) }
+        if let newRoot = root(of: index) { addPlanned(1, root: newRoot) }
+        requeue.append(index)
+        return true
     }
 
     /// One content more (or less) is this volume's to read; its lane is made on first use.
@@ -528,14 +542,19 @@ final class IssuesBackgroundJob: @MainActor MediaFileOperationJob, MediaFileOper
         return true
     }
 
-    /// The one call into the engine for this file, holding a decode slot
-    /// (sound round) and the volume's gate. nil when the job stopped.
+    /// The one call into the engine for this file, holding the volume's
+    /// gate and (sound round) a decode slot. nil when the job stopped.
     private func readUnderGate(_ index: Int, file: AVSyncSide, root: String, round: Round) async -> IssuesProbe.Answer? {
+        // The volume's gate FIRST, then a decode slot: a lane queued behind another job's drive must not
+        // sit on one of the few decode slots while it waits (review 2026-11-30).
+        guard let permits = await acquireGates(for: file.path) else { return nil }
         if round == .sound {
-            guard await waitForDecodeSlot() else { return nil }
+            guard await waitForDecodeSlot() else {
+                await releaseGates(permits)
+                return nil
+            }
         }
         defer { if round == .sound { decoding -= 1 } }
-        guard let permits = await acquireGates(for: file.path) else { return nil }
         reading[root] = file.filename
         let request = IssuesProbe.Request(path: file.path, fileSizeBytes: file.sizeBytes, card: items[index].card, policy: policy,
                                           asked: .inBackground, listens: round == .sound)
@@ -574,8 +593,20 @@ final class IssuesBackgroundJob: @MainActor MediaFileOperationJob, MediaFileOper
             await driveLeft(root: root, from: [index] + rest)
             return false
         }
+        // The TOOL could not read this copy's header (the structure run failed — never a verdict about the
+        // file): any copy's bytes are the content's, so the next readable copy is tried first. The failure
+        // is stored — one attempt — only when the last copy that can be reached fails too.
+        if Self.headerToolFailed(answer), await moveToAnotherCopy(index) { return true }
         keep(entry, answer: answer, file: file)
         return true
+    }
+
+    /// True when the header probe itself failed as a tool (the structure
+    /// detector's run is `failed` only then: IssuesProbe.answer).
+    nonisolated static func headerToolFailed(_ answer: IssuesProbe.Answer) -> Bool {
+        guard let structure = answer.runs.first(where: { $0.detector == IssueDetectors.structure }) else { return false }
+        if case .failed = structure.outcome { return true }
+        return false
     }
 
     /// An answer joins the next batch; a file with a failed detector or an issue is said.
@@ -624,7 +655,7 @@ final class IssuesBackgroundJob: @MainActor MediaFileOperationJob, MediaFileOper
     private func driveLeft(root: String, from rest: [Int]) async {
         leftRoots.insert(root)
         online[root] = false
-        let waiting = (held.removeValue(forKey: root) ?? []).map(\.index) + rest
+        let waiting = Self.eachOnce((held.removeValue(forKey: root) ?? []).map(\.index) + rest)
         setPhase(root, .disconnected)
         for index in waiting { await giveUpOnCopy(index, .driveNotConnected, nil) }
         let label = FullHashBackfillPlanner.label(forRoot: root)
@@ -633,10 +664,19 @@ final class IssuesBackgroundJob: @MainActor MediaFileOperationJob, MediaFileOper
         note("drive \(label): \(why)")
     }
 
+    /// Each content once, first place kept. In the sound round a file held
+    /// in the header round is ALSO in the round's own list: listed twice it
+    /// was given up twice — moved to its copy on another drive, then settled
+    /// "not read" although that copy was read and stored (review 2026-11-30).
+    nonisolated static func eachOnce(_ indexes: [Int]) -> [Int] {
+        var seen: Set<Int> = []
+        return indexes.filter { seen.insert($0).inserted }
+    }
+
     /// The first probes all ran to their deadline: leave the volume, store nothing for it.
     private func volumeSilent(root: String, from rest: [Int]) async {
         leftRoots.insert(root)
-        let waiting = (held.removeValue(forKey: root) ?? []).map(\.index) + rest
+        let waiting = Self.eachOnce((held.removeValue(forKey: root) ?? []).map(\.index) + rest)
         setPhase(root, .silent)
         for index in waiting { await giveUpOnCopy(index, .volumeSilent, nil) }
         let label = FullHashBackfillPlanner.label(forRoot: root)
