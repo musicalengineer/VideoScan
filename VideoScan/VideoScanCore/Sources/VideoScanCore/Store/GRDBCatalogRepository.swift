@@ -517,6 +517,15 @@ public actor GRDBCatalogRepository: CatalogRepository {
             try confirm?(db)
             try CatalogAudioStatusSchema.run(db)
         }
+        // Issues and the sync pair results (v1.17; Rick approved `issue_runs`
+        // 2026-11-30 and `av_sync_results` 2026-11-28/29): additive — two
+        // empty tables and one partial index, version 18. One bump for both.
+        migrator.registerMigration(CatalogIssueRunsSchema.migrationID, foreignKeyChecks: .immediate) { db in
+            try confirm?(db)
+            for statement in CatalogIssueRunsSchema.statements + CatalogIssueRunsSchema.versionBump {
+                try db.execute(sql: statement)
+            }
+        }
         return migrator
     }
 
@@ -525,8 +534,8 @@ public actor GRDBCatalogRepository: CatalogRepository {
     /// 9; `v5_b22_commit` to 10; `v6_folder_kind` to 11; `v7_decision_tables`
     /// to 12; `v8_provenance_roles` to 13; `v9_provenance_assertions` to
     /// 14; `v10_sound_attempts` to 15; `v11_public_marks` to 16;
-    /// `v12_audio_status` to 17). A HIGHER number is a newer build's file and is refused at open.
-    static let currentSchemaVersion = CatalogAudioStatusSchema.schemaVersion
+    /// `v12_audio_status` to 17; `v13_issue_runs` to 18). A HIGHER number is a newer build's file and is refused at open.
+    static let currentSchemaVersion = CatalogIssueRunsSchema.schemaVersion
 
     // MARK: - High-water at open (DDL §11)
 

@@ -505,8 +505,17 @@ final class CatalogCommitter {
         /// GH #339: a held-back row closed after Rick confirmed carrying its
         /// tag / date / place onto a proven moved copy (HeldBackStore).
         case heldBack = "held back at import"
+        /// Each detector's latest answer for a content (schema v1.17,
+        /// `issue_runs`), from IssueStore — the only road in.
+        case issues
 
-        var change: String { self == .folders ? "a folder change" : "a \(rawValue) change" }
+        var change: String {
+            switch self {
+            case .folders: "a folder change"
+            case .issues: "an issues change"
+            default: "a \(rawValue) change"
+            }
+        }
     }
 
     /// Why a side-table change cannot be written now (the same refusals

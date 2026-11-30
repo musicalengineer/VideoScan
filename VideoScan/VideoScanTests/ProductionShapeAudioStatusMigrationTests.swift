@@ -38,11 +38,15 @@ struct ProductionShapeAudioStatusMigrationTests {
         Set(try sqliteTable(db, "SELECT \(columns) FROM media_checks").map { $0.joined(separator: "|") })
     }
 
-    /// Rewind a copy at 17 to 16: media_checks rebuilt with the v2 (narrow)
+    /// Rewind a copy at 17 (or 18: its two later tables dropped, that step
+    /// unrecorded) to 16: media_checks rebuilt with the v2 (narrow)
     /// DDL, the step unrecorded, both stamps 16. Throws if a row holds a
     /// v1.16 word (the narrow CHECK refuses it — nothing is changed).
     static func rewindToSixteen(_ db: URL) throws {
         try sqliteExecute(db, [
+            "DROP TABLE IF EXISTS issue_runs",                                         // an 18 copy: v13 re-creates both empty tables after the earlier steps
+            "DROP TABLE IF EXISTS av_sync_results",
+            "DELETE FROM grdb_migrations WHERE identifier = 'v13_issue_runs'",         // CatalogIssueRunsSchema.migrationID (Core-internal)
             "ALTER TABLE media_checks RENAME TO media_checks_wide",
             CatalogDataSchema.mediaChecks[0],
             "INSERT INTO media_checks (digest, kind, status, note, checked_at, card, provenance) SELECT digest, kind, status, note, checked_at, card, provenance FROM media_checks_wide",
@@ -53,12 +57,12 @@ struct ProductionShapeAudioStatusMigrationTests {
         try sqliteExecute(db, ["PRAGMA user_version = 16"])
     }
 
-    @Test("a .backup copy of the live catalog AS IT IS opens at 17: every table keeps its rows, every media_checks row is unchanged, integrity ok, the loader reads every row")
+    @Test("a .backup copy of the live catalog AS IT IS opens at this build's schema (18 since `v13_issue_runs`): every table keeps its rows, every media_checks row is unchanged, integrity ok, the loader reads every row")
     func theLiveCatalogOpensWithEveryRowKept() async throws {
         let scene = try Shape.copy("prodshape_v17"); defer { scene.cleanup() }
         let db = scene.databaseURL
         let before = try Shape.schema(db)
-        try #require(before.state >= 14 && before.state <= 17, "the copy is at schema \(before.state)")
+        try #require(before.state >= 14 && before.state <= Shape.buildSchema, "the copy is at schema \(before.state)")
         let tables = try Shape.tables(db)
         let rowsBefore = try Shape.counts(db, tables)
         let checksBefore = try Self.mediaChecks(db)
@@ -68,7 +72,7 @@ struct ProductionShapeAudioStatusMigrationTests {
         #expect(opened == .readWrite, "\(opened)")
 
         let after = try Shape.schema(db)
-        #expect(after.state == 17 && after.pragma == 17, "schema \(after.state), user_version \(after.pragma)")
+        #expect(after.state == Shape.buildSchema && after.pragma == Shape.buildSchema, "schema \(after.state), user_version \(after.pragma)")
         let rowsAfter = try Shape.counts(db, tables)
         let changed = rowsBefore.filter { rowsAfter[$0.key] != $0.value }.keys.sorted()
         #expect(changed.isEmpty, "row counts moved in: \(changed)")
@@ -80,13 +84,13 @@ struct ProductionShapeAudioStatusMigrationTests {
               + "\(checksBefore.count) media_checks rows kept; \(loaded) records loaded")
     }
 
-    @Test("the copy rewound to 16 (media_checks narrowed, the step unrecorded) migrates to 17: every media_checks row is the row it was, every table keeps its rows, the table is the widened one")
+    @Test("the copy rewound to 16 (media_checks narrowed, the step unrecorded) migrates to this build's schema: every media_checks row is the row it was, every table keeps its rows, the table is the widened one")
     func theRewoundCopyMigratesRowForRow() async throws {
         let scene = try Shape.copy("prodshape_v17_rewound"); defer { scene.cleanup() }
         let db = scene.databaseURL
         let live = try Shape.schema(db)
-        try #require(live.state >= 14 && live.state <= 17,
-                     "the copy is at schema \(live.state): this build understands 14…17; a later schema means this test is due for its successor")
+        try #require(live.state >= 14 && live.state <= Shape.buildSchema,
+                     "the copy is at schema \(live.state): this build understands 14…\(Shape.buildSchema); a later schema means this test is due for its successor")
         if live.state < 17 {
             try Shape.witnessGeneration(scene, host: "prodshape-v17-rewound")
             let forward = await Shape.open(db, host: "prodshape-v17-rewound")
@@ -110,7 +114,7 @@ struct ProductionShapeAudioStatusMigrationTests {
         #expect(opened == .readWrite, "\(opened)")
 
         let after = try Shape.schema(db)
-        #expect(after.state == 17 && after.pragma == 17, "schema \(after.state), user_version \(after.pragma)")
+        #expect(after.state == Shape.buildSchema && after.pragma == Shape.buildSchema, "schema \(after.state), user_version \(after.pragma)")
         let rowsAfter = try Shape.counts(db, tables)
         let changed = rowsBefore.filter { rowsAfter[$0.key] != $0.value }.keys.sorted()
         #expect(changed.isEmpty, "row counts moved in: \(changed)")

@@ -92,6 +92,13 @@
 -- catalog_state.schema_version to 17). ADDITIVE IN EFFECT: §6b's audio CHECK is widened IN PLACE
 -- here; SQLite changes a CHECK only by rebuilding the table, so the migration copies every row
 -- verbatim into the widened table (§21 says how); no value changes, no other object changes.
+-- Revision 18 (v1.17, 2026-11-30, Issues; Rick approved `issue_runs` 2026-11-30 and `av_sync_results`
+-- 2026-11-28/29): §22 — `issue_runs`, each detector's latest answer for a content (one row per digest
+-- per detector), with its partial index on `worst`; and `av_sync_results`, the audio/video sync pair
+-- results (VideoScanCore/Store/CatalogIssueRunsSchema.swift, migration `v13_issue_runs`, which raises
+-- catalog_state.schema_version to 18 — one bump for both). ADDITIVE: two new tables, one index; no
+-- earlier table, trigger, index or CHECK changed. `sound_grades` (approved 2026-11-29) is NOT
+-- created: `issue_runs` replaced it the same day.
 --
 -- THE ONE RULE (§10): identity is the whole-file SHA-256 (64 lowercase hex), never the path and
 -- never the sampled `v1:` contentHash. Knowledge (people, dates, places, stars, captions,
@@ -1884,3 +1891,52 @@ BEGIN SELECT RAISE(ABORT, 'public_marks is append-only history'); END;
 --       -- the store compares count(*) before and after and throws (rolling back) on any difference
 --       DROP TABLE media_checks_v16;
 --       UPDATE catalog_state SET schema_version = 17 WHERE singleton = 1; PRAGMA user_version = 17.
+
+-- ---------------------------------------------------------------------------------------------
+-- 22. ISSUE RUNS and AV SYNC RESULTS (v1.17, 2026-11-30, migration `v13_issue_runs`; Rick approved
+--     `issue_runs` 2026-11-30, DECISIONS "Issues: the issue_runs table is approved", and
+--     `av_sync_results` 2026-11-28/29, DECISIONS "Sound Grade's tables are approved").
+--     issue_runs: one row per CONTENT (whole-file SHA-256) per DETECTOR — what that detector found,
+--     and with which version (docs/design/issues.md §6). Byte-identical copies share the row and are
+--     never analyzed twice. A newer run of the same detector REPLACES the row IN PLACE (an upsert's
+--     UPDATE through the one door, `recordIssueRun`); a row is never deleted, and a run from a LOWER
+--     detector version than the stored one is not written. `worst`, `issue_count` (notes are not
+--     counted) and `summary` are derived from the run by that door, so SQL sorts, filters and counts
+--     without parsing `report`. `attempts` is one more than the stored count when the stored row is
+--     a 'failed' run at the same detector_version, else 1; a detector looks again when there is no
+--     row, the row's version is lower than the build's, or it failed fewer than 3 times at this
+--     version (IssueRunNeed). `report` carries no json_valid CHECK (as approved): a reader shows text
+--     it cannot decode as a failed run; the need rule decides if it is analyzed again. `analyzed_at` is whole unix seconds;
+--     the same instant inside `report` ("analyzedAt") is Foundation's exact encoding — seconds since
+--     2001-01-01 UTC, fraction kept — so the run reads back bit-for-bit: SQL readers use the column.
+--     Machine observations: everything here is preliminary until Rick declares a detector version
+--     checked (issues.md §7).
+--     av_sync_results: one row per (processed, original, policy) — the pair result of the sync
+--     analysis (docs/design/sound_grade.md §7). Created here so the version is raised once; its
+--     writer arrives with that feature.
+--     The migration then runs: UPDATE catalog_state SET schema_version = 18; PRAGMA user_version = 18.
+-- ---------------------------------------------------------------------------------------------
+CREATE TABLE issue_runs (
+  digest            TEXT NOT NULL REFERENCES content(digest) ON DELETE RESTRICT,
+  detector          TEXT NOT NULL,                        -- 'sound', 'structure', 'checkMedia', …
+  detector_version  INTEGER NOT NULL CHECK (detector_version >= 1),
+  policy            TEXT NOT NULL,                        -- the detector's policy identity
+  outcome           TEXT NOT NULL CHECK (outcome IN ('looked','notApplicable','failed')),
+  worst             TEXT CHECK (worst IN ('minor','significant','broken')),  -- NULL: no issue
+  issue_count       INTEGER NOT NULL DEFAULT 0 CHECK (issue_count >= 0),     -- notes are not counted
+  summary           TEXT,                                 -- sound: 'A' / 'B' / 'C'
+  attempts          INTEGER NOT NULL DEFAULT 1 CHECK (attempts >= 1),
+  report            TEXT NOT NULL,                        -- DetectorRun JSON (issues, evidence, the detector's numbers)
+  analyzed_at       INTEGER NOT NULL,
+  PRIMARY KEY (digest, detector)
+) STRICT;
+CREATE INDEX issue_runs_worst ON issue_runs(worst) WHERE worst IS NOT NULL;
+CREATE TABLE av_sync_results (
+  processed_digest  TEXT NOT NULL REFERENCES content(digest),
+  original_digest   TEXT NOT NULL REFERENCES content(digest),
+  policy            TEXT NOT NULL,
+  analyzer_version  INTEGER NOT NULL,
+  report            TEXT NOT NULL,                       -- AVSyncReport JSON
+  measured_at       TEXT NOT NULL,
+  PRIMARY KEY (processed_digest, original_digest, policy)
+) STRICT;

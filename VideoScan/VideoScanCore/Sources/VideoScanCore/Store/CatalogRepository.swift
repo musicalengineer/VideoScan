@@ -221,7 +221,8 @@ public protocol CatalogLiveReading {
 public protocol CatalogReader: CatalogRecordReading, CatalogLoadReading, CatalogLiveReading, CatalogFolderReading,
                                CatalogDecisionReading, CatalogProvenanceRoleReading, CatalogProvenanceAssertionReading,
                                CatalogAnalysisResultsReading, CatalogObservationsReading, CatalogFrameIndexReading,
-                               CatalogPublicMarkReading, CatalogReportCardReading, CatalogHeldBackReading {
+                               CatalogPublicMarkReading, CatalogReportCardReading, CatalogHeldBackReading,
+                               CatalogIssueRunReading {
     /// The committed generation this read's snapshot was taken at.
     var generation: Int { get }
 }
@@ -233,11 +234,12 @@ public protocol CatalogReader: CatalogRecordReading, CatalogLoadReading, Catalog
 /// Catalog folders (v1.10, CatalogFolderRows.swift) and Rick's decision
 /// tables (v1.11, CatalogDecisionRows.swift) and provenance roles (v1.12,
 /// CatalogProvenanceRoleRows.swift) and the public bit (v1.15,
-/// CatalogPublicMarkRows.swift): their readings and doors ride on the
-/// same transaction.
+/// CatalogPublicMarkRows.swift) and the detectors' issue runs (v1.17,
+/// CatalogIssueRunRows.swift — the one door here that is an upsert, an
+/// UPDATE in place): their readings and doors ride on the same transaction.
 public protocol CatalogTransaction: CatalogRecordReading, CatalogLiveReading, CatalogFolderWriting, CatalogDecisionWriting,
                                     CatalogProvenanceRoleWriting, CatalogProvenanceAssertionWriting, CatalogPublicMarkWriting,
-                                    CatalogHeldBackWriting {
+                                    CatalogHeldBackWriting, CatalogIssueRunWriting {
     /// The generation this write advances TO (the committed one plus one).
     /// Rows written in this transaction are stamped with it.
     var generation: Int { get }

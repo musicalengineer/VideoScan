@@ -22,10 +22,15 @@
 // after the read; a file that changed while it was read keeps no run
 // ("refuse rather than guess").
 //
-// WHAT IS KEPT: the runs go to the session's IssueRunStore (the Inspector's
-// and Get Info's Issues list); the sound report behind the sound run goes
-// to SoundGradeResultStore (the "Sound quality" letter line). Nothing here
-// touches the catalog (the `issue_runs` table is stage 3).
+// WHAT IS KEPT: each file's runs go to IssueRunStore in ONE call
+// (`keep`) — in the app its keeper is the catalog's `issue_runs` table
+// (IssueStore), which stores a file's runs in one transaction, one catalog
+// generation per file, never one per run. When the catalog refuses (a
+// viewer or read-only session, a write hold, a content it does not hold)
+// the check still shows for this session, and the job's OUTCOME says once
+// how many files that was and why. The sound report behind the sound run
+// goes to SoundGradeResultStore (the "Sound quality" letter line). No SQL
+// here: the store's one door writes.
 //
 // A FILE'S OUTCOME: `checked` when at least one detector did not fail (a
 // detector that failed is said in the words, and in the list's last line);
@@ -144,6 +149,9 @@ final class IssuesCheckJob: @MainActor MediaFileOperationJob, MediaFileOperation
     private var stallMonitor: StallMonitor?
     private var stallReason: String?
     private var wasCancelled = false
+    /// Files whose runs the keeper refused (shown for this session only), and the first reason.
+    private(set) var sessionOnlyFiles = 0
+    private(set) var sessionOnlyReason: String?
     /// The run task — internal so tests can await it.
     private(set) var task: Task<Void, Never>?
 
@@ -244,14 +252,20 @@ final class IssuesCheckJob: @MainActor MediaFileOperationJob, MediaFileOperation
         stallMonitor?.stop()
         stallMonitor = nil
         waitingForVolumeLabel = nil
+        // Codex #408 F2: a job that stalls or is stopped ends without the
+        // summary below, so the "not stored" notice rides here — on the
+        // stall's message, and for a stop (whose state carries no words) as
+        // its own line just before the Center's OUTCOME. Once, either way.
+        let notStored = Self.sessionOnlyWords(files: sessionOnlyFiles, why: sessionOnlyReason)
         if let stallReason {
-            state = .failed(message: stallReason)
+            state = .failed(message: stallReason + notStored)
         } else if wasCancelled {
+            if !notStored.isEmpty { appLog.write("check for issues: \(title)\(notStored)") }
             state = .cancelled
         } else {
             let outcomes = items.compactMap(\.outcome)
             wasRefused = !outcomes.isEmpty && outcomes.allSatisfy { if case .refused = $0 { true } else { false } }
-            let summary = Self.summary(outcomes)
+            let summary = Self.summary(outcomes) + notStored
             if outcomes.contains(where: { if case .checked = $0 { true } else { false } }) || outcomes.isEmpty {
                 state = .finished(summary: summary)
             } else {
@@ -294,7 +308,10 @@ final class IssuesCheckJob: @MainActor MediaFileOperationJob, MediaFileOperation
                 return .refused("the file changed while it was being read")
             }
             // Every run is kept, a failed one too: the list's last line says what could not be checked.
-            store.set(answer.runs, for: file.digest)
+            if case .sessionOnly(let why) = store.keep(answer.runs, for: file.digest) {
+                sessionOnlyFiles += 1
+                if sessionOnlyReason == nil { sessionOnlyReason = why }
+            }
             if let report = answer.sound { soundGrades.record(report, digest: file.digest, filename: file.filename) }
             if let why = Self.everyDetectorFailed(answer.runs) { return .failed(why) }
             return .checked(answer.runs)
@@ -437,6 +454,14 @@ final class IssuesCheckJob: @MainActor MediaFileOperationJob, MediaFileOperation
     /// "5 checked: 2 with issues (1 broken, 1 minor), 3 with none found; 1
     /// not checked, 1 failed". "N checked" counts only the files that WERE
     /// checked; the refused, failed and stopped ones follow the semicolon.
+    /// What the OUTCOME adds, once, when the catalog refused to store some
+    /// files' results: they show for this session and are gone at quit.
+    /// Empty when every result was stored.
+    nonisolated static func sessionOnlyWords(files: Int, why: String?) -> String {
+        guard files > 0 else { return "" }
+        return " \u{2014} NOT STORED for \(files) file\(files == 1 ? "" : "s"): shown for this session only (\(why ?? "the catalog refused"))"
+    }
+
     nonisolated static func summary(_ outcomes: [Outcome]) -> String {
         if outcomes.count == 1, let only = outcomes.first { return only.words }
         return Tally(outcomes).words

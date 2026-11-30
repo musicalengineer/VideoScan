@@ -1,58 +1,67 @@
 // IssueRunStore.swift
-// ONE SENTENCE: where a file's Issues runs are kept and looked up — one
-// answer per detector per content, keyed by the whole-file digest — behind a
-// two-method seam so the catalog's `issue_runs` table can replace this
-// session's memory without a view changing.
+// ONE SENTENCE: where the views and the verb reach a file's Issues runs —
+// one answer per detector per content, keyed by the whole-file digest —
+// behind Core's one seam (`IssueRunStoring`), so the keeper can be the
+// catalog's `issue_runs` table or this session's memory without a view
+// changing.
 //
-// Design: docs/design/issues.md §6 (the table, stage 3), §8 (the Inspector
-// and Get Info read the list by digest), §9 stage 2 ("from session memory").
+// Design: docs/design/issues.md §6 (the table), §8 (the Inspector and Get
+// Info read the list by digest), §9 stages 2 and 3.
 //
 // Feature store (CLAUDE.md rule 12, #337): owned by MediaFileOperationsCenter
-// (`issueRuns`), never an `extension VideoScanModel`. TWO PIECES:
-//   * `IssueRunKeeping` — the seam: `runs(for:)` and `set(_:for:)`. Stage 2's
-//     keeper is `SessionIssueRuns` (memory only; nothing here touches the
-//     catalog). Stage 3 hands the SAME store a keeper backed by `issue_runs`.
-//   * `IssueRunStore` — the ObservableObject the views hold. It owns no
-//     rows; it forwards to its keeper and bumps `revision` on a write so an
-//     open Inspector or Get Info redraws.
+// (`issueRuns`), never an `extension VideoScanModel`. THREE PIECES:
+//   * `IssueRunStoring` (Core) — the ONE seam: `isKnown`, `runs(for:)`,
+//     `set(_:for:)`. Stage 2's `IssueRunKeeping` was folded onto it.
+//   * `SessionIssueRuns` — a keeper in memory only: tests, previews, and a
+//     launch with no catalog behind it.
+//   * `IssueRunStore` — the ObservableObject the views hold. In the app its
+//     keeper is the catalog-backed `IssueStore` (VideoScan/Issues), adopted
+//     at launch (`adopt`). It forwards to the keeper and bumps `revision`
+//     on a write, and when the keeper's own rows change (its load landing,
+//     a reload after Catalog ▸ Reopen), so an open Inspector redraws.
+//
+// A STORE THAT IS REFUSED STILL SHOWS (Rick's coordinator, 2026-11-30): when
+// the keeper refuses a file's runs (a viewer or read-only session, a write
+// hold, a content the catalog does not hold yet) the check is kept in
+// `unsaved` — session memory, this run only — and `keep` says so with the
+// keeper's words, so the job can say it once. `unsaved` is first seeded with
+// what the keeper holds for that content, so the one replacement rule is
+// applied against the STORED answers: a failed run shown for this session
+// never hides a stored good one. A later successful store drops the
+// content's unsaved entry.
 //
 // TRUTH (rule 1): a lookup answers only for the digest the caller holds NOW
 // — a file whose bytes changed has another digest and reads "Not checked
-// yet". `set` keeps ONE run per detector (the table's key is (digest,
-// detector)): a fresh run replaces that detector's earlier one and leaves
-// the other detectors' runs alone. One exception in the session keeper: a
-// run that FAILED (a tool failure, a drive that went away) never replaces an
-// earlier run that did not — the earlier answer is still evidence about the
-// same bytes, and "could not check" must not erase it.
+// yet". When the keeper does not know what is stored (`isKnown` false: its
+// table could not be read) a view must not say "Not checked yet". ONE run is
+// kept per detector; which run stays is Core's one rule,
+// `IssueRunNeed.replacement`, the same in the catalog door and here: a run
+// that FAILED never replaces a good answer of the same detector version (the
+// earlier answer is still evidence about the same bytes), and an older
+// detector's run never replaces a newer one.
 //
-// COST: `runs(for:)` is one dictionary lookup, O(1) in the number of files —
-// the view-body rule. MEMORY (session keeper): up to three runs a file; a
-// run is its issues' sentences and evidence rows, about 0.5–3 KB (no
-// measurements are kept here). FIFO-capped at `cap` (2,000 files) ⇒ worst
-// case ≈ 18 MB, typically well under 2 MB.
+// COST: `runs(for:)` is one dictionary lookup in the keeper and one in
+// `unsaved`, O(1) in the number of files — the view-body rule. MEMORY
+// (`SessionIssueRuns`): up to three runs a file; a run is its issues'
+// sentences and evidence rows, about 0.5–3 KB. FIFO-capped at `cap` (2,000
+// files) ⇒ worst case ≈ 18 MB, typically well under 2 MB. The catalog
+// keeper states its own (IssueStore.swift).
 //
-// (For Rick: `protocol IssueRunKeeping` ≈ a pure-virtual C++ interface with
-// two methods; `IssueRunStore` ≈ a thin model object holding a
-// std::unique_ptr to it plus a change signal SwiftUI subscribes to.)
+// (For Rick: `IssueRunStore` ≈ a thin model object holding a pointer to the
+// abstract keeper plus a small std::map of "could not be saved" results and
+// a change signal SwiftUI subscribes to.)
 
 import Combine
 import Foundation
 import VideoScanCore
 
-/// The seam stage 3 swaps: session memory today, `issue_runs` then.
-@MainActor
-protocol IssueRunKeeping: AnyObject {
-    /// Every detector's latest run for content `digest`; empty when nothing has looked. O(1).
-    func runs(for digest: String) -> [DetectorRun]
-    /// Keep `runs` for content `digest`, one per detector (a run replaces
-    /// the same detector's earlier one).
-    func set(_ runs: [DetectorRun], for digest: String)
-}
-
 /// This session's runs, in memory only.
 @MainActor
-final class SessionIssueRuns: IssueRunKeeping {
+final class SessionIssueRuns: IssueRunStoring {
     static let cap = 2_000
+
+    /// What is held is all there is: an empty answer is "not checked".
+    var isKnown: Bool { true }
 
     private var byDigest: [String: [String: DetectorRun]] = [:]
     /// Oldest first.
@@ -66,17 +75,22 @@ final class SessionIssueRuns: IssueRunKeeping {
     }
 
     func runs(for digest: String) -> [DetectorRun] {
-        guard let held = byDigest[digest] else { return [] }
+        guard let held = byDigest[digest.lowercased()] else { return [] }
         return held.values.sorted { $0.detector < $1.detector }
     }
 
-    func set(_ runs: [DetectorRun], for digest: String) {
-        guard !runs.isEmpty else { return }
+    @discardableResult
+    func set(_ runs: [DetectorRun], for digest: String) -> String? {
+        guard !runs.isEmpty else { return nil }
+        let digest = digest.lowercased()            // letter case is not identity (the seam's contract)
         var held = byDigest[digest] ?? [:]
         if byDigest[digest] != nil, let index = order.lastIndex(of: digest) { order.remove(at: index) }
         for run in runs {
-            // A check that could not finish does not erase an answer about the same bytes.
-            if case .failed = run.outcome, let earlier = held[run.detector], !Self.failed(earlier) { continue }
+            // The one replacement rule (Core): a check that could not finish does not erase a good answer
+            // of the same version about the same bytes; an older detector's run does not replace a newer one.
+            let earlier = held[run.detector]
+            guard IssueRunNeed.replacement(storedVersion: earlier?.version, storedFailed: earlier.map(Self.failed) ?? false,
+                                           newVersion: run.version, newFailed: Self.failed(run)) == .store else { continue }
             held[run.detector] = run
         }
         byDigest[digest] = held
@@ -87,24 +101,64 @@ final class SessionIssueRuns: IssueRunKeeping {
             for evicted in order.prefix(excess) { byDigest[evicted] = nil }
             order.removeFirst(excess)
         }
+        return nil
+    }
+
+    /// Whether anything is held for `digest`. O(1).
+    func holds(_ digest: String) -> Bool { byDigest[digest.lowercased()] != nil }
+
+    /// Let go of one content's runs.
+    func forget(_ digest: String) {
+        let digest = digest.lowercased()
+        guard byDigest.removeValue(forKey: digest) != nil else { return }
+        if let index = order.lastIndex(of: digest) { order.remove(at: index) }
     }
 }
 
-/// What the views observe. Holds no rows of its own.
+/// What the views observe. Holds no stored rows of its own.
 @MainActor
 final class IssueRunStore: ObservableObject {
-    /// Bumped on every write so observers re-render.
-    @Published private(set) var revision = 0
-    private let keeper: any IssueRunKeeping
 
-    init(keeper: any IssueRunKeeping = SessionIssueRuns()) {
+    /// What became of one file's runs.
+    enum Kept: Equatable {
+        /// No digest, or nothing to keep.
+        case notKept
+        /// The keeper took them.
+        case kept
+        /// The keeper refused (its words): the check shows for this session only.
+        case sessionOnly(String)
+    }
+
+    /// Bumped on every write, and when the keeper's rows change, so observers re-render.
+    @Published private(set) var revision = 0
+    private var keeper: any IssueRunStoring
+    /// Runs the keeper refused, this session only (FIFO-capped like any session keeper).
+    private let unsaved = SessionIssueRuns()
+    private var keeperChanges: AnyCancellable?
+
+    init(keeper: any IssueRunStoring = SessionIssueRuns()) {
         self.keeper = keeper
     }
 
+    /// The app's launch: from now on the keeper is `keeper` (the
+    /// catalog-backed IssueStore). `changes` fires when its rows change
+    /// without a write through this store (its load, a reload).
+    func adopt(keeper: any IssueRunStoring, changes: AnyPublisher<Void, Never>) {
+        self.keeper = keeper
+        keeperChanges = changes.sink { [weak self] in self?.revision &+= 1 }
+        revision &+= 1
+    }
+
+    /// False when the keeper could not read what is stored: an empty answer
+    /// is then "not known", never "Not checked yet".
+    var isKnown: Bool { keeper.isKnown }
+
     /// The runs for the file's CURRENT digest; empty without one. O(1).
+    /// A content whose store was refused this session shows that check.
     func runs(for digest: String?) -> [DetectorRun] {
         guard let digest, !digest.isEmpty else { return [] }
-        return keeper.runs(for: digest)
+        let key = digest.lowercased()
+        return unsaved.holds(key) ? unsaved.runs(for: key) : keeper.runs(for: digest)
     }
 
     /// The list a view shows for the file's current digest.
@@ -112,13 +166,27 @@ final class IssueRunStore: ObservableObject {
         IssueList(runs: runs(for: digest))
     }
 
-    /// Keep one file's runs. Refused (false) without a digest — identity is
-    /// the whole-file SHA-256 — or with nothing to keep.
+    /// Keep one file's runs — ONE call to the keeper for the file (the
+    /// catalog keeper stores them in one transaction, one generation).
+    func keep(_ runs: [DetectorRun], for digest: String?) -> Kept {
+        guard let digest, !digest.isEmpty, !runs.isEmpty else { return .notKept }
+        let key = digest.lowercased()
+        defer { revision &+= 1 }
+        if let why = keeper.set(runs, for: digest) {
+            // Seeded with what is stored, so the replacement rule is applied against the stored answers.
+            if !unsaved.holds(key) { unsaved.set(keeper.runs(for: digest), for: key) }
+            unsaved.set(runs, for: key)
+            return .sessionOnly(why)
+        }
+        unsaved.forget(key)
+        return .kept
+    }
+
+    /// `keep`, for callers that only ask whether the check now shows.
+    /// Refused (false) without a digest — identity is the whole-file
+    /// SHA-256 — or with nothing to keep.
     @discardableResult
     func set(_ runs: [DetectorRun], for digest: String?) -> Bool {
-        guard let digest, !digest.isEmpty, !runs.isEmpty else { return false }
-        keeper.set(runs, for: digest)
-        revision += 1
-        return true
+        keep(runs, for: digest) != .notKept
     }
 }

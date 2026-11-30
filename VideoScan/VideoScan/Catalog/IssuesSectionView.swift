@@ -88,8 +88,14 @@ struct IssuesSectionModel: Equatable {
     /// At most this many places are written out in a row's tooltip.
     static let maxPlaces = 5
 
-    init(list: IssueList, fixVerbs: Set<String> = Set(IssueFixVerbs.inApp.keys)) {
-        headline = list.headline
+    /// Shown instead of "Not checked yet" when the store could not read
+    /// what is stored: nothing is known, so nothing is claimed.
+    static let unknownHeadline = "Issues: stored results could not be read"
+
+    /// `storedKnown`: false when the keeper could not read its table
+    /// (`IssueRunStore.isKnown`). A list with runs shows as it is.
+    init(list: IssueList, storedKnown: Bool = true, fixVerbs: Set<String> = Set(IssueFixVerbs.inApp.keys)) {
+        headline = !storedKnown && !list.isChecked ? Self.unknownHeadline : list.headline
         worst = list.worst
         isPreliminary = list.isPreliminary
         isChecked = list.isChecked
@@ -173,7 +179,7 @@ struct IssuesSectionView: View {
     var body: some View {
         // O(1) by digest; the list is this one file's few runs.
         let runs = IssuesSectionModel.currentRuns(stored: store.runs(for: digest), card: card, fileSizeBytes: fileSizeBytes)
-        let model = IssuesSectionModel(list: IssueList(runs: runs))
+        let model = IssuesSectionModel(list: IssueList(runs: runs), storedKnown: store.isKnown)
         VStack(alignment: .leading, spacing: 5) {
             header(model)
             ForEach(model.rows) { row in

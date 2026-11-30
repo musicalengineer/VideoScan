@@ -238,8 +238,8 @@ struct CatalogCornerCases2026_10_25Tests {
 
     // MARK: - 3. Every migration path lands at the current version with both versions agreeing
 
-    @Test("a file as an older build left it (schema 7, 7+data, 8, 9, 10, 11, 12, 13, 14, 15, 16) opens read-write, lands at 17, and PRAGMA user_version == catalog_state.schema_version == 17 with all twelve migrations recorded",
-          arguments: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+    @Test("a file as an older build left it (schema 7, 7+data, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17) opens read-write, lands at 18, and PRAGMA user_version == catalog_state.schema_version == 18 with all thirteen migrations recorded",
+          arguments: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
     func everyOlderSchemaVersionMigratesToCurrentWithBothVersionsAgreeing(_ migrations: Int) async throws {
         let fixture = try Self.olderBuildFixture(migrations: migrations)
         defer { fixture.remove() }
@@ -266,8 +266,8 @@ struct CatalogCornerCases2026_10_25Tests {
                              CatalogFolderKindSchema.migrationID, CatalogDecisionTablesSchema.migrationID,
                              CatalogProvenanceRolesSchema.migrationID, CatalogProvenanceAssertionsSchema.migrationID,
                              CatalogSoundAttemptsSchema.migrationID, CatalogPublicMarksSchema.migrationID,
-                             CatalogAudioStatusSchema.migrationID], "from \(startVersion): \(recorded)")
-        #expect(try Self.count(fixture.url, "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('files', 'row_knowledge', 'pending_rows', 'pending_purges', 'footage_likeness', 'ignored_content_put_back', 'provenance_roles', 'provenance_assertions', 'sound_attempts', 'public_marks')") == 10)
+                             CatalogAudioStatusSchema.migrationID, CatalogIssueRunsSchema.migrationID], "from \(startVersion): \(recorded)")
+        #expect(try Self.count(fixture.url, "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('files', 'row_knowledge', 'pending_rows', 'pending_purges', 'footage_likeness', 'ignored_content_put_back', 'provenance_roles', 'provenance_assertions', 'sound_attempts', 'public_marks', 'issue_runs', 'av_sync_results')") == 12)
         #expect(try CatalogHardKillTests.integrityCheck(fixture.url) == ["ok"])
     }
 
@@ -280,7 +280,7 @@ struct CatalogCornerCases2026_10_25Tests {
     /// identical is everything logical: no migration runs, every schema row
     /// (type, name, tbl_name, rootpage, sql) is the same, both versions and
     /// the generation are unchanged, and integrity holds.
-    @Test("a file already at the current schema (17) — a second open and close runs no migration: grdb_migrations, every sqlite_master row, user_version, schema_version and the generation are unchanged (GRDB's own open probe is the only write)")
+    @Test("a file already at the current schema (18) — a second open and close runs no migration: grdb_migrations, every sqlite_master row, user_version, schema_version and the generation are unchanged (GRDB's own open probe is the only write)")
     func reopeningACurrentFileRunsNoMigrationAndChangesNothingLogical() async throws {
         let fixture = try await StoreFixture.make(.grdb, generation: 3)
         defer { fixture.remove() }
@@ -295,7 +295,7 @@ struct CatalogCornerCases2026_10_25Tests {
             }
         }
         let before = try logicalState()
-        try #require(before.migrations.count == 12)
+        try #require(before.migrations.count == 13)
         try #require(before.versions == [GRDBCatalogRepository.currentSchemaVersion, GRDBCatalogRepository.currentSchemaVersion])
 
         let repository = Self.repository()
@@ -751,7 +751,7 @@ extension CatalogCornerCases2026_10_25Tests {
         return migrator
     }
 
-    /// A WAL-mode catalog.sqlite as a build with `migrations` of the eleven
+    /// A WAL-mode catalog.sqlite as a build with `migrations` of the thirteen
     /// would have left it after a quit: closed, checkpointed, and — as the
     /// store's own close leaves it — a 0-byte -wal beside it (GRDB closes
     /// the writer before its read-only readers, so SQLite never deletes the
@@ -767,9 +767,9 @@ extension CatalogCornerCases2026_10_25Tests {
         return fixture
     }
 
-    /// The schema_version a prefix of `count` migrations leaves (7, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17).
+    /// The schema_version a prefix of `count` migrations leaves (7, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18).
     private static func schemaVersion(afterMigrations count: Int) -> Int {
-        [0, 7, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17][count]
+        [0, 7, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18][count]
     }
 
     // MARK: - The rows the door tests write

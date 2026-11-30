@@ -202,10 +202,15 @@ struct IssuesCheckWiringSensorTests {
             #expect(!view.contains(token), "IssuesSectionView.swift contains \(token)")
         }
         let store = SourceTree.strippingComments(try SourceTree.appSource(named: "IssueRunStore.swift"))
-        #expect(store.contains("protocol IssueRunKeeping"), "the seam stage 3 swaps")
+        #expect(!store.contains("IssueRunKeeping"), "stage 3 folded the seam onto Core's ONE protocol")
+        #expect(store.contains("final class SessionIssueRuns: IssueRunStoring"))
         #expect(store.contains("func runs(for digest: String) -> [DetectorRun]"))
-        #expect(store.contains("func set(_ runs: [DetectorRun], for digest: String)"))
-        #expect(store.contains("init(keeper: any IssueRunKeeping = SessionIssueRuns())"))
+        #expect(store.contains("func set(_ runs: [DetectorRun], for digest: String) -> String?"))
+        #expect(store.contains("init(keeper: any IssueRunStoring = SessionIssueRuns())"))
+        let core = try String(contentsOf: SourceTree.appSourceRoot.deletingLastPathComponent()
+            .appendingPathComponent("VideoScanCore/Sources/VideoScanCore/Issues/IssueRunStoring.swift"), encoding: .utf8)
+        #expect(core.contains("public protocol IssueRunStoring: AnyObject"))
+        #expect(core.contains("var isKnown: Bool { get }"))
     }
 
     @Test("the Sound Quality letter line stays where it was: under the A/V timing line, from its store, by digest")
@@ -232,9 +237,9 @@ struct IssuesCheckWiringSensorTests {
     func kind() {
         let kind = MediaFileOperationKind.checkIssues
         #expect(kind.rawValue == "checkIssues" && kind.logVerb == "check for issues" && kind.badgeText == "Issues")
-        #expect(kind.hasDetailView && !kind.writesCatalog)
+        #expect(kind.hasDetailView && kind.writesCatalog, "stage 3: one issue_runs commit per checked file")
         #expect(MediaFileOperationKind.all.last == kind)
-        #expect(MediaFileOperationKind.notCatalogWriters.contains(kind))
+        #expect(MediaFileOperationKind.catalogWriters.contains(kind))
         #expect(!MediaFileOperationKind.all.contains { $0.rawValue == "gradeSound" }, "the verb it replaced is gone")
     }
 

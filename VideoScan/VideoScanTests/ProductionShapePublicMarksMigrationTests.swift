@@ -46,6 +46,9 @@ struct ProductionShapePublicMarksMigrationTests {
     /// the migration's record and both version stamps.
     static func rewindToFifteen(_ db: URL) throws {
         try sqliteExecute(db, [
+            "DROP TABLE IF EXISTS issue_runs",                                         // an 18 copy: v13 re-creates both empty tables after the earlier steps
+            "DROP TABLE IF EXISTS av_sync_results",
+            "DELETE FROM grdb_migrations WHERE identifier = 'v13_issue_runs'",         // CatalogIssueRunsSchema.migrationID (Core-internal)
             "DELETE FROM grdb_migrations WHERE identifier = 'v12_audio_status'",   // a 17 copy: v12 re-runs its row-for-row rebuild after v11
             "DROP TABLE public_marks",
             "DELETE FROM grdb_migrations WHERE identifier = 'v11_public_marks'",   // CatalogPublicMarksSchema.migrationID (Core-internal)

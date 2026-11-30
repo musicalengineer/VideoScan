@@ -386,6 +386,10 @@ extension VideoScanModel {
         }
         publicMarks.attach(PublicMarkCatalogBacking(committer: committer))
         Task { [weak self] in _ = await self?.publicMarks.load() }
+        // Issues (schema v1.17): each detector's stored answers, read once
+        // here; every later write goes through this committer. Until the
+        // load lands every file reads as not checked.
+        issueStore.attachAndLoad(committer) { [weak self] line in self?.log("Issues: " + line); appLog.write("[issues] " + line) }
         attachProvenanceEstimatesToCatalog(committer)
         attachProvenanceFieldsToCatalog(committer)
         attachHeldBackToCatalog(committer)

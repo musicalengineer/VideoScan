@@ -715,6 +715,9 @@ struct VideoScanApp: App {
                         appDelegate.fileOpsCenter = fileOpsCenter
                         // The Observations window (an NSWindow) starts Index Frames here.
                         FrameIndexHost.center = fileOpsCenter
+                        // Issues: the views and the verb keep and read runs through the
+                        // catalog's `issue_runs` (IssueStore), not session memory.
+                        fileOpsCenter.issueRuns.adopt(keeper: catalogModel.issueStore, changes: catalogModel.issueStore.changes)
                         // A Catalog rename refuses to rewrite the archive
                         // index while a Promote appends to it.
                         let center = fileOpsCenter

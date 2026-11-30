@@ -144,8 +144,8 @@ struct CatalogAudioStatusMigrationTests {
         #expect(await Self.open(fixture.url) == .readWrite)
 
         #expect(try Self.rows(fixture.url) == before, "every row byte-for-byte")
-        #expect(try Self.scalar(fixture.url, "SELECT schema_version FROM catalog_state") == 17)
-        #expect(try Self.scalar(fixture.url, "PRAGMA user_version") == 17)
+        #expect(try Self.scalar(fixture.url, "SELECT schema_version FROM catalog_state") == GRDBCatalogRepository.currentSchemaVersion)   // 17, then v13_issue_runs → 18
+        #expect(try Self.scalar(fixture.url, "PRAGMA user_version") == GRDBCatalogRepository.currentSchemaVersion)
         #expect(try Self.tableSQL(fixture.url) == CatalogAudioStatusSchema.mediaChecks, "stored under its own name, the document's text, unquoted")
         #expect(try Self.scalar(fixture.url, "SELECT count(*) FROM sqlite_master WHERE name = '\(CatalogAudioStatusSchema.asideName)'") == 0)
         let checks = try DatabaseQueue(path: fixture.url.path).inDatabase { db in
@@ -156,7 +156,8 @@ struct CatalogAudioStatusMigrationTests {
         let recorded = try DatabaseQueue(path: fixture.url.path).inDatabase { db in
             try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid")
         }
-        #expect(recorded.last == CatalogAudioStatusSchema.migrationID)
+        #expect(recorded.contains(CatalogAudioStatusSchema.migrationID))
+        #expect(recorded.last == CatalogIssueRunsSchema.migrationID, "then the step after it")
     }
 
     @Test("the narrow v16 CHECK refuses 'attention' and 'unverified' (why the migration exists)")
@@ -188,12 +189,12 @@ struct CatalogAudioStatusMigrationTests {
         #expect(CatalogDDL.AudioCheckStatus.allCases.map(\.rawValue) == ["ok", "damaged", "attention", "unverified"])
     }
 
-    @Test("a fresh catalog is created at 17 with the widened table, and a second open runs nothing")
+    @Test("a fresh catalog is created at this build's schema with the widened table, and a second open runs nothing")
     func aFreshCatalogIsSeventeenAndReopensQuietly() async throws {
         let fixture = try await StoreFixture.make(.grdb, generation: 0)
         defer { fixture.remove() }
         #expect(try Self.tableSQL(fixture.url) == CatalogAudioStatusSchema.mediaChecks)
-        #expect(try Self.scalar(fixture.url, "SELECT schema_version FROM catalog_state") == 17)
+        #expect(try Self.scalar(fixture.url, "SELECT schema_version FROM catalog_state") == GRDBCatalogRepository.currentSchemaVersion)   // 17, then v13_issue_runs → 18
         let migrations = try Self.scalar(fixture.url, "SELECT count(*) FROM grdb_migrations")
         #expect(await Self.open(fixture.url) == .readWrite)
         #expect(try Self.scalar(fixture.url, "SELECT count(*) FROM grdb_migrations") == migrations)
@@ -211,7 +212,7 @@ struct CatalogAudioStatusMigrationTests {
                 return String(describing: error)
             }
         }
-        #expect(words?.contains("schema version 17 is newer than this build understands (16) — open it with a newer VideoScan") == true, "\(words ?? "nil")")
+        #expect(words?.contains("schema version \(GRDBCatalogRepository.currentSchemaVersion) is newer than this build understands (16) — open it with a newer VideoScan") == true, "\(words ?? "nil")")
     }
 
     // MARK: - Isolation (poisoned state)
@@ -398,7 +399,7 @@ struct CatalogAudioStatusMigrationTests {
         expectWithinTimingBudget("v16 → v17 migration of 300k media_checks rows", measured: elapsed, budget: .seconds(30),
                                  loadBefore: loadBefore)
         #expect(try Self.scalar(fixture.url, "SELECT count(*) FROM media_checks") == 300_000)
-        #expect(try Self.scalar(fixture.url, "SELECT schema_version FROM catalog_state") == 17)
+        #expect(try Self.scalar(fixture.url, "SELECT schema_version FROM catalog_state") == GRDBCatalogRepository.currentSchemaVersion)   // 17, then v13_issue_runs → 18
         let after = try DatabaseQueue(path: fixture.url.path).inDatabase { db in try String.fetchAll(db, sql: sample, arguments: probe) }
         #expect(after == before)
     }

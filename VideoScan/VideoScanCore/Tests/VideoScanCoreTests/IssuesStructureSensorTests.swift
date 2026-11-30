@@ -97,9 +97,11 @@ struct IssuesStructureSensorTests {
                          "FileManager", "FileHandle", "URL(", "UserDefaults", "Date()", "DispatchQueue", "Task {",
                          "Task.detached", "extension VideoScanModel", "print("]
         let sources = try Self.sources()
+        // Stage 3 added the need rule and the store seam: both pure (the catalog side is in Store/ and the app).
         #expect(Set(sources.map(\.name)) == ["MediaIssue.swift", "StructureDetector.swift", "StructurePolicy.swift",
                                              "StructureWords.swift", "SoundIssueAdapter.swift",
-                                             "CheckMediaIssueAdapter.swift", "IssueList.swift"])
+                                             "CheckMediaIssueAdapter.swift", "IssueList.swift",
+                                             "IssueRunNeed.swift", "IssueRunStoring.swift"])
         for (name, code) in sources {
             for word in forbidden { #expect(!code.contains(word), "\(name) mentions \(word)") }
         }
