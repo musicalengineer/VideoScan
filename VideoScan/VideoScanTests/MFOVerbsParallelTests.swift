@@ -98,7 +98,7 @@ enum MFOParallelInventory {
         "remeasureSoundLevels": .parallelSafeWithIsolation,
         "findMovedCopies": .parallelSafe,
         "checkAVSync": .parallelSafe,
-        "gradeSound": .parallelSafe,
+        "checkIssues": .parallelSafe,
     ]
 
     /// Verbs the concurrent test does not start, with the reason. Everything
@@ -310,20 +310,20 @@ enum MFOVerbFixtures {
     static func all() -> [MFOVerbScenario] {
         [compare(), transcode(), trim(4), reformat(), cleanup(), balanceAudio(), rebuildAudio(4), verifyAudio(), verifyVideo(),
          checkMedia(), repair(), fillFullHashes(), fingerprintSound(4), checkCopies(), showAgain(), findSimilarFootage(),
-         validateCatalog(), promote(), verifyArchive(), lockArchive(), deleteDuplicates(), checkAVSync(), gradeSound()]
+         validateCatalog(), promote(), verifyArchive(), lockArchive(), deleteDuplicates(), checkAVSync(), checkIssues()]
     }
 
-    /// Check Sound Quality reads one file's sound once and writes nothing:
-    /// the grade is session memory and a log line. (The digest is stated:
-    /// the job keys the grade by it and never hashes.)
-    static func gradeSound(_ len: Int = 3) -> MFOVerbScenario { MFOVerbScenario(kind: .gradeSound) {
-        let sb = try sandbox("soundgrade")
+    /// Check for Issues reads one file's header and sound once and writes
+    /// nothing: its runs are session memory and a log line. (The digest is
+    /// stated: the job keys the runs by it and never hashes.)
+    static func checkIssues(_ len: Int = 3) -> MFOVerbScenario { MFOVerbScenario(kind: .checkIssues) {
+        let sb = try sandbox("issues")
         let file = try media(.mp4H264, in: sb.files, stem: "test_sg", seconds: len)
         let side = AVSyncSide(recordID: UUID(), filename: file.lastPathComponent, path: file.path,
                               sizeBytes: RepairFixtures.size(file), durationSeconds: Double(len),
                               digest: String(repeating: "c", count: 64))
         let before = MFOVerbHarness.sha256(file.path)
-        return MFOVerbRun(start: { $0.startSoundGrade(files: [side]) },
+        return MFOVerbRun(start: { $0.startIssuesCheck(files: [side]) },
                           facts: { MFOVerbHarness.state($0, root: sb.root)
                                    + " | file same=\(MFOVerbHarness.sha256(file.path) == before)" },
                           cleanup: sb.cleanup)

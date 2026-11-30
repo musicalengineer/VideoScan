@@ -98,7 +98,8 @@ struct IssuesStructureSensorTests {
                          "Task.detached", "extension VideoScanModel", "print("]
         let sources = try Self.sources()
         #expect(Set(sources.map(\.name)) == ["MediaIssue.swift", "StructureDetector.swift", "StructurePolicy.swift",
-                                             "StructureWords.swift"])
+                                             "StructureWords.swift", "SoundIssueAdapter.swift",
+                                             "CheckMediaIssueAdapter.swift", "IssueList.swift"])
         for (name, code) in sources {
             for word in forbidden { #expect(!code.contains(word), "\(name) mentions \(word)") }
         }

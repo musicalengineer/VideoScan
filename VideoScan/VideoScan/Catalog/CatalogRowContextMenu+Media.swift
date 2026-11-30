@@ -138,6 +138,7 @@ extension CatalogContent {
             soundCopy: soundCopyHooks(for: rec),
             avSyncResults: fileOpsCenter.avSyncResults,
             soundGrades: fileOpsCenter.soundGrades,
+            issueRuns: fileOpsCenter.issueRuns,
             contentDigest: CatalogCommit.digest(of: rec))
     }
 

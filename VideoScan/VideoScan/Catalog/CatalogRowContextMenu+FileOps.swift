@@ -161,29 +161,30 @@ extension CatalogContent {
             .help("Compare a processed file (an upscale, a repair, a re-encode) with its original and say whether its sound still lines up with its picture — in sync, a constant offset, a drift, or a jump. Reads both files; changes nothing.")
             .accessibilityIdentifier("catalog.row.checkAVSync")
 
-            soundQualityItem(activeRecs: activeRecs)
+            issuesCheckItem(activeRecs: activeRecs)
 
             transcriptionItems(rec: rec)
         }
     }
 
-    /// Analyze ▸ Check Sound Quality (2026-11-29, design sound_grade §6): one
-    /// decode of each selected file's sound, graded A / B / C with its
-    /// findings — ONE job for the whole selection, no sheet. Greyed (not
-    /// hidden) when no selected file has sound on a connected drive.
+    /// Analyze ▸ Check for Issues (2026-11-30, design issues §8.5; it
+    /// replaced Check Sound Quality): every detector over each selected file
+    /// — one header probe, one decode of its sound, its stored report card —
+    /// as ONE job for the whole selection, no sheet. Always runs again.
+    /// Greyed (not hidden) when no selected file is on a connected drive.
     /// O(selection), once per menu open.
     @ViewBuilder
-    private func soundQualityItem(activeRecs: [VideoRecord]) -> some View {
-        let targets = CatalogRowMenuRules.soundGradeTargets(activeRecs) {
+    private func issuesCheckItem(activeRecs: [VideoRecord]) -> some View {
+        let targets = CatalogRowMenuRules.issuesCheckTargets(activeRecs) {
             VolumeReachability.isReachable(path: $0)
         }
-        Button(CatalogRowMenuText.checkSoundQuality) {
-            _ = fileOpsCenter.startedByUser { $0.startSoundGrade(records: targets, selected: activeRecs) }
+        Button(CatalogRowMenuText.checkForIssues) {
+            _ = fileOpsCenter.startedByUser { $0.startIssuesCheck(records: targets, selected: activeRecs) }
             MediaFileOperationsWindowOpener.openBehindMain(openWindow)
         }
         .disabled(targets.isEmpty)
-        .help(CatalogRowMenuText.checkSoundQualityHelp(enabled: !targets.isEmpty))
-        .accessibilityIdentifier("catalog.row.checkSoundQuality")
+        .help(CatalogRowMenuText.checkForIssuesHelp(enabled: !targets.isEmpty))
+        .accessibilityIdentifier("catalog.row.checkForIssues")
     }
 
     /// Transcode ▸ and Clean Up Video ▸ submenus.

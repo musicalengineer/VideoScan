@@ -209,6 +209,21 @@ extension InspectorPanel {
         }
     }
 
+    // Issues — every problem any detector found in this file, worst first
+    // (docs/design/issues.md §8.1): the first section, above everything the
+    // catalog merely knows. The list observes its store and looks the file
+    // up O(1) by digest; nil store = previews.
+    @ViewBuilder
+    func issuesSection(_ rec: VideoRecord) -> some View {
+        if let issueRuns {
+            inspectorSection("Issues", systemImage: "exclamationmark.bubble") {
+                IssuesSectionView(store: issueRuns, digest: contentDigest,
+                                  onFix: onFixIssue.map { fix in { verb in fix(rec, verb) } })
+            }
+            .accessibilityIdentifier("inspector.issues")
+        }
+    }
+
     // Dossier — the file dossier view (Technical · Patterns & events ·
     // Across the collection), for every file: Technical always has the
     // stored probe facts, and a missing analyzer says why. nil loader =

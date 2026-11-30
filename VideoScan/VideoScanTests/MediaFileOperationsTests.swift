@@ -507,7 +507,7 @@ struct MediaFileOperationKindTests {
             "compareFootage", "fingerprintBackfill", "showAgain", "checkCopies", "fillFullHashes",
             "cleanupTrash", "fingerprintSound", "auditCatalog", "verifyCatalog", "validateCatalog",
             "findMaster", "indexFrames", "estimateProvenance", "remeasureSoundLevels", "findMovedCopies",
-            "checkAVSync", "gradeSound",
+            "checkAVSync", "checkIssues",
         ]
         #expect(MediaFileOperationKind.all.count == 41)   // update when adding a kind
         #expect(MediaFileOperationKind.all.map(\.rawValue) == expected)

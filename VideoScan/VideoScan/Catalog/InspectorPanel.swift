@@ -84,10 +84,17 @@ struct InspectorPanel: View {
     /// the "Sound & picture timing" line under Audio, shown only for a result
     /// measured on this file's current digest. nil = no line (previews).
     var avSyncResults: AVSyncResultStore?
-    /// Check Sound Quality's session grades (MediaFileOperationsCenter.soundGrades):
+    /// The session's Sound Quality grades (MediaFileOperationsCenter.soundGrades):
     /// the "Sound quality" line under the timing line, shown only for a grade
     /// measured on this file's current digest. nil = no line (previews).
     var soundGrades: SoundGradeResultStore?
+    /// Check for Issues' runs (MediaFileOperationsCenter.issueRuns): the
+    /// "Issues" section, the first one, read O(1) by this file's current
+    /// digest. nil = no section (previews).
+    var issueRuns: IssueRunStore?
+    /// Starts an issue's fix verb for the selected file (the host opens
+    /// Repair…). nil = a fix is shown as words.
+    var onFixIssue: ((VideoRecord, String) -> Void)?
 
     // The sections, top to bottom. Each builder lives in
     // InspectorPanel+Sections.swift and decides its own visibility through
@@ -116,6 +123,7 @@ struct InspectorPanel: View {
 
                     Divider().padding(.horizontal, 16)
 
+                    issuesSection(rec)           // FIRST: what any detector found (design issues §8.1)
                     carrySection(rec)            // only after a rescan carried values onto a different file
                     generalSection(rec)
                     videoSection(rec)

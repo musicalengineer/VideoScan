@@ -142,11 +142,7 @@ public enum StructureDetector {
     /// Worst first; equals keep the table order (an explicit tie-break: the
     /// standard sort does not promise to be stable).
     static func worstFirst(_ issues: [MediaIssue]) -> [MediaIssue] {
-        issues.enumerated()
-            .sorted { a, b in
-                a.element.severity == b.element.severity ? a.offset < b.offset : a.element.severity > b.element.severity
-            }
-            .map(\.element)
+        MediaIssue.worstFirst(issues)   // the one sort, shared with the adapters (IssueList.swift)
     }
 
     /// A stated number worth judging: finite and over zero.
