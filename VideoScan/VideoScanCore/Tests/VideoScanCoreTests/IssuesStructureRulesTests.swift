@@ -1,0 +1,465 @@
+// IssuesStructureRulesTests.swift — the `structure` detector's rules
+// (docs/design/issues.md §5), one suite per kind of answer: the issues, the
+// notes, the corpus shapes that must NOT fire, and the policy.
+//
+// Each rule has a firing case with its sentence, and a boundary case each
+// side of every threshold. Probes are literal ffprobe JSON through
+// `MediaFacts.parse` (IssuesStructureFixtures.swift).
+
+import Foundation
+import Testing
+@testable import VideoScanCore
+
+private typealias P = IssuesProbe
+
+/// Picture `v` seconds, sound `a` seconds, in a container as long as the longer.
+private func lengths(_ v: Double, _ a: Double) -> String {
+    let text = { (x: Double) in String(format: "%.6f", x) }
+    return P.json(duration: text(max(v, a)), streams: [P.video(duration: text(v)), P.audio(duration: text(a))])
+}
+
+struct IssuesStructureRulesTests {
+
+    // MARK: The run itself
+
+    @Test("a sound file's run is stamped: detector, version, policy, time — and has looked and found nothing")
+    func cleanRun() throws {
+        let run = try P.run(P.plain())
+        #expect(run.detector == "structure" && run.version == StructureDetector.version && run.version == 1)
+        #expect(run.policy == "v1" && run.analyzedAt == P.now && run.summary == nil)
+        #expect(run.outcome == .looked)
+        #expect(run.issues.isEmpty && run.worst == nil && run.issueCount == 0)
+    }
+
+    // MARK: No movie header / cannot be read
+
+    @Test("no movie header: broken, in the design's words, with the file size as evidence")
+    func noMovieHeader() {
+        let run = P.run(stderr: IssuesShapes.noHeaderStderr, size: 48_112_640)
+        #expect(run.outcome == .looked && run.worst == .broken && run.issueCount == 1)
+        let issue = run.issues.first
+        #expect(issue?.kind == "structure.noMovieHeader")
+        #expect(issue?.sentence == "No movie header: the file holds media but nothing that describes it")
+        #expect(issue?.evidence == [IssueEvidence(label: "File size", value: "48,112,640 bytes")])
+    }
+
+    @Test("no movie header with a resource fork still present: says it may be recoverable, with the fork's size")
+    func noMovieHeaderWithFork() {
+        let issue = P.run(stderr: IssuesShapes.noHeaderStderr, size: 48_112_640, fork: 3_742).issues.first
+        #expect(issue?.severity == .broken)
+        #expect(issue?.sentence == "No movie header: the file holds media but nothing that describes it; "
+            + "its Mac resource fork is still present (3,742 bytes): the header may be recoverable")
+        #expect(issue?.evidence.last == IssueEvidence(label: "Resource fork", value: "3,742 bytes"))
+    }
+
+    @Test("an empty resource fork (0 bytes) is no fork", arguments: [Int64(0), -1])
+    func emptyForkIsNoFork(fork: Int64) {
+        let issue = P.run(stderr: IssuesShapes.noHeaderStderr, fork: fork).issues.first
+        #expect(issue?.sentence == "No movie header: the file holds media but nothing that describes it")
+        #expect(issue?.evidence.count == 1)
+    }
+
+    @Test("any other header failure: broken, quoting ffprobe's words without its prefix or the path")
+    func cannotBeRead() {
+        let run = P.run(stderr: IssuesShapes.otherStderr)
+        #expect(run.worst == .broken && run.issueCount == 1)
+        #expect(run.issues.first?.kind == "structure.unreadable")
+        #expect(run.issues.first?.sentence == "Could not be read: error reading header (code 1094995529)")
+    }
+
+    @Test("when ffprobe's only line starts with the path, the words after it are quoted")
+    func cannotBeReadPathFirst() {
+        let run = P.run(stderr: "\n/Volumes/Synthetic Disk/a: b/clip two.avi: Invalid data found when processing input\n")
+        #expect(run.issues.first?.sentence == "Could not be read: Invalid data found when processing input")
+    }
+
+    @Test("no words from ffprobe at all still reads as a sentence", arguments: ["", "  \n\n", "/Volumes/Synthetic/x.mov"])
+    func cannotBeReadNoWords(stderr: String) {
+        let run = P.run(stderr: stderr)
+        #expect(run.worst == .broken)
+        #expect(run.issues.first?.sentence == "Could not be read: ffprobe gave no reason")
+    }
+
+    @Test("an unreadable Avid media half is not applicable (the app has its own reader), never an issue")
+    func avidHalfIsNotApplicable() {
+        for stderr in [IssuesShapes.otherStderr, IssuesShapes.noHeaderStderr] {
+            let run = P.run(stderr: stderr, avid: true)
+            #expect(run.outcome == .notApplicable(reason: "an Avid media half: read by the app's own reader"))
+            #expect(run.issues.isEmpty && run.worst == nil)
+        }
+    }
+
+    @Test("an Avid half ffprobe CAN read is judged like any other file")
+    func readableAvidHalfIsJudged() throws {
+        let run = StructureDetector.run(try P.input(IssuesShapes.endApart, avid: true), now: P.now)
+        #expect(run.outcome == .looked && run.worst == .significant)
+    }
+
+    // MARK: Recording cut short
+
+    @Test("recording cut short: the timecode track describes far more than the media holds — broken")
+    func cutShort() throws {
+        let run = try P.run(IssuesShapes.cutShort)
+        let issue = try #require(run.issue("structure.cutShort"))
+        #expect(issue.severity == .broken && run.worst == .broken)
+        #expect(issue.sentence == "Recording cut short: ends at 19:27; its timecode track describes 50:12")
+        #expect(issue.whereSeconds == [1_167.2])
+    }
+
+    @Test("cut short needs MORE than 5 % and MORE than 2 s beyond the media", arguments: [
+        (100.0, 105.0, false), (100.0, 105.1, true),     // the 5 % side
+        (10.0, 12.0, false), (10.0, 12.1, true),         // the 2 s side
+        (100.0, 100.0, false), (100.0, 60.0, false),     // equal, shorter
+    ])
+    func cutShortBoundary(media: Double, track: Double, fires: Bool) throws {
+        let run = try P.run(P.json(duration: String(media), streams: [
+            P.video(duration: String(media)), P.timecode(duration: String(track)),
+        ]))
+        #expect((run.issue("structure.cutShort") != nil) == fires)
+    }
+
+    @Test("a longer data stream that is not a timecode track (no timecode tag) is not a cut recording")
+    func cutShortNeedsATimecodeTrack() throws {
+        let run = try P.run(P.json(duration: "100.0", streams: [
+            P.video(duration: "100.0"), P.timecode(duration: "900.0", tag: nil),
+        ]))
+        #expect(run.faults.isEmpty)
+    }
+
+    // MARK: Unfinished header
+
+    @Test("unfinished header: 150 frames described in a file that states 19:27 — significant")
+    func unfinishedHeader() throws {
+        let issue = try #require(try P.run(IssuesShapes.cutShort).issue("structure.unfinishedHeader"))
+        #expect(issue.severity == .significant)
+        #expect(issue.sentence == "The header was never finished (it describes 150 frames; the file runs 19:27): "
+            + "the recording was interrupted")
+    }
+
+    @Test("unfinished needs the frames to cover UNDER half the stated length, and a stated length of 10 s or more",
+          arguments: [
+              (1_250, "100.0", false), (1_249, "100.0", true),   // 25 fps: 50.0 s vs 49.96 s of 100
+              (10, "9.9", false), (10, "10.0", true),            // too short to judge / just long enough
+          ])
+    func unfinishedBoundary(frames: Int, stated: String, fires: Bool) throws {
+        let run = try P.run(P.json(duration: stated, streams: [P.video(frames: frames, r: "25/1", duration: stated)]))
+        #expect((run.issue("structure.unfinishedHeader") != nil) == fires)
+    }
+
+    @Test("a junk stated rate falls back to the average rate; no usable rate, no frame count: no judgement")
+    func unfinishedRateFallback() throws {
+        func run(r: String, avg: String, frames: Int?) throws -> Bool {
+            let json = P.json(duration: "100.0", streams: [P.video(frames: frames, r: r, avg: avg, duration: "100.0")])
+            return try P.run(json).issue("structure.unfinishedHeader") != nil
+        }
+        #expect(try run(r: "90000/1", avg: "25/1", frames: 100))          // 4 s of 100 by the average rate
+        #expect(try run(r: "90000/1", avg: "25/1", frames: 2_400) == false)
+        #expect(try run(r: "0/0", avg: "0/0", frames: 100) == false)
+        #expect(try run(r: "25/1", avg: "25/1", frames: nil) == false)
+    }
+
+    // MARK: Picture and sound end apart
+
+    @Test("picture ends 42 s before the sound: significant, and it says which ends first")
+    func endApartPictureFirst() throws {
+        let run = try P.run(IssuesShapes.endApart)
+        let issue = try #require(run.issue("structure.endApart"))
+        #expect(issue.severity == .significant && run.worst == .significant && run.issueCount == 1)
+        #expect(issue.sentence == "The picture ends 42 s before the sound")
+        #expect(issue.whereSeconds == [60])
+    }
+
+    @Test("sound ends first: the sentence turns round; 5 s or less is minor")
+    func endApartSoundFirst() throws {
+        let issue = try #require(try P.run(lengths(63, 60)).issue("structure.endApart"))
+        #expect(issue.severity == .minor)
+        #expect(issue.sentence == "The sound ends 3 s before the picture")
+    }
+
+    @Test("a long gap reads as a clock time")
+    func endApartLongGap() throws {
+        let issue = try #require(try P.run(lengths(3_000, 3_725)).issue("structure.endApart"))
+        #expect(issue.sentence == "The picture ends 12:05 before the sound")
+    }
+
+    @Test("apart means MORE than max(0.5 s, 1 % of the longer); significant means MORE than 5 s", arguments: [
+        (8.0, 8.5, nil), (8.0, 8.6, IssueSeverity.minor),            // the 0.5 s side
+        (1_000.0, 1_010.0, nil), (1_000.0, 1_012.0, .significant),   // the 1 % side
+        (60.0, 65.0, .minor), (60.0, 65.1, .significant),            // the severity step
+        (6.0, 6.1, nil),                                             // a 0.1 s clock difference
+    ] as [(Double, Double, IssueSeverity?)])
+    func endApartBoundary(picture: Double, sound: Double, severity: IssueSeverity?) throws {
+        #expect(try P.run(lengths(picture, sound)).issue("structure.endApart")?.severity == severity)
+        #expect(try P.run(lengths(sound, picture)).issue("structure.endApart")?.severity == severity)
+    }
+
+    @Test("a length that is not stated (or is zero) is not compared")
+    func endApartNeedsBothStated() throws {
+        let noSound = P.json(duration: "60.0", streams: [P.video(duration: "60.0"), P.audio(duration: nil)])
+        let zero = P.json(duration: "60.0", streams: [P.video(duration: "60.0"), P.audio(duration: "0.000000")])
+        #expect(try P.run(noSound).faults.isEmpty)
+        #expect(try P.run(zero).faults.isEmpty)
+    }
+
+    @Test("an unfinished header whose picture and sound STATE the same length is not also 'ending apart'")
+    func unfinishedIsNotAlsoApart() throws {
+        let run = try P.run(IssuesShapes.cutShort)
+        #expect(run.issue("structure.endApart") == nil)
+        #expect(run.faults.map(\.kind) == ["structure.cutShort", "structure.unfinishedHeader"])
+    }
+
+    // MARK: Impossible timing
+
+    @Test("60,000 frames a second from count ÷ length: broken")
+    func impossibleFrameRate() throws {
+        let run = try P.run(IssuesShapes.impossible)
+        let issue = try #require(run.issue("structure.impossibleTiming"))
+        #expect(issue.severity == .broken)
+        #expect(issue.sentence == "Broken timing: 60,000 frames a second")
+    }
+
+    @Test("impossible means count ÷ length OVER 240", arguments: [(2_400, false), (2_401, true)])
+    func impossibleFrameRateBoundary(frames: Int, fires: Bool) throws {
+        let run = try P.run(P.json(duration: "10.0", streams: [P.video(frames: frames, r: "240/1", duration: "10.0")]))
+        #expect((run.issue("structure.impossibleTiming") != nil) == fires)
+    }
+
+    @Test("never from the stated rate text alone: 90000/1 with no frame count is not an issue")
+    func impossibleNeverFromRateText() throws {
+        let run = try P.run(P.json(duration: "10.0", streams: [P.video(r: "90000/1", avg: "90000/1", duration: "10.0")]))
+        #expect(run.faults.isEmpty)
+    }
+
+    @Test("a bit rate over 2 Gb/s, on the container or a stream: broken", arguments: [
+        ("2000000000", nil, false), ("2000000001", nil, true), (nil, "2000000000", false), (nil, "3200000000", true),
+    ] as [(String?, String?, Bool)])
+    func impossibleBitRate(container: String?, stream: String?, fires: Bool) throws {
+        let run = try P.run(P.json(duration: "10.0", bitRate: container, streams: [
+            P.video(frames: 300, duration: "10.0", bitRate: stream),
+        ]))
+        #expect((run.issue("structure.impossibleTiming") != nil) == fires)
+        #expect(run.worst == (fires ? .broken : nil))
+    }
+
+    @Test("the bit-rate sentence gives the rate")
+    func impossibleBitRateSentence() throws {
+        let issue = try #require(try P.run(IssuesShapes.impossibleBitRate).issue("structure.impossibleTiming"))
+        #expect(issue.sentence == "Broken timing: a bit rate of 3.2 gigabits a second")
+    }
+
+    // MARK: Order and robustness
+
+    @Test("issues are ordered worst first, then in the design's table order; notes last")
+    func order() throws {
+        // Sound 3 s short (minor), timecode track far longer (broken), impossible bit rate (broken), 2 sound tracks (note).
+        let run = try P.run(P.json(duration: "63.0", bitRate: "3200000000", streams: [
+            P.video(frames: 1_890, r: "30/1", duration: "63.0"), P.audio(duration: "60.0"), P.audio(duration: "60.0"),
+            P.timecode(duration: "600.0"),
+        ]))
+        #expect(run.issues.map(\.kind) == ["structure.cutShort", "structure.impossibleTiming", "structure.endApart",
+                                           "structure.soundTracks"])
+        #expect(run.worst == .broken && run.issueCount == 3)
+    }
+
+    @Test("numbers that are not numbers (nan, inf, negative, absurd) never trap and never make an issue",
+          arguments: ["nan", "inf", "-inf", "-5.0", "1e300"])
+    func nonFinite(value: String) throws {
+        let run = try P.run(P.json(duration: value, bitRate: "nan", streams: [
+            P.video(frames: 300, r: "\(value)/1", avg: "0/0", duration: value, start: value),
+            P.audio(duration: value, start: value), P.timecode(duration: value),
+        ]))
+        #expect(run.outcome == .looked)
+        for issue in run.issues { #expect(!issue.sentence.contains("nan") && !issue.sentence.contains("inf")) }
+    }
+}
+
+struct IssuesStructureNotesTests {
+
+    @Test("a reference movie: a QuickTime file under 1 MB that states a minute or more — a note, not an issue")
+    func referenceMovie() throws {
+        let run = try P.run(P.plain(seconds: "300.0", frames: nil), size: 4_096)
+        #expect(run.worst == nil && run.issueCount == 0)
+        #expect(run.notes.map(\.sentence) == ["A reference movie: its media is in another file"])
+        #expect(run.notes.first?.kind == "structure.referenceMovie")
+    }
+
+    @Test("reference movie boundaries: size, stated length, container", arguments: [
+        (P.mov, Int64(999_999), "60.0", true), (P.mov, 1_000_000, "60.0", false),
+        (P.mov, 999_999, "59.9", false), ("avi", 4_096, "300.0", false), ("matroska,webm", 4_096, "300.0", false),
+    ])
+    func referenceBoundary(format: String, size: Int64, seconds: String, fires: Bool) throws {
+        let json = P.json(format: format, duration: seconds, streams: [P.video(duration: seconds)])
+        #expect((try P.run(json, size: size).issue("structure.referenceMovie") != nil) == fires)
+    }
+
+    @Test("variable frame rate: stated and average rates more than 2 % apart", arguments: [
+        ("30/1", "293/10", true), ("30/1", "295/10", false), ("30000/1001", "30000/1001", false),
+    ])
+    func variableFrameRate(r: String, avg: String, fires: Bool) throws {
+        let run = try P.run(P.json(duration: "60.0", streams: [P.video(r: r, avg: avg, duration: "60.0")]))
+        #expect((run.issue("structure.variableFrameRate") != nil) == fires)
+        #expect(run.worst == nil)
+    }
+
+    @Test("the variable-rate note gives the average rate")
+    func variableFrameRateSentence() throws {
+        let run = try P.run(P.json(duration: "60.0", streams: [P.video(r: "30/1", avg: "293/10", duration: "60.0")]))
+        #expect(run.notes.map(\.sentence) == ["Variable frame rate: 29.30 frames a second on average"])
+    }
+
+    @Test("no variable-rate note for raw DV, MPEG-TS / AVCHD, or a junk stated rate", arguments: [
+        ("dv", "30/1", "25/1"), ("mpegts", "60000/1001", "30000/1001"), (P.mov, "90000/1", "30/1"), (P.mov, "0/0", "30/1"),
+    ])
+    func variableFrameRateExclusions(format: String, r: String, avg: String) throws {
+        let run = try P.run(P.json(format: format, duration: "60.0", streams: [P.video(r: r, avg: avg, duration: "60.0")]))
+        #expect(run.issues.isEmpty)
+    }
+
+    @Test("sound starts 0.25 s after the picture: a note with the offset")
+    func soundStartsLate() throws {
+        let run = try P.run(P.json(duration: "60.0", streams: [
+            P.video(duration: "60.0"), P.audio(duration: "60.0", start: "0.250000"),
+        ]))
+        #expect(run.notes.map(\.sentence) == ["Sound starts 0.25 s after the picture"])
+        #expect(run.notes.first?.kind == "structure.soundStartsLate" && run.worst == nil)
+    }
+
+    @Test("late means MORE than 45 ms after the picture; early, unstated or MPEG-TS is no note", arguments: [
+        (P.mov, "0.000000", "0.045000", false), (P.mov, "0.000000", "0.046000", true),
+        (P.mov, "1.000000", "1.040000", false), (P.mov, "1.000000", "1.250000", true),
+        (P.mov, "0.250000", "0.000000", false), ("mpegts", "1.033367", "1.400000", false),
+        (P.mov, nil, "0.250000", false), (P.mov, "0.000000", nil, false),
+    ] as [(String, String?, String?, Bool)])
+    func soundStartsLateBoundary(format: String, picture: String?, sound: String?, fires: Bool) throws {
+        let run = try P.run(P.json(format: format, duration: "60.0", streams: [
+            P.video(duration: "60.0", start: picture), P.audio(duration: "60.0", start: sound),
+        ]))
+        #expect((run.issue("structure.soundStartsLate") != nil) == fires)
+    }
+
+    @Test("more than one sound track: a note that only the first is checked", arguments: [1, 2, 17])
+    func soundTracks(count: Int) throws {
+        let streams = [P.video(duration: "60.0")] + (0..<count).map { _ in P.audio(duration: "60.0") }
+        let run = try P.run(P.json(duration: "60.0", streams: streams))
+        #expect(run.notes.map(\.sentence) == (count > 1 ? ["\(count) sound tracks: only the first is checked"] : []))
+        #expect(run.worst == nil)
+    }
+
+    @Test("a slideshow (under one frame a second on average) is a note that says how often the still changes")
+    func slideshow() throws {
+        let run = try P.run(IssuesShapes.slideshow)
+        #expect(run.faults.isEmpty)
+        #expect(run.notes.map(\.sentence) == ["Slideshow: a still every 4 s"])
+        #expect(run.notes.first?.kind == "structure.slideshow")
+    }
+
+    @Test("slideshow means an average rate UNDER 1", arguments: [("1/1", false), ("99/100", true), ("0/0", false)])
+    func slideshowBoundary(avg: String, fires: Bool) throws {
+        let run = try P.run(P.json(duration: "60.0", streams: [P.video(r: avg, avg: avg, duration: "60.0")]))
+        #expect((run.issue("structure.slideshow") != nil) == fires)
+    }
+}
+
+/// The header survey's false alarms (design §5, "learned the hard way"):
+/// shapes that two crude passes flagged and a hand check cleared.
+struct IssuesStructureFalseAlarmTests {
+
+    @Test("raw DV with a junk stated frame rate: nothing at all")
+    func rawDV() throws {
+        #expect(try P.run(IssuesShapes.rawDV).issues.isEmpty)
+    }
+
+    @Test("AVCHD .MTS: a 1.1 s start offset and field rate vs frame rate: nothing at all")
+    func avchd() throws {
+        #expect(try P.run(IssuesShapes.avchd).issues.isEmpty)
+    }
+
+    @Test("a Live Photo style clip (stated 59.94, average 29.03): no issue; variable rate is only a note")
+    func livePhoto() throws {
+        let run = try P.run(IssuesShapes.livePhoto)
+        #expect(run.faults.isEmpty && run.worst == nil)
+        #expect(run.notes.map(\.kind) == ["structure.variableFrameRate"])
+    }
+
+    @Test("the same Live Photo shape at length: frames cover the file by the average rate, so not unfinished")
+    func longVariableRateClip() throws {
+        // 20 s at an average 29.03 fps = 580 frames; by the stated 59.94 they would cover 9.7 s — under half.
+        let run = try P.run(P.json(duration: "20.0", streams: [
+            P.video(frames: 580, r: "60000/1001", avg: "2903/100", duration: "20.0"), P.audio(duration: "20.0"),
+        ]))
+        #expect(run.faults.isEmpty)
+    }
+
+    @Test("a 0.1 s length difference on a short clip: nothing at all")
+    func shortClip() throws {
+        #expect(try P.run(IssuesShapes.shortClip).issues.isEmpty)
+    }
+
+    @Test("a slideshow (220 frames, 874 s, 0.25 fps average): the count and the length agree, so not unfinished")
+    func slideshow() throws {
+        let run = try P.run(IssuesShapes.slideshow)
+        #expect(run.faults.isEmpty && run.worst == nil)
+    }
+
+    @Test("a stray thumbnail stream (3 JPEG frames in 33 µs, so a 60 Gb/s 'bit rate') is not the movie's timing")
+    func thumbnailStreamBitRate() throws {
+        // Survey v1, 2026-11-30: a second, non-default MJPEG picture stream that is NOT flagged attached_pic.
+        let thumbnails = #"{"codec_type": "video", "codec_name": "mjpeg", "r_frame_rate": "90000/1", "#
+            + #""avg_frame_rate": "90000/1", "nb_frames": "3", "duration": "0.000033", "bit_rate": "60773760000"}"#
+        let run = try P.run(P.json(duration: "26.452", bitRate: "1256635", streams: [
+            P.video(frames: 791, duration: "26.405", bitRate: "1013738"), thumbnails,
+            P.audio(duration: "26.452", bitRate: "129329"),
+        ]))
+        #expect(run.issues.isEmpty)
+    }
+
+    @Test("an impossible bit rate on the first SOUND stream still counts")
+    func soundStreamBitRate() throws {
+        let run = try P.run(P.json(duration: "60.0", streams: [
+            P.video(duration: "60.0"), P.audio(duration: "60.0", bitRate: "2000000001"),
+        ]))
+        #expect(run.issue("structure.impossibleTiming")?.severity == .broken)
+    }
+
+    @Test("cover art is not a picture track: an mp3 with album art has no picture to compare or judge")
+    func coverArt() throws {
+        let art = #"{"codec_type": "video", "codec_name": "mjpeg", "r_frame_rate": "90000/1", "avg_frame_rate": "0/0", "#
+            + #""nb_frames": "1", "duration": "0.040000", "disposition": {"attached_pic": 1}}"#
+        let run = try P.run(P.json(format: "mp3", duration: "215.0", streams: [P.audio(duration: "215.0", codec: "mp3"), art]))
+        #expect(run.issues.isEmpty)
+    }
+}
+
+struct IssuesStructurePolicyTests {
+
+    @Test("version 1 IS these defaults: change one, or add a field, and bump the version")
+    func defaultsArePinned() {
+        let p = StructurePolicy.default
+        #expect(StructurePolicy.currentVersion == 1 && p.version == 1 && p.identity == "v1")
+        let values = StructurePolicy.fields.map { "\($0.name)=\(p[keyPath: $0.path])" }
+        #expect(values == [
+            "cutShortMinSeconds=2.0", "cutShortMinFraction=0.05", "unfinishedMaxFraction=0.5",
+            "unfinishedMinStatedSeconds=10.0", "endApartMinSeconds=0.5", "endApartMinFraction=0.01",
+            "endApartSignificantSeconds=5.0", "impossibleFramesPerSecond=240.0",
+            "impossibleBitsPerSecond=2000000000.0", "referenceMaxBytes=1000000.0", "referenceMinSeconds=60.0",
+            "variableRateMinFraction=0.02", "soundLateMinSeconds=0.045", "slideshowMaxFramesPerSecond=1.0",
+        ])
+    }
+
+    @Test("every threshold is in the fields table (a field left out would be missing from the identity)")
+    func everyFieldIsListed() {
+        let doubles = Mirror(reflecting: StructurePolicy.default).children.filter { $0.value is Double }
+        #expect(Set(doubles.compactMap(\.label)) == Set(StructurePolicy.fields.map(\.name)))
+        #expect(doubles.count == StructurePolicy.fields.count)
+    }
+
+    @Test("a changed policy has its own identity, and the run carries it")
+    func identity() throws {
+        var p = StructurePolicy.default
+        p.endApartSignificantSeconds = 60
+        #expect(p.identity != "v1" && p.identity.hasPrefix("v1[") && p.identity.contains("endApartSignificantSeconds=60.0"))
+        let run = StructureDetector.run(try P.input(IssuesShapes.endApart), policy: p, now: P.now)
+        #expect(run.policy == p.identity)
+        #expect(run.worst == .minor, "42 s apart is minor under a 60 s bar: the policy is what judges")
+    }
+}

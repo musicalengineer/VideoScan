@@ -40663,6 +40663,124 @@
         "unmeasuredIsNotA",
         "wholeFileOfGarbageIsC"
       ]
+    },
+    {
+      "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/IssuesTypesTests.swift",
+      "stage": "unit",
+      "suites": [
+        "IssuesTypesTests"
+      ],
+      "tests": [
+        "issueCountExcludesNotes",
+        "outcomeShape",
+        "roundTrip",
+        "severityOrder",
+        "unknownOutcomeDecodesAsFailed",
+        "unknownSeverityDecodesAsNote",
+        "worstIgnoresNotes"
+      ]
+    },
+    {
+      "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/IssuesStructureRulesTests.swift",
+      "stage": "unit",
+      "suites": [
+        "IssuesStructureRulesTests",
+        "IssuesStructureNotesTests",
+        "IssuesStructureFalseAlarmTests",
+        "IssuesStructurePolicyTests"
+      ],
+      "tests": [
+        "avchd",
+        "avidHalfIsNotApplicable",
+        "cannotBeRead",
+        "cannotBeReadNoWords",
+        "cannotBeReadPathFirst",
+        "cleanRun",
+        "coverArt",
+        "cutShort",
+        "cutShortBoundary",
+        "cutShortNeedsATimecodeTrack",
+        "defaultsArePinned",
+        "emptyForkIsNoFork",
+        "endApartBoundary",
+        "endApartLongGap",
+        "endApartNeedsBothStated",
+        "endApartPictureFirst",
+        "endApartSoundFirst",
+        "everyFieldIsListed",
+        "identity",
+        "impossibleBitRate",
+        "impossibleBitRateSentence",
+        "impossibleFrameRate",
+        "impossibleFrameRateBoundary",
+        "impossibleNeverFromRateText",
+        "livePhoto",
+        "longVariableRateClip",
+        "noMovieHeader",
+        "noMovieHeaderWithFork",
+        "nonFinite",
+        "order",
+        "rawDV",
+        "readableAvidHalfIsJudged",
+        "referenceBoundary",
+        "referenceMovie",
+        "shortClip",
+        "slideshow",
+        "slideshow",
+        "slideshowBoundary",
+        "soundStartsLate",
+        "soundStartsLateBoundary",
+        "soundStreamBitRate",
+        "soundTracks",
+        "thumbnailStreamBitRate",
+        "unfinishedBoundary",
+        "unfinishedHeader",
+        "unfinishedIsNotAlsoApart",
+        "unfinishedRateFallback",
+        "variableFrameRate",
+        "variableFrameRateExclusions",
+        "variableFrameRateSentence"
+      ]
+    },
+    {
+      "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/IssuesStructureSensorTests.swift",
+      "stage": "unit",
+      "suites": [
+        "IssuesStructureSensorTests"
+      ],
+      "tests": [
+        "everyNumberIsEvidence",
+        "noPath",
+        "noSlashAnywhere",
+        "pure",
+        "shapesCoverEveryKind"
+      ]
+    },
+    {
+      "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/IssuesStructureScaleTests.swift",
+      "stage": "performance",
+      "suites": [
+        "IssuesStructureScaleTests"
+      ],
+      "tests": [
+        "hundredThousand"
+      ]
+    },
+    {
+      "blocked_reason": "survey driver: runs only when VS_ISSUES_SURVEY_LIST is set; reads real media (read-only: ffprobe and stat)",
+      "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/IssuesStructureSurveyDriver.swift",
+      "stage": "integration",
+      "suites": [
+        "IssuesStructureSurveyDriver"
+      ],
+      "tests": [
+        "survey"
+      ]
     }
   ],
   "discovery": "Source declaration inventory; parameterized runtime counts may exceed declaration floors. New tests require explicit reviewed assignment.",
@@ -43461,7 +43579,7 @@
       ],
       "expected_floor": 4291,
       "name": "unit",
-      "package_expected_floor": 1232,
+      "package_expected_floor": 1294,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",
@@ -43610,7 +43728,13 @@
         "VideoScanCoreTests.SoundQualityGraderTests",
         "VideoScanCoreTests.SoundGradeEndToEndTests",
         "VideoScanCoreTests.SoundGradeSensorTests",
-        "VideoScanCoreTests.SoundGradeReviewTests"
+        "VideoScanCoreTests.SoundGradeReviewTests",
+        "VideoScanCoreTests.IssuesTypesTests",
+        "VideoScanCoreTests.IssuesStructureRulesTests",
+        "VideoScanCoreTests.IssuesStructureNotesTests",
+        "VideoScanCoreTests.IssuesStructureFalseAlarmTests",
+        "VideoScanCoreTests.IssuesStructurePolicyTests",
+        "VideoScanCoreTests.IssuesStructureSensorTests"
       ],
       "selectors": [
         "VideoScanTests/AVKitLinkSensorTests",
@@ -45259,6 +45383,10 @@
           "reason": "overnight survey driver: runs only when VS_SOUND_SURVEY_LIST is set; reads real media"
         },
         {
+          "name": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/IssuesStructureSurveyDriver.swift",
+          "reason": "survey driver: runs only when VS_ISSUES_SURVEY_LIST is set; reads real media (read-only: ffprobe and stat)"
+        },
+        {
           "name": "VideoScan/VideoScanTests/SoundGradeVerbMediaTests.swift",
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         },
@@ -45361,7 +45489,7 @@
       },
       "expected_floor": 70,
       "name": "performance",
-      "package_expected_floor": 20,
+      "package_expected_floor": 21,
       "package_selectors": [
         "VideoScanCoreTests.CatalogRepositoryScaleTests",
         "VideoScanCoreTests.CatalogDataSchemaScaleTests",
@@ -45371,7 +45499,8 @@
         "VideoScanCoreTests.ModelLabScaleTests",
         "VideoScanCoreTests.ProbeFixtureDriftTests",
         "VideoScanCoreTests.AVSyncScaleTests",
-        "VideoScanCoreTests.SoundGradeScaleTests"
+        "VideoScanCoreTests.SoundGradeScaleTests",
+        "VideoScanCoreTests.IssuesStructureScaleTests"
       ],
       "requires_tools": [
         "/opt/homebrew/bin/ffmpeg",
