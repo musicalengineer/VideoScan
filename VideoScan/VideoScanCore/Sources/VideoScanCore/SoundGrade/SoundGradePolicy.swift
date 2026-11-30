@@ -5,19 +5,24 @@
 //
 // Design: docs/design/sound_grade.md §4 (the rules table).
 //
-// POLICY v2 (2026-11-30) — PRELIMINARY. v1 was first values. The first
+// POLICY v3 (2026-11-30) — PRELIMINARY. v1 was first values. The first
 // corpus survey (4,241 real family files, read-only) marked 70 % of them
 // down, because several v1 rules fired on ordinary home-video sound: a
 // loudness number alone, decoder overshoot under 1 dB, a few clipped
 // milliseconds, a "noise floor" read from clips too short to hold one, a
-// single 33 ms dropout. v2 retunes those rules from the surveyed numbers.
-// It is still NOT calibrated against Rick's ears (§10): no grade here has
-// been checked against a file he knows to be bad.
+// single 33 ms dropout. v2 retuned those rules from the surveyed numbers.
+// v3 is v2 plus two lines found by checking v2's regrade by hand: "more than
+// one break a minute" is major only from five breaks up (two short dropouts
+// in a 3-second clip read major), and timing jumps that add up to a second
+// are major whatever their count (a stream-copy concat leaves about 43 ms
+// of extra sound at every join). It is still NOT calibrated against Rick's
+// ears (§10): no grade here has been checked against a file he knows to be
+// bad.
 //
 // VERSIONING (the AVSyncPolicy pattern): `version` names the DEFAULT values.
 // SoundGradePolicyTests pins every default to the version, so changing a
 // default — or adding a field — without bumping the version is a red test.
-// `identity` is what a stored grade is keyed by: "v2" for the current
+// `identity` is what a stored grade is keyed by: "v3" for the current
 // defaults, otherwise the version plus every value.
 //
 // ONE TABLE (`fields`): each threshold is a property AND one row of `fields`
@@ -34,7 +39,7 @@ import Foundation
 public struct SoundGradePolicy: Sendable, Equatable, Codable {
     /// Bump when a DEFAULT below changes or a field is added
     /// (SoundGradePolicyTests pins them).
-    public static let currentVersion = 2
+    public static let currentVersion = 3
 
     public var version: Int = SoundGradePolicy.currentVersion
 
@@ -134,7 +139,8 @@ public struct SoundGradePolicy: Sendable, Equatable, Codable {
     public var crackleMajorPerMinute: Double = 60
 
     // MARK: Dropouts, repeated blocks, timing jumps (§4: two or more AND > 0.2 a minute, or one ≥ 0.5 s,
-    // minor; > 1 a minute or one ≥ 2 s major; anything less a shown fact)
+    // minor; five or more AND > 1 a minute, or one ≥ 2 s, or timing jumps of ≥ 1 s in all, major;
+    // anything less a shown fact)
 
     /// v2 (v1: any break was minor — one 33 ms dropout, or the 5 ms timing
     /// jump of a camera pause point, made a B). Minor needs at least two
@@ -144,6 +150,17 @@ public struct SoundGradePolicy: Sendable, Equatable, Codable {
     public var breakMinorSeconds: Double = 0.5
     public var breakMajorPerMinute: Double = 1
     public var breakMajorSeconds: Double = 2
+    /// v3: "more than `breakMajorPerMinute`" is major only from this many
+    /// events up. A file counts as at least one minute, so without a floor
+    /// two 89 ms dropouts in a 3-second clip read "more than one a minute"
+    /// (major); two to four now fall to the minor rule. One of
+    /// `breakMajorSeconds` or longer is major whatever the count.
+    public var breakMajorMinCount: Double = 5
+    /// v3, timing jumps only: every jump's size added up. At or over this
+    /// the sound has drifted far enough against the picture to see (a
+    /// stream-copy concat leaves about 43 ms at every join): major whatever
+    /// the count. Not judged in a row that kept no total.
+    public var timingJumpTotalMajorSeconds: Double = 1
 
     // MARK: The sound stops / one side stops (§4: quiet stretches ≥ 10 s — up to 2 % of the file a
     // shown fact, over 2 % minor, over 50 % major; Rick 2026-11-29: brief silence is tolerated)
@@ -247,9 +264,12 @@ public struct SoundGradePolicy: Sendable, Equatable, Codable {
         ("minJudgeSeconds", \.minJudgeSeconds), ("quietFactLUFS", \.quietFactLUFS),
         ("noiseSteadyRangeDB", \.noiseSteadyRangeDB), ("humMinSeconds", \.humMinSeconds),
         ("breakMinorPerMinute", \.breakMinorPerMinute), ("breakMinorSeconds", \.breakMinorSeconds),
+        // Policy v3 (2026-11-30, the first regrade checked by hand), still before anything was stored:
+        ("breakMajorMinCount", \.breakMajorMinCount),
+        ("timingJumpTotalMajorSeconds", \.timingJumpTotalMajorSeconds),
     ]
 
-    /// What a stored grade is keyed by: "v2" for the current defaults,
+    /// What a stored grade is keyed by: "v3" for the current defaults,
     /// otherwise "v<version>~" followed by every value in table order — a
     /// tuned policy has its own key. Default values under ANOTHER version
     /// number are spelled out too: this build cannot know that version's

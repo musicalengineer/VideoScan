@@ -18,8 +18,10 @@ enum SoundGradeProbe {
     /// The continuity pass's report as the grader's input. Pure.
     /// `soundTracks` is how many sound tracks the file holds: the pass reads
     /// only the first, and the grader says so when there are more.
+    /// `timingJudged` false (see `timingIsJudged`): the timing jumps are
+    /// carried as counted, and the grader says they were not judged.
     static func measurements(from report: SoundContinuityReport, sampleRate: Int,
-                             soundTracks: Int = 1) -> SoundMeasurements {
+                             soundTracks: Int = 1, timingJudged: Bool = true) -> SoundMeasurements {
         let rate = max(sampleRate, 1)
         var m = SoundMeasurements(
             hasSound: true,
@@ -42,13 +44,30 @@ enum SoundGradeProbe {
             quietStretches: quiet(report.allQuiet),
             oneSidedQuiet: report.oneSidedQuiet.map(quiet),
             silentPassages: report.silentPassages,
-            soundTrackCount: soundTracks)
+            soundTrackCount: soundTracks,
+            timingJudged: timingJudged,
+            timingJumpTotalSeconds: report.totalTimingJumpSeconds)
         if let spectrum = report.spectrum { m.adopt(spectrum) }
         // The per-channel DC offset is the continuity pass's own (exact sums).
         for (i, offset) in report.levels.dcOffsets.enumerated() where i < m.channels.count {
             m.channels[i].dcOffset = offset
         }
         return m
+    }
+
+    /// Containers whose packet timestamps are inexact by design: ASF (.wmv,
+    /// .wma, .asf) and RealMedia (.rm, .rmvb) stamp packets coarsely, and
+    /// the decoded frames' timestamps jitter by more than the continuity
+    /// pass's 2 ms slack — a sound file reads as full of "timing jumps"
+    /// that are the format's, not the file's (one real .wmv: 2,934).
+    static let inexactTimestampFormats: Set<Substring> = ["asf", "rm"]
+
+    /// False when the container's timestamps are inexact by design: timing
+    /// jumps are then not judged. `formatName` is ffprobe's `format_name`, a
+    /// comma-separated list ("mov,mp4,m4a,3gp,3g2,mj2"); a whole name must
+    /// match, never a part of one. Pure.
+    static func timingIsJudged(formatName: String) -> Bool {
+        !formatName.split(separator: ",").contains { inexactTimestampFormats.contains($0) }
     }
 
     private static func events(_ log: MediaEventLog, longest: Double = 0) -> SoundEvents {
@@ -108,7 +127,8 @@ enum SoundGradeProbe {
             return .failure(skip)
         case .success(let continuity):
             let m = measurements(from: continuity, sampleRate: audio.sampleRate ?? 0,
-                                 soundTracks: facts.audioStreams.count)
+                                 soundTracks: facts.audioStreams.count,
+                                 timingJudged: timingIsJudged(formatName: facts.formatName))
             return .success(report(m, policy: policy, now: now))
         }
     }

@@ -284,6 +284,30 @@ struct CheckMediaSoundContinuityTests {
         let r = a.finish()
         #expect(r.timingJumps.occurrences == 2, "a 100 ms gap and a 42 ms overlap: \(r.timingJumps)")
         #expect(abs(r.largestTimingJumpSeconds - 0.1) < 0.001)
+        // The total takes a gap and an overlap alike: 4,800 + 2,000 samples at 48 kHz.
+        #expect(abs(r.totalTimingJumpSeconds - 6_800.0 / 48_000) < 1e-9, "\(r.totalTimingJumpSeconds)")
+    }
+
+    /// A stream-copy concat: at every join the decoded frames step back about 1,023 samples, twice.
+    /// Each step is 21 ms — the total is what tells the file from one stray jump.
+    @Test func timingJumpsAddUpAcrossJoins() {
+        var a = SoundContinuityAnalyzer(channels: 2, sampleRate: 48_000)
+        let line = { (pts: Int) in "[Parsed_ashowinfo_1 @ 0x1] n:0 pts:\(pts) pts_time:0 fmt:s32 channels:2 chlayout:stereo rate:48000 nb_samples:1024 checksum:0" }
+        var pts = 0
+        for frame in 0..<4_000 {
+            if frame >= 400, frame % 400 < 2 { pts -= 1_023 }   // 9 joins, two steps back at each
+            a.consume(showInfoLine: line(pts))
+            pts += 1_024
+        }
+        let r = a.finish()
+        #expect(r.timingJumps.occurrences == 18)
+        #expect(abs(r.largestTimingJumpSeconds - 1_023.0 / 48_000) < 1e-9)
+        #expect(abs(r.totalTimingJumpSeconds - 18 * 1_023.0 / 48_000) < 1e-9, "\(r.totalTimingJumpSeconds)")
+        #expect(r.timingJumps.firstSeconds.count == MediaEventLog.kept, "the sum needs no list: state stays O(1)")
+        // No jump: no total.
+        var clean = SoundContinuityAnalyzer(channels: 2, sampleRate: 48_000)
+        for frame in 0..<100 { clean.consume(showInfoLine: line(frame * 1_024)) }
+        #expect(clean.finish().totalTimingJumpSeconds == 0)
     }
 
     @Test func ruleWording() {

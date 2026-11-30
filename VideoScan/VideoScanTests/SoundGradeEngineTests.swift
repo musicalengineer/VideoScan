@@ -95,7 +95,7 @@ struct SoundGradeMeasurementsTests {
         var report = PCM.analyze(PCM.stereo(seconds: 10, clipGain: 8), chunk: 65_536)
         report.dropouts.note(3.5); report.longestDropoutSeconds = 0.05
         report.repeatedBlocks.note(4); report.clicks.note(1); report.clicks.note(2)
-        report.timingJumps.note(6); report.largestTimingJumpSeconds = 0.25
+        report.timingJumps.note(6); report.largestTimingJumpSeconds = 0.25; report.totalTimingJumpSeconds = 0.4
         report.levels.loudness = LoudnessSummary(integratedLUFS: -19.5, rangeLU: 6, truePeakDBFS: 0.4)
         let m = SoundGradeProbe.measurements(from: report, sampleRate: 48_000)
         #expect(m.hasSound && !m.decodeStoppedEarly)
@@ -106,6 +106,7 @@ struct SoundGradeMeasurementsTests {
         #expect(m.dropouts.count == 1 && m.dropouts.longestSeconds == 0.05 && m.dropouts.firstSeconds == [3.5])
         #expect(m.repeatedBlocks.count == 1 && m.clicks.count == 2)
         #expect(m.timingJumps.count == 1 && m.timingJumps.longestSeconds == 0.25)
+        #expect(m.timingJumpTotalSeconds == 0.4 && m.timingJudged, "the jumps' total, and timing judged unless said otherwise")
         #expect(m.relation == .independent)
         #expect(m.spectrum == report.spectrum && m.spectrum != nil)
         #expect(m.channels.count == 2 && m.soundingSeconds > 9)
@@ -141,6 +142,34 @@ struct SoundGradeMeasurementsTests {
         let two = SoundGradeProbe.measurements(from: report, sampleRate: 48_000, soundTracks: 2)
         #expect(two.soundTrackCount == 2)
         #expect(SoundQualityGrader.grade(two).facts == [SoundFact.firstTrack(of: 2)])
+    }
+
+    @Test("timing is not judged where the container's timestamps are inexact by design: ASF / WMV and RealMedia", arguments: [
+        ("asf", false), ("rm", false), ("asf,rm", false),
+        ("mov,mp4,m4a,3gp,3g2,mj2", true), ("matroska,webm", true), ("avi", true), ("mxf", true), ("dv", true),
+        ("mpegts", true), ("mpeg", true), ("wav", true), ("", true),
+        // A whole name, never a part of one: none of these is ASF or RealMedia.
+        ("rmi", true), ("form", true), ("nsf", true), ("xasf,rmx", true)])
+    func timingJudgedByFormat(_ format: String, _ judged: Bool) {
+        #expect(SoundGradeProbe.timingIsJudged(formatName: format) == judged)
+    }
+
+    @Test("timing not judged is carried to the grader: 2,934 jittering 'jumps' make a fact, not a C")
+    func timingNotJudgedIsCarried() {
+        var report = PCM.analyze(PCM.stereo(seconds: 5), chunk: 65_536)
+        for i in 0..<2_934 { report.timingJumps.note(Double(i) * 0.001) }
+        report.largestTimingJumpSeconds = 0.04
+        report.totalTimingJumpSeconds = 61.5
+        let exact = SoundGradeProbe.measurements(from: report, sampleRate: 48_000)
+        let judged = SoundQualityGrader.grade(exact)
+        #expect(exact.timingJudged && judged.findings.first?.kind == .timingJumps && judged.grade == .c)
+        let jittery = SoundGradeProbe.measurements(from: report, sampleRate: 48_000, timingJudged: false)
+        #expect(!jittery.timingJudged && jittery.timingJumps.count == 2_934, "the count is kept; it is not judged")
+        let quality = SoundQualityGrader.grade(jittery)
+        // Whatever else this programme's own sound earns stays; only the timing finding goes.
+        #expect(quality.findings == judged.findings.filter { $0.kind != .timingJumps }, "\(quality.findings.map(\.sentence))")
+        #expect(quality.grade != .c)
+        #expect(quality.facts.map(\.kind) == [SoundFact.timingNotJudged])
     }
 
     @Test("the analyzer's quiet log keeps when the first five stretches began, and no more")
@@ -208,7 +237,33 @@ struct SoundGradeProbeTests {
             #expect(report.quality.grade == .a, "\(c.rawValue): \(report.quality.sentence) \(report.quality.findings)")
             #expect(report.analyzerVersion == SoundGradeReport.currentAnalyzerVersion)
             #expect(report.policyIdentity == SoundGradePolicy.default.identity)
+            // Exact timestamps in every matrix container: timing is judged, and no jump adds to a total.
+            #expect(report.measurements?.timingJudged == true, "\(c.rawValue)")
+            #expect(report.measurements?.timingJumpTotalSeconds == 0, "\(c.rawValue): \(String(describing: report.measurements?.timingJumps))")
         }
+    }
+
+    /// ASF packet timestamps jitter by design (a real .wmv read "2,934 jumps in the sound's timing").
+    @Test("a real .wmv (ASF): timing is not judged — the fact says so, there is no timing finding, the rest is graded",
+          .enabled(if: VerifyAudioTestMedia.toolsAvailable), .timeLimit(.minutes(2)))
+    func wmvTimingIsNotJudged() async throws {
+        let dir = try VerifyAudioTestMedia.makeScratchDir("sg")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let out = dir.appendingPathComponent("test_sg_timing.wmv").path
+        try CleanupTestMedia.runFFmpeg(
+            ["-f", "lavfi", "-i", "aevalsrc=\(M.left)\(Self.bright)|\(M.right)\(Self.bright):s=48000:d=30",
+             "-c:a", "wmav2", "-b:a", "192k", "-f", "asf"], output: out)
+        let facts = try await CheckMediaProbe.facts(path: out).get()
+        #expect(facts.formatName.split(separator: ",").contains("asf"), "ffprobe calls it \(facts.formatName)")
+        let report = try await SoundGradeProbe.grade(path: out).get()
+        let m = try #require(report.measurements)
+        #expect(!m.timingJudged)
+        #expect(report.quality.grade != nil, "\(report.quality.sentence)")
+        #expect(!report.quality.findings.contains { $0.kind == .timingJumps }, "\(report.quality.findings.map(\.sentence))")
+        #expect(report.quality.facts.contains(SoundFact(kind: SoundFact.timingNotJudged,
+                                                        sentence: "Timing not judged: this format's timestamps are not exact")))
+        #expect(!report.quality.facts.contains { $0.kind == SoundFact.fewTimingJumps })
+        #expect(SoundGradeJob.gradeWords(report.quality).contains("Timing not judged: this format's timestamps are not exact"))
     }
 
     @Test("mains hum under programme is graded with a hum finding, in every container",

@@ -47,7 +47,7 @@ struct SoundGradeResultStoreTests {
         #expect(store.count == 1 && store.revision == 1)
         let entry = store.entry(forDigest: F.digest(1))
         #expect(entry?.report == report && entry?.filename == "clip.mov" && entry?.measuredAt == F.when)
-        #expect(entry?.key == SoundGradeResultStore.Key(digest: F.digest(1), analyzerVersion: 1, policyIdentity: "v2"))
+        #expect(entry?.key == SoundGradeResultStore.Key(digest: F.digest(1), analyzerVersion: 2, policyIdentity: "v3"))
         #expect(store.entry(forDigest: F.digest(2)) == nil, "changed bytes → another digest → nothing")
         #expect(store.entry(forDigest: nil) == nil)
     }
@@ -144,7 +144,7 @@ struct SoundGradeLineWordsTests {
         #expect(lines.contains("\u{2022} " + F.hum) && lines.contains("\u{2022} " + F.hiss))
         #expect(lines.contains("Also noted: Dual mono: both channels carry the same sound"))
         let last = try #require(lines.last)
-        #expect(last.hasPrefix("Analyzer v1, policy v2 \u{2014} measured this session ("), "\(last)")
+        #expect(last.hasPrefix("Analyzer v2, policy v3 \u{2014} measured this session ("), "\(last)")
 
         store.record(F.report(.a), digest: F.digest(2), filename: "a.mov", at: F.when)
         let a = SoundGradeResultStore.help(for: try #require(store.entry(forDigest: F.digest(2))))
@@ -173,7 +173,7 @@ struct SoundGradeLineWordsTests {
         #expect(SoundGradeJob.logLine(file: SoundGradeJobFixture.file("two.mov"), outcome: .graded(F.report(.a, facts: [fact])),
                                       policy: .default)
                 == "check sound quality: two.mov \u{2014} grade A \u{2014} nothing found \u{00B7} track 1 of 2"
-                + " [analyzer v1, policy v2, sha256 111111111111]")
+                + " [analyzer v2, policy v3, sha256 111111111111]")
         let store = SoundGradeResultStore()
         store.record(F.report(.a, facts: [fact]), digest: F.digest(1), filename: "two.mov", at: F.when)
         let help = SoundGradeResultStore.help(for: try #require(store.entry(forDigest: F.digest(1))))

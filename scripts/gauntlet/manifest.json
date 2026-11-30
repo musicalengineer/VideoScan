@@ -13287,7 +13287,8 @@
         "theStatedSoundLengthInAVI",
         "thresholdsArePinned",
         "throughFFmpeg",
-        "timingGapsAndOverlapsFromShowInfo"
+        "timingGapsAndOverlapsFromShowInfo",
+        "timingJumpsAddUpAcrossJoins"
       ]
     },
     {
@@ -38513,7 +38514,10 @@
         "reconfiguredIsNotWhole",
         "relation",
         "silent",
+        "timingJudgedByFormat",
+        "timingNotJudgedIsCarried",
         "trackCount",
+        "wmvTimingIsNotJudged",
         "zeroedMovIsCounted"
       ]
     },
@@ -38572,6 +38576,7 @@
         "leftOutLine",
         "logLine",
         "logLineCarriesTheReportsVersions",
+        "logLineListsTheFacts",
         "notGradedIsAnAnswer",
         "nothingToCheck",
         "outcomeWords",
@@ -40643,6 +40648,32 @@
         "files",
         "noStrayThresholds",
         "pure"
+      ]
+    },
+    {
+      "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/SoundGradeCycle4Tests.swift",
+      "stage": "unit",
+      "suites": [
+        "SoundGradeCycle4Tests"
+      ],
+      "tests": [
+        "analyzerVersion",
+        "floorInALongerFile",
+        "floorIsData",
+        "logNotes",
+        "noTotalNothingSaid",
+        "notGradedSaysNothingOfTiming",
+        "poisoned",
+        "rateTierNeedsFive",
+        "storedShape",
+        "theOtherBreaksAreStillJudged",
+        "theOtherMajorTiersAreUnaffected",
+        "timingNotJudged",
+        "timingNotJudgedWithoutJumps",
+        "totalIsJudged",
+        "totalIsSaid",
+        "totalLineIsData"
       ]
     },
     {
@@ -43479,9 +43510,9 @@
           "reason": "first gauntlet run pending: runs MLX on the GPU in the test host (a few-kilobyte SigLIP built by the test, no weights, no HOME dependence); no MLX suite has run under the Runner's confined home yet \u2014 unblock after one green deep run; runs in the nightly all-tests and coverage passes"
         }
       ],
-      "expected_floor": 4291,
+      "expected_floor": 4292,
       "name": "unit",
-      "package_expected_floor": 1239,
+      "package_expected_floor": 1255,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",
@@ -43630,6 +43661,7 @@
         "VideoScanCoreTests.SoundQualityGraderTests",
         "VideoScanCoreTests.SoundGradeEndToEndTests",
         "VideoScanCoreTests.SoundGradeSensorTests",
+        "VideoScanCoreTests.SoundGradeCycle4Tests",
         "VideoScanCoreTests.SoundGradeReviewTests"
       ],
       "selectors": [

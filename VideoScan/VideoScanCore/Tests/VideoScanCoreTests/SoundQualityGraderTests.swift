@@ -1,5 +1,5 @@
 // SoundQualityGraderTests.swift — the Sound Quality rules (design §4,
-// policy v2 of 2026-11-30: retuned on the first corpus survey, preliminary):
+// policy v2 of 2026-11-30, preliminary; v3's changes: SoundGradeCycle4Tests):
 // every row of the table at, just below and just above each threshold; the
 // worst-finding rule; the not-graded cases; facts that are not faults; the
 // words; and the whole path from synthetic PCM through the spectrum
@@ -358,7 +358,7 @@ struct SoundQualityGraderTests {
         #expect(SoundQualityGrader.grade(m).grade == .a && SoundQualityGrader.grade(m, policy: shortHum).grade == .c)
     }
 
-    @Test("a rate is per minute of a file at least a minute long; one short dropout in a ten-second clip is a fact, two are major")
+    @Test("a rate is per minute of a file at least a minute long; one short dropout in a ten-second clip is a fact, two are minor (v3)")
     func shortFileRates() {
         func graded(_ edit: (inout SoundMeasurements) -> Void) -> SoundQualityReport {
             var m = SoundGradeCases.clean()
@@ -371,7 +371,7 @@ struct SoundQualityGraderTests {
         #expect(one.grade == .a && one.findings.isEmpty)
         #expect(one.facts.map(\.sentence) == ["1 dropout to silence, the longest 20 ms, at 0:04"])
         #expect(graded { $0.dropouts = SoundEvents(count: 1, longestSeconds: 0.6) }.findings.map(\.severity) == [.minor])
-        #expect(graded { $0.dropouts = SoundEvents(count: 2, longestSeconds: 0.02) }.findings.map(\.severity) == [.major])
+        #expect(graded { $0.dropouts = SoundEvents(count: 2, longestSeconds: 0.02) }.findings.map(\.severity) == [.minor])
         #expect(graded { $0.clicks.count = 5 }.grade == .a)
         #expect(graded { $0.clicks.count = 6 }.findings.map(\.severity) == [.minor])
         #expect(graded { $0.clicks.count = 60 }.findings.map(\.severity) == [.minor])
@@ -577,7 +577,7 @@ struct SoundQualityGraderTests {
         var m = SoundGradeCases.clean()
         m.durationSeconds = 0                 // a rate over zero minutes
         m.clicks.count = 3
-        m.dropouts.count = 2                  // two in "a minute": major (one alone is a fact — policy v2)
+        m.dropouts.count = 2                  // two in "a minute": minor (v3; one alone is a fact — policy v2)
         var report = SoundQualityGrader.grade(m)
         #expect(report.grade == .b || report.grade == .c)
         m = SoundGradeCases.clean()
@@ -672,7 +672,7 @@ struct SoundQualityGraderTests {
         var report = SoundQualityGrader.grade(m)
         #expect(report.grade == .a && report.findings.isEmpty && report.sentence == "A: nothing found")
         #expect(report.facts == [SoundFact(kind: "quietStretches", sentence: "The sound stops for 30 s at 0:15")])
-        #expect(report.quietNotes == ["The sound stops for 30 s at 0:15"])
+        #expect(report.logNotes == ["The sound stops for 30 s at 0:15"])
 
         m.quietStretches = SoundQuietStretches(count: 3, totalSeconds: 40, longestSeconds: 15, longestStartSeconds: 15,
                                                firstStartSeconds: [15, 900, 2_000])
@@ -680,7 +680,7 @@ struct SoundQualityGraderTests {
         report = SoundQualityGrader.grade(m)
         #expect(report.grade == .a && report.findings.isEmpty)
         #expect(report.facts.map(\.kind) == ["quietStretches", "oneSideQuietStretches"])
-        #expect(report.quietNotes == ["The sound stops for 15 s at 0:15 (3 stretches, 40 s in all)",
+        #expect(report.logNotes == ["The sound stops for 15 s at 0:15 (3 stretches, 40 s in all)",
                                       "The right channel goes quiet for 12 s at 0:09 while the left carries on"])
 
         // Exactly 2 % of an hour (72 s) is still the fact; a second more is B with the same words, and no fact.
@@ -690,7 +690,7 @@ struct SoundQualityGraderTests {
         #expect(report.grade == .a && report.facts.map(\.kind) == ["quietStretches"])
         m.quietStretches = SoundGradeCases.quiet(2, total: 73, longest: 40)
         report = SoundQualityGrader.grade(m)
-        #expect(report.grade == .b && report.facts.isEmpty && report.quietNotes.isEmpty)
+        #expect(report.grade == .b && report.facts.isEmpty && report.logNotes.isEmpty)
         #expect(report.findings.map(\.sentence) == ["The sound stops for 40 s at 0:15 (2 stretches, 73 s in all)"])
 
         // More than half the file: C — every channel, and one side.
