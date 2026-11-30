@@ -25,7 +25,7 @@ struct IssuesStructureSensorTests {
         let kinds = Set(try Self.runs().flatMap { $0.run.issues.map(\.kind) })
         #expect(kinds == ["structure.noMovieHeader", "structure.unreadable", "structure.cutShort",
                           "structure.unfinishedHeader", "structure.endApart", "structure.impossibleTiming",
-                          "structure.referenceMovie", "structure.variableFrameRate", "structure.soundStartsLate",
+                          "structure.referenceMovie", "structure.soundStartsLate",
                           "structure.soundTracks", "structure.slideshow"])
     }
 
@@ -57,6 +57,7 @@ struct IssuesStructureSensorTests {
             let run = IssuesProbe.run(stderr: stderr, fork: 512, avid: avid)
             var shown = run.issues.flatMap { [$0.sentence] + $0.evidence.flatMap { [$0.label, $0.value] } }
             if case .notApplicable(let reason) = run.outcome { shown.append(reason) }
+            if case .failed(let reason) = run.outcome { shown.append(reason) }
             #expect(!shown.isEmpty)
             for text in shown {
                 #expect(!text.contains("/"), "a path (or part of one) in: \(text)")

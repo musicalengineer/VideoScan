@@ -65,16 +65,22 @@ Two crude passes produced 3,400 hits, nearly all false; these are what survived 
 | Rule | Severity | Sentence | Seen in the corpus |
 |---|---|---|---|
 | No movie header (`moov atom not found`) | broken | "No movie header: the file holds media but nothing that describes it" + "its Mac resource fork is still present (3,742 bytes): the header may be recoverable" when it is | 6 files; three are 1998 classic-Mac QuickTime movies, one still has its fork |
-| Cannot be read (any other header failure; not an Avid half, which has its own reader) | broken | "Could not be read: <ffprobe's words>" | 1 |
+| Cannot be read (ffprobe ran, exited non-zero and said why; not an Avid half, which has its own reader) | broken | "Could not be read: <ffprobe's words>" | 1 |
 | Recording cut short: timecode track at least 5 % and 2 s longer than the media | broken | "Recording cut short: ends at 19:27; its timecode track describes 50:12" | 3 |
 | Unfinished header: frame count × frame length under half the stated length | significant | "The header was never finished (it describes 150 frames; the file runs 19:27): the recording was interrupted" | the same 3 |
 | Picture and sound end apart by more than max(0.5 s, 1 %) | significant over 5 s, else minor | "The picture ends 42 s before the sound" | 12 |
-| Impossible timing: frame rate from count ÷ length over 240 fps, or bit rate over 2 Gb/s | broken | "Broken timing: 60,000 frames a second" (#543) | 1 |
-| Reference movie (tiny file, stated length, nothing decodes) | note | "A reference movie: its media is in another file" | 108 |
+| Impossible timing: frame rate from count ÷ length over 240 fps, or bit rate over 2 Gb/s on the container, first picture or first sound stream, each only when it states a length of 1 s or more | broken | "Broken timing: 60,000 frames a second" (#543) | 1 |
+| Reference movie (a QuickTime file under 1 MB that states a minute or more) | note | "A reference movie: its media is in another file" | 49 |
 | Protected (DRM) | note | "Protected: cannot be read without its licence" | 13 |
-| Notes only | note | trimmed by an edit list; sound starts 0.25 s after the picture; variable frame rate; 17 sound tracks (only the first is checked); slideshow | thousands |
+| Notes only | note | sound starts 0.25 s after the picture; 17 sound tracks (only the first is checked); slideshow. (Not built: trimmed by an edit list, Protected — the header probe does not report either.) | 84 |
 
 Not issues, learned the hard way: variable frame rate on Live Photos, AVCHD and raw DV; the junk frame rate ffprobe reports for raw DV; AVCHD's fixed start offset; a 0.1 s clock difference on a short clip; low frame rates.
+
+Structure v2 (2026-11-30, after the first run on all 6,029 files):
+- **A tool failure is never a verdict.** A probe that could not start, timed out, was killed, or exited non-zero without a word is the outcome `failed` with its reason — no issue. (The first run called 341 ordinary files "broken" because the survey driver leaked two file descriptors a probe and ran out at file 5,109.)
+- **No picture and no sound stream** (a project file, a sidecar, cover art alone) is the outcome `notApplicable: no picture or sound`, not an issue. One such file read "1,948.8 gigabits a second" from 2.7 MB over a stated 11 µs.
+- **No variable-frame-rate note**: it fired on 1,401 of 5,050 files.
+- **Size against described media cannot tell a reference movie from a truncated file.** A reference movie's header holds its whole sample table, so its streams state megabits the file does not hold: all 49 in the corpus describe more than 10× their size, and ffprobe's trace shows an alias data reference to another file in every one (a 166 KB file describing 212 MB is the ordinary shape). A "most of it is missing" rule on that ratio would be wrong 49 times out of 49; it needs the data reference itself (`dref`), which the header probe does not report.
 
 ## 6. Storage — FOR RICK'S APPROVAL (replaces `sound_grades`; schema 18 in one bump with `av_sync_results`, already approved)
 

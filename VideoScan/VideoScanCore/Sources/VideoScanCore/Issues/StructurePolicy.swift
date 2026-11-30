@@ -10,7 +10,7 @@
 // VERSIONING (the SoundGradePolicy pattern, much smaller): `version` names
 // the DEFAULT values; IssuesStructurePolicyTests pins every default, so a
 // changed default or a new field without a version bump is a red test.
-// `identity` is what a stored run is keyed by: "v1" for the defaults,
+// `identity` is what a stored run is keyed by: "v2" for the defaults,
 // otherwise the version plus every value.
 //
 // (For Rick: a key path ≈ a C++ pointer-to-member, `&Policy::cutShortMinSeconds`;
@@ -20,7 +20,8 @@ import Foundation
 
 public struct StructurePolicy: Sendable, Equatable {
     /// Bump when a DEFAULT below changes or a field is added.
-    public static let currentVersion = 1
+    /// v2 (2026-11-30): + bitRateMinStatedSeconds, − variableRateMinFraction.
+    public static let currentVersion = 2
     public static let `default` = StructurePolicy()
 
     public var version: Int = StructurePolicy.currentVersion
@@ -54,6 +55,10 @@ public struct StructurePolicy: Sendable, Equatable {
     public var impossibleFramesPerSecond: Double = 240
     /// A stream or container bit rate above this (bits/s) is not a bit rate.
     public var impossibleBitsPerSecond: Double = 2_000_000_000
+    /// A bit rate is only judged when the container or stream that states
+    /// it also states at least this length (a rate over microseconds is a
+    /// division, not a measurement).
+    public var bitRateMinStatedSeconds: Double = 1
 
     // MARK: Reference movie (a QuickTime file whose media is elsewhere)
 
@@ -62,8 +67,6 @@ public struct StructurePolicy: Sendable, Equatable {
 
     // MARK: Notes
 
-    /// Stated and average frame rate further apart than this share: variable.
-    public var variableRateMinFraction: Double = 0.02
     /// Sound starting later than this after the picture is worth a note (45 ms:
     /// the late-sound end of the broadcast lip-sync window, as Sound Sync uses).
     public var soundLateMinSeconds: Double = 0.045
@@ -82,13 +85,13 @@ public struct StructurePolicy: Sendable, Equatable {
          ("endApartSignificantSeconds", \.endApartSignificantSeconds),
          ("impossibleFramesPerSecond", \.impossibleFramesPerSecond),
          ("impossibleBitsPerSecond", \.impossibleBitsPerSecond),
+         ("bitRateMinStatedSeconds", \.bitRateMinStatedSeconds),
          ("referenceMaxBytes", \.referenceMaxBytes), ("referenceMinSeconds", \.referenceMinSeconds),
-         ("variableRateMinFraction", \.variableRateMinFraction),
          ("soundLateMinSeconds", \.soundLateMinSeconds),
          ("slideshowMaxFramesPerSecond", \.slideshowMaxFramesPerSecond)]
     }
 
-    /// "v1" for the defaults; otherwise the version plus every value, so two
+    /// "v2" for the defaults; otherwise the version plus every value, so two
     /// different policies never share an identity.
     public var identity: String {
         if self == StructurePolicy() { return "v\(version)" }

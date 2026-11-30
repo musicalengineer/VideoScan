@@ -137,7 +137,7 @@ public struct DetectorRun: Codable, Sendable, Equatable {
     /// "sound", "structure", "checkMedia", later "sync", "picture".
     public var detector: String
     public var version: Int
-    /// The detector's policy identity ("v1").
+    /// The detector's policy identity ("v2").
     public var policy: String
     public var outcome: Outcome
     /// A short sortable value where the detector has one (sound: "B").
