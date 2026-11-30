@@ -1,6 +1,7 @@
 // FileDossierView.swift — everything the catalog knows about one file, in
-// three disclosure groups (the chevrons): Technical · Patterns & events ·
-// Across the collection (docs/design/file_dossier_view.md, phase 1).
+// disclosure groups (the chevrons): Issues (when the host passes the issue
+// store; Rick 2026-11-30: first, ahead of Technical) · Technical · Patterns &
+// events · Across the collection (docs/design/file_dossier_view.md, phase 1).
 //
 // Rick's calls (2026-11-05): all three groups start collapsed, each group's
 // label is its one-line summary, so a file reads in three lines. Each line
@@ -29,19 +30,27 @@ struct FileDossierView: View, Equatable {
     /// re-renders an open dossier's long transcript; the store's own
     /// publishes still update it.
     static func == (a: FileDossierView, b: FileDossierView) -> Bool {
-        a.fileID == b.fileID && a.loader.id == b.loader.id
+        a.fileID == b.fileID && a.loader.id == b.loader.id && a.issues == b.issues
     }
 
     /// The file's catalog id (`files.id` = VideoRecord.id); nil = not in this catalog.
     let fileID: UUID?
     let loader: FileDossierLoader
+    /// The Issues group, first, above Technical (Rick 2026-11-30); nil = the
+    /// host has no issue store (previews, the analysis windows).
+    var issues: IssuesDossierInput?
 
     @StateObject private var store = FileDossierStore()
     /// Rick 11/05: every group starts collapsed; kept while this view lives.
     @State private var expanded: Set<FileDossier.Layer> = []
+    @State private var issuesExpanded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            // Issues first: by digest, so it shows even when the dossier is still reading.
+            if let issues {
+                IssuesDossierGroup(input: issues, isExpanded: $issuesExpanded)
+            }
             switch store.shown {
             case .idle, .loading:
                 Text("Reading the catalog…").font(.caption).foregroundStyle(.secondary)

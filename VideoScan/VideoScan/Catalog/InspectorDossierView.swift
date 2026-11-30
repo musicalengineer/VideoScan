@@ -18,8 +18,9 @@ struct InspectorDossierView: View {
 
     let record: VideoRecord
     let loader: FileDossierLoader
+    var issues: IssuesDossierInput?
 
     var body: some View {
-        FileDossierView(fileID: record.id, loader: loader).equatable()
+        FileDossierView(fileID: record.id, loader: loader, issues: issues).equatable()
     }
 }
