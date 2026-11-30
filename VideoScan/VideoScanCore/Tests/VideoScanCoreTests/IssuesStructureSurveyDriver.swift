@@ -83,7 +83,7 @@ struct IssuesStructureSurveyDriver {
         if process.terminationStatus == 0, let facts = try? MediaFacts.parse(probeJSON: stdout), !facts.streams.isEmpty {
             return .facts(facts)
         }
-        return .unreadable(String(decoding: stderr, as: UTF8.self))
+        return .unreadable(String(bytes: stderr, encoding: .utf8) ?? "ffprobe wrote something that is not text")
     }
 
     /// (For Rick: a mutex-guarded pair of buffers; `@unchecked Sendable` ≈

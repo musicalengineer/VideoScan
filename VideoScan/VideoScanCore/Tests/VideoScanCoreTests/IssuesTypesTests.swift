@@ -50,7 +50,7 @@ struct IssuesTypesTests {
         func text(_ outcome: DetectorRun.Outcome) throws -> String {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
-            return String(decoding: try encoder.encode(outcome), as: UTF8.self)
+            return try #require(String(bytes: try encoder.encode(outcome), encoding: .utf8))
         }
         #expect(try text(.looked) == #"{"state":"looked"}"#)
         #expect(try text(.notApplicable(reason: "an Avid half")) == #"{"reason":"an Avid half","state":"notApplicable"}"#)
