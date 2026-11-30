@@ -15,6 +15,16 @@
 // engine itself refuses (a CHECK this code did not foresee) still throws
 // and rolls the whole transaction back.
 //
+// Known and accepted (Codex #407, declined 2026-11-30): the READINGS take
+// TEXT as GRDB gives it, which ends at a NUL. The door above never writes
+// one (Codex #406), so such a row needs a hand with direct SQL access to
+// catalog.sqlite — and that hand can as easily write a row that is simply
+// valid. A reader cannot tell a forged valid row from a real one; adding
+// byte-exact reads would guard one spelling of a forgery and leave the
+// rest. Accidental damage (a flipped byte) lands in the cases the reader
+// does handle: JSON that no longer decodes, or a key that no longer
+// matches its report — shown as failed, analyzed again.
+//
 // Memory: the whole-table reading is a cursor (one row at a time); the
 // per-content reading returns at most one row per detector (a handful).
 //
