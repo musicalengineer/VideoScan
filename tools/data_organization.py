@@ -39,7 +39,7 @@ GROUPS = [
      ["captions", "caption_runs", "transcripts", "inferred_dates", "dossiers", "sound_prints", "perceptual_prints",
       "footage_likeness", "footage_membership", "duplicate_groups", "duplicate_members", "media_checks", "lineage",
       "lineage_pending", "person_searches", "derived_unverified", "knowledge_sources", "row_knowledge", "regen_context",
-      "provenance_assertions"]),
+      "provenance_assertions", "issue_runs", "av_sync_results"]),
     ("D. Search", ["content_text_fts", "content_text_fts_config", "content_text_fts_content", "content_text_fts_data",
                    "content_text_fts_docsize", "content_text_fts_idx"]),
     ("E. Bookkeeping — generations, the ledger, imports, audits, jobs",

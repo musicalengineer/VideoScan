@@ -40854,6 +40854,90 @@
       "tests": [
         "survey"
       ]
+    },
+    {
+      "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/IssueRunNeedTests.swift",
+      "stage": "unit",
+      "suites": [
+        "IssueRunNeedTests",
+        "IssueRunColumnsTests"
+      ],
+      "tests": [
+        "aNewerBuildsRowDisplays",
+        "anUnreadableRowIsAskedForAgainUnlessItReallyFailedThreeTimes",
+        "attempts",
+        "checkedWords",
+        "derived",
+        "need",
+        "roundTrip",
+        "threeFailuresThenGiveUp",
+        "unreadableReports",
+        "unstorable"
+      ]
+    },
+    {
+      "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/Store/CatalogIssueRunsTests.swift",
+      "stage": "regression",
+      "suites": [
+        "CatalogIssueRunsTests",
+        "CatalogIssueRunsMigrationTests"
+      ],
+      "tests": [
+        "aDigestInAnyCaseIsTheSameContent",
+        "aDigestThatIsNotContentAndARunTheTableCannotHoldLandNothingAndTheRestOfTheBatchStillLands",
+        "aFreshCatalogIsEighteenAndReopensQuietly",
+        "aPopulatedSeventeenFileMigratesWithEveryRowKept",
+        "aPreexistingTableRollsTheMigrationBackWhole",
+        "aReadOnlyOpenRefusesARun",
+        "aReportThatIsNotJSONReadsBackVerbatimAndDecodesAsAFailedRunAndNeverThrows",
+        "aRunFromAnOlderDetectorVersionThanTheStoredOneIsNotWritten",
+        "aRunLandsAsOneRowWithItsDerivedColumnsAndReadsBackAsTheRun",
+        "aSecondRunOfTheSameDetectorReplacesTheRowInPlaceAndAnotherDetectorIsAnotherRow",
+        "anEighteenCatalogOpenedTwiceIsUnchanged",
+        "anEighteenFileIsRefusedByASeventeenBuild",
+        "attemptsClimbOnAFailedRunAtTheSameVersionAndResetOtherwise",
+        "avSyncResultsTakesAPairRowAndRefusesAStrangerAndADuplicate",
+        "oneHundredThousandContentsThreeDetectorsInsideBudgets",
+        "theChecksStrictThePrimaryKeyAndTheForeignKeyHold",
+        "theMigratedFileTakesARun",
+        "theStatementsAreNotIdempotentByThemselves",
+        "theWholeTableReadingVisitsEveryRowInDigestThenDetectorOrder",
+        "whatIsReadBackAfterCloseAndReopenEqualsWhatWasWritten"
+      ]
+    },
+    {
+      "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/IssueStoreTests.swift",
+      "stage": "unit",
+      "suites": [
+        "IssueStoreLogicTests",
+        "IssueStoreTruthTests",
+        "IssueStoreScaleTests",
+        "IssueStoreSensorTests"
+      ],
+      "tests": [
+        "aRunReadsBackEqualAndSurvivesRelaunch",
+        "acrossAViewerMasterFlip",
+        "anOlderLoadSnapshotNeverWins",
+        "duringAWriteHold",
+        "hundredThousandRows",
+        "insideTheDebounceWindow",
+        "nothingElseWritesARun",
+        "poisonedReport",
+        "projection",
+        "refusalWords",
+        "replaceAttemptsAndOlderVersion",
+        "storedAndNeeds",
+        "strangersAreRefusedAndTheRestLands",
+        "theSeamOnASessionStore",
+        "theSeamOnTheCatalogStore",
+        "theStoreHoldsNoSQL",
+        "theWiring",
+        "unattachedShowsNothingAndRefuses",
+        "unreadableSaidOnce"
+      ]
     }
   ],
   "discovery": "Source declaration inventory; parameterized runtime counts may exceed declaration floors. New tests require explicit reviewed assignment.",
@@ -43650,9 +43734,9 @@
           "reason": "first gauntlet run pending: runs MLX on the GPU in the test host (a few-kilobyte SigLIP built by the test, no weights, no HOME dependence); no MLX suite has run under the Runner's confined home yet \u2014 unblock after one green deep run; runs in the nightly all-tests and coverage passes"
         }
       ],
-      "expected_floor": 4292,
+      "expected_floor": 4311,
       "name": "unit",
-      "package_expected_floor": 1329,
+      "package_expected_floor": 1339,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",
@@ -43809,7 +43893,9 @@
         "VideoScanCoreTests.IssuesStructureFalseAlarmTests",
         "VideoScanCoreTests.IssuesStructurePolicyTests",
         "VideoScanCoreTests.IssuesStructureSensorTests",
-        "VideoScanCoreTests.IssuesStructureProbeTests"
+        "VideoScanCoreTests.IssuesStructureProbeTests",
+        "VideoScanCoreTests.IssueRunNeedTests",
+        "VideoScanCoreTests.IssueRunColumnsTests"
       ],
       "selectors": [
         "VideoScanTests/AVKitLinkSensorTests",
@@ -44510,7 +44596,11 @@
         "VideoScanTests/SoundGradeJobRunTests",
         "VideoScanTests/SoundGradeMenuPlanTests",
         "VideoScanTests/SoundGradeWiringSensorTests",
-        "VideoScanTests/SoundGradeMenuLeftOutTests"
+        "VideoScanTests/SoundGradeMenuLeftOutTests",
+        "VideoScanTests/IssueStoreLogicTests",
+        "VideoScanTests/IssueStoreTruthTests",
+        "VideoScanTests/IssueStoreScaleTests",
+        "VideoScanTests/IssueStoreSensorTests"
       ]
     },
     {
@@ -44990,7 +45080,7 @@
       ],
       "expected_floor": 1263,
       "name": "regression",
-      "package_expected_floor": 410,
+      "package_expected_floor": 430,
       "package_selectors": [
         "VideoScanCoreTests.GRDBCatalogRepositoryTests",
         "VideoScanCoreTests.GRDBCatalogRepositoryLedgerTests",
@@ -45058,7 +45148,9 @@
         "VideoScanCoreTests.CatalogSpaceFloorTests",
         "VideoScanCoreTests.CatalogHeldBackRowsTests",
         "VideoScanCoreTests.HeldBackCuratedTests",
-        "VideoScanCoreTests.CatalogAudioStatusMigrationTests"
+        "VideoScanCoreTests.CatalogAudioStatusMigrationTests",
+        "VideoScanCoreTests.CatalogIssueRunsTests",
+        "VideoScanCoreTests.CatalogIssueRunsMigrationTests"
       ],
       "requires_tools": [
         "/opt/homebrew/bin/ffmpeg",

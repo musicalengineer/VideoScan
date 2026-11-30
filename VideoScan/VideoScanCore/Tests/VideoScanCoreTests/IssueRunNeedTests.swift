@@ -1,0 +1,215 @@
+// IssueRunNeedTests.swift — Issues stage 3, the pure half (docs/design/
+// issues.md §6): when a detector must look at a content again
+// (`IssueRunNeed.need`), how many attempts a replacing row carries
+// (`IssueRunNeed.attempts`), what a run stores (`CatalogRow.IssueRunColumns`:
+// worst / issue_count / summary derived from the run, never passed), and what
+// a stored row reads back as (`IssueRunReading.decoded`: a row this build
+// cannot read still DISPLAYS, as a failed run that is analyzed again).
+// Table-driven; no storage. Synthetic digests and sentences only.
+// Suites: IssueRunNeedTests · IssueRunColumnsTests
+
+import Foundation
+import Testing
+@testable import VideoScanCore
+
+@Suite("IssueRunNeed — when a detector looks again, and the attempts a replacing row carries")
+struct IssueRunNeedTests {
+
+    private static func stored(_ version: Int, _ outcome: String, _ attempts: Int) -> IssueRunNeed.Stored {
+        IssueRunNeed.Stored(version: version, outcome: outcome, attempts: attempts)
+    }
+
+    /// (stored row, the build's detector version, need?, why)
+    static let needTable: [(IssueRunNeed.Stored?, Int, Bool, String)] = [
+        (nil, 1, true, "no row: never looked at"),
+        (nil, 7, true, "no row at any version"),
+        (stored(1, "looked", 1), 2, true, "stored version lower"),
+        (stored(1, "notApplicable", 1), 2, true, "a lower version's 'not applicable' is asked again"),
+        (stored(1, "failed", 3), 2, true, "a lower version that gave up is asked again by the new one"),
+        (stored(2, "looked", 1), 2, false, "looked at this version"),
+        (stored(2, "notApplicable", 1), 2, false, "not applicable at this version"),
+        (stored(2, "failed", 1), 2, true, "failed once at this version"),
+        (stored(2, "failed", 2), 2, true, "failed twice at this version"),
+        (stored(2, "failed", 3), 2, false, "failed three times at this version: given up"),
+        (stored(2, "failed", 9), 2, false, "past the limit"),
+        (stored(3, "looked", 1), 2, false, "a NEWER build's row is never redone by an older build"),
+        (stored(3, "failed", 1), 2, false, "a newer build's failure is not this version's to retry"),
+        (stored(2, "looked", 3), 2, false, "looked on the third try: done"),
+        (stored(2, "some-future-word", 1), 2, false, "an outcome word this build does not know, at this version, is left alone"),
+    ]
+
+    @Test("need: no row; or the stored version is lower; or failed with fewer than 3 attempts at this version")
+    func need() {
+        for (stored, current, expected, why) in Self.needTable {
+            #expect(IssueRunNeed.need(stored: stored, currentVersion: current) == expected, "\(why)")
+        }
+        #expect(IssueRunNeed.attemptLimit == 3)
+    }
+
+    /// (stored row, the new run's version, attempts the new row carries, why)
+    static let attemptsTable: [(IssueRunNeed.Stored?, Int, Int, String)] = [
+        (nil, 1, 1, "first row"),
+        (stored(1, "failed", 1), 1, 2, "a failed run at the same version: one more"),
+        (stored(1, "failed", 2), 1, 3, "and again"),
+        (stored(1, "failed", 3), 1, 4, "the count keeps the truth past the limit"),
+        (stored(1, "looked", 1), 1, 1, "the stored run was not a failure: reset"),
+        (stored(1, "notApplicable", 4), 1, 1, "not applicable is not a failure: reset"),
+        (stored(1, "failed", 2), 2, 1, "another version: reset"),
+        (stored(1, "looked", 5), 2, 1, "another version: reset"),
+    ]
+
+    @Test("attempts: incremented when the stored row is a failed run at the same detector version, else reset to 1")
+    func attempts() {
+        for (stored, version, expected, why) in Self.attemptsTable {
+            #expect(IssueRunNeed.attempts(replacing: stored, withVersion: version) == expected, "\(why)")
+        }
+    }
+
+    @Test("the rule and the count agree: three failures at one version, and the fourth look is not asked for")
+    func threeFailuresThenGiveUp() {
+        var row: IssueRunNeed.Stored?
+        var looks = 0
+        while IssueRunNeed.need(stored: row, currentVersion: 4), looks < 10 {
+            row = IssueRunNeed.Stored(version: 4, outcome: "failed", attempts: IssueRunNeed.attempts(replacing: row, withVersion: 4))
+            looks += 1
+        }
+        #expect(looks == 3)
+        #expect(row?.attempts == 3)
+        #expect(IssueRunNeed.need(stored: row, currentVersion: 5), "a new detector version starts again")
+    }
+}
+
+@Suite("IssueRunColumns — what a run stores is derived from the run; what is stored reads back, and an unreadable row still displays")
+struct IssueRunColumnsTests {
+
+    static let at = Date(timeIntervalSince1970: 1_796_000_000.25)
+    static func hex(_ n: Int) -> String { String(format: "%064x", n) }
+
+    static func issue(_ severity: IssueSeverity, _ kind: String = "structure.test") -> MediaIssue {
+        MediaIssue(kind: kind, severity: severity, sentence: "A synthetic sentence about \(kind)",
+                   evidence: [IssueEvidence(label: "Length", value: "19:27")], whereSeconds: [1.5, 62], fix: severity == .minor ? "Balance Audio" : nil)
+    }
+
+    static func run(_ severities: [IssueSeverity], detector: String = "structure", version: Int = 2,
+                    outcome: DetectorRun.Outcome = .looked, summary: String? = nil) -> DetectorRun {
+        DetectorRun(detector: detector, version: version, policy: "v2", outcome: outcome, summary: summary,
+                    issues: severities.map { issue($0) }, analyzedAt: at)
+    }
+
+    private static func reading(_ c: CatalogRow.IssueRunColumns, attempts: Int = 1) -> CatalogRow.IssueRunReading {
+        CatalogRow.IssueRunReading(digest: c.digest, detector: c.detector, detectorVersion: c.detectorVersion, policy: c.policy,
+                                   outcome: c.outcome, worst: c.worst, issueCount: c.issueCount, summary: c.summary,
+                                   attempts: attempts, report: c.report, analyzedAt: c.analyzedAt)
+    }
+
+    @Test("worst, issue_count and summary come from the run: notes are not counted and are never the worst")
+    func derived() throws {
+        let c = try CatalogRow.IssueRunColumns(run: Self.run([.note, .minor, .significant, .note], summary: "B"), digest: Self.hex(1).uppercased())
+        #expect(c.digest == Self.hex(1), "the key is the lowercase digest")
+        #expect(c.detector == "structure")
+        #expect(c.detectorVersion == 2)
+        #expect(c.policy == "v2")
+        #expect(c.outcome == "looked")
+        #expect(c.worst == "significant")
+        #expect(c.issueCount == 2)
+        #expect(c.summary == "B")
+        #expect(c.analyzedAt == 1_796_000_000, "whole unix seconds, rounded down")
+    }
+
+    @Test("every outcome and every worst the table's CHECKs allow, and nothing else, is produced")
+    func checkedWords() throws {
+        #expect(try CatalogRow.IssueRunColumns(run: Self.run([]), digest: Self.hex(1)).worst == nil)
+        #expect(try CatalogRow.IssueRunColumns(run: Self.run([.note, .note]), digest: Self.hex(1)).worst == nil, "notes alone: no issue")
+        #expect(try CatalogRow.IssueRunColumns(run: Self.run([.note, .note]), digest: Self.hex(1)).issueCount == 0)
+        #expect(try CatalogRow.IssueRunColumns(run: Self.run([.minor]), digest: Self.hex(1)).worst == "minor")
+        #expect(try CatalogRow.IssueRunColumns(run: Self.run([.broken, .minor]), digest: Self.hex(1)).worst == "broken")
+        #expect(try CatalogRow.IssueRunColumns(run: Self.run([], outcome: .notApplicable(reason: "no picture or sound")), digest: Self.hex(1)).outcome == "notApplicable")
+        #expect(try CatalogRow.IssueRunColumns(run: Self.run([], outcome: .failed(reason: "timed out")), digest: Self.hex(1)).outcome == "failed")
+    }
+
+    @Test("a run the table cannot hold is refused in words before any SQL: no detector name, a version under 1, a number JSON cannot carry")
+    func unstorable() {
+        func words(_ run: DetectorRun) -> String? {
+            do { _ = try CatalogRow.IssueRunColumns(run: run, digest: Self.hex(1)); return nil } catch { return String(describing: error) }
+        }
+        #expect(words(Self.run([])) == nil)
+        #expect(words(Self.run([], detector: "  "))?.contains("no detector name") == true)
+        #expect(words(Self.run([], version: 0))?.contains("version 0") == true)
+        var bad = Self.run([.minor])
+        bad.issues[0].whereSeconds = [.nan]
+        #expect(words(bad)?.contains("could not be written as JSON") == true)
+    }
+
+    @Test("TRUTH: the stored report reads back as the run that was written, to the last field (sub-second date included)")
+    func roundTrip() throws {
+        let runs = [Self.run([.note, .minor, .broken], summary: "C"), Self.run([], outcome: .notApplicable(reason: "audio-only: structure check only")),
+                    Self.run([], detector: "sound", version: 3, outcome: .failed(reason: "the decode stopped early"))]
+        let decoder = JSONDecoder()
+        for run in runs {
+            let read = Self.reading(try CatalogRow.IssueRunColumns(run: run, digest: Self.hex(2)), attempts: 2).decoded(using: decoder)
+            #expect(read.readable)
+            #expect(read.run == run)
+            #expect(read.attempts == 2)
+            #expect(read.stored == IssueRunNeed.Stored(version: run.version, outcome: run.outcome.state, attempts: 2))
+        }
+    }
+
+    @Test("ISOLATION: a report that is not JSON, is JSON of another shape, or names another detector or version still DISPLAYS — as a failed run, counted against its attempts, to be analyzed again — and never throws")
+    func unreadableReports() throws {
+        var c = try CatalogRow.IssueRunColumns(run: Self.run([.broken], summary: "C"), digest: Self.hex(3))
+        let good = c.report
+        let poisons = ["", "not json", "{", "[]", "{\"detector\":\"structure\"}", "null",
+                       good.replacingOccurrences(of: "\"detector\":\"structure\"", with: "\"detector\":\"sound\""),
+                       good.replacingOccurrences(of: "\"version\":2", with: "\"version\":9")]
+        let decoder = JSONDecoder()
+        for poison in poisons {
+            c.report = poison
+            let read = Self.reading(c, attempts: 1).decoded(using: decoder)
+            #expect(!read.readable, "\(poison.prefix(40))")
+            #expect(read.run.detector == "structure")
+            #expect(read.run.version == 2)
+            #expect(read.run.policy == "v2")
+            #expect(read.run.outcome == .failed(reason: CatalogRow.IssueRunReading.unreadableReason))
+            #expect(read.run.issues.isEmpty, "a row that cannot be read never shows 'no issues' as a verdict, nor invents one")
+            #expect(read.run.analyzedAt == Date(timeIntervalSince1970: 1_796_000_000))
+            #expect(read.stored.outcome == "failed")
+            #expect(IssueRunNeed.need(stored: read.stored, currentVersion: 2), "it is analyzed again")
+        }
+    }
+
+    /// Found while building the store (2026-11-30): a row whose columns say
+    /// "looked, on the third attempt" and whose report is then unreadable
+    /// was read as "failed 3 times" — given up, never repaired. The attempts
+    /// of a look that SUCCEEDED are not failures of this version.
+    @Test("an unreadable row whose stored outcome was NOT a failure has used none of its version's attempts — it is analyzed again whatever its attempts column says; one that WAS a failure keeps its count")
+    func anUnreadableRowIsAskedForAgainUnlessItReallyFailedThreeTimes() throws {
+        var c = try CatalogRow.IssueRunColumns(run: Self.run([.broken]), digest: Self.hex(5))
+        c.report = "not json"
+        let decoder = JSONDecoder()
+        let looked = Self.reading(c, attempts: 3).decoded(using: decoder)
+        #expect(!looked.readable)
+        #expect(looked.stored == IssueRunNeed.Stored(version: 2, outcome: "failed", attempts: 0))
+        #expect(IssueRunNeed.need(stored: looked.stored, currentVersion: 2), "a look that succeeded on its third try, then was poisoned, is redone")
+        c.outcome = "notApplicable"
+        #expect(IssueRunNeed.need(stored: Self.reading(c, attempts: 7).decoded(using: decoder).stored, currentVersion: 2))
+        c.outcome = "failed"
+        let failed = Self.reading(c, attempts: 3).decoded(using: decoder)
+        #expect(failed.stored == IssueRunNeed.Stored(version: 2, outcome: "failed", attempts: 3))
+        #expect(!IssueRunNeed.need(stored: failed.stored, currentVersion: 2), "three real failures at this version: given up")
+        #expect(IssueRunNeed.need(stored: Self.reading(c, attempts: 2).decoded(using: decoder).stored, currentVersion: 2))
+    }
+
+    @Test("a NEWER build's row displays: an unknown detector name, an unknown severity (a note here), an unknown outcome (failed here), unknown JSON members")
+    func aNewerBuildsRowDisplays() throws {
+        let report = #"{"analyzedAt":0,"detector":"picture","futureMember":{"x":1},"issues":[{"evidence":[],"kind":"picture.future","#
+            + #""sentence":"Something new","severity":"catastrophic"}],"outcome":{"state":"deferred"},"policy":"v9","version":4}"#
+        let reading = CatalogRow.IssueRunReading(digest: Self.hex(4), detector: "picture", detectorVersion: 4, policy: "v9", outcome: "looked",
+                                                 worst: nil, issueCount: 0, summary: nil, attempts: 1, report: report, analyzedAt: 978_307_200)
+        let read = reading.decoded(using: JSONDecoder())
+        #expect(read.readable)
+        #expect(read.run.detector == "picture")
+        #expect(read.run.issues.map(\.severity) == [.note])
+        #expect(read.run.issues.map(\.sentence) == ["Something new"])
+        #expect(read.run.outcome == .failed(reason: "unknown outcome: deferred"))
+    }
+}

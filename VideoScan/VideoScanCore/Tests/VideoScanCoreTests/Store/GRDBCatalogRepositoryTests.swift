@@ -81,7 +81,7 @@ struct GRDBCatalogRepositoryTests {
         #expect(pragmas["fullfsync"] == "1")
         #expect(pragmas["foreign_keys"] == "1")
         #expect(pragmas["busy_timeout"] == "5000")
-        #expect(pragmas["user_version"] == "17")                // v1.16 (`v12_audio_status`) raised it to 17
+        #expect(pragmas["user_version"] == "18")                // v1.17 (`v13_issue_runs`) raised it to 18
         #expect(pragmas["recursive_triggers"] == "1")   // codex C′ #1: REPLACE's deletes reach the delete triggers
         // codex #141 F1: the WRITER is the connection that commits; GRDB's WAL
         // setup had left it at NORMAL while every reader said FULL.

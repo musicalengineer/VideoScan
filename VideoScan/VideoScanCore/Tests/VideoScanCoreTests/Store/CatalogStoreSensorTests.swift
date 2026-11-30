@@ -62,7 +62,7 @@ struct CatalogStoreSensorTests {
          + CatalogPendingRowsSchema.statements + CatalogCommitB22Schema.statements
          + CatalogDecisionTablesSchema.statements + CatalogProvenanceRolesSchema.statements
          + CatalogProvenanceAssertionsSchema.statements + CatalogSoundAttemptsSchema.statements
-         + CatalogPublicMarksSchema.statements).joined(separator: "\n")
+         + CatalogPublicMarksSchema.statements + CatalogIssueRunsSchema.statements).joined(separator: "\n")
     }
 
     @Test func onlyStoreFoldersImportGRDB() {
@@ -143,7 +143,7 @@ struct CatalogStoreSensorTests {
 
     @Test func everyTableOfTheDDLIsInTheSwiftSchema() throws {
         let documented = try SchemaDocument.ddl().tableNames
-        #expect(documented.count == 60)                        // 3 bookkeeping + 47 data + content_text_fts + 1 live (v1.7) + 1 pending (v1.8) + 1 pending purges (v1.9) + 2 decision tables (v1.11) + provenance_roles (v1.12) + provenance_assertions (v1.13) + sound_attempts (v1.14) + public_marks (v1.15)
+        #expect(documented.count == 62)                        // 3 bookkeeping + 47 data + content_text_fts + 1 live (v1.7) + 1 pending (v1.8) + 1 pending purges (v1.9) + 2 decision tables (v1.11) + provenance_roles (v1.12) + provenance_assertions (v1.13) + sound_attempts (v1.14) + public_marks (v1.15) + issue_runs, av_sync_results (v1.17)
         let swift = Self.swiftSchema
         for name in documented {
             let declared = swift.contains("CREATE TABLE \(name) ") || swift.contains("CREATE VIRTUAL TABLE \(name) ")

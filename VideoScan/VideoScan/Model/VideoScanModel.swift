@@ -1811,6 +1811,14 @@ final class VideoScanModel: ObservableObject {
     /// leaves it unattached (refuses, and everything reads as private).
     let publicMarks = PublicMarkStore()
 
+    /// Issues in catalog.sqlite (schema v1.17, `issue_runs`): each detector's
+    /// latest answer per content — the feature's store (IssueStore.swift;
+    /// rule 12: state behind a seam, no model extension). The catalog-backed
+    /// `IssueRunStoring`. Attached to the committer when catalog.sqlite
+    /// becomes the authority; a JSON session leaves it unattached (it
+    /// refuses, and every file reads as not checked).
+    let issueStore = IssueStore()
+
     /// Estimated provenance (DECISIONS 2026-11-10): what a rule proposes an
     /// archived capture master is — shown as PROVISIONAL until Rick confirms
     /// (ProvenanceEstimateStore.swift; rule 12: state behind a seam, no model
