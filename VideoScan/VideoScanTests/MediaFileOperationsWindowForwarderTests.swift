@@ -377,7 +377,7 @@ struct MediaFileOperationsWindowForwardSensorTests {
         // table file must now hold NONE; the row-menu sites live here.
         "CatalogContent+Table.swift": 0,
         "CatalogRowContextMenu.swift": 0,         // dispatcher + open/remove/restore: none
-        "CatalogRowContextMenu+FileOps.swift": 3, // compare; Transcode ▸ Reformat Old Codec (2026-11-06); Analyze ▸ Check Sound Quality (2026-11-29)
+        "CatalogRowContextMenu+FileOps.swift": 3, // compare; Transcode ▸ Reformat Old Codec (2026-11-06); Analyze ▸ Check for Issues (2026-11-30; was Check Sound Quality)
         "CatalogRowContextMenu+Organize.swift": 1, // Find and Tag
         "CatalogRowContextMenu+Media.swift": 0,   // (Repair Damaged Audio moved behind Repair…, 2026-10-08)
         "CheckMediaSheet.swift": 1,               // Check Media (quick / full), 2026-10-07

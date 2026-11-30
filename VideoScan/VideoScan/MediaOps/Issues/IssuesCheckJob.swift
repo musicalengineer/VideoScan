@@ -1,31 +1,42 @@
-// SoundGradeJob.swift
-// ONE SENTENCE: the one engine of "Check Sound Quality" (CLAUDE.md rule 4) —
-// for each selected file, decode its sound once (SoundGradeProbe.grade, the
-// same decode Check Media's Full tier runs) and say the grade, A / B / C,
-// with the findings that produced it.
+// IssuesCheckJob.swift
+// ONE SENTENCE: the one engine of "Check for Issues" (CLAUDE.md rule 4) —
+// for each selected file, read its header once and decode its sound once
+// (IssuesProbe.check), run Core's detectors over what was measured
+// (structure, sound, and the stored Check Media card when there is one),
+// and keep each detector's run for that content.
 //
-// Design: docs/design/sound_grade.md §6 (the verb), §8 (the log). An MFO job
-// (rule 5): a row with progress, Pause/Stop, a per-file detail on
-// double-click, START from the Center, one log line per file, and the OUTCOME
-// line the Center writes at the terminal transition. Same shape as AVSyncJob,
-// with one file per item instead of a pair.
+// Design: docs/design/issues.md §8.5 (the verb: "always runs again, all
+// detectors, as one MFO job"), §4 (the detectors). It REPLACES Check Sound
+// Quality (docs/design/sound_grade.md §6): this is that job — the same
+// gates, the same decode — widened from one detector to all of them. An MFO
+// job (rule 5): a row with progress, Pause/Stop, a per-file detail on
+// double-click, START from the Center, one log line per file, and the
+// OUTCOME line the Center writes at the terminal transition.
 //
-// It reads, never writes media: ffmpeg opens the file read-only and pipes
-// the samples. Every check that can say no runs before the first read: the
-// file must carry a whole-file SHA-256 (identity is the digest — the grade is
-// keyed by it), must be reachable, must still be the size the catalog knows,
-// and the stamp its digest was taken under must still describe it (the same
-// vouch Check A/V Sync uses, #523). Its size and modification date are taken
-// again after the read; a file that changed while it was read gives no grade
+// It reads, never writes media: ffprobe and ffmpeg open the file read-only.
+// Every check that can say no runs before the first read: the file must
+// carry a whole-file SHA-256 (identity is the digest — the runs are keyed by
+// it), must be reachable, must still be the size the catalog knows, and the
+// stamp its digest was taken under must still describe it (the same vouch
+// Check A/V Sync uses, #523). Its size and modification date are taken again
+// after the read; a file that changed while it was read keeps no run
 // ("refuse rather than guess").
+//
+// WHAT IS KEPT: the runs go to the session's IssueRunStore (the Inspector's
+// and Get Info's Issues list); the sound report behind the sound run goes
+// to SoundGradeResultStore (the "Sound quality" letter line). Nothing here
+// touches the catalog (the `issue_runs` table is stage 3).
+//
+// A FILE'S OUTCOME: `checked` when at least one detector did not fail (a
+// detector that failed is said in the words, and in the list's last line);
+// `failed` when every detector failed — a tool failure is never a verdict.
 //
 // ORDER: files are read one after the other, each under its own volume's
 // gate — the gate is taken per file and released before the next, so another
-// job waiting for the drive gets its turn between files. (Reading files on
-// different drives together is a later stage: design §11.)
+// job waiting for the drive gets its turn between files.
 //
-// Pause: the pause coordinator's ProcessControl SIGSTOPs the live ffmpeg
-// child, and the stall watchdog is held while paused. Stop cancels the task;
+// Pause: the pause coordinator's ProcessControl SIGSTOPs the live child, and
+// the stall watchdog is held while paused. Stop cancels the task;
 // ProcessRunner kills the child.
 //
 // MAIN ACTOR: no file-system call runs on it. The checks that can say no
@@ -35,15 +46,18 @@
 // yields, so a long run of refused files (10,000 rows with no fingerprint)
 // leaves the window live and Stop takes effect at the next file.
 //
-// WATCHDOG: kicked by every sign of life from the decode — a progress
-// fraction, or a bare "still decoding" (nil) when the file states no length
-// or the decode has passed it (AVSyncJob's reader does the same).
+// WATCHDOG: kicked by every sign of life from the read — a progress
+// fraction, or a bare "still reading" (nil) when the file states no length
+// or the decode has passed it.
 //
 // MEMORY: nothing of the media is buffered here — the probe streams the
-// decode (O(channels) state). The job keeps one Outcome per file: a
-// SoundGradeReport of about 2–6 KB each, so a 10,000-file selection holds
-// ≈ 60 MB at worst on the job row until it is cleared; the session store
-// beside it is capped (SoundGradeResultStore.cap).
+// decode (O(channels) state). The job keeps one Outcome per file: its runs
+// (sentences and evidence rows, about 0.5–3 KB a file; the sound report's
+// measurements are NOT kept on the row), so a 10,000-file selection holds
+// ≈ 30 MB at worst on the job row until it is cleared; the two session
+// stores beside it are capped (SessionIssueRuns.cap, SoundGradeResultStore.cap).
+// A stored report card rides in with the request (≈ 5–15 KB each, released
+// as its file finishes).
 //
 // (For Rick: `@MainActor final class` ≈ a C++ object whose methods all run on
 // the UI thread; the `await`s are where it yields while ffmpeg works.)
@@ -54,23 +68,23 @@ import os
 import SwiftUI
 import VideoScanCore
 
-private let soundGradeLog = Logger(subsystem: "Rick-Breen.VideoScan", category: "fileOps")
+private let issuesCheckLog = Logger(subsystem: "Rick-Breen.VideoScan", category: "fileOps")
 
 @MainActor
-final class SoundGradeJob: @MainActor MediaFileOperationJob, MediaFileOperationOwnDetail {
+final class IssuesCheckJob: @MainActor MediaFileOperationJob, MediaFileOperationOwnDetail {
 
     enum Outcome: Sendable, Equatable {
-        /// The decode ran to its end: a letter with its findings, or "not
-        /// graded" with the reason (no sound track, silent throughout).
-        case graded(SoundGradeReport)
+        /// The detectors ran: their runs (a detector that failed is among them, saying why).
+        case checked([DetectorRun])
         /// A gate said no before anything was read (or the file changed).
         case refused(String)
+        /// Nothing could be checked: every detector failed, or the read threw.
         case failed(String)
         case cancelled
 
         var words: String {
             switch self {
-            case let .graded(report): return report.quality.sentence
+            case let .checked(runs): return IssuesCheckJob.words(IssueList(runs: runs))
             case let .refused(why): return "not checked: \(why)"
             case let .failed(why): return "failed: \(why)"
             case .cancelled: return "stopped"
@@ -87,11 +101,11 @@ final class SoundGradeJob: @MainActor MediaFileOperationJob, MediaFileOperationO
         var id: UUID { file.recordID }
     }
 
-    /// Test seam. Production: SoundGradeProbe.grade (one ffmpeg decode).
-    /// The progress callback takes the file's fraction, or nil for "alive,
-    /// no fraction to give" (no stated length, or past it).
-    typealias Grader = @Sendable (String, ProcessControl, @escaping @Sendable (Double?) -> Void) async throws
-        -> Result<SoundGradeReport, CheckMediaSkip>
+    /// Test seam. Production: IssuesProbe.check (one ffprobe, one ffmpeg
+    /// decode). The progress callback takes the file's fraction, or nil for
+    /// "alive, no fraction to give" (no stated length, or past it).
+    typealias Checker = @Sendable (IssuesProbe.Request, ProcessControl, @escaping @Sendable (Double?) -> Void) async throws
+        -> IssuesProbe.Answer
 
     /// What the file system said of a file before it is read: why it is
     /// refused, or its size and date to compare after the read.
@@ -100,14 +114,12 @@ final class SoundGradeJob: @MainActor MediaFileOperationJob, MediaFileOperationO
         let stamp: AVSyncJob.FileStamp?
     }
 
-    nonisolated static func realGrader(policy: SoundGradePolicy) -> Grader {
-        { path, control, progress in
-            try await SoundGradeProbe.grade(path: path, policy: policy, control: control, progress: progress)
-        }
+    nonisolated static let realChecker: Checker = { request, control, progress in
+        try await IssuesProbe.check(request, control: control, progress: progress)
     }
 
     let id = UUID()
-    let kind: MediaFileOperationKind = .gradeSound
+    let kind: MediaFileOperationKind = .checkIssues
     let startedAt = Date()
     let policy: SoundGradePolicy
 
@@ -119,8 +131,11 @@ final class SoundGradeJob: @MainActor MediaFileOperationJob, MediaFileOperationO
     @Published private(set) var waitingForVolumeLabel: String?
     private(set) var wasRefused = false
 
-    private let store: SoundGradeResultStore
-    private let grader: Grader
+    private let store: IssueRunStore
+    private let soundGrades: SoundGradeResultStore
+    /// Each file's stored Check Media card, by record. Emptied as files finish.
+    private var cards: [UUID: MediaReportCard]
+    private let checker: Checker
     private let stat: AVSyncJob.Stat
     private let vouch: AVSyncJob.Vouch
     /// The volume gates for the one path about to be read.
@@ -132,15 +147,18 @@ final class SoundGradeJob: @MainActor MediaFileOperationJob, MediaFileOperationO
     /// The run task — internal so tests can await it.
     private(set) var task: Task<Void, Never>?
 
-    init(files: [AVSyncSide], store: SoundGradeResultStore, policy: SoundGradePolicy = .default,
+    init(files: [AVSyncSide], store: IssueRunStore, soundGrades: SoundGradeResultStore,
+         cards: [UUID: MediaReportCard] = [:], policy: SoundGradePolicy = .default,
          gatesFor: @escaping ([String]) -> [MediaVolumeGate] = { _ in [] },
-         grader: Grader? = nil, stat: @escaping AVSyncJob.Stat = AVSyncJob.realStat,
+         checker: Checker? = nil, stat: @escaping AVSyncJob.Stat = AVSyncJob.realStat,
          vouch: @escaping AVSyncJob.Vouch = AVSyncJob.realVouch) {
         items = files.map { Item(file: $0, outcome: nil) }
         self.store = store
+        self.soundGrades = soundGrades
+        self.cards = cards
         self.policy = policy
         self.gatesFor = gatesFor
-        self.grader = grader ?? Self.realGrader(policy: policy)
+        self.checker = checker ?? Self.realChecker
         self.stat = stat
         self.vouch = vouch
     }
@@ -152,7 +170,7 @@ final class SoundGradeJob: @MainActor MediaFileOperationJob, MediaFileOperationO
     // MARK: MediaFileOperationJob
 
     var title: String {
-        guard let first = items.first else { return "Check Sound Quality" }
+        guard let first = items.first else { return "Check for Issues" }
         return items.count == 1 ? first.file.filename : "\(items.count) files"
     }
 
@@ -174,13 +192,13 @@ final class SoundGradeJob: @MainActor MediaFileOperationJob, MediaFileOperationO
     func pause() {
         guard state.isActive, pauseCoordinator.pause() else { return }
         objectWillChange.send()
-        soundGradeLog.info("check sound quality paused: \(self.title, privacy: .public)")
+        issuesCheckLog.info("check for issues paused: \(self.title, privacy: .public)")
     }
 
     func resume() {
         guard pauseCoordinator.resume() else { return }
         objectWillChange.send()
-        soundGradeLog.info("check sound quality resumed: \(self.title, privacy: .public)")
+        issuesCheckLog.info("check for issues resumed: \(self.title, privacy: .public)")
     }
 
     func cancel() {
@@ -205,9 +223,10 @@ final class SoundGradeJob: @MainActor MediaFileOperationJob, MediaFileOperationO
         for index in items.indices {
             // Stop lands here: every file suspends at least once (its preflight), refused or not.
             if Task.isCancelled || wasCancelled { break }
-            let outcome = await grade(items[index].file, index: index)
+            let outcome = await check(items[index].file, index: index)
             items[index].outcome = outcome
-            appLog.write(Self.logLine(file: items[index].file, outcome: outcome, policy: policy))
+            cards[items[index].file.recordID] = nil
+            appLog.write(Self.logLine(file: items[index].file, outcome: outcome))
             fraction = max(fraction, Double(index + 1) / Double(items.count))
         }
         finish()
@@ -221,6 +240,7 @@ final class SoundGradeJob: @MainActor MediaFileOperationJob, MediaFileOperationO
         var settled = items
         for index in settled.indices where settled[index].outcome == nil { settled[index].outcome = .cancelled }
         items = settled
+        cards = [:]
         stallMonitor?.stop()
         stallMonitor = nil
         waitingForVolumeLabel = nil
@@ -232,7 +252,7 @@ final class SoundGradeJob: @MainActor MediaFileOperationJob, MediaFileOperationO
             let outcomes = items.compactMap(\.outcome)
             wasRefused = !outcomes.isEmpty && outcomes.allSatisfy { if case .refused = $0 { true } else { false } }
             let summary = Self.summary(outcomes)
-            if outcomes.contains(where: { if case .graded = $0 { true } else { false } }) || outcomes.isEmpty {
+            if outcomes.contains(where: { if case .checked = $0 { true } else { false } }) || outcomes.isEmpty {
                 state = .finished(summary: summary)
             } else {
                 state = .failed(message: summary)
@@ -243,13 +263,13 @@ final class SoundGradeJob: @MainActor MediaFileOperationJob, MediaFileOperationO
     }
 
     /// One file: refuse before reading; read it under its volume's gate;
-    /// refuse if it changed meanwhile; keep the grade.
-    private func grade(_ file: AVSyncSide, index: Int) async -> Outcome {
+    /// refuse if it changed meanwhile; keep the runs.
+    private func check(_ file: AVSyncSide, index: Int) async -> Outcome {
         let before = await Self.preflight(file, stat: stat, vouch: vouch)
         if let why = before.refusal { return .refused(why) }
         if Task.isCancelled || wasCancelled { return .cancelled }
         status = Self.readingStatus(file, index: index, of: items.count, fraction: 0)
-        let monitor = StallMonitor(label: "check sound quality \(file.filename)") { [weak self] silent in
+        let monitor = StallMonitor(label: "check for issues \(file.filename)") { [weak self] silent in
             Task { @MainActor [weak self] in self?.handleStall(silentFor: silent) }
         }
         // Started only once the volume gate is held: waiting hours behind
@@ -262,22 +282,22 @@ final class SoundGradeJob: @MainActor MediaFileOperationJob, MediaFileOperationO
         let onProgress: @Sendable (Double?) -> Void = { [weak self] f in
             self?.progress(index: index, of: f, monitor: monitor)
         }
+        let request = IssuesProbe.Request(path: file.path, fileSizeBytes: file.sizeBytes, card: cards[file.recordID],
+                                          policy: policy)
         do {
-            let result = try await withGates(gatesFor([file.path])[...]) { [grader] in
+            let answer = try await withGates(gatesFor([file.path])[...]) { [checker] in
                 await beginWatching()
-                return try await grader(file.path, control, onProgress)
+                return try await checker(request, control, onProgress)
             }
             try Task.checkCancellation()
             guard await Self.stamp(file.path, stat: stat) == before.stamp else {
                 return .refused("the file changed while it was being read")
             }
-            switch result {
-            case let .failure(skip):
-                return .failed(skip.reason)
-            case let .success(report):
-                store.record(report, digest: file.digest, filename: file.filename)
-                return .graded(report)
-            }
+            // Every run is kept, a failed one too: the list's last line says what could not be checked.
+            store.set(answer.runs, for: file.digest)
+            if let report = answer.sound { soundGrades.record(report, digest: file.digest, filename: file.filename) }
+            if let why = Self.everyDetectorFailed(answer.runs) { return .failed(why) }
+            return .checked(answer.runs)
         } catch is CancellationError {
             return .cancelled
         } catch {
@@ -292,7 +312,7 @@ final class SoundGradeJob: @MainActor MediaFileOperationJob, MediaFileOperationO
         pauseCoordinator.register(monitor)
     }
 
-    /// Called from ffmpeg's reader thread. Any call is a sign of life (the
+    /// Called from the reader thread. Any call is a sign of life (the
     /// watchdog is kicked); only a fraction moves the bar.
     nonisolated private func progress(index: Int, of fraction: Double?, monitor: StallMonitor) {
         monitor.tick()
@@ -325,7 +345,7 @@ final class SoundGradeJob: @MainActor MediaFileOperationJob, MediaFileOperationO
         guard state.isActive, stallReason == nil, !wasCancelled else { return }
         stallReason = "Stalled \u{2014} no progress for \(Int(silentFor))s. "
             + StallMonitor.attribution(forPaths: items.map(\.file.path))
-        appLog.write("check sound quality watchdog: \(title) stalled \(Int(silentFor))s; stopping")
+        appLog.write("check for issues watchdog: \(title) stalled \(Int(silentFor))s; stopping")
         task?.cancel()
     }
 
@@ -380,69 +400,133 @@ final class SoundGradeJob: @MainActor MediaFileOperationJob, MediaFileOperationO
         return nil
     }
 
-    /// The row's summary: one file → its grade in words; several → counts.
+    /// The reasons, when EVERY detector failed (nothing was checked); nil
+    /// when at least one looked or did not apply. "structure: ffprobe not
+    /// found; sound: the file's header could not be read: ffprobe not found".
+    nonisolated static func everyDetectorFailed(_ runs: [DetectorRun]) -> String? {
+        var reasons: [String] = []
+        for run in runs {
+            guard case .failed(let reason) = run.outcome else { return nil }
+            reasons.append("\(IssueDetectors.displayName(run.detector)): \(reason)")
+        }
+        return reasons.isEmpty ? "nothing was checked" : reasons.joined(separator: "; ")
+    }
+
+    /// One file's answer in a line: "No issues found · sound A",
+    /// "2 issues (significant): <the worst one> (and 1 more) · sound C",
+    /// and " · could not check: sound (<why>)" when a detector failed.
+    nonisolated static func words(_ list: IssueList) -> String {
+        var said = list.plainHeadline
+        if let top = list.issues.first, let worst = list.worst {
+            let more = list.count - 1
+            said += " (\(worst.rawValue)): \(top.issue.sentence)" + (more > 0 ? " (and \(more) more)" : "")
+        }
+        if let letter = list.summary(of: IssueDetectors.sound) { said += " \u{00B7} sound \(letter)" }
+        let failed = list.checks.compactMap { check -> String? in
+            guard case .failed(let reason) = check.outcome else { return nil }
+            return "\(IssueDetectors.displayName(check.detector)) (\(reason))"
+        }
+        // "Could not be checked" already says it when nothing looked.
+        if !failed.isEmpty, list.checks.contains(where: { $0.outcome == .looked }) {
+            said += " \u{00B7} could not check: " + failed.joined(separator: ", ")
+        }
+        return said
+    }
+
+    /// The row's summary: one file → its answer in words; several → counts.
+    /// "5 checked: 2 with issues (1 broken, 1 minor), 3 with none found; 1
+    /// not checked, 1 failed". "N checked" counts only the files that WERE
+    /// checked; the refused, failed and stopped ones follow the semicolon.
     nonisolated static func summary(_ outcomes: [Outcome]) -> String {
         if outcomes.count == 1, let only = outcomes.first { return only.words }
-        var letters: [SoundGrade: Int] = [:]
-        var notGraded = 0, refused = 0, failed = 0, stopped = 0
-        for outcome in outcomes {
-            switch outcome {
-            case let .graded(report):
-                if let grade = report.quality.grade { letters[grade, default: 0] += 1 } else { notGraded += 1 }
-            case .refused: refused += 1
-            case .failed: failed += 1
-            case .cancelled: stopped += 1
+        return Tally(outcomes).words
+    }
+
+    /// How a job's files ended, counted. (For Rick: a plain struct of counters with one formatter.)
+    struct Tally: Equatable {
+        /// Checked files with an issue, by their worst one.
+        var byWorst: [IssueSeverity: Int] = [:]
+        /// Checked, a detector looked, nothing found.
+        var none = 0
+        /// Checked, but no detector had anything to look at.
+        var nothingLooked = 0
+        var refused = 0, failed = 0, stopped = 0
+
+        init(_ outcomes: [Outcome]) {
+            for outcome in outcomes {
+                switch outcome {
+                case let .checked(runs): count(IssueList(runs: runs))
+                case .refused: refused += 1
+                case .failed: failed += 1
+                case .cancelled: stopped += 1
+                }
             }
         }
-        var parts = SoundGrade.allCases.map { "\(letters[$0] ?? 0) \($0.rawValue)" } + ["\(notGraded) not graded"]
-        if refused > 0 { parts.append("\(refused) not checked") }
-        if failed > 0 { parts.append("\(failed) failed") }
-        if stopped > 0 { parts.append("\(stopped) stopped") }
-        return "\(outcomes.count) checked: " + parts.joined(separator: ", ")
-    }
 
-    /// One videoscan.log line per file: the grade (or why there is none),
-    /// every finding's sentence, the analyzer and policy that judged it and
-    /// the digest (prefix) — the grade's record until the catalog has its
-    /// table.
-    nonisolated static func logLine(file: AVSyncSide, outcome: Outcome, policy: SoundGradePolicy) -> String {
-        var analyzer = SoundGradeReport.currentAnalyzerVersion, identity = policy.identity
-        let said: String
-        if case let .graded(report) = outcome {
-            analyzer = report.analyzerVersion
-            identity = report.policyIdentity
-            said = gradeWords(report.quality)
-        } else {
-            said = outcome.words
+        private mutating func count(_ list: IssueList) {
+            if let worst = list.worst {
+                byWorst[worst, default: 0] += 1
+            } else if list.checks.contains(where: { $0.outcome == .looked }) {
+                none += 1
+            } else {
+                nothingLooked += 1
+            }
         }
-        let digest = file.digest.map { String($0.prefix(12)) } ?? "-"
-        return "check sound quality: \(file.filename) \u{2014} \(said)"
-            + " [analyzer v\(analyzer), policy \(identity), sha256 \(digest)]"
+
+        var withIssues: Int { byWorst.values.reduce(0, +) }
+        /// Only the files that WERE checked.
+        var checked: Int { withIssues + none + nothingLooked }
+
+        /// "2 with issues (1 broken, 1 minor), 3 with none found".
+        var checkedWords: String {
+            let breakdown = [IssueSeverity.broken, .significant, .minor]
+                .compactMap { severity in byWorst[severity].map { "\($0) \(severity.rawValue)" } }
+            let issues = "\(withIssues) with issues" + (breakdown.isEmpty ? "" : " (" + breakdown.joined(separator: ", ") + ")")
+            let nothing = nothingLooked > 0 ? ["\(nothingLooked) with nothing to check"] : []
+            return ([issues, "\(none) with none found"] + nothing).joined(separator: ", ")
+        }
+
+        /// "1 not checked, 1 failed, 1 stopped"; empty when every file was checked.
+        var otherWords: String {
+            [(refused, "not checked"), (failed, "failed"), (stopped, "stopped")]
+                .filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }.joined(separator: ", ")
+        }
+
+        var words: String {
+            "\(checked) checked" + (checked > 0 ? ": " + checkedWords : "") + (otherWords.isEmpty ? "" : "; " + otherWords)
+        }
     }
 
-    /// "grade B — <every finding, '; ' between>", "grade A — nothing found",
-    /// or Core's "not graded: <reason>" — then " (noted: <every fact that
-    /// was heard or not judged, in the report's order: a tolerated quiet
-    /// stretch, a quiet or steady file, a stray break, timing not judged>)"
-    /// when there are any (`SoundQualityReport.logNotes`), and
-    /// " · track 1 of N" when only the first of several sound tracks was
-    /// heard.
-    nonisolated static func gradeWords(_ quality: SoundQualityReport) -> String {
-        guard let grade = quality.grade else { return quality.sentence }
-        let findings = quality.findings.isEmpty ? "nothing found" : quality.findings.map(\.sentence).joined(separator: "; ")
-        let notes = quality.logNotes
-        let noted = notes.isEmpty ? "" : " (noted: " + notes.joined(separator: "; ") + ")"
-        return quality.withTrackNote("grade \(grade.rawValue) \u{2014} \(findings)\(noted)")
+    /// One videoscan.log line per file — the runs' record until the catalog
+    /// has its table: the headline, EVERY issue's sentence, the notes, the
+    /// sound letter, the list's "Checked: …" line, each detector's version
+    /// and policy, and the digest (prefix).
+    nonisolated static func logLine(file: AVSyncSide, outcome: Outcome) -> String {
+        let digest = file.digest.map { String($0.prefix(12)) } ?? "-"
+        guard case let .checked(runs) = outcome else {
+            return "check for issues: \(file.filename) \u{2014} \(outcome.words) [sha256 \(digest)]"
+        }
+        let list = IssueList(runs: runs)
+        var said = list.plainHeadline
+        if let worst = list.worst {
+            said += " (\(worst.rawValue)): " + list.issues.map(\.issue.sentence).joined(separator: "; ")
+        }
+        if !list.notes.isEmpty { said += " (noted: " + list.notes.map(\.issue.sentence).joined(separator: "; ") + ")" }
+        if let letter = list.summary(of: IssueDetectors.sound) { said += " \u{00B7} sound \(letter)" }
+        if list.isPreliminary { said += " \u{00B7} preliminary" }
+        let stamps = list.checks.map { "\($0.detector) v\($0.version) policy \($0.policy.isEmpty ? "-" : $0.policy)" }
+        return "check for issues: \(file.filename) \u{2014} \(said). \(list.checkedLine)"
+            + " [" + (stamps + ["sha256 \(digest)"]).joined(separator: "; ") + "]"
     }
 
     // MARK: Detail (double-click)
 
-    var detailView: AnyView { AnyView(SoundGradeJobDetailView(job: self)) }
+    var detailView: AnyView { AnyView(IssuesCheckJobDetailView(job: self)) }
 }
 
 /// The per-file list under the row.
-struct SoundGradeJobDetailView: View {
-    @ObservedObject var job: SoundGradeJob
+struct IssuesCheckJobDetailView: View {
+    @ObservedObject var job: IssuesCheckJob
 
     var body: some View {
         // LazyVStack: a whole-selection job can list thousands of files.
@@ -453,23 +537,27 @@ struct SoundGradeJobDetailView: View {
                         .font(.callout.weight(.medium))
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    Text(item.outcome?.words ?? "waiting\u{2026}")
-                        .font(.callout)
-                        .foregroundStyle(Self.color(item.outcome))
-                        .textSelection(.enabled)
+                    // The colour is a dot; the words stay readable (yellow text cannot be read on white).
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        Circle().fill(Self.color(item.outcome)).frame(width: 7, height: 7)
+                        Text(item.outcome?.words ?? "waiting\u{2026}")
+                            .font(.callout)
+                            .foregroundStyle(item.outcome == nil ? Color.secondary : Color.primary)
+                            .textSelection(.enabled)
+                    }
                 }
             }
         }
         .padding(.vertical, 4)
-        .accessibilityIdentifier("mfo.soundGrade.detail")
+        .accessibilityIdentifier("mfo.checkIssues.detail")
     }
 
-    static func color(_ outcome: SoundGradeJob.Outcome?) -> Color {
-        guard let outcome else { return .secondary }
-        switch outcome {
-        case let .graded(report): return SoundGradeLine.tint(report.quality.grade)
-        case .refused, .cancelled: return .secondary
-        case .failed: return .red
-        }
+    /// The dot: the worst issue's colour; grey for a file with none (not
+    /// green: nothing found by preliminary detectors is not a clean bill),
+    /// for one not checked, and for a tool failure (red is the FILE's colour).
+    static func color(_ outcome: IssuesCheckJob.Outcome?) -> Color {
+        let grey = Color.secondary.opacity(0.4)
+        guard case let .checked(runs)? = outcome else { return grey }
+        return IssuesSectionModel.color(IssueList(runs: runs).worst) ?? grey
     }
 }

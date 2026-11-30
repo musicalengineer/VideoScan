@@ -725,7 +725,10 @@ struct CatalogContent: View {
             provenanceDateLocked: selectedRecord.map { model.isDateReadOnly($0) } ?? false,
             fileDossiers: FileDossierLoader.production(model: model),
             avSyncResults: fileOpsCenter.avSyncResults,
-            soundGrades: fileOpsCenter.soundGrades
+            soundGrades: fileOpsCenter.soundGrades,
+            issueRuns: fileOpsCenter.issueRuns,
+            // Every fix verb goes through the one repair door (Repair…), which offers it with its proof.
+            onFixIssue: { rec, _ in presentRepair(for: rec) }
         )
         .frame(minWidth: 260, idealWidth: 300, maxWidth: 400)
     }

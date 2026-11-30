@@ -263,7 +263,11 @@ struct SoundGradeProbeTests {
         #expect(report.quality.facts.contains(SoundFact(kind: SoundFact.timingNotJudged,
                                                         sentence: "Timing not judged: this format's timestamps are not exact")))
         #expect(!report.quality.facts.contains { $0.kind == SoundFact.fewTimingJumps })
-        #expect(SoundGradeJob.gradeWords(report.quality).contains("Timing not judged: this format's timestamps are not exact"))
+        // The sound detector's run carries it as a note, and so does the verb's log line.
+        let run = SoundIssueAdapter.run(report)
+        #expect(run.issues.contains { $0.severity == .note && $0.sentence == "Timing not judged: this format's timestamps are not exact" })
+        #expect(IssuesCheckJob.logLine(file: IssuesCheckJobFixture.file("clip.wmv"), outcome: .checked([run]))
+            .contains("Timing not judged: this format's timestamps are not exact"))
     }
 
     @Test("mains hum under programme is graded with a hum finding, in every container",
