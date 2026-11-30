@@ -186,7 +186,7 @@ public struct IssueList: Sendable, Equatable {
     /// checked" · "Nothing to check".
     public var headline: String {
         guard isChecked else { return "Not checked yet" }
-        if count > 0 { return count == 1 ? "1 issue" : "\(count) issues" }
+        if !issues.isEmpty { return count == 1 ? "1 issue" : "\(count) issues" }
         if checks.contains(where: { $0.outcome == .looked }) { return "No issues found" }
         let failed = checks.contains { check in
             if case .failed = check.outcome { return true }

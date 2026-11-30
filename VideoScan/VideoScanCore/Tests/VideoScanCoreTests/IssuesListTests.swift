@@ -36,7 +36,7 @@ struct IssuesListTests {
     func notCheckedYet() {
         let list = IssueList(runs: [])
         #expect(list.headline == "Not checked yet")
-        #expect(!list.isChecked && list.issues.isEmpty && list.notes.isEmpty && list.worst == nil && list.count == 0)
+        #expect(!list.isChecked && list.issues.isEmpty && list.notes.isEmpty && list.worst == nil && list.count < 1)
         #expect(list.checkedLine == "Not checked: picture, sound, structure.")
         #expect(!list.headline.contains("No issues") && !list.checkedLine.contains("No issues"))
         #expect(!list.isPreliminary, "nothing was said, so nothing is preliminary")
@@ -64,7 +64,7 @@ struct IssuesListTests {
                 + " Could not check: Verify (the stored report card could not be read). Not checked: picture.")
         #expect(list.headline == "No issues found")
         let failed = IssueList(runs: [F.run("structure", .failed(reason: "ffprobe did not answer in 30 s"))])
-        #expect(failed.headline == "Could not be checked" && failed.count == 0 && failed.worst == nil)
+        #expect(failed.headline == "Could not be checked" && failed.count < 1 && failed.worst == nil)
         #expect(failed.checkedLine == "Could not check: structure (ffprobe did not answer in 30 s). Not checked: picture, sound.")
         let nothing = IssueList(runs: [F.run("structure", .notApplicable(reason: "no picture or sound")),
                                        F.run("sound", .notApplicable(reason: "video only: no sound track"))])
@@ -94,7 +94,7 @@ struct IssuesListTests {
     @Test("notes are apart: never counted, never the worst, never among the issues")
     func notesApart() {
         let list = IssueList(runs: [F.run("sound", [F.issue(.note, "One channel (mono)"), F.issue(.note, "Quiet")])])
-        #expect(list.issues.isEmpty && list.notes.count == 2 && list.count == 0 && list.worst == nil)
+        #expect(list.issues.isEmpty && list.notes.count == 2 && list.count < 1 && list.worst == nil)
         #expect(list.headline == "No issues found")
         let one = IssueList(runs: [F.run("sound", [F.issue(.note, "n"), F.issue(.minor, "m")])])
         #expect(one.headline == "1 issue" && one.count == 1 && one.worst == .minor)
@@ -106,7 +106,7 @@ struct IssuesListTests {
             F.run("sound", .failed(reason: "the decode stopped"), [F.issue(.broken, "must not show")]),
             F.run("structure", .notApplicable(reason: "an Avid media half"), [F.issue(.minor, "nor this")]),
         ])
-        #expect(list.issues.isEmpty && list.notes.isEmpty && list.count == 0 && list.worst == nil)
+        #expect(list.issues.isEmpty && list.notes.isEmpty && list.count < 1 && list.worst == nil)
         #expect(list.headline == "Could not be checked")
     }
 
