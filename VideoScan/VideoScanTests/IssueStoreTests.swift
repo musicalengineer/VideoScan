@@ -565,7 +565,7 @@ struct IssueStoreSensorTests {
         #expect(model.components(separatedBy: "IssueStore()").count - 1 == 1)
         #expect(model.contains("let issueStore = IssueStore()"))
         let flip = try SourceTree.appCode(named: "Catalog/CatalogAuthorityFlip.swift")
-        #expect(flip.contains("issueStore.attach(IssueRunCatalogBacking(committer: committer))"))
-        #expect(flip.contains("await self?.issueStore.load()"))
+        #expect(flip.contains("issueStore.attachAndLoad(committer)"), "one call: the log sink, the committer's door, the one load")
+        #expect(flip.components(separatedBy: "issueStore.").count - 1 == 1, "attached in exactly one place")
     }
 }

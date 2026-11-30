@@ -389,12 +389,7 @@ extension VideoScanModel {
         // Issues (schema v1.17): each detector's stored answers, read once
         // here; every later write goes through this committer. Until the
         // load lands every file reads as not checked.
-        issueStore.note = { [weak self] line in
-            self?.log("Issues: " + line)
-            appLog.write("[issues] " + line)
-        }
-        issueStore.attach(IssueRunCatalogBacking(committer: committer))
-        Task { [weak self] in _ = await self?.issueStore.load() }
+        issueStore.attachAndLoad(committer) { [weak self] line in self?.log("Issues: " + line); appLog.write("[issues] " + line) }
         attachProvenanceEstimatesToCatalog(committer)
         attachProvenanceFieldsToCatalog(committer)
         attachHeldBackToCatalog(committer)

@@ -149,6 +149,15 @@ final class IssueStore: ObservableObject, IssueRunStoring {
         revision &+= 1
     }
 
+    /// The launch's one call: say everything through `note`, write through
+    /// `committer`, and start the one load (until it lands every file reads
+    /// as not checked).
+    func attachAndLoad(_ committer: CatalogCommitter, note: @escaping (String) -> Void) {
+        self.note = note
+        attach(IssueRunCatalogBacking(committer: committer))
+        Task { [weak self] in _ = await self?.load() }
+    }
+
     /// Read every row off the main actor (the reports are decoded there
     /// too) and replace the projection. nil = read; else the words (the
     /// projection is left as it was).
