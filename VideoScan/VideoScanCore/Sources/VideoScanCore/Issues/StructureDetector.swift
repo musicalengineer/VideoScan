@@ -1,0 +1,297 @@
+// StructureDetector.swift (VideoScanCore/Issues)
+// ONE SENTENCE: the `structure` detector — a pure function from one header
+// probe (plus the file's size and its resource fork's size) to a
+// `DetectorRun`: what is wrong with the way the file is put together.
+//
+// Design: docs/design/issues.md §4 (the structure row) and §5 (the rules
+// table: this file is that table, one small function per row, in its
+// order). The rules are what survived a hand check of the 6,029-file header
+// survey; "not issues, learned the hard way" (§5) are the guards: no rule
+// reads the stated frame-rate text alone (raw DV and MPEG-TS report junk
+// there), a low frame rate is not an unfinished header, and a clock
+// difference of a tenth of a second is not "ending apart".
+//
+// PURE: no ffprobe, no file, no clock (the caller passes `now`). The
+// measuring stays where it is: the caller runs the probe and the stat.
+// Unknowns stay unknown: a number ffprobe did not state (or stated as nan,
+// zero or negative) is never judged.
+//
+// Every threshold is a `StructurePolicy` field; every number in a sentence
+// is also in its evidence (IssuesStructureSensorTests holds both).
+//
+// NOT HERE (v1): "Protected (DRM)" — ffprobe's header facts as MediaFacts
+// reads them carry no codec tag (`drms`), so it cannot be known; and
+// "trimmed by an edit list" — the probe does not ask for the edit list.
+//
+// (For Rick: `enum StructureDetector` with only statics ≈ a C++ namespace
+// of free functions; `Context` ≈ a const struct passed by reference to each
+// rule; a rule returns std::optional<MediaIssue>.)
+
+import Foundation
+
+/// What the detector is given: one file's header probe and two stat sizes.
+public struct StructureInput: Sendable, Equatable {
+    public enum Probe: Sendable, Equatable {
+        /// ffprobe read the header.
+        case facts(MediaFacts)
+        /// ffprobe could not: what it wrote to stderr.
+        case unreadable(stderr: String)
+    }
+
+    public var probe: Probe
+    public var fileSizeBytes: Int64
+    /// Size of the file's Mac resource fork; nil or 0 when it has none.
+    public var resourceForkBytes: Int64?
+    /// An Avid OP-Atom MXF half: the app reads these with its own reader,
+    /// so one ffprobe cannot read is not this detector's business.
+    public var isAvidMediaHalf: Bool
+    /// How much sound a full decode produced, when one has run (not used by
+    /// v1's rules: the sound detector's adapter fills it in a later stage).
+    public var soundDecodedSeconds: Double?
+
+    public init(probe: Probe, fileSizeBytes: Int64, resourceForkBytes: Int64? = nil,
+                isAvidMediaHalf: Bool = false, soundDecodedSeconds: Double? = nil) {
+        self.probe = probe
+        self.fileSizeBytes = fileSizeBytes
+        self.resourceForkBytes = resourceForkBytes
+        self.isAvidMediaHalf = isAvidMediaHalf
+        self.soundDecodedSeconds = soundDecodedSeconds
+    }
+}
+
+public enum StructureDetector {
+    public static let name = "structure"
+    /// Bump on any change to what is measured or how it is judged (design §7).
+    public static let version = 1
+
+    static let avidReason = "an Avid media half: read by the app's own reader"
+
+    public static func run(_ input: StructureInput, policy: StructurePolicy = .default, now: Date) -> DetectorRun {
+        var run = DetectorRun(detector: name, version: version, policy: policy.identity, outcome: .looked,
+                              analyzedAt: now)
+        switch input.probe {
+        case .unreadable where input.isAvidMediaHalf:
+            run.outcome = .notApplicable(reason: avidReason)
+        case .unreadable(let stderr):
+            run.issues = [unreadable(stderr: stderr, input: input)]
+        case .facts(let facts):
+            run.issues = worstFirst(found(Context(facts: facts, input: input, p: policy)))
+        }
+        return run
+    }
+
+    /// One file's facts as every rule sees them.
+    struct Context {
+        let facts: MediaFacts
+        let input: StructureInput
+        let p: StructurePolicy
+
+        var containers: Set<Substring> { Set(facts.formatName.split(separator: ",")) }
+        /// MPEG-TS (AVCHD's .MTS included): fixed start offsets, field rates.
+        var isTransportStream: Bool { containers.contains("mpegts") }
+        var isRawDV: Bool { containers.contains("dv") }
+    }
+
+    /// The rules in the design's table order (§5); the notes after them.
+    static func found(_ c: Context) -> [MediaIssue] {
+        [cutShort(c), unfinishedHeader(c), endApart(c), impossibleTiming(c), referenceMovie(c),
+         variableFrameRate(c), soundStartsLate(c), soundTracks(c), slideshow(c)].compactMap { $0 }
+    }
+
+    /// Worst first; equals keep the table order (an explicit tie-break: the
+    /// standard sort does not promise to be stable).
+    static func worstFirst(_ issues: [MediaIssue]) -> [MediaIssue] {
+        issues.enumerated()
+            .sorted { a, b in
+                a.element.severity == b.element.severity ? a.offset < b.offset : a.element.severity > b.element.severity
+            }
+            .map(\.element)
+    }
+
+    /// A stated number worth judging: finite and over zero.
+    static func stated(_ value: Double?) -> Double? {
+        guard let value, value.isFinite, value > 0 else { return nil }
+        return value
+    }
+
+    /// A frame rate that can be one: over zero, not over the "impossible" bar.
+    static func saneRate(_ value: Double, _ p: StructurePolicy) -> Double? {
+        guard let rate = stated(value), rate <= p.impossibleFramesPerSecond else { return nil }
+        return rate
+    }
+
+    // MARK: Header failures (§5 rows 1–2)
+
+    static func unreadable(stderr: String, input: StructureInput) -> MediaIssue {
+        guard stderr.localizedCaseInsensitiveContains("moov atom not found") else {
+            let words = StructureWords.ffprobeWords(stderr)
+            return MediaIssue(kind: "structure.unreadable", severity: .broken, sentence: "Could not be read: \(words)",
+                              evidence: [IssueEvidence(label: "ffprobe said", value: words)])
+        }
+        return noMovieHeader(input)
+    }
+
+    static func noMovieHeader(_ input: StructureInput) -> MediaIssue {
+        var sentence = "No movie header: the file holds media but nothing that describes it"
+        var evidence = [IssueEvidence(label: "File size", value: StructureWords.bytes(input.fileSizeBytes))]
+        if let fork = input.resourceForkBytes, fork > 0 {
+            let size = StructureWords.bytes(fork)
+            sentence += "; its Mac resource fork is still present (\(size)): the header may be recoverable"
+            evidence.append(IssueEvidence(label: "Resource fork", value: size))
+        }
+        return MediaIssue(kind: "structure.noMovieHeader", severity: .broken, sentence: sentence, evidence: evidence)
+    }
+
+    // MARK: Recording cut short (§5 row 3)
+
+    /// The timecode track (a data stream carrying a timecode tag) is written
+    /// when recording STARTS, for the planned length; media that stops well
+    /// short of it was interrupted.
+    static func cutShort(_ c: Context) -> MediaIssue? {
+        let track = c.facts.streams.first { $0.kind == .data && !$0.timecode.isEmpty }
+        guard let media = stated(c.facts.durationSeconds), let described = stated(track?.durationSeconds),
+              described - media > max(c.p.cutShortMinSeconds, c.p.cutShortMinFraction * media) else { return nil }
+        let ends = StructureWords.clock(media), planned = StructureWords.clock(described)
+        return MediaIssue(
+            kind: "structure.cutShort", severity: .broken,
+            sentence: "Recording cut short: ends at \(ends); its timecode track describes \(planned)",
+            evidence: [IssueEvidence(label: "Media length", value: StructureWords.length(media)),
+                       IssueEvidence(label: "Timecode track length", value: StructureWords.length(described))],
+            whereSeconds: [media])
+    }
+
+    // MARK: Unfinished header (§5 row 4)
+
+    /// How long the described frames can run at most: the count over the
+    /// SLOWEST usable rate the header gives (stated or average). The slowest,
+    /// because a clip of mixed rates (a Live Photo: stated 59.94, average
+    /// 29.03) and a slideshow (average 0.25) both cover their whole length
+    /// by the average while the stated rate alone says "under half".
+    static func describedSeconds(_ video: MediaStreamFacts, _ p: StructurePolicy) -> (seconds: Double, rate: Double)? {
+        let rates = [saneRate(video.rFrameRate, p), saneRate(video.avgFrameRate, p)].compactMap { $0 }
+        guard let frames = video.frameCount, let rate = rates.min() else { return nil }
+        return (Double(frames) / rate, rate)
+    }
+
+    static func unfinishedHeader(_ c: Context) -> MediaIssue? {
+        guard let video = c.facts.video, let frames = video.frameCount,
+              let runs = stated(video.durationSeconds), runs >= c.p.unfinishedMinStatedSeconds,
+              let described = describedSeconds(video, c.p),
+              described.seconds < c.p.unfinishedMaxFraction * runs else { return nil }
+        let count = StructureWords.count(Int64(frames)), length = StructureWords.clock(runs)
+        return MediaIssue(
+            kind: "structure.unfinishedHeader", severity: .significant,
+            sentence: "The header was never finished (it describes \(count) frames; the file runs \(length)): "
+                + "the recording was interrupted",
+            evidence: [IssueEvidence(label: "Frames described", value: count),
+                       IssueEvidence(label: "Frame rate", value: StructureWords.rate(described.rate)),
+                       IssueEvidence(label: "Picture described", value: StructureWords.length(described.seconds)),
+                       IssueEvidence(label: "Stated length", value: StructureWords.length(runs))],
+            whereSeconds: [described.seconds])
+    }
+
+    // MARK: Picture and sound end apart (§5 row 5)
+
+    /// Compares what the header STATES for the first picture and first sound
+    /// stream — so an unfinished header whose two stated lengths agree is
+    /// not also reported here.
+    static func endApart(_ c: Context) -> MediaIssue? {
+        guard let picture = stated(c.facts.video?.statedSeconds), let sound = stated(c.facts.audio?.statedSeconds)
+        else { return nil }
+        let gap = abs(picture - sound)
+        guard gap > max(c.p.endApartMinSeconds, c.p.endApartMinFraction * max(picture, sound)) else { return nil }
+        let by = StructureWords.span(gap)
+        let sentence = picture < sound ? "The picture ends \(by) before the sound"
+                                       : "The sound ends \(by) before the picture"
+        return MediaIssue(
+            kind: "structure.endApart", severity: gap > c.p.endApartSignificantSeconds ? .significant : .minor,
+            sentence: sentence,
+            evidence: [IssueEvidence(label: "Picture length", value: StructureWords.length(picture)),
+                       IssueEvidence(label: "Sound length", value: StructureWords.length(sound)),
+                       IssueEvidence(label: "Difference", value: by)],
+            whereSeconds: [min(picture, sound)])
+    }
+
+    // MARK: Impossible timing (§5 row 6)
+
+    /// Frames a second from count ÷ length — never from the stated rate
+    /// text, which is junk for raw DV and MPEG-TS.
+    static func countedRate(_ c: Context) -> Double? {
+        guard let video = c.facts.video, let frames = video.frameCount, let length = stated(video.durationSeconds)
+        else { return nil }
+        return Double(frames) / length
+    }
+
+    /// The highest bit rate stated for the container, the first picture
+    /// stream or the first sound stream — the streams every other rule
+    /// reads. Not every stream: a stray thumbnail stream (3 JPEG frames in
+    /// 33 µs, not flagged as attached) states 60 Gb/s and means nothing
+    /// (survey v1, 2026-11-30).
+    static func worstBitRate(_ c: Context) -> Double? {
+        [c.facts.bitRate, c.facts.video?.bitRate, c.facts.audio?.bitRate].compactMap { $0 }.max().map(Double.init)
+    }
+
+    static func impossibleTiming(_ c: Context) -> MediaIssue? {
+        let rate = countedRate(c).flatMap { $0 > c.p.impossibleFramesPerSecond ? $0 : nil }
+        let bits = worstBitRate(c).flatMap { $0 > c.p.impossibleBitsPerSecond ? $0 : nil }
+        var evidence: [IssueEvidence] = []
+        if let rate { evidence.append(IssueEvidence(label: "Frames ÷ length", value: StructureWords.wholeRate(rate))) }
+        if let bits { evidence.append(IssueEvidence(label: "Bit rate", value: StructureWords.gigabits(bits))) }
+        guard let first = evidence.first else { return nil }
+        let what = rate == nil ? "a bit rate of \(first.value)" : first.value
+        return MediaIssue(kind: "structure.impossibleTiming", severity: .broken, sentence: "Broken timing: \(what)",
+                          evidence: evidence)
+    }
+
+    // MARK: Notes (§5 rows 7–9): facts, not faults
+
+    static func referenceMovie(_ c: Context) -> MediaIssue? {
+        guard c.containers.contains("mov"), Double(c.input.fileSizeBytes) < c.p.referenceMaxBytes,
+              let length = stated(c.facts.durationSeconds), length >= c.p.referenceMinSeconds else { return nil }
+        return MediaIssue(kind: "structure.referenceMovie", severity: .note,
+                          sentence: "A reference movie: its media is in another file",
+                          evidence: [IssueEvidence(label: "File size", value: StructureWords.bytes(c.input.fileSizeBytes)),
+                                     IssueEvidence(label: "Stated length", value: StructureWords.length(length))])
+    }
+
+    static func variableFrameRate(_ c: Context) -> MediaIssue? {
+        guard !c.isRawDV, !c.isTransportStream, let video = c.facts.video,
+              let nominal = saneRate(video.rFrameRate, c.p), let average = saneRate(video.avgFrameRate, c.p),
+              average >= c.p.slideshowMaxFramesPerSecond,
+              abs(nominal - average) > c.p.variableRateMinFraction * max(nominal, average) else { return nil }
+        let words = StructureWords.rate(average)
+        return MediaIssue(kind: "structure.variableFrameRate", severity: .note,
+                          sentence: "Variable frame rate: \(words) on average",
+                          evidence: [IssueEvidence(label: "Average rate", value: words),
+                                     IssueEvidence(label: "Stated rate", value: StructureWords.rate(nominal))])
+    }
+
+    static func soundStartsLate(_ c: Context) -> MediaIssue? {
+        guard !c.isTransportStream, let picture = c.facts.video?.startTimeSeconds,
+              let sound = c.facts.audio?.startTimeSeconds else { return nil }
+        let late = sound - picture
+        guard late.isFinite, late > c.p.soundLateMinSeconds else { return nil }
+        let by = late < 10 ? String(format: "%.2f s", late) : StructureWords.span(late)
+        return MediaIssue(kind: "structure.soundStartsLate", severity: .note,
+                          sentence: "Sound starts \(by) after the picture",
+                          evidence: [IssueEvidence(label: "Sound starts after the picture by", value: by)],
+                          whereSeconds: [0])
+    }
+
+    static func soundTracks(_ c: Context) -> MediaIssue? {
+        let count = c.facts.audioStreams.count
+        guard count > 1 else { return nil }
+        return MediaIssue(kind: "structure.soundTracks", severity: .note,
+                          sentence: "\(count) sound tracks: only the first is checked",
+                          evidence: [IssueEvidence(label: "Sound tracks", value: String(count))])
+    }
+
+    static func slideshow(_ c: Context) -> MediaIssue? {
+        guard let video = c.facts.video, let average = stated(video.avgFrameRate),
+              average < c.p.slideshowMaxFramesPerSecond else { return nil }
+        let every = StructureWords.span(1 / average)
+        return MediaIssue(kind: "structure.slideshow", severity: .note, sentence: "Slideshow: a still every \(every)",
+                          evidence: [IssueEvidence(label: "A still every", value: every),
+                                     IssueEvidence(label: "Average rate", value: String(format: "%.3f frames a second", average))])
+    }
+}
