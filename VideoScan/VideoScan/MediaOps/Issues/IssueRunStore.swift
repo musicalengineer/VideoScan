@@ -24,11 +24,13 @@
 // the keeper refuses a file's runs (a viewer or read-only session, a write
 // hold, a content the catalog does not hold yet) the check is kept in
 // `unsaved` — session memory, this run only — and `keep` says so with the
-// keeper's words, so the job can say it once. `unsaved` is first seeded with
-// what the keeper holds for that content, so the one replacement rule is
-// applied against the STORED answers: a failed run shown for this session
-// never hides a stored good one. A later successful store drops the
-// content's unsaved entry.
+// keeper's words, so the job can say it once. `unsaved` holds ONLY this
+// session's own runs; when the content is read they are laid over what the
+// keeper holds by the one replacement rule (`SessionIssueRuns.merged`), so a
+// failed run shown for this session never hides a stored good one — and
+// when the keeper does NOT know what is stored (a reload failed) nothing it
+// still holds is mixed in (Codex #410 F2). A later successful store drops
+// the content's unsaved entry.
 //
 // TRUTH (rule 1): a lookup answers only for the digest the caller holds NOW
 // — a file whose bytes changed has another digest and reads "Not checked
@@ -46,6 +48,23 @@
 // sentences and evidence rows, about 0.5–3 KB. FIFO-capped at `cap` (2,000
 // files) ⇒ worst case ≈ 18 MB, typically well under 2 MB. The catalog
 // keeper states its own (IssueStore.swift).
+//
+// THE CATALOG COLUMN (stage 4, design §8.3): `cell(for:)` is the column's
+// value — the SAME list the Inspector shows, as a dot and a count, O(1) per
+// row. The column's SORT cannot ask this store per comparison (a table sort
+// is a KeyPathComparator over VideoRecord, off this object), so the store
+// keeps ONE Int per checked content in `sortKeys` (IssueSortKeyBoard):
+// rebuilt whole when the keeper's projection is replaced (`.all`: a load, a
+// reload — one pass over the stored contents, in that event's handler, never
+// in a view body), and for exactly the contents a commit rewrote
+// (`.contents`). A comparison is then two dictionary reads; no JSON is
+// decoded and no list is built during a sort. While the keeper does not know
+// what is stored, no content has a key: every file sorts as "not checked".
+// The folder view sorts a SNAPSHOT of each row's keys (FootageFolders.SortKeys,
+// taken when the folders are joined): its Issues order is as of the last
+// join, like its other columns'; the cells themselves are always live.
+// MEMORY: one entry per checked content (a 64-character key and an Int,
+// ≈ 150 bytes) ⇒ ≈ 15 MB at 100,000 contents.
 //
 // (For Rick: `IssueRunStore` ≈ a thin model object holding a pointer to the
 // abstract keeper plus a small std::map of "could not be saved" results and
@@ -66,6 +85,8 @@ final class SessionIssueRuns: IssueRunStoring {
     private var byDigest: [String: [String: DetectorRun]] = [:]
     /// Oldest first.
     private var order: [String] = []
+    /// The digests the LAST `set` evicted at the cap (their runs are gone).
+    private(set) var lastEvicted: [String] = []
 
     var count: Int { byDigest.count }
 
@@ -81,6 +102,7 @@ final class SessionIssueRuns: IssueRunStoring {
 
     @discardableResult
     func set(_ runs: [DetectorRun], for digest: String) -> String? {
+        lastEvicted = []
         guard !runs.isEmpty else { return nil }
         let digest = digest.lowercased()            // letter case is not identity (the seam's contract)
         var held = byDigest[digest] ?? [:]
@@ -98,6 +120,7 @@ final class SessionIssueRuns: IssueRunStoring {
         if order.count > Self.cap {
             // One pass, however far over: removeFirst(n) is O(count) once.
             let excess = order.count - Self.cap
+            lastEvicted = Array(order.prefix(excess))
             for evicted in order.prefix(excess) { byDigest[evicted] = nil }
             order.removeFirst(excess)
         }
@@ -106,6 +129,24 @@ final class SessionIssueRuns: IssueRunStoring {
 
     /// Whether anything is held for `digest`. O(1).
     func holds(_ digest: String) -> Bool { byDigest[digest.lowercased()] != nil }
+
+    /// `own` runs laid over `stored` ones by the ONE replacement rule (a run
+    /// that failed never hides a good answer of the same version; an older
+    /// detector's run never hides a newer one), in detector order. Pure.
+    static func merged(stored: [DetectorRun], own: [DetectorRun]) -> [DetectorRun] {
+        var held: [String: DetectorRun] = [:]
+        for run in stored { held[run.detector] = run }
+        for run in own {
+            let earlier = held[run.detector]
+            guard IssueRunNeed.replacement(storedVersion: earlier?.version, storedFailed: earlier.map(failed) ?? false,
+                                           newVersion: run.version, newFailed: failed(run)) == .store else { continue }
+            held[run.detector] = run
+        }
+        return held.values.sorted { $0.detector < $1.detector }
+    }
+
+    /// Every digest held (at most `cap`).
+    var digests: [String] { order }
 
     /// Let go of one content's runs.
     func forget(_ digest: String) {
@@ -135,6 +176,11 @@ final class IssueRunStore: ObservableObject {
     /// Runs the keeper refused, this session only (FIFO-capped like any session keeper).
     private let unsaved = SessionIssueRuns()
     private var keeperChanges: AnyCancellable?
+    private var rowChanges: AnyCancellable?
+    /// The Catalog column's sort keys, one per checked content. A private
+    /// board by default; the app's one store is given the shared one the
+    /// table's key path reads (`follow`).
+    private(set) var sortKeys = IssueSortKeyBoard()
 
     init(keeper: any IssueRunStoring = SessionIssueRuns()) {
         self.keeper = keeper
@@ -149,16 +195,80 @@ final class IssueRunStore: ObservableObject {
         revision &+= 1
     }
 
+    /// Stage 4: follow the keeper's rows so the Catalog column sorts by what
+    /// is stored. `rows` says which contents' rows changed; `stored` lists
+    /// every content with a stored run (asked after `.all` only). `board` is
+    /// where the keys are kept — the app passes the shared one
+    /// `VideoRecord.issueSortKey` reads.
+    func follow(rows: AnyPublisher<IssueRowsChange, Never>, stored: @escaping @MainActor () -> [String],
+                sortKeys board: IssueSortKeyBoard) {
+        sortKeys = board
+        rowChanges = rows.sink { [weak self] change in
+            guard let self else { return }
+            switch change {
+            case .all:
+                self.rebuildSortKeys(stored: stored())
+            case .contents(let digests):
+                // A later successful store drops the content's session-only check: what is stored now shows.
+                for digest in digests { self.unsaved.forget(digest) }
+                for digest in digests { self.refreshSortKey(digest) }
+            }
+        }
+        rebuildSortKeys(stored: stored())
+    }
+
+    /// Every stored content's key (and this session's unsaved checks), in
+    /// one pass. O(contents); an event handler's work, never a view body's.
+    private func rebuildSortKeys(stored: [String]) {
+        var fresh: [String: Int] = [:]
+        if keeper.isKnown {
+            fresh.reserveCapacity(stored.count)
+            for digest in stored { fresh[digest] = cell(for: digest).sortKey }
+        }
+        for digest in unsaved.digests { fresh[digest] = cell(for: digest).sortKey }
+        sortKeys.replaceAll(fresh)
+    }
+
+    private func refreshSortKey(_ digest: String) {
+        let key = digest.lowercased()
+        sortKeys.set(isKnown || unsaved.holds(key) ? cell(for: key).sortKey : nil, for: key)
+    }
+
+    /// The Catalog column's value for the file's CURRENT digest: the list
+    /// the Inspector shows, as a dot and a count. O(1) in the number of
+    /// files. Without a digest, and for a content nothing looked at: not checked.
+    func cell(for digest: String?) -> IssueCell {
+        IssueCell(list: list(for: digest))
+    }
+
     /// False when the keeper could not read what is stored: an empty answer
     /// is then "not known", never "Not checked yet".
     var isKnown: Bool { keeper.isKnown }
+
+    /// Whether what `runs(for:)` answers for this content is KNOWN: the
+    /// keeper knows what is stored, or the content's runs are this session's
+    /// own check (measured here, whatever the keeper could read). False —
+    /// a reload failed and only the rows read before it are held — means a
+    /// view must show nothing as a fact (Codex #409 F2). O(1).
+    func knows(_ digest: String?) -> Bool {
+        if keeper.isKnown { return true }
+        guard let digest, !digest.isEmpty else { return false }
+        return unsaved.holds(digest)
+    }
 
     /// The runs for the file's CURRENT digest; empty without one. O(1).
     /// A content whose store was refused this session shows that check.
     func runs(for digest: String?) -> [DetectorRun] {
         guard let digest, !digest.isEmpty else { return [] }
         let key = digest.lowercased()
-        return unsaved.holds(key) ? unsaved.runs(for: key) : keeper.runs(for: digest)
+        // ONE "known" rule for every reader (the column, the Inspector, Get Info): when the keeper does
+        // not know what is stored (its table is unread, or a reload failed) the rows it still holds are
+        // NOT answered — only what this session measured itself is a fact (`knows`; review 2026-11-30,
+        // Codex #410 F2).
+        guard keeper.isKnown else { return unsaved.runs(for: key) }
+        guard unsaved.holds(key) else { return keeper.runs(for: digest) }
+        // This session's own runs, laid over what is stored by the one replacement rule.
+        return SessionIssueRuns.merged(stored: keeper.runs(for: digest), own: unsaved.runs(for: key))
     }
 
     /// The list a view shows for the file's current digest.
@@ -173,9 +283,14 @@ final class IssueRunStore: ObservableObject {
         let key = digest.lowercased()
         defer { revision &+= 1 }
         if let why = keeper.set(runs, for: digest) {
-            // Seeded with what is stored, so the replacement rule is applied against the stored answers.
-            if !unsaved.holds(key) { unsaved.set(keeper.runs(for: digest), for: key) }
+            // ONLY this session's own runs are held; what is stored is merged in when the content is read
+            // (`runs(for:)`), so the one replacement rule is still applied against the stored answers.
             unsaved.set(runs, for: key)
+            // A check evicted at the session cap is no longer shown: its sort key goes with it.
+            for evicted in unsaved.lastEvicted { refreshSortKey(evicted) }
+            // A session-only check sorts as it shows. (A run the keeper TOOK moves its key through the
+            // keeper's own row change — `follow` — so a kept write costs no extra lookup here.)
+            refreshSortKey(key)
             return .sessionOnly(why)
         }
         unsaved.forget(key)

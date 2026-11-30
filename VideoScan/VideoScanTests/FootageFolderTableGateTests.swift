@@ -352,7 +352,7 @@ struct FootageFolderTableGateTests {
         let end = try #require(src.range(of: "private func folderExpansion(", range: start.upperBound..<src.endIndex))
         let block = String(src[start.upperBound..<end.lowerBound])
         let columns = block.components(separatedBy: "TableColumn(").dropFirst()
-        #expect(columns.count == 13, "the folder table's 13 columns")
+        #expect(columns.count == 14, "the folder table's 14 columns (Issues joined 2026-11-30)")
         let method = try Regex(#"(^|[^A-Za-z])[a-z][A-Za-z]*(Cell|Text)\("#)
         for (i, column) in columns.enumerated() {
             #expect(column.contains(method), "column \(i) draws without a CatalogContent method: \(column.prefix(80))")

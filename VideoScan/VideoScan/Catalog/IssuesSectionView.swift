@@ -179,7 +179,8 @@ struct IssuesSectionView: View {
     var body: some View {
         // O(1) by digest; the list is this one file's few runs.
         let runs = IssuesSectionModel.currentRuns(stored: store.runs(for: digest), card: card, fileSizeBytes: fileSizeBytes)
-        let model = IssuesSectionModel(list: IssueList(runs: runs), storedKnown: store.isKnown)
+        // The column's own predicate (IssueRunStore.knows): one rule for what is shown as known.
+        let model = IssuesSectionModel(list: IssueList(runs: runs), storedKnown: store.knows(digest))
         VStack(alignment: .leading, spacing: 5) {
             header(model)
             ForEach(model.rows) { row in

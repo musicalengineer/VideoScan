@@ -38576,6 +38576,7 @@
         "everyDetectorFailed",
         "failedFile",
         "gateHeldPerFile",
+        "goneAfterTheGate",
         "leftOutLine",
         "logLine",
         "logLineCarriesTheRunsVersions",
@@ -38590,6 +38591,7 @@
         "progress",
         "refusals",
         "refusedFile",
+        "replacedDuringReadSameSizeAndDate",
         "runsAgain",
         "scale",
         "severalFiles",
@@ -41082,6 +41084,120 @@
         "theStatementsAreNotIdempotentByThemselves",
         "theWholeTableReadingVisitsEveryRowInDigestThenDetectorOrder",
         "whatIsReadBackAfterCloseAndReopenEqualsWhatWasWritten"
+      ]
+    },
+    {
+      "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/IssuesCellAndBackfillTests.swift",
+      "stage": "unit",
+      "suites": [
+        "IssuesCellTests",
+        "IssuesBackfillRulesTests",
+        "IssuesCellScaleTests",
+        "IssuesCellReviewTests"
+      ],
+      "tests": [
+        "aliveVolume",
+        "aPartlyFailedCheckIsNotTheGreyOfNoneFound",
+        "batch",
+        "cellFromRuns",
+        "dots",
+        "due",
+        "hundredThousand",
+        "notCheckedAndNothingLooked",
+        "order",
+        "silentVolume",
+        "sortOrder",
+        "stores"
+      ]
+    },
+    {
+      "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/IssuesColumnTests.swift",
+      "stage": "unit",
+      "suites": [
+        "IssuesColumnTests",
+        "IssuesColumnStoreTests",
+        "IssuesColumnScaleTests",
+        "IssuesColumnSensorTests",
+        "IssuesColumnReviewTests"
+      ],
+      "tests": [
+        "aFailedReloadBlanksTheColumn",
+        "anEvictedSessionCheckKeepsNoKey",
+        "aRefusedRecheckNeverRevivesRowsFromBeforeAFailedReload",
+        "cellEqualsTheInspectorsList",
+        "dots",
+        "fastPathEqualsTheDigestRule",
+        "hundredThousand",
+        "keysFollowSessionOnlyChecks",
+        "keysFollowTheStoredRows",
+        "nothingLooked",
+        "poisonedRowAndSessionOnly",
+        "sortThroughTheKeyPath",
+        "theCellUsesTheCurrentReportCard",
+        "theInspectorAgreesWithABlankCell",
+        "theWiring",
+        "unknownAndNoDigest",
+        "unknownStoreHasNoKeys"
+      ]
+    },
+    {
+      "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/IssuesBackgroundTests.swift",
+      "stage": "unit",
+      "suites": [
+        "IssuesBackgroundJobTests",
+        "IssuesBackgroundStopPauseTests",
+        "IssuesBackgroundWriterTests",
+        "IssuesBackgroundScaleTests",
+        "IssuesBackgroundSensorTests",
+        "IssuesBackgroundReviewTests"
+      ],
+      "tests": [
+        "aByHandGradeIsNotReplaced",
+        "aByHandGradeStoredMidPassStays",
+        "aContentReadAtAnotherCopyIsNotCountedUnread",
+        "acrossAViewerMasterFlip",
+        "anotherCopyIsReadWhenTheFirstCannotBe",
+        "aPassThenNothingIsDue",
+        "aToolFailureOnOneCopyTriesTheByteCopy",
+        "audioOnlyIsNotDecoded",
+        "batches",
+        "disappearsMidPass",
+        "duringAWriteHold",
+        "failedIsRetriedThenLeft",
+        "goneBetweenTheGateAndTheRead",
+        "insideTheDebounceWindow",
+        "nothingIsWrittenDuringAReload",
+        "oneAttemptAPass",
+        "oneEngine",
+        "oneJobThroughTheCenter",
+        "pauseBetweenFiles",
+        "planningAHundredThousand",
+        "poisonedRowIsRepaired",
+        "refusals",
+        "registryAndWiring",
+        "replacedDuringTheRead",
+        "silentVolumeStoresNothing",
+        "stopMidSoundRoundStoresWhatIsComplete",
+        "stopWhileWaitingForAVolume",
+        "twoSilencesThenAnAnswer",
+        "unreachableIsNotAnAttempt",
+        "writesOnlyThroughTheStore"
+      ]
+    },
+    {
+      "blocked_reason": "filesystem/global-state/subprocess isolation audit pending",
+      "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/IssuesBackgroundMediaTests.swift",
+      "stage": "integration",
+      "suites": [
+        "IssuesBackgroundMediaTests"
+      ],
+      "tests": [
+        "theEngineDoesNotDecodeAudioOnlyInTheBackground",
+        "theMatrix"
       ]
     },
     {
@@ -43943,9 +44059,9 @@
           "reason": "first gauntlet run pending: runs MLX on the GPU in the test host (a few-kilobyte SigLIP built by the test, no weights, no HOME dependence); no MLX suite has run under the Runner's confined home yet \u2014 unblock after one green deep run; runs in the nightly all-tests and coverage passes"
         }
       ],
-      "expected_floor": 4370,
+      "expected_floor": 4419,
       "name": "unit",
-      "package_expected_floor": 1393,
+      "package_expected_floor": 1405,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",
@@ -44109,7 +44225,11 @@
         "VideoScanCoreTests.IssuesAdapterSensorTests",
         "VideoScanCoreTests.IssueRunNeedTests",
         "VideoScanCoreTests.IssueRunColumnsTests",
-        "VideoScanCoreTests.IssueRunUnreadableWordsReviewTests"
+        "VideoScanCoreTests.IssueRunUnreadableWordsReviewTests",
+        "VideoScanCoreTests.IssuesCellTests",
+        "VideoScanCoreTests.IssuesBackfillRulesTests",
+        "VideoScanCoreTests.IssuesCellScaleTests",
+        "VideoScanCoreTests.IssuesCellReviewTests"
       ],
       "selectors": [
         "VideoScanTests/AVKitLinkSensorTests",
@@ -44821,7 +44941,18 @@
         "VideoScanTests/IssueStoreSensorTests",
         "VideoScanTests/IssueStoreReviewTests",
         "VideoScanTests/IssuesCatalogKeeperTests",
-        "VideoScanTests/IssuesCatalogKeeperSensorTests"
+        "VideoScanTests/IssuesCatalogKeeperSensorTests",
+        "VideoScanTests/IssuesColumnTests",
+        "VideoScanTests/IssuesColumnStoreTests",
+        "VideoScanTests/IssuesColumnScaleTests",
+        "VideoScanTests/IssuesColumnSensorTests",
+        "VideoScanTests/IssuesColumnReviewTests",
+        "VideoScanTests/IssuesBackgroundJobTests",
+        "VideoScanTests/IssuesBackgroundWriterTests",
+        "VideoScanTests/IssuesBackgroundScaleTests",
+        "VideoScanTests/IssuesBackgroundSensorTests",
+        "VideoScanTests/IssuesBackgroundReviewTests",
+        "VideoScanTests/IssuesBackgroundStopPauseTests"
       ]
     },
     {
@@ -45780,6 +45911,10 @@
         },
         {
           "name": "VideoScan/VideoScanTests/IssuesCheckVerbMediaTests.swift",
+          "reason": "filesystem/global-state/subprocess isolation audit pending"
+        },
+        {
+          "name": "VideoScan/VideoScanTests/IssuesBackgroundMediaTests.swift",
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         },
         {

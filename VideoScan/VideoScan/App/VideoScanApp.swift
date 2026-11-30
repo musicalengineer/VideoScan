@@ -718,6 +718,11 @@ struct VideoScanApp: App {
                         // Issues: the views and the verb keep and read runs through the
                         // catalog's `issue_runs` (IssueStore), not session memory.
                         fileOpsCenter.issueRuns.adopt(keeper: catalogModel.issueStore, changes: catalogModel.issueStore.changes)
+                        // Stage 4: the Catalog's Issues column sorts by what is stored — one key a
+                        // checked content, on the shared board the table's key path reads.
+                        fileOpsCenter.issueRuns.follow(rows: catalogModel.issueStore.rowChanges,
+                                                       stored: { [weak catalogModel] in catalogModel?.issueStore.storedDigests ?? [] },
+                                                       sortKeys: .shared)
                         // A Catalog rename refuses to rewrite the archive
                         // index while a Promote appends to it.
                         let center = fileOpsCenter

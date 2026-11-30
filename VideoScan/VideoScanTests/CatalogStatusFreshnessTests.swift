@@ -169,7 +169,7 @@ struct CatalogFreshnessRowsTests {
 
     @Test func rowsFollowTheRegistryIntegrityFirst() {
         let built = rows(compute([]))
-        #expect(built.map(\.kind) == AnalyzeCycler.allCases.map(\.rawValue))
+        #expect(built.map(\.kind) == AnalyzeCycler.judgedForFreshness.map(\.rawValue))
         #expect(Array(built.prefix(3)).map(\.kind) == ["filePresence", "fullHashes", "soundPrints"])
         #expect(row(.filePresence, in: built).cadence == .seconds(7 * 86_400), "the 7-day backstop; the app checks daily (DECISIONS 2026-11-07)")
         #expect(row(.fullHashes, in: built).cadence == nil && row(.soundPrints, in: built).cadence == nil,
@@ -184,7 +184,7 @@ struct CatalogFreshnessRowsTests {
         let r = compute([.init(fullPath: "/Volumes/LaCie/a.mov", sizeBytes: 10)])
         let state = CatalogFreshnessState.judged(rows: rows(r), now: now, wording: wording)
         #expect(state.isComputed)
-        #expect(state.verdicts.count == AnalyzeCycler.allCases.count)
+        #expect(state.verdicts.count == AnalyzeCycler.judgedForFreshness.count)
         #expect(state.summary.colour == .yellow)
         #expect(state.staleCyclers.first == .filePresence, "integrity rows lead the stale list")
         #expect(state.isRunning(.fullHashes) == false)
@@ -458,7 +458,7 @@ struct CatalogFreshnessScaleTests {
         let state = CatalogFreshnessState.judged(rows: rows, now: now, wording: wording)
         let elapsed = ContinuousClock.now - start
         #expect(report.activeRecords == 100_000)
-        #expect(rows.count == AnalyzeCycler.allCases.count)
+        #expect(rows.count == AnalyzeCycler.judgedForFreshness.count)
         #expect(state.summary.colour == .yellow)
         #expect(state.verdict(.fullHashes)?.words == "running")
         #expect(elapsed < PerformanceLane.debugCeiling(.milliseconds(1_500)),
@@ -525,7 +525,7 @@ struct CatalogFreshnessSnapshotTests {
             try await Task.sleep(nanoseconds: 50_000_000)
         }
         #expect(model.catalogFreshness.state.isComputed)
-        #expect(model.catalogFreshness.state.rows.count == AnalyzeCycler.allCases.count)
+        #expect(model.catalogFreshness.state.rows.count == AnalyzeCycler.judgedForFreshness.count)
     }
 
     /// Codex cycle #80, P2: a running METADATA engine (here Duplicates —

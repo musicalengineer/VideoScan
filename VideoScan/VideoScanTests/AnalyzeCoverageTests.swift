@@ -221,9 +221,11 @@ struct AnalyzeCoverageLogicTests {
         // sound prints, then Verify Catalog's own row.
         #expect(AnalyzeCycler.allCases == [.filePresence, .fullHashes, .soundPrints, .integrity,
                                            .duplicates, .footage, .sceneCaptions, .ocr, .transcribe,
-                                           .correlate, .fileSignatures, .embeddedDates, .dateInference])
+                                           .correlate, .fileSignatures, .embeddedDates, .dateInference,
+                                           .issues])        // 2026-11-30, Issues stage 4: the newest row, last
         #expect(AnalyzeCycler.allCases.filter(\.isPausable) == [.filePresence, .fullHashes, .soundPrints,
-                                                                 .integrity, .footage, .sceneCaptions, .ocr, .transcribe])
+                                                                 .integrity, .footage, .sceneCaptions, .ocr, .transcribe,
+                                                                 .issues])
     }
 }
 

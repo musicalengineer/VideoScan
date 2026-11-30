@@ -119,6 +119,14 @@ private struct IssueRunsNothingStored: Error, CustomStringConvertible {
     let description: String
 }
 
+/// Which contents' stored runs changed (IssueStore.rowChanges).
+enum IssueRowsChange: Sendable, Equatable {
+    /// The whole projection was replaced, or is no longer known.
+    case all
+    /// These contents' rows were rewritten by a commit (lowercase digests).
+    case contents(Set<String>)
+}
+
 @MainActor
 final class IssueStore: ObservableObject, IssueRunStoring {
 
@@ -148,6 +156,14 @@ final class IssueStore: ObservableObject, IssueRunStoring {
     @Published private(set) var revision = 0
     /// Fires after every load and every commit (what `IssueRunStore` hears).
     var changes: AnyPublisher<Void, Never> { $revision.dropFirst().map { _ in }.eraseToAnyPublisher() }
+    /// WHICH contents' rows changed (stage 4): what a per-content cache —
+    /// the Catalog column's sort keys (IssueRunStore) — invalidates by.
+    /// `.all` after a load, an attach or a failed read (the whole projection
+    /// was replaced or is no longer known); `.contents` after a commit, with
+    /// exactly the digests whose rows it rewrote. Sent after the projection
+    /// holds the new rows, on the main actor.
+    var rowChanges: AnyPublisher<IssueRowsChange, Never> { rowChangeSubject.eraseToAnyPublisher() }
+    private let rowChangeSubject = PassthroughSubject<IssueRowsChange, Never>()
     /// DISPLAY ONLY: digest → that content's entries, in detector order.
     private var index: [String: [Entry]] = [:]
     /// Rows whose report this build could not read (counted at load).
@@ -157,6 +173,13 @@ final class IssueStore: ObservableObject, IssueRunStoring {
     /// True once a whole-table snapshot has been applied since the last
     /// attach, and no later read of the table has failed.
     private(set) var isLoaded = false
+    /// True while a read of the table is in flight (a launch's load, a
+    /// reload after Catalog ▸ Reopen or an unconfirmed commit): set the
+    /// moment the load is started, cleared when the NEWEST load has ended.
+    /// While it is true the projection may be older than the table — a
+    /// writer that decides by `needs` waits (Codex #410 F3).
+    private(set) var isLoading = false
+    private var loadNumber = 0
     /// IssueRunStoring: whether an empty answer means "not checked". False
     /// while the attached catalog's table has not been read, or could not
     /// be. With NO catalog behind the store (a launch on catalog.json) there
@@ -187,6 +210,7 @@ final class IssueStore: ObservableObject, IssueRunStoring {
         contentMissing = []
         commitEpoch &+= 1          // a load begun on the old backing is stale
         revision &+= 1
+        rowChangeSubject.send(.all)
     }
 
     /// The launch's one call: say everything through `note`, write through
@@ -231,9 +255,14 @@ final class IssueStore: ObservableObject, IssueRunStoring {
     /// the new one.
     private func startLoad() -> Task<String?, Never> {
         loadTask?.cancel()
+        loadNumber &+= 1
+        let mine = loadNumber
+        isLoading = true
         let task = Task { [weak self] () -> String? in
             guard let self else { return Self.superseded }
-            return await self.readTable()
+            let words = await self.readTable()
+            if self.loadNumber == mine { self.isLoading = false }     // a superseded load leaves the flag to its successor
+            return words
         }
         loadTask = task
         return task
@@ -261,6 +290,7 @@ final class IssueStore: ObservableObject, IssueRunStoring {
             let words = "issue runs kept changing while they were read"
             isLoaded = false
             revision &+= 1
+            rowChangeSubject.send(.all)
             note("\(words) — what has been checked is not known: no background check is asked for in this session, and stored runs may not show, until VideoScan is relaunched or the catalog is reopened")
             return words
         } catch {
@@ -268,6 +298,7 @@ final class IssueStore: ObservableObject, IssueRunStoring {
             let words = String(describing: error)
             isLoaded = false
             revision &+= 1
+            rowChangeSubject.send(.all)
             note("issue runs could not be read from catalog.sqlite (\(words)) — what has been checked is not known: no background check is asked for in this session, and stored runs may not show, until VideoScan is relaunched or the catalog is reopened")
             return words
         }
@@ -302,6 +333,7 @@ final class IssueStore: ObservableObject, IssueRunStoring {
         sayUnreadable(bad)
         isLoaded = true
         revision &+= 1
+        rowChangeSubject.send(.all)
         return true
     }
 
@@ -351,6 +383,11 @@ final class IssueStore: ObservableObject, IssueRunStoring {
 
     /// How many contents have at least one stored run.
     var contentCount: Int { index.count }
+
+    /// Every content with at least one stored run (lowercase digests, no
+    /// order). O(contents) to walk: for an event handler that rebuilds a
+    /// per-content cache after `.all`, never a view body.
+    var storedDigests: [String] { Array(index.keys) }
 
     /// Why a record would be refused now; nil = it would be written.
     var writeRefusal: String? {
@@ -431,6 +468,7 @@ final class IssueStore: ObservableObject, IssueRunStoring {
         }
         commitEpoch &+= 1
         revision &+= 1
+        rowChangeSubject.send(.contents(Set(after.keys)))
         let outcomes: [RecordOutcome] = zip(items, landings).map { Self.outcome($0.1, $0.0) }
         let stored = landings.count(where: \.isRecorded)
         sayRefusals(items, outcomes)

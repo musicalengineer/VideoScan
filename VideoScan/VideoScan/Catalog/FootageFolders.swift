@@ -65,12 +65,14 @@ enum FootageFolders {
         /// A folder has neither: both sort after every file ascending.
         var tag = CatalogTagSortKey.notAFile
         var duplicate = Int.max
+        /// IssueCell.sortKey as of the join (a folder sorts after every file).
+        var issues = Int.max
     }
 
     /// The table's sort columns, by name (the KeyPathComparator ↔ key
     /// mapping lives in FootageFolderTableRow.swift, beside the row type).
     enum SortKey: String, CaseIterable, Sendable {
-        case filename, volume, stream, duration, resolution, codec, dossier, size, date, place, people, tag, duplicate
+        case filename, volume, stream, duration, resolution, codec, dossier, size, date, place, people, tag, duplicate, issues
     }
 
     /// The table's current sort as a value.
@@ -103,6 +105,7 @@ enum FootageFolders {
             .people: { $0.people.localizedStandardCompare($1.people) },
             .tag: { compare($0.tag, $1.tag) },
             .duplicate: { compare($0.duplicate, $1.duplicate) },
+            .issues: { compare($0.issues, $1.issues) },
         ]
 
         private static func compare<T: Comparable>(_ a: T, _ b: T) -> ComparisonResult {

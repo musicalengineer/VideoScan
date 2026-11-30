@@ -49,8 +49,32 @@ enum AnalyzeCycler: String, CaseIterable, Identifiable, Sendable {
     case fileSignatures  = "fileSignatures"
     case embeddedDates   = "embeddedDates"
     case dateInference   = "dateInference"
+    /// Issues (2026-11-30, docs/design/issues.md §9 stage 4): every content
+    /// without a current answer from a detector, checked through Check for
+    /// Issues' own engine. LAST in the registry: it is the newest, its
+    /// detectors are still preliminary, and its pass is a Media File
+    /// Operation (IssuesBackgroundJob) like the integrity rows'.
+    case issues          = "issues"
 
     var id: String { rawValue }
+
+    /// The kinds whose pass is a Media File Operation the band mirrors
+    /// (Pause / Stop act on the job): the integrity kinds, and Issues.
+    static let jobBacked: [AnalyzeCycler] = integrityJobs + [.issues]
+
+    /// True for the kinds in `jobBacked`.
+    var isJobBacked: Bool { isIntegrity || self == .issues }
+
+    /// False for a kind the Catalog Status band does not judge: it has no
+    /// row there and is never "stale", so "Update everything stale" — which
+    /// queues the band's stale kinds — never starts it. Issues today — its pass is by hand, its detectors are
+    /// preliminary, and a full pass listens to every file (hours): whether
+    /// the band should count it is Rick's call, not a side effect of the
+    /// registry.
+    var isJudgedForFreshness: Bool { self != .issues }
+
+    /// The kinds the Catalog Status band has a row for, in registry order.
+    static let judgedForFreshness: [AnalyzeCycler] = allCases.filter(\.isJudgedForFreshness)
 
     /// The integrity kinds, in registry order — each backed by an MFO job.
     static let integrityJobs: [AnalyzeCycler] = [.filePresence, .fullHashes, .soundPrints, .integrity]
@@ -80,6 +104,7 @@ enum AnalyzeCycler: String, CaseIterable, Identifiable, Sendable {
         case .fileSignatures: return "File Signatures"
         case .embeddedDates:  return "Embedded Dates"
         case .dateInference:  return "Date Inference"
+        case .issues:         return "Issues"
         }
     }
 
@@ -99,6 +124,7 @@ enum AnalyzeCycler: String, CaseIterable, Identifiable, Sendable {
         case .fileSignatures: return "File Signatures"
         case .embeddedDates:  return "Embedded Dates"
         case .dateInference:  return "Inferred Dates"
+        case .issues:         return "Issues"
         }
     }
 
@@ -117,6 +143,7 @@ enum AnalyzeCycler: String, CaseIterable, Identifiable, Sendable {
         case .fileSignatures: return "number.square"
         case .embeddedDates:  return "calendar.badge.clock"
         case .dateInference:  return "calendar"
+        case .issues:         return "exclamationmark.bubble"
         }
     }
 
@@ -149,6 +176,8 @@ enum AnalyzeCycler: String, CaseIterable, Identifiable, Sendable {
             return "Reads the recording date the camera wrote inside the file."
         case .dateInference:
             return "Works out when a file was recorded from everything the catalog knows about it. Never replaces a date you set."
+        case .issues:
+            return "Checks every file that has no current answer for problems: how it is put together (one quick look at its header), then its sound (one listen, smallest files first; audio-only files get the header look only). The same check as right-click \u{25B8} Analyze \u{25B8} Check for Issues. Reads only; the answers are kept in the catalog and shown in the Issues column. Everything it says is preliminary."
         }
     }
 
@@ -163,7 +192,7 @@ enum AnalyzeCycler: String, CaseIterable, Identifiable, Sendable {
     /// (its MFO job pauses at phase boundaries) and the three integrity
     /// jobs (each pauses between chunks / files). The rest say so.
     var isPausable: Bool {
-        isDossierStage || self == .footage || isIntegrity
+        isDossierStage || self == .footage || isJobBacked
     }
 
     /// Help text for a disabled Pause control.
@@ -175,7 +204,7 @@ enum AnalyzeCycler: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .duplicates, .footage, .sceneCaptions, .ocr, .transcribe, .fileSignatures:
             return true
-        case .filePresence, .fullHashes, .soundPrints, .integrity, .correlate, .embeddedDates, .dateInference:
+        case .filePresence, .fullHashes, .soundPrints, .integrity, .correlate, .embeddedDates, .dateInference, .issues:
             // The integrity jobs run every connected drive in parallel
             // lanes; Correlate and the backfills take a path prefix too,
             // but their coverage is catalog-shaped (pairs; "has a tag").
@@ -191,7 +220,8 @@ enum AnalyzeCycler: String, CaseIterable, Identifiable, Sendable {
     var autoRunsToday: Bool {
         switch self {
         case .filePresence, .dateInference, .footage, .sceneCaptions, .ocr, .transcribe: return true
-        case .fullHashes, .soundPrints, .integrity, .duplicates, .correlate, .fileSignatures, .embeddedDates: return false
+        // Issues follows its peers (Full Hashes, Sound Prints): started by hand, never by itself.
+        case .fullHashes, .soundPrints, .integrity, .duplicates, .correlate, .fileSignatures, .embeddedDates, .issues: return false
         }
     }
 
@@ -322,8 +352,8 @@ enum AnalyzeRowStateRule {
             // No per-record stamp exists for this cycler yet: say so
             // instead of inventing a percentage.
             return cycler.autoRunsToday
-                ? .auto(detail: Self.coverageUnknownDetail)
-                : .manual(detail: Self.coverageUnknownDetail)
+                ? .auto(detail: Self.unknownDetail(cycler))
+                : .manual(detail: Self.unknownDetail(cycler))
         }
         if remaining == 0 {
             if offlineRemaining > 0 {
@@ -348,6 +378,17 @@ enum AnalyzeRowStateRule {
 
     /// The row's words when nothing records this cycler's check per file.
     static let coverageUnknownDetail = "coverage unknown — nothing records this check yet"
+
+    /// The words of a row with no count to show: Issues says what Run now
+    /// does; the others say that nothing records their check.
+    static func unknownDetail(_ cycler: AnalyzeCycler) -> String {
+        cycler == .issues ? issuesIdleDetail : coverageUnknownDetail
+    }
+
+    /// The Issues row at rest. Its answers ARE recorded (issue_runs); what
+    /// the row does not have is a count of the files still due — the pass
+    /// counts them when it starts and says so in its START line.
+    static let issuesIdleDetail = "Run now checks every file without a current answer"
 
     static func relative(_ date: Date, now: Date) -> String {
         let f = RelativeDateTimeFormatter()

@@ -79,6 +79,7 @@ struct FootageFolderTableRow: Identifiable {
     var people: String { keys.people }
     var tag: CatalogTagSortKey { keys.tag }
     var duplicate: Int { keys.duplicate }
+    var issues: Int { keys.issues }
 }
 
 // Deliberately NOT Equatable (GH #350, QA r1): an equal row VALUE could let
@@ -140,7 +141,7 @@ enum FootageFolderSort {
         let rowComparator: (SortOrder) -> KeyPathComparator<FootageFolderTableRow>
     }
 
-    /// Computed, not stored: thirteen small values per call (a header click,
+    /// Computed, not stored: fourteen small values per call (a header click,
     /// a compose), and no shared mutable global for Swift 6 to flag.
     static var columns: [Column] { [
         Column(key: .filename, record: \VideoRecord.filename, row: \FootageFolderTableRow.filename,
@@ -182,6 +183,9 @@ enum FootageFolderSort {
         Column(key: .duplicate, record: \VideoRecord.duplicateSortKey, row: \FootageFolderTableRow.duplicate,
                recordComparator: { KeyPathComparator(\VideoRecord.duplicateSortKey, order: $0) },
                rowComparator: { KeyPathComparator(\FootageFolderTableRow.duplicate, order: $0) }),
+        Column(key: .issues, record: \VideoRecord.issueSortKey, row: \FootageFolderTableRow.issues,
+               recordComparator: { KeyPathComparator(\VideoRecord.issueSortKey, order: $0) },
+               rowComparator: { KeyPathComparator(\FootageFolderTableRow.issues, order: $0) }),
     ] }
 
     static func column(forRecord keyPath: PartialKeyPath<VideoRecord>) -> Column? {

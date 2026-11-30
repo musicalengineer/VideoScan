@@ -281,7 +281,7 @@ extension VideoScanModel {
                 duration: r.durationSeconds, pixels: r.pixelCount, codec: r.displayCodec,
                 dossier: r.dossierChannelCount, size: r.sizeBytes, date: r.resolvedDateSortKey,
                 place: r.resolvedPlaceSortKey, people: r.peopleSortKey,
-                tag: r.tagSortKey, duplicate: r.duplicateSortKey))
+                tag: r.tagSortKey, duplicate: r.duplicateSortKey, issues: r.issueSortKey))
     }
 
     /// The one door a finished job's derivative enters the catalog by:

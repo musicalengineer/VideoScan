@@ -7,6 +7,8 @@
 //   Integrity             MediaFileOperationsCenter.startValidateCatalog
 //                         (files on disk, then the catalog — one job)
 //   Full Hashes           MediaFileOperationsCenter.startFullHashBackfill
+//   Issues                MediaFileOperationsCenter.startIssuesBackground
+//                         (IssuesBackgroundJob — the verb's engine, an MFO job)
 //   Sound Prints          MediaFileOperationsCenter.startAudioFingerprintBackfill
 //                         — the three MFO jobs; pause / resume / cancel act
 //                         on the job the center holds (the band mirrors it)
@@ -73,7 +75,7 @@ struct AnalyzeRunner {
         start(cycler, "START — \(scopeText) (\(source))")
 
         switch cycler {
-        case .filePresence, .fullHashes, .soundPrints, .integrity:
+        case .filePresence, .fullHashes, .soundPrints, .integrity, .issues:
             startIntegrityJob(cycler)
 
         case .duplicates:
@@ -163,6 +165,9 @@ struct AnalyzeRunner {
                 _ = c.startFullHashBackfill(model: model, marker: model.fullHashResumeMarker)
             case .soundPrints:
                 _ = c.startAudioFingerprintBackfill(model: model)
+            case .issues:
+                // The background Issues pass (IssuesBackgroundJob): the verb's engine over every content that is due.
+                if c.startIssuesBackground(model: model).wasRefused { refusal.value = true }
             case .integrity:
                 // Validate Catalog (Rick 2026-10-20, one verb): the files on
                 // disk first, then the catalog — never Verify on its own,
@@ -215,7 +220,7 @@ struct AnalyzeRunner {
         case .correlate:
             if model.isCorrelating { refuse(cycler, "already running"); return false }
             if model.isScanning { refuse(cycler, "a scan is running — try again when it finishes"); return false }
-        case .filePresence, .fullHashes, .soundPrints, .integrity:
+        case .filePresence, .fullHashes, .soundPrints, .integrity, .issues:
             if activeIntegrityJob(for: cycler) != nil { refuse(cycler, "already running"); return false }
         default:
             break
@@ -229,7 +234,7 @@ struct AnalyzeRunner {
     /// engine flags the panel samples on its tick, in one place.
     func isRunning(_ cycler: AnalyzeCycler) -> Bool {
         switch cycler {
-        case .filePresence, .fullHashes, .soundPrints, .integrity:
+        case .filePresence, .fullHashes, .soundPrints, .integrity, .issues:
             return activeIntegrityJob(for: cycler) != nil
         case .duplicates:
             return model.isAnalyzingDuplicates
@@ -252,7 +257,7 @@ struct AnalyzeRunner {
 
     func pause(_ cycler: AnalyzeCycler) {
         switch cycler {
-        case .filePresence, .fullHashes, .soundPrints, .integrity:
+        case .filePresence, .fullHashes, .soundPrints, .integrity, .issues:
             activeIntegrityJob(for: cycler)?.pause()
         case .sceneCaptions, .ocr, .transcribe:
             orchestrator?.pause()
@@ -266,7 +271,7 @@ struct AnalyzeRunner {
 
     func resume(_ cycler: AnalyzeCycler) {
         switch cycler {
-        case .filePresence, .fullHashes, .soundPrints, .integrity:
+        case .filePresence, .fullHashes, .soundPrints, .integrity, .issues:
             activeIntegrityJob(for: cycler)?.resume()
         case .sceneCaptions, .ocr, .transcribe:
             guard let orchestrator else { return }
@@ -282,7 +287,7 @@ struct AnalyzeRunner {
 
     func stop(_ cycler: AnalyzeCycler) {
         switch cycler {
-        case .filePresence, .fullHashes, .soundPrints, .integrity:
+        case .filePresence, .fullHashes, .soundPrints, .integrity, .issues:
             activeIntegrityJob(for: cycler)?.cancel()
         case .sceneCaptions, .ocr, .transcribe:
             orchestrator?.cancel()
@@ -311,6 +316,7 @@ struct AnalyzeRunner {
             case .filePresence: return job is CatalogAuditJob || job is ValidateCatalogJob
             case .fullHashes: return job is FullHashBackfillJob
             case .soundPrints: return job is AudioFingerprintBackfillJob
+            case .issues: return job is IssuesBackgroundJob
             case .integrity: return job is VerifyCatalogJob || job is ValidateCatalogJob
             default: return false
             }

@@ -101,7 +101,9 @@ struct IssuesStructureSensorTests {
         #expect(Set(sources.map(\.name)) == ["MediaIssue.swift", "StructureDetector.swift", "StructurePolicy.swift",
                                              "StructureWords.swift", "SoundIssueAdapter.swift",
                                              "CheckMediaIssueAdapter.swift", "IssueList.swift",
-                                             "IssueRunNeed.swift", "IssueRunStoring.swift"])
+                                             "IssueRunNeed.swift", "IssueRunStoring.swift",
+                                             // Stage 4: the Catalog column's cell and the background pass's rules — both pure.
+                                             "IssueCell.swift", "IssueBackfillRules.swift"])
         for (name, code) in sources {
             for word in forbidden { #expect(!code.contains(word), "\(name) mentions \(word)") }
         }

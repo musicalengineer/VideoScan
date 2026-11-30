@@ -295,6 +295,11 @@ struct AnalyzePanelView: View {
             return (counts.line,
                     counts.notApplicable > 0 ? "\(counts.notApplicable.formatted()) have a date you set" : "",
                     "over files with no date of yours; some may never get one")
+        case .issues:
+            // The answers are kept per content (issue_runs); the count of files still due is the pass's
+            // own, made when it starts — this row does not guess one.
+            return ("each file's answer is in the Catalog's Issues column", "",
+                    "kept per content, not per row: copies share one answer \u{00B7} everything it says is preliminary")
         default:
             return (counts.line, counts.sideLine, "")
         }
@@ -328,7 +333,7 @@ struct AnalyzePanelView: View {
     private func liveRule(for cycler: AnalyzeCycler) -> AnalyzeRowStateRule.Live {
         var l = AnalyzeRowStateRule.Live()
         switch cycler {
-        case .filePresence, .fullHashes, .soundPrints, .integrity:
+        case .filePresence, .fullHashes, .soundPrints, .integrity, .issues:
             if let job = live.integrity[cycler] {
                 l.isRunning = true
                 l.isPaused = job.isPaused
@@ -446,7 +451,7 @@ struct AnalyzePanelView: View {
             s.footageSubtitle = job.subtitle
         }
         // The three integrity jobs: the same objects the MFO rows show.
-        for c in AnalyzeCycler.integrityJobs {
+        for c in AnalyzeCycler.jobBacked {
             if let job = runner.activeIntegrityJob(for: c) {
                 s.integrity[c] = .init(isPaused: job.isPaused, subtitle: job.subtitle)
             }
@@ -791,6 +796,9 @@ extension AnalyzeCycler {
             return Color(red: 0.00, green: 0.42, blue: 0.58)
         case .fileSignatures, .embeddedDates, .dateInference:
             return Color(red: 0.72, green: 0.53, blue: 0.04)
+        case .issues:
+            // Check for Issues' own chip (MediaFileOperationKind.checkIssues), lightened to a row tint.
+            return Color(red: 0.55, green: 0.12, blue: 0.12)
         }
     }
 }

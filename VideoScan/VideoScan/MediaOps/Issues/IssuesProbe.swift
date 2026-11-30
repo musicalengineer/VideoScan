@@ -17,6 +17,14 @@
 // something unreadable, or failed because the drive went away is
 // `toolFailed`: the structure run is `failed` with the reason and no issue.
 //
+// ONE ENGINE, TWO CALLERS (hard rule 4): the verb (IssuesCheckJob, asked by
+// hand) and the background pass (IssuesBackgroundJob, `asked: .inBackground`)
+// both call `check`. The background differs only by what the REQUEST says:
+// an audio-only file is not decoded (Rick 2026-11-30), and a `listens: false`
+// call stops after the header so every file has its structure answer before
+// any sound is decoded. IssuesBackgroundSensorTests holds that there is no
+// second measuring path.
+//
 // Read-only on the media: ffprobe, ffmpeg (through SoundGradeProbe) and
 // stat. Nothing is stored here.
 //
@@ -47,6 +55,15 @@ enum IssuesProbe {
         /// The stored Check Media report card for this content, if there is one.
         let card: MediaReportCard?
         var policy: SoundGradePolicy = .default
+        /// Who asked. In the background an audio-only file gets the
+        /// structure check only: its sound is not decoded (Rick 2026-11-30).
+        var asked: SoundIssueAdapter.Asked = .byHand
+        /// False: this call reads the header only — the background pass's
+        /// first round, so every file has its structure answer before any
+        /// sound is decoded. The sound run is then in the answer only when
+        /// it needs no decode (an audio-only file in the background, a
+        /// header that could not be read).
+        var listens = true
     }
 
     /// One file's runs, and the sound report behind the sound run (kept for
@@ -54,6 +71,11 @@ enum IssuesProbe {
     struct Answer: Sendable, Equatable {
         var runs: [DetectorRun]
         var sound: SoundGradeReport?
+        /// The header probe ran to its deadline without a word: no evidence
+        /// about the FILE, and — several in a row on one volume — the sign
+        /// of a volume macOS is not letting the tool read
+        /// (IssueBackfillRules.VolumeSilenceGuard).
+        var driveDidNotAnswer = false
     }
 
     static let headerDeadlineSeconds = 30.0
@@ -75,7 +97,7 @@ enum IssuesProbe {
             }
             return .facts(facts)
         }
-        if r.timedOut { return .toolFailed(reason: "the drive did not answer in \(Int(deadlineSeconds)) s") }
+        if r.timedOut { return .toolFailed(reason: driveSilentReason(deadlineSeconds: deadlineSeconds)) }
         if r.stderr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return .toolFailed(reason: "ffprobe exited \(r.exitCode) and gave no reason")
         }
@@ -85,6 +107,17 @@ enum IssuesProbe {
             return .toolFailed(reason: "ffprobe exited \(r.exitCode) and did not blame the file\(said)")
         }
         return .refused(exitStatus: r.exitCode, stderr: r.stderr)
+    }
+
+    /// The words of a header probe that ran to its deadline. ONE place makes
+    /// them and one predicate reads them (`driveDidNotAnswer`).
+    static func driveSilentReason(deadlineSeconds: Double = headerDeadlineSeconds) -> String {
+        "the drive did not answer in \(Int(deadlineSeconds)) s"
+    }
+
+    /// True for the header a probe that timed out came to.
+    static func driveDidNotAnswer(_ header: Header, deadlineSeconds: Double = headerDeadlineSeconds) -> Bool {
+        header == .toolFailed(reason: driveSilentReason(deadlineSeconds: deadlineSeconds))
     }
 
     /// The header probe: one ffprobe, Check Media's own arguments.
@@ -130,7 +163,8 @@ enum IssuesProbe {
         try Task.checkCancellation()
         progress?(nil)
         var sound: Result<SoundGradeReport, CheckMediaSkip>?
-        if case .facts(let facts) = header {
+        if case .facts(let facts) = header, request.listens,
+           SoundIssueAdapter.decodes(isAudioOnly: facts.video == nil, asked: request.asked) {
             sound = try await SoundGradeProbe.grade(path: request.path, facts: facts, policy: request.policy,
                                                     control: control, progress: progress, now: now)
         }
@@ -141,6 +175,28 @@ enum IssuesProbe {
 
     static let headerUnreadableReason = "the file's header could not be read"
 
+    /// The sound detector's run beside a header that WAS read. PURE. nil:
+    /// the sound was not asked for in this call (`listens` false) and needs
+    /// a decode to answer.
+    static func soundAnswer(facts: MediaFacts, sound: Result<SoundGradeReport, CheckMediaSkip>?, request: Request,
+                         now: Date) -> DetectorRun? {
+        let policy = request.policy.identity
+        let isAudioOnly = facts.video == nil
+        // In the background an audio-only file is the structure detector's alone (Rick 2026-11-30).
+        guard SoundIssueAdapter.decodes(isAudioOnly: isAudioOnly, asked: request.asked) else {
+            return SoundIssueAdapter.audioOnly(policy: policy, now: now)
+        }
+        switch sound {
+        case .success(let report)?:
+            // Asked by hand: an audio-only file is still graded (Rick 2026-11-30).
+            return SoundIssueAdapter.run(report, isAudioOnly: isAudioOnly, asked: request.asked)
+        case .failure(let skip)?:
+            return SoundIssueAdapter.failed(skip.reason, policy: policy, now: now)
+        case nil:
+            return request.listens ? SoundIssueAdapter.failed("the sound was not decoded", policy: policy, now: now) : nil
+        }
+    }
+
     /// The measurements as runs. PURE: every rule about what a probe or a
     /// decode means for each detector is here, and tested without a process.
     static func answer(header: Header, sound: Result<SoundGradeReport, CheckMediaSkip>?, request: Request,
@@ -148,9 +204,13 @@ enum IssuesProbe {
         let policy = request.policy.identity
         // A sound report counts only beside a header that was read: it is that header's decode.
         var graded: SoundGradeReport?
-        if case .facts = header, case .success(let report)? = sound { graded = report }
+        // … and never for an audio-only file met in the background: its sound is not this pass's to grade.
+        if case .facts(let facts) = header, case .success(let report)? = sound,
+           SoundIssueAdapter.decodes(isAudioOnly: facts.video == nil, asked: request.asked) { graded = report }
 
-        let structure: DetectorRun, soundRun: DetectorRun
+        let structure: DetectorRun
+        // nil: the sound was not asked for in this call (`listens` false) and needs a decode to answer.
+        let soundRun: DetectorRun?
         switch header {
         case .toolFailed(let reason):
             structure = DetectorRun(detector: StructureDetector.name, version: StructureDetector.version,
@@ -168,20 +228,12 @@ enum IssuesProbe {
                 StructureInput(probe: .facts(facts), fileSizeBytes: request.fileSizeBytes,
                                resourceForkBytes: resourceForkBytes, isAvidMediaHalf: isAvidMediaHalf,
                                soundDecodedSeconds: graded?.measurements?.durationSeconds), now: now)
-            switch sound {
-            case .success(let report)?:
-                // Asked by hand: an audio-only file is still graded (Rick 2026-11-30).
-                soundRun = SoundIssueAdapter.run(report, isAudioOnly: facts.video == nil, asked: .byHand)
-            case .failure(let skip)?:
-                soundRun = SoundIssueAdapter.failed(skip.reason, policy: policy, now: now)
-            case nil:
-                soundRun = SoundIssueAdapter.failed("the sound was not decoded", policy: policy, now: now)
-            }
+            soundRun = soundAnswer(facts: facts, sound: sound, request: request, now: now)
         }
-        var runs = [structure, soundRun]
+        var runs = [structure] + (soundRun.map { [$0] } ?? [])
         if let card = request.card {
             runs.append(CheckMediaIssueAdapter.run(card, fileSizeBytes: request.fileSizeBytes))
         }
-        return Answer(runs: runs, sound: graded)
+        return Answer(runs: runs, sound: graded, driveDidNotAnswer: driveDidNotAnswer(header))
     }
 }

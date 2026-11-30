@@ -101,7 +101,9 @@ struct CatalogUpdateOrderTests {
     func planPinsTheCheckLast() {
         #expect(CatalogStatusUpdateQueue.plan(AnalyzeCycler.allCases)
                 == [.filePresence, .fullHashes, .soundPrints, .duplicates, .footage, .sceneCaptions, .ocr, .transcribe,
-                    .correlate, .fileSignatures, .embeddedDates, .dateInference, .integrity])
+                    .correlate, .fileSignatures, .embeddedDates, .dateInference,
+                    .issues,        // 2026-11-30: in the registry, so in the order when ASKED — the band never asks (it has no row)
+                    .integrity])
         // The 11/06 17:01:43 list, exactly as staleCyclers handed it over.
         let rick = [AnalyzeCycler.soundPrints, .integrity, .duplicates, .sceneCaptions, .ocr, .transcribe, .correlate, .embeddedDates, .dateInference]
         let plan = CatalogStatusUpdateQueue.plan(rick)

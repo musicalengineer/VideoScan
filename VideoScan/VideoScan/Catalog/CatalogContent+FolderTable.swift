@@ -209,6 +209,12 @@ extension CatalogContent {
                     if let rec = row.record { duplicateCell(rec) } else { folderSummaryText("") }
                 }
                 .width(min: 80, ideal: 95)
+
+                // The linear table's Issues column, mirrored (a folder has none).
+                TableColumn("Issues", value: \FootageFolderTableRow.issues) { row in
+                    if let rec = row.record { issuesCell(rec) } else { folderSummaryText("") }
+                }
+                .width(min: 50, ideal: 64)
             }
     }
 
