@@ -209,7 +209,8 @@ public struct SoundFinding: Codable, Sendable, Equatable {
 
 /// A shown fact that is not a fault (dual mono, mono in stereo, only the
 /// first of several sound tracks heard, a brief quiet stretch, a quiet or
-/// steady file, a stray dropout): it never lowers the grade. `kind` is a
+/// steady file, a stray dropout, timing that was not judged): it never
+/// lowers the grade. `kind` is a
 /// plain string so a newer fact still decodes.
 public struct SoundFact: Codable, Sendable, Equatable {
     public static let mono = "mono"
@@ -235,6 +236,15 @@ public struct SoundFact: Codable, Sendable, Equatable {
     public static let fewDropouts = "fewDropouts"
     public static let fewRepeatedBlocks = "fewRepeatedBlocks"
     public static let fewTimingJumps = "fewTimingJumps"
+
+    // Policy v3 (2026-11-30).
+    /// The container's timestamps are inexact by design (ASF / WMV,
+    /// RealMedia): timing jumps were not judged, and the report says so in
+    /// place of a count that would be the format's, not the file's.
+    public static let timingNotJudged = "timingNotJudged"
+
+    /// The kinds `SoundQualityReport.logNotes` leaves out (see there).
+    static let notLogged: Set<String> = [mono, dualMono, monoInStereo, firstTrackOnly]
 
     public var kind: String
     public var sentence: String
@@ -289,10 +299,16 @@ public struct SoundQualityReport: Codable, Sendable, Equatable {
         return fact.count.map { "track 1 of \($0)" } ?? "first track only"
     }
 
-    /// The tolerated quiet stretches in words ("The sound stops for 15 s at
-    /// 0:15"), for the log line; empty when there are none.
-    public var quietNotes: [String] {
-        facts.filter { $0.kind == SoundFact.quietStretches || $0.kind == SoundFact.oneSideQuietStretches }.map(\.sentence)
+    /// What the one-line log record says after the findings ("noted: …"):
+    /// every fact's sentence, in the report's order — a tolerated quiet
+    /// stretch, a quiet or steady file, a stray break, timing not judged, a
+    /// fact a newer analyzer wrote. Two kinds are left out: the channel
+    /// shape (mono, dual mono, mono in stereo — what the file is, not
+    /// something heard in it; the tooltip's "Also noted" shows it) and
+    /// "first track only", which `withTrackNote` already says on the same
+    /// line as " · track 1 of N".
+    public var logNotes: [String] {
+        facts.filter { !SoundFact.notLogged.contains($0.kind) }.map(\.sentence)
     }
 
     /// `words` followed by " · track 1 of N" when only the first of several
@@ -357,7 +373,10 @@ public struct SoundGradeReport: Codable, Sendable, Equatable {
     /// Bump when the code — a tracker, the grader, the judge — changes in a
     /// way that could change a grade. A stored row from an older analyzer is
     /// stale and is re-measured (design §6).
-    public static let currentAnalyzerVersion = 1
+    /// 2 (2026-11-30): the measurements gained the timing jumps' total and
+    /// whether the container's timestamps are exact enough to judge timing
+    /// by — a version 1 row has neither, so its timing-jump grade may differ.
+    public static let currentAnalyzerVersion = 2
 
     public var analyzerVersion: Int
     /// SoundGradePolicy.identity of the policy that judged it.

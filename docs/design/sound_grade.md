@@ -81,15 +81,16 @@ A finding is `{ kind, severity (.minor | .major), sentence, evidence[label: valu
 check later (§9) is one tracker + one rule + its tests; the report, the table and the UI do not change. That is
 the "placeholder for more advanced tech".
 
-## 4. Sound Quality: the rules — policy v2 (2026-11-30), from the first corpus survey; preliminary
+## 4. Sound Quality: the rules — policy v3 (2026-11-30), from the first corpus survey and its regrade checked by hand; preliminary
 
 Grade = the worst finding: no finding **A**; any minor **B**; any major **C**.
 
 Policy v1 was first values. The first corpus survey (2026-11-29/30: the real engine over 4,241 graded family
 files, read-only, report file only) gave A 1,287 · B 2,130 · C 824 — far too many marked down, because several
 rules fired on ordinary home-video sound. v2 retunes those rules from the surveyed numbers; the same stored
-measurements graded again under v2 give A 3,807 · B 352 · C 82. **Still preliminary:** no grade has been checked
-against a file Rick knows to be bad (§10).
+measurements graded again under v2 give A 3,807 · B 352 · C 82. v3 is v2 plus three rule changes found by
+checking that regrade by hand (below the table). **Still preliminary:** no grade has been checked against a file
+Rick knows to be bad (§10).
 
 | Finding | Minor (B) | Major (C) | Observed, said, not marked down (a shown fact) |
 |---|---|---|---|
@@ -98,7 +99,7 @@ against a file Rick knows to be bad (§10).
 | Noise floor | signal-to-noise estimate (loud tenth − quiet tenth) < 20 dB and ≥ 10 dB, the quiet frames noise-like and the loud ones not (v1: < 30 dB). **Not judged** on under 30 s of sound, or when the quiet tenth is under the programme floor | — (v1: < 15 dB; no example of sound spoiled by hiss has been heard yet) | estimate < 10 dB: "Steady sound throughout: no quiet parts to judge the background noise by" (`steadySound`) |
 | Garbage / screech | — | ≥ 2 s loud and flat/top-heavy, or > 5 % of sounding time | — |
 | Crackle | > 5 clicks / minute | > 60 / minute | — |
-| Dropouts, repeated blocks, timing jumps (each on its own count) | two or more AND > 0.2 per minute, or one ≥ 0.5 s (v1: any) | > 1 per minute, or one ≥ 2 s | anything less — one 33 ms dropout, the 5 ms jump of a camera pause point: the same sentence plus where, "1 dropout to silence, the longest 33 ms, at 12:03" (`fewDropouts` / `fewRepeatedBlocks` / `fewTimingJumps`) |
+| Dropouts, repeated blocks, timing jumps (each on its own count) | two or more AND > 0.2 per minute, or one ≥ 0.5 s (v1: any) | **five or more AND** > 1 per minute (v2: any count), or one ≥ 2 s; timing jumps also: **≥ 1 s in all** (v3) | anything less — one 33 ms dropout, the 5 ms jump of a camera pause point: the same sentence plus where, "1 dropout to silence, the longest 33 ms, at 12:03" (`fewDropouts` / `fewRepeatedBlocks` / `fewTimingJumps`). Timing jumps where the container's timestamps are inexact by design (ASF / WMV, RealMedia) are **not judged** (v3): "Timing not judged: this format's timestamps are not exact" (`timingNotJudged`) |
 | The sound stops | every channel quiet for stretches ≥ 10 s (the continuity pass's; not re-detected) totalling > 2 % of the file | totalling > 50 % | totalling ≤ 2 % (`quietStretches`) |
 | One side stops | one channel quiet ≥ 10 s while another carries on, totalling > 2 % of the file | totalling > 50 % | totalling ≤ 2 % (`oneSideQuietStretches`) |
 | Balance | stereo sides differ 6–12 dB; one side dead ("Left channel only: … Balance Audio can fix this" — minor: nothing is lost and one verb repairs it, Rick 2026-11-29) | sides more than 12 dB apart, neither dead | — |
@@ -125,6 +126,28 @@ Why each v1 rule moved (survey, 4,241 graded files):
 - **Hum** fired on 71 clips under 5 s — too short to resolve a mains line.
 - **Breaks:** one 33 ms dropout or one 5 ms timing jump made a B.
 
+What v3 changed (2026-11-30; v2's regrade checked by hand):
+
+- **Timing jumps are not judged where timestamps are inexact by design.** ASF / WMV and RealMedia packet
+  timestamps jitter by more than the continuity pass's 2 ms slack: one real .wmv read "2,934 jumps in the sound's
+  timing". The probe reads the container (`MediaFacts.formatName` holds `asf` or `rm`) and sets
+  `SoundMeasurements.timingJudged` false; the grader then makes no timing-jump finding and no count, and says one
+  fact, jumps or none: "Timing not judged: this format's timestamps are not exact". Dropouts and replayed
+  stretches are read from the samples and are judged all the same.
+- **The jumps' total.** A verified real defect: a file assembled by stream-copy concat carries about 43 ms of
+  extra sound at every join (the decoded frames' timestamps step back about 1,023 samples, twice); over a file
+  that is seconds of drift against the picture, and no single jump shows it. The continuity pass now keeps the sum
+  of the jumps' sizes (`SoundContinuityReport.totalTimingJumpSeconds` → `SoundMeasurements.timingJumpTotalSeconds`,
+  absent in a row stored before it). When there is one, the sentence ends with it — "4 jumps in the sound's
+  timing, the longest 21 ms, 85 ms in all" — in the finding and in the fact, with an "In all" evidence row; a
+  total of **1 s or more is major whatever the count** (`timingJumpTotalMajorSeconds`).
+- **A floor under "more than one a minute".** A file counts as at least one minute, so a 3-second clip with two
+  89 ms dropouts read major. The rate tier of major now needs **five events** (`breakMajorMinCount`); two to four
+  in a short clip fall to the minor rule. "One of 2 s or longer" and the total are unaffected.
+
+The measurements changed, so the analyzer version is 2: a version 1 row kept no total and was graded before the
+container was looked at — it is stale and due a re-measure (§6).
+
 Three tiers for the two "stops" rows (Rick 2026-11-29: "silence for brief periods, maybe 15–20 or even 30
 seconds in a video that is 1 hour long" is tolerated): stretches totalling **≤ 2 %** of the file are not a
 finding — a shown fact, same sentence, in the tooltip's "Also noted" and the log line, grade unaffected;
@@ -132,7 +155,7 @@ finding — a shown fact, same sentence, in the tooltip's "Also noted" and the l
 
 Dual mono and mono-in-stereo are **facts, not faults** (most VHS and DV family tape is mono); they are shown and
 do not lower the grade. Every number above lives in `SoundGradePolicy`; a test pins defaults to the version
-(`currentVersion` 2, identity "v2").
+(`currentVersion` 3, identity "v3").
 
 Not graded: no sound track; digital silence throughout; decode stopped early (#470's "not checked" — reported with
 its numbers, grade empty); under a second of sound; the spectrum trackers did not run.

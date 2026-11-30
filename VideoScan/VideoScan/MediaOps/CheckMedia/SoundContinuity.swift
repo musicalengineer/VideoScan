@@ -19,7 +19,8 @@ import VideoScanCore
 //     of that same measure.
 //   * SoundTimeline      — decoded-frame timestamps from `ashowinfo`
 //     (after `asettb=1/sr`, so pts is in samples, exact): gaps and
-//     overlaps between consecutive frames.
+//     overlaps between consecutive frames — counted, the largest kept,
+//     and their sizes added up (one number; no list of jumps is held).
 //
 //   * QuietStretchTracker — sound over time, per channel (Rick 2026-11-12):
 //     stretches of 10 s or more where a channel stays under −60 dBFS. A
@@ -65,6 +66,11 @@ struct SoundContinuityReport: Sendable, Equatable {
     var clicks = MediaEventLog()
     var timingJumps = MediaEventLog()
     var largestTimingJumpSeconds: Double = 0
+    /// Every timing jump's size added up, gaps and overlaps alike (each as
+    /// a positive length), seconds. Two 21 ms steps at every join of a
+    /// stream-copy concat are small one by one; the sum is how far the sound
+    /// has slid against the picture by the end.
+    var totalTimingJumpSeconds: Double = 0
     /// Stretches (≥ 10 s) where every channel stayed under −60 dBFS.
     var allQuiet = QuietLog()
     /// Per channel: stretches (≥ 10 s) where it stayed under −60 dBFS while
@@ -488,8 +494,9 @@ struct SoundContinuityAnalyzer: ~Copyable {
         let tolerance = Int64(Self.timingToleranceSeconds * Double(sampleRate))
         if let jump = timeline.observe(pts: f.pts, samples: f.samples, tolerance: tolerance) {
             report.timingJumps.note(Double(f.pts) / Double(sampleRate))
-            report.largestTimingJumpSeconds = max(report.largestTimingJumpSeconds,
-                                                  Double(abs(jump)) / Double(sampleRate))
+            let size = Double(abs(jump)) / Double(sampleRate)
+            report.largestTimingJumpSeconds = max(report.largestTimingJumpSeconds, size)
+            report.totalTimingJumpSeconds += size
         }
         return Double(f.pts) / Double(sampleRate)
     }

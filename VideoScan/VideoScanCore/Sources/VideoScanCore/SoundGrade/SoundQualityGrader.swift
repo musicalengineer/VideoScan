@@ -26,13 +26,22 @@
 //                            programme floor (not judged)
 //   "within x dB", "≥ x", "nothing above x" — inclusive: hum, a hum line,
 //                            a 2 s run or break (major), a 0.5 s break
-//                            (minor), "two or more" breaks, balance's minor,
+//                            (minor), "two or more" breaks (minor), "five or
+//                            more" (major by rate), timing jumps of 1 s in
+//                            all (major), balance's minor,
 //                            bandwidth, a 10 s quiet stretch, 30 s of sound
 //                            (noise floor and very quiet are judged), 10 s
 //                            analysed (hum is judged)
 // A rate is "per minute of the file" with the file counted as at least one
-// minute, so two dropouts in a ten-second clip are "more than one a minute"
-// (major), not "twelve a minute"; one short dropout anywhere is a fact.
+// minute, so two dropouts in a ten-second clip are "more than one a minute",
+// not "twelve a minute" — and, since policy v3, minor: the rate tier of
+// major needs five breaks. One short dropout anywhere is a fact.
+//
+// POLICY v3 (2026-11-30, the regrade checked by hand): timing jumps also
+// carry their TOTAL (", 86 ms in all"; a second or more in all is major),
+// and are NOT JUDGED where the container's timestamps are inexact by design
+// (`SoundMeasurements.timingJudged` false: ASF / WMV, RealMedia) — one fact
+// says so in place of a count that would be the format's, not the file's.
 // A number that is NaN compares false every way: it makes no finding (and
 // no fact drawn from a comparison).
 //
@@ -234,43 +243,74 @@ public enum SoundQualityGrader {
             whereSeconds: whereHeard(m.clicks.firstSeconds))
     }
 
-    /// How bad one kind of break is, on its own count. Major: more than one
-    /// a minute, or one of 2 s or longer. Minor: two or more AND more than
-    /// 0.2 a minute, or one of 0.5 s or longer. nil: fewer and shorter than
-    /// that (one 33 ms dropout, the 5 ms jump of a camera pause point) — a
-    /// shown fact (`breakFacts`).
-    static func breakSeverity(_ events: SoundEvents, _ m: SoundMeasurements, _ p: SoundGradePolicy) -> SoundFinding.Severity? {
-        let count = Double(events.count), minutes = minutes(m)
-        if count > p.breakMajorPerMinute * minutes || events.longestSeconds >= p.breakMajorSeconds { return .major }
+    /// One kind of break as counted in one file: how many and how long,
+    /// and — for the kind that keeps one — every break's length added up.
+    struct BreakTally {
+        let events: SoundEvents
+        /// nil: this kind keeps no total, or the row was stored before it did.
+        let total: Double?
+
+        /// The total when there is one to say: a positive, finite length.
+        var saidTotal: Double? {
+            guard let total, total > 0, total.isFinite else { return nil }
+            return total
+        }
+    }
+
+    /// The kind's tally in this file; nil when the kind is NOT JUDGED here
+    /// (timing jumps where the container's timestamps are inexact by design).
+    static func tally(_ words: SoundBreakWords, _ m: SoundMeasurements) -> BreakTally? {
+        if let judged = words.judged, !m[keyPath: judged] { return nil }
+        return BreakTally(events: m[keyPath: words.path], total: words.total.flatMap { m[keyPath: $0] })
+    }
+
+    /// How bad one kind of break is, on its own count. Major: five or more
+    /// AND more than one a minute; or one of 2 s or longer; or (timing
+    /// jumps) a second or more in all. Minor: two or more AND more than 0.2
+    /// a minute, or one of 0.5 s or longer. nil: fewer and shorter than that
+    /// (one 33 ms dropout, the 5 ms jump of a camera pause point) — a shown
+    /// fact (`breakFacts`).
+    static func breakSeverity(_ tally: BreakTally, _ m: SoundMeasurements, _ p: SoundGradePolicy) -> SoundFinding.Severity? {
+        let events = tally.events, count = Double(events.count), minutes = minutes(m)
+        let often = count >= p.breakMajorMinCount && count > p.breakMajorPerMinute * minutes
+        let addsUp = tally.total.map { $0 >= p.timingJumpTotalMajorSeconds } ?? false
+        if often || events.longestSeconds >= p.breakMajorSeconds || addsUp { return .major }
         let several = events.count >= 2 && count > p.breakMinorPerMinute * minutes
         return several || events.longestSeconds >= p.breakMinorSeconds ? .minor : nil
     }
 
-    /// "3 dropouts to silence, the longest 40 ms" — the finding's words and the fact's.
-    static func breakSentence(_ events: SoundEvents, _ words: SoundBreakWords) -> String {
+    /// "3 dropouts to silence, the longest 40 ms" — the finding's words and
+    /// the fact's; a kept total follows: ", 86 ms in all".
+    static func breakSentence(_ tally: BreakTally, _ words: SoundBreakWords) -> String {
+        let events = tally.events
         let longest = events.longestSeconds > 0 ? ", the longest \(SoundWords.length(events.longestSeconds))" : ""
-        return "\(events.count) \(events.count == 1 ? words.one : words.many)\(longest)"
+        let inAll = tally.saidTotal.map { ", \(SoundWords.length($0)) in all" } ?? ""
+        return "\(events.count) \(events.count == 1 ? words.one : words.many)\(longest)\(inAll)"
     }
 
     /// Dropouts, repeated blocks, timing jumps — each on its own count (see `breakSeverity`).
     static func breaks(_ m: SoundMeasurements, _ p: SoundGradePolicy, _ words: SoundBreakWords) -> SoundFinding? {
-        let events = m[keyPath: words.path]
-        guard events.count >= 1, let severity = breakSeverity(events, m, p) else { return nil }
+        guard let tally = tally(words, m), tally.events.count >= 1, let severity = breakSeverity(tally, m, p)
+        else { return nil }
         return SoundFinding(
-            kind: words.kind, severity: severity, sentence: breakSentence(events, words),
-            evidence: [SoundEvidence("Count", "\(events.count)"),
-                       SoundEvidence("Longest", SoundWords.length(events.longestSeconds))],
-            whereSeconds: whereHeard(events.firstSeconds))
+            kind: words.kind, severity: severity, sentence: breakSentence(tally, words),
+            evidence: [SoundEvidence("Count", "\(tally.events.count)"),
+                       SoundEvidence("Longest", SoundWords.length(tally.events.longestSeconds))]
+                + (tally.saidTotal.map { [SoundEvidence("In all", SoundWords.length($0))] } ?? []),
+            whereSeconds: whereHeard(tally.events.firstSeconds))
     }
 
     /// The breaks that are heard but are no finding: the same sentence plus
     /// where ("1 dropout to silence, the longest 33 ms, at 12:03") — a fact
-    /// has no `where` of its own, so the place is in the words.
+    /// has no `where` of its own, so the place is in the words. A kind that
+    /// was not judged says that instead, jumps counted or not: a check that
+    /// was not made is named, never passed over.
     static func breakFacts(_ m: SoundMeasurements, _ p: SoundGradePolicy) -> [SoundFact] {
         [SoundBreakWords.dropouts, .repeatedBlocks, .timingJumps].compactMap { words in
-            let events = m[keyPath: words.path]
-            guard events.count >= 1, breakSeverity(events, m, p) == nil else { return nil }
-            return SoundFact(kind: words.fact, sentence: breakSentence(events, words) + SoundWords.at(events.firstSeconds))
+            guard let tally = tally(words, m) else { return words.notJudged }
+            guard tally.events.count >= 1, breakSeverity(tally, m, p) == nil else { return nil }
+            return SoundFact(kind: words.fact,
+                             sentence: breakSentence(tally, words) + SoundWords.at(tally.events.firstSeconds))
         }
     }
 
@@ -457,7 +497,8 @@ public enum SoundQualityGrader {
 }
 
 /// The three break kinds differ only in their field, their nouns and the
-/// name of the fact they make when they are too few to be a finding.
+/// name of the fact they make when they are too few to be a finding — and
+/// timing jumps alone keep a total and can be "not judged".
 struct SoundBreakWords: Sendable {
     let kind: SoundFindingKind
     /// The `SoundFact.kind` of the tolerated tier.
@@ -465,14 +506,24 @@ struct SoundBreakWords: Sendable {
     let path: KeyPath<SoundMeasurements, SoundEvents> & Sendable
     let one: String
     let many: String
+    /// Where the kind's total is kept; nil for a kind that keeps none.
+    var total: (KeyPath<SoundMeasurements, Double?> & Sendable)?
+    /// The flag that says whether this kind is judged in a file, and the
+    /// fact said when it is not; nil for a kind that is always judged.
+    var judged: (KeyPath<SoundMeasurements, Bool> & Sendable)?
+    var notJudged: SoundFact?
 
     static let dropouts = SoundBreakWords(kind: .dropouts, fact: SoundFact.fewDropouts, path: \.dropouts,
                                           one: "dropout to silence", many: "dropouts to silence")
     static let repeatedBlocks = SoundBreakWords(kind: .repeatedBlocks, fact: SoundFact.fewRepeatedBlocks,
                                                 path: \.repeatedBlocks,
                                                 one: "replayed stretch of sound", many: "replayed stretches of sound")
-    static let timingJumps = SoundBreakWords(kind: .timingJumps, fact: SoundFact.fewTimingJumps, path: \.timingJumps,
-                                             one: "jump in the sound's timing", many: "jumps in the sound's timing")
+    static let timingJumps = SoundBreakWords(
+        kind: .timingJumps, fact: SoundFact.fewTimingJumps, path: \.timingJumps,
+        one: "jump in the sound's timing", many: "jumps in the sound's timing",
+        total: \SoundMeasurements.timingJumpTotalSeconds, judged: \SoundMeasurements.timingJudged,
+        notJudged: SoundFact(kind: SoundFact.timingNotJudged,
+                             sentence: "Timing not judged: this format's timestamps are not exact"))
 }
 
 /// The few formatting rules the sentences share.

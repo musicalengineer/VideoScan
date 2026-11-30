@@ -4,11 +4,12 @@
 //
 // Design: docs/design/sound_grade.md §2–§3. Who fills what (stage 2):
 //   * the app's continuity pass (SoundContinuity.swift / SoundLevels.swift):
-//     dropouts, repeated blocks, timing jumps, clicks (MediaEventLog →
-//     SoundEvents), quiet stretches — every channel, and one side while the
+//     dropouts, repeated blocks, timing jumps (with their total), clicks
+//     (MediaEventLog → SoundEvents), quiet stretches — every channel, and one side while the
 //     other carries on (QuietLog → SoundQuietStretches) — clipping, DC
 //     offset, channel relation, EBU R128 loudness and true peak;
-//   * the probe: how many sound tracks the file holds (one is decoded);
+//   * the probe: how many sound tracks the file holds (one is decoded), and
+//     whether the container's timestamps are exact enough to judge timing by;
 //   * SoundSpectrum, riding the same decode: per-channel RMS and peak,
 //     sounding time, hum, noise floor, garbage, bandwidth.
 // Nothing here opens a file: it is a plain value (≈ a C++ POD of results).
@@ -305,6 +306,19 @@ public struct SoundMeasurements: Codable, Sendable, Equatable {
     /// How many sound tracks the file holds. Only the FIRST is decoded, so
     /// every number here is about track 1; more than one is a shown fact.
     public var soundTrackCount: Int
+    /// False: the container's packet timestamps are inexact by design (ASF /
+    /// WMV, RealMedia — they jitter by more than the continuity pass's 2 ms
+    /// slack), so a "timing jump" there is the format, not a fault: timing
+    /// jumps are not judged and the report says so. Dropouts and replayed
+    /// stretches are read from the samples and are judged all the same.
+    /// True in a row written before this field existed.
+    public var timingJudged: Bool
+    /// Every timing jump's size added up (each taken as a positive length),
+    /// seconds. One 21 ms step is nothing; two at every join of a file
+    /// assembled by stream-copy concat add up to seconds of drift between
+    /// the sound and the picture. nil in a row written before this field
+    /// existed: the total was not kept, and nothing is said or judged of it.
+    public var timingJumpTotalSeconds: Double?
 
     public init(hasSound: Bool = true, decodeStoppedEarly: Bool = false, durationSeconds: Double = 0,
                 soundingSeconds: Double = 0, channelCount: Int = 0, sampleRate: Int = 0,
@@ -314,7 +328,8 @@ public struct SoundMeasurements: Codable, Sendable, Equatable {
                 dropouts: SoundEvents = SoundEvents(), repeatedBlocks: SoundEvents = SoundEvents(),
                 timingJumps: SoundEvents = SoundEvents(), clicks: SoundEvents = SoundEvents(),
                 spectrum: SoundSpectrumResult? = nil, quietStretches: SoundQuietStretches = SoundQuietStretches(),
-                oneSidedQuiet: [SoundQuietStretches] = [], silentPassages: Int = 0, soundTrackCount: Int = 1) {
+                oneSidedQuiet: [SoundQuietStretches] = [], silentPassages: Int = 0, soundTrackCount: Int = 1,
+                timingJudged: Bool = true, timingJumpTotalSeconds: Double? = nil) {
         self.hasSound = hasSound
         self.decodeStoppedEarly = decodeStoppedEarly
         self.durationSeconds = durationSeconds
@@ -337,6 +352,8 @@ public struct SoundMeasurements: Codable, Sendable, Equatable {
         self.oneSidedQuiet = oneSidedQuiet
         self.silentPassages = silentPassages
         self.soundTrackCount = soundTrackCount
+        self.timingJudged = timingJudged
+        self.timingJumpTotalSeconds = timingJumpTotalSeconds
     }
 
     /// Takes what the spectrum trackers measured on the same decode: the
@@ -389,5 +406,7 @@ extension SoundMeasurements {
         if let stored = try c.decodeIfPresent([SoundQuietStretches].self, forKey: .oneSidedQuiet) { oneSidedQuiet = stored }
         if let stored = try c.decodeIfPresent(Int.self, forKey: .silentPassages) { silentPassages = stored }
         if let stored = try c.decodeIfPresent(Int.self, forKey: .soundTrackCount) { soundTrackCount = stored }
+        if let stored = try c.decodeIfPresent(Bool.self, forKey: .timingJudged) { timingJudged = stored }
+        timingJumpTotalSeconds = try c.decodeIfPresent(Double.self, forKey: .timingJumpTotalSeconds)
     }
 }
