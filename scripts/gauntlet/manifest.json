@@ -41137,6 +41137,7 @@
       "tests": [
         "aContentTheCatalogDoesNotHold",
         "aFailedCheckInAViewerSessionKeepsTheStoredAnswerShowing",
+        "aStoppedOrStalledJobStillSaysNotStored",
         "acrossAViewerMasterFlip",
         "anUnreadableStoredRowShowsTheRulesWords",
         "duringAWriteHold",
@@ -43942,7 +43943,7 @@
           "reason": "first gauntlet run pending: runs MLX on the GPU in the test host (a few-kilobyte SigLIP built by the test, no weights, no HOME dependence); no MLX suite has run under the Runner's confined home yet \u2014 unblock after one green deep run; runs in the nightly all-tests and coverage passes"
         }
       ],
-      "expected_floor": 4369,
+      "expected_floor": 4370,
       "name": "unit",
       "package_expected_floor": 1393,
       "package_selectors": [

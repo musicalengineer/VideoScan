@@ -28,7 +28,7 @@
 import Foundation
 import Testing
 @testable import VideoScan
-import VideoScanCore
+@_spi(Testing) import VideoScanCore
 
 private typealias J = IssuesCheckJobFixture
 private typealias F = SoundGradeFixture
@@ -288,6 +288,47 @@ struct IssuesCatalogKeeperTests {
         #expect(IssueDetectors.currentVersions["structure"] == StructureDetector.version)
         #expect(IssueDetectors.currentVersions["sound"] == SoundGradeReport.currentAnalyzerVersion)
         #expect(IssueDetectors.currentVersions["checkMedia"] == CheckMediaIssueAdapter.version)
+        await session.close()
+    }
+
+    // MARK: Codex cycle #408
+
+    /// F2: Stop and the stall watchdog end the job without the summary the
+    /// notice rides on, so a file whose store was refused before the stop
+    /// stayed in the session view with nothing in the log saying it was not
+    /// stored.
+    @Test("Codex #408 F2: a job that is STOPPED, or stalls, after a file's store was refused still says NOT STORED exactly once in the log",
+          arguments: ["stop", "stall"])
+    func aStoppedOrStalledJobStillSaysNotStored(_ ending: String) async throws {
+        let scene = try CutoverScene.make("issues_c408_\(ending)"); defer { scene.cleanup() }
+        let session = try await launch(scene)
+        let d = try digest(scene, .healthy), other = try digest(scene, .curatedConflictA)
+        scene.model.updateReadOnlyFacts { $0.viewerRole = true }
+        let answers = J.checker(["clip.mov": .success(F.report(.b, [F.hiss]))])
+        let checker: IssuesCheckJob.Checker = { request, control, progress in
+            if request.path.hasSuffix("held.mov") { try await Task.sleep(for: .seconds(120)) }    // until cancelled
+            return try await answers(request, control, progress)
+        }
+        let (job, _) = await expectingLog(
+            .once(.contains("NOT STORED for 1 file: shown for this session only (")),
+            waitingUpTo: .seconds(10)
+        ) { () -> IssuesCheckJob? in
+            let job = session.center.startIssuesCheck(files: [J.file("clip.mov", digest: d), J.file("held.mov", digest: other)],
+                                                      checker: checker, stat: J.steadyStat, vouch: J.vouched)
+            for _ in 0..<500 where job?.sessionOnlyFiles != 1 { try? await Task.sleep(for: .milliseconds(10)) }
+            if ending == "stop" { job?.cancel() } else { job?.handleStall(silentFor: 99) }
+            await job?.task?.value
+            return job
+        }
+        let done = try #require(job)
+        #expect(done.sessionOnlyFiles == 1)
+        if ending == "stop" { #expect(done.state == .cancelled) } else {
+            guard case .failed(let message) = done.state else { Issue.record("expected a stall failure, got \(done.state)"); return }
+            #expect(message.hasPrefix("Stalled"))
+            #expect(message.components(separatedBy: "NOT STORED").count - 1 == 1)
+        }
+        #expect(session.section(d).rows.map(\.text) == [F.hiss], "the refused check still shows")
+        scene.model.updateReadOnlyFacts { $0.viewerRole = false }
         await session.close()
     }
 

@@ -252,14 +252,20 @@ final class IssuesCheckJob: @MainActor MediaFileOperationJob, MediaFileOperation
         stallMonitor?.stop()
         stallMonitor = nil
         waitingForVolumeLabel = nil
+        // Codex #408 F2: a job that stalls or is stopped ends without the
+        // summary below, so the "not stored" notice rides here — on the
+        // stall's message, and for a stop (whose state carries no words) as
+        // its own line just before the Center's OUTCOME. Once, either way.
+        let notStored = Self.sessionOnlyWords(files: sessionOnlyFiles, why: sessionOnlyReason)
         if let stallReason {
-            state = .failed(message: stallReason)
+            state = .failed(message: stallReason + notStored)
         } else if wasCancelled {
+            if !notStored.isEmpty { appLog.write("check for issues: \(title)\(notStored)") }
             state = .cancelled
         } else {
             let outcomes = items.compactMap(\.outcome)
             wasRefused = !outcomes.isEmpty && outcomes.allSatisfy { if case .refused = $0 { true } else { false } }
-            let summary = Self.summary(outcomes) + Self.sessionOnlyWords(files: sessionOnlyFiles, why: sessionOnlyReason)
+            let summary = Self.summary(outcomes) + notStored
             if outcomes.contains(where: { if case .checked = $0 { true } else { false } }) || outcomes.isEmpty {
                 state = .finished(summary: summary)
             } else {
