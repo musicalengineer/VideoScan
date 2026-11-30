@@ -56,6 +56,8 @@ struct IssueRunNeedTests {
         (stored(1, "notApplicable", 4), 1, 1, "not applicable is not a failure: reset"),
         (stored(1, "failed", 2), 2, 1, "another version: reset"),
         (stored(1, "looked", 5), 2, 1, "another version: reset"),
+        (stored(1, "failed", Int.max), 1, Int.max, "Codex #406 F2: at the integer limit the count saturates — it never traps"),
+        (stored(1, "failed", Int.max - 1), 1, Int.max, "one below the limit"),
     ]
 
     @Test("attempts: incremented when the stored row is a failed run at the same detector version, else reset to 1")
@@ -138,6 +140,35 @@ struct IssueRunColumnsTests {
         var bad = Self.run([.minor])
         bad.issues[0].whereSeconds = [.nan]
         #expect(words(bad)?.contains("could not be written as JSON") == true)
+    }
+
+    // MARK: Codex cycle #406
+
+    /// F1: GRDB binds text NUL-terminated, so a value with an embedded NUL
+    /// reached SQL cut short: a digest `d + "\0x"` addressed d's row, and a
+    /// detector "sound\0other" overwrote "sound". The run is refused before
+    /// any SQL — and so is any digest that is not a whole-file SHA-256.
+    @Test("Codex #406 F1: an embedded NUL in the digest, detector, policy or summary, and a digest that is not 64 hex characters, are refused in words; a NUL inside a sentence is JSON's to carry and round-trips")
+    func codex406ValuesTheBindingCannotKeepWholeAreRefused() throws {
+        func words(_ run: DetectorRun, _ digest: String = Self.hex(1)) -> String? {
+            do { _ = try CatalogRow.IssueRunColumns(run: run, digest: digest); return nil } catch { return String(describing: error) }
+        }
+        #expect(words(Self.run([]), Self.hex(1) + "\u{0}missing")?.contains("is not a whole-file SHA-256") == true)
+        #expect(words(Self.run([]), "abc")?.contains("is not a whole-file SHA-256") == true)
+        #expect(words(Self.run([]), "")?.contains("is not a whole-file SHA-256") == true)
+        #expect(words(Self.run([]), String(Self.hex(1).dropLast()) + "g")?.contains("is not a whole-file SHA-256") == true)
+        #expect(words(Self.run([]), "sha256:" + Self.hex(1))?.contains("is not a whole-file SHA-256") == true)
+        #expect(words(Self.run([]), Self.hex(0xabc).uppercased()) == nil, "letter case is not identity")
+        #expect(words(Self.run([], detector: "sound\u{0}other"))?.contains("NUL") == true)
+        #expect(words(Self.run([], summary: "B\u{0}C"))?.contains("NUL") == true)
+        var policy = Self.run([])
+        policy.policy = "v2\u{0}x"
+        #expect(words(policy)?.contains("NUL") == true)
+        var sentence = Self.run([.minor])
+        sentence.issues[0].sentence = "ends at 19:27\u{0}and more"
+        let stored = try CatalogRow.IssueRunColumns(run: sentence, digest: Self.hex(1))
+        #expect(!stored.report.utf8.contains(0), "JSON escapes it: the report text binds whole")
+        #expect(Self.reading(stored).decoded(using: JSONDecoder()).run == sentence)
     }
 
     @Test("TRUTH: the stored report reads back as the run that was written, to the last field (sub-second date included)")

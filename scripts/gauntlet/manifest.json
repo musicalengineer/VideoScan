@@ -40868,6 +40868,7 @@
         "anUnreadableRowIsAskedForAgainUnlessItReallyFailedThreeTimes",
         "attempts",
         "checkedWords",
+        "codex406ValuesTheBindingCannotKeepWholeAreRefused",
         "derived",
         "need",
         "roundTrip",
@@ -40899,6 +40900,8 @@
         "anEighteenFileIsRefusedByASeventeenBuild",
         "attemptsClimbOnAFailedRunAtTheSameVersionAndResetOtherwise",
         "avSyncResultsTakesAPairRowAndRefusesAStrangerAndADuplicate",
+        "codex406ANulSuffixedDigestOrDetectorNeverReachesAnotherRow",
+        "codex406AnAttemptsCountAtTheIntegerLimitIsStoredAndNeverTraps",
         "oneHundredThousandContentsThreeDetectorsInsideBudgets",
         "theChecksStrictThePrimaryKeyAndTheForeignKeyHold",
         "theMigratedFileTakesARun",
@@ -40921,6 +40924,8 @@
         "aRunReadsBackEqualAndSurvivesRelaunch",
         "acrossAViewerMasterFlip",
         "anOlderLoadSnapshotNeverWins",
+        "codex406ANulSuffixedDigestIsRefused",
+        "codex406AttemptsAtTheIntegerLimit",
         "duringAWriteHold",
         "hundredThousandRows",
         "insideTheDebounceWindow",
@@ -43734,9 +43739,9 @@
           "reason": "first gauntlet run pending: runs MLX on the GPU in the test host (a few-kilobyte SigLIP built by the test, no weights, no HOME dependence); no MLX suite has run under the Runner's confined home yet \u2014 unblock after one green deep run; runs in the nightly all-tests and coverage passes"
         }
       ],
-      "expected_floor": 4311,
+      "expected_floor": 4313,
       "name": "unit",
-      "package_expected_floor": 1339,
+      "package_expected_floor": 1340,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",
@@ -45080,7 +45085,7 @@
       ],
       "expected_floor": 1263,
       "name": "regression",
-      "package_expected_floor": 430,
+      "package_expected_floor": 432,
       "package_selectors": [
         "VideoScanCoreTests.GRDBCatalogRepositoryTests",
         "VideoScanCoreTests.GRDBCatalogRepositoryLedgerTests",

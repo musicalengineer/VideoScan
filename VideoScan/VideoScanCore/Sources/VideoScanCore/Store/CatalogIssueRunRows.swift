@@ -56,10 +56,32 @@ extension CatalogRow {
         /// Whole unix seconds (the DDL's unit); the exact date is in `report`.
         public var analyzedAt: Int64
 
-        /// Throws `IssueRunUnstorable` — and nothing is written — for a run
-        /// with no detector name, a version under 1 (the table's CHECK), a
-        /// date that is not a number, or a value JSON cannot carry (NaN).
+        /// The key a digest is stored and looked up by: lowercase, and only
+        /// when it IS a whole-file SHA-256 (64 hex characters, `content`'s
+        /// own CHECK); nil otherwise. Codex #406 F1: SQLite text is bound
+        /// NUL-terminated, so `d + "\0x"` reached SQL as `d` — another
+        /// content's key. Nothing that is not a digest reaches a statement.
+        public static func key(forDigest digest: String) -> String? {
+            let lower = digest.lowercased()
+            return CatalogRecordDTO.isWholeFileDigest(lower) ? lower : nil
+        }
+
+        /// Throws `IssueRunUnstorable` — and nothing is written — for a
+        /// digest that is not a whole-file SHA-256; a run with no detector
+        /// name, a version under 1 (the table's CHECK), a date that is not a
+        /// number, or a value JSON cannot carry (NaN); and a detector,
+        /// policy or summary holding a NUL, which the binding would cut
+        /// short (Codex #406 F1) — a column must never hold less than the
+        /// run says. (`report` is JSON: a NUL inside a sentence is escaped
+        /// there and binds whole.)
         public init(run: DetectorRun, digest: String) throws {
+            guard let key = Self.key(forDigest: digest) else {
+                throw IssueRunUnstorable(words: "'\(digest.prefix(12).filter { !$0.isNewline && $0 != "\0" })…' is not a whole-file SHA-256 (64 hex characters)")
+            }
+            for (name, value) in [("detector name", run.detector), ("policy", run.policy), ("summary", run.summary ?? "")]
+            where value.unicodeScalars.contains("\0") {
+                throw IssueRunUnstorable(words: "the run's \(name) holds a NUL character, which the catalog cannot store whole")
+            }
             let name = run.detector.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !name.isEmpty, name == run.detector else {
                 throw IssueRunUnstorable(words: name.isEmpty ? "the run has no detector name"
@@ -77,7 +99,7 @@ extension CatalogRow {
             guard let data = try? encoder.encode(run), let text = String(data: data, encoding: .utf8) else {
                 throw IssueRunUnstorable(words: "the run of detector '\(run.detector)' could not be written as JSON (a number that is not finite?)")
             }
-            self.digest = digest.lowercased()
+            self.digest = key
             self.detector = run.detector
             self.detectorVersion = run.version
             self.policy = run.policy

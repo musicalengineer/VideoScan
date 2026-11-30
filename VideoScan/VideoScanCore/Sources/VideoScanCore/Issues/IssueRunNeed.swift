@@ -55,9 +55,13 @@ public enum IssueRunNeed {
 
     /// The `attempts` a row written by a run at `version` carries when it
     /// replaces `stored`: one more than the stored count when the stored row
-    /// is a FAILED run at the same version, else 1.
+    /// is a FAILED run at the same version, else 1. The count SATURATES at
+    /// the integer limit (Codex #406 F2: `+ 1` on a stored Int.max — which
+    /// the table's CHECK allows — trapped the writer; ≈ a checked add that
+    /// clamps instead of aborting).
     public static func attempts(replacing stored: Stored?, withVersion version: Int) -> Int {
         guard let stored, stored.failed, stored.version == version else { return 1 }
-        return stored.attempts + 1
+        let (next, overflowed) = stored.attempts.addingReportingOverflow(1)
+        return overflowed ? Int.max : max(1, next)
     }
 }

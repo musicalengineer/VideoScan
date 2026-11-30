@@ -430,6 +430,52 @@ struct IssueStoreTruthTests {
         await close(scene.model)
     }
 
+    // MARK: Codex cycle #406
+
+    @Test("Codex #406 F1: a digest with an embedded NUL (the binding would cut it to another content's digest) is refused with words, overwrites nothing, shows nothing — and the valid run beside it lands")
+    func codex406ANulSuffixedDigestIsRefused() async throws {
+        let scene = try CutoverScene.make("issues_c406_f1"); defer { scene.cleanup() }
+        try await launch(scene)
+        let d = try digest(scene, .healthy), other = try digest(scene, .curatedConflictA)
+        let store = scene.model.issueStore
+        let old = run("structure", version: 1, [.broken]), good = run("sound", version: 3, [.minor], summary: "B")
+        #expect(store.record(old, for: d) == .recorded(attempts: 1))
+        let forged = d + "\u{0}missing"
+        let outcomes = store.record([.init(digest: forged, run: run("structure", version: 2, [])),
+                                     .init(digest: d, run: run("structure\u{0}other", version: 2, [])),
+                                     .init(digest: other, run: good)])
+        #expect(outcomes.count == 3)
+        guard case .refused(let words) = outcomes[0] else { Issue.record("expected a refusal, got \(outcomes[0])"); return }
+        #expect(words.contains("is not a whole-file SHA-256"))
+        guard case .refused(let detectorWords) = outcomes[1] else { Issue.record("expected a refusal, got \(outcomes[1])"); return }
+        #expect(detectorWords.contains("NUL"))
+        #expect(outcomes[2] == .recorded(attempts: 1))
+        #expect(store.runs(for: d) == [old], "the stored answer is the one shown")
+        #expect(store.runs(for: forged).isEmpty, "nothing is shown under a key that is not a digest")
+        #expect(try await table(scene.model, d).map(\.detectorVersion) == [1], "the table's row was not overwritten")
+        #expect(store.runs(for: other) == [good])
+        let fresh = try await relaunch(scene, from: scene.model)
+        #expect(fresh.issueStore.runs(for: d) == [old])
+        await close(fresh)
+    }
+
+    @Test("Codex #406 F2: a failed row whose attempts sit at the integer limit — the run that replaces it is stored (the count saturates), the run beside it lands, and the catalog still takes writes")
+    func codex406AttemptsAtTheIntegerLimit() async throws {
+        let scene = try CutoverScene.make("issues_c406_f2"); defer { scene.cleanup() }
+        try await launch(scene)
+        let d = try digest(scene, .healthy), other = try digest(scene, .curatedConflictA)
+        let store = scene.model.issueStore
+        let failed = run("sound", version: 2, outcome: .failed(reason: "timed out"))
+        #expect(store.record(failed, for: d) == .recorded(attempts: 1))
+        try scene.execSQL("UPDATE issue_runs SET attempts = 9223372036854775807;")
+        #expect(await store.load() == nil)
+        #expect(!store.needs("sound", currentVersion: 2, for: d), "far past three: given up at this version")
+        #expect(store.record([.init(digest: d, run: failed), .init(digest: other, run: failed)]) == [.recorded(attempts: Int.max), .recorded(attempts: 1)])
+        #expect(scene.model.catalogCutover.committer?.blockedReason == nil)
+        #expect(store.record(run("sound", version: 3), for: d) == .recorded(attempts: 1), "the catalog still takes writes")
+        await close(scene.model)
+    }
+
     @Test("ISOLATION: a load snapshot taken before a commit never replaces the newer committed state; a re-attach clears the projection until the next load")
     func anOlderLoadSnapshotNeverWins() async throws {
         let scene = try CutoverScene.make("issues_load"); defer { scene.cleanup() }

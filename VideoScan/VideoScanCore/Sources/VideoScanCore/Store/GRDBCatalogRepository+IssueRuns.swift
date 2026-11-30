@@ -44,8 +44,10 @@ extension GRDBRecordHandle {
     }
 
     func issueRuns(digest: String) throws -> [CatalogRow.IssueRunReading] {
+        // Only a whole-file digest is ever bound (Codex #406 F1): text binds NUL-terminated.
+        guard let key = CatalogRow.IssueRunColumns.key(forDigest: digest) else { return [] }
         let statement = try db.cachedStatement(sql: "SELECT \(Self.issueRunColumns) FROM issue_runs WHERE digest = ? ORDER BY detector")
-        return try Row.fetchAll(statement, arguments: [digest.lowercased()]).map(Self.issueRunReading)
+        return try Row.fetchAll(statement, arguments: [key]).map(Self.issueRunReading)
     }
 }
 

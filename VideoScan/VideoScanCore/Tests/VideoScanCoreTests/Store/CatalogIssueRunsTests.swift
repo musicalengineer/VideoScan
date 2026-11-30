@@ -274,6 +274,50 @@ struct CatalogIssueRunsTests {
         await repository.close()
     }
 
+    // MARK: - Codex cycle #406
+
+    @Test func codex406ANulSuffixedDigestOrDetectorNeverReachesAnotherRow() async throws {
+        let fixture = try await StoreFixture.make(.grdb, generation: 0)
+        defer { fixture.remove() }
+        try seedContent(fixture.url, count: 2)
+        let repository = try await openStore(fixture)
+        let old = run("structure", version: 1, [.broken])
+        _ = await record(repository, [(1, old)])
+        let box = LandingBox()
+        _ = await repository.write(as: .ui) { tx in
+            box.values = [try tx.recordIssueRun(run("structure", version: 2, []), digest: hex(1) + "\u{0}missing"),
+                          try tx.recordIssueRun(run("structure\u{0}other", version: 2, []), digest: hex(1)),
+                          try tx.recordIssueRun(run("sound", version: 3, [.minor], summary: "B\u{0}C"), digest: hex(1)),
+                          try tx.recordIssueRun(run("sound", version: 3, [.minor], summary: "B"), digest: hex(2))]
+        }
+        #expect(box.values.count == 4)
+        for landing in box.values.prefix(3) {
+            guard case .unstorable = landing else { Issue.record("expected .unstorable, got \(landing)"); continue }
+        }
+        #expect(box.values.last == .recorded(attempts: 1), "the valid neighbour lands")
+        let kept = try await rows(repository, 1)
+        #expect(kept.count == 1)
+        #expect(kept.first?.decoded(using: JSONDecoder()).run == old, "the stored answer was not overwritten")
+        let suffixed = hex(1) + "\u{0}x"
+        #expect(try await repository.read { try $0.issueRuns(digest: suffixed) }.isEmpty, "a reading by something that is not a digest finds nothing")
+        #expect(try await repository.read { try $0.issueRuns(digest: "not a digest") }.isEmpty)
+        await repository.close()
+    }
+
+    @Test func codex406AnAttemptsCountAtTheIntegerLimitIsStoredAndNeverTraps() async throws {
+        let fixture = try await StoreFixture.make(.grdb, generation: 0)
+        defer { fixture.remove() }
+        try seedContent(fixture.url, count: 2)
+        let repository = try await openStore(fixture)
+        let failed = run("sound", version: 2, outcome: .failed(reason: "timed out"))
+        _ = await record(repository, [(1, failed)])
+        #expect(refusal(fixture.url, "UPDATE issue_runs SET attempts = 9223372036854775807") == nil, "the approved CHECK allows it")
+        #expect(await record(repository, [(1, failed), (2, failed)]) == [.recorded(attempts: Int.max), .recorded(attempts: 1)])
+        #expect(try await rows(repository, 1).first?.attempts == Int.max)
+        #expect(await repository.write(as: .ui) { _ in } != .refused(reason: ""), "the catalog still takes writes")
+        await repository.close()
+    }
+
     // MARK: - Guards: the DDL itself
 
     @Test func theChecksStrictThePrimaryKeyAndTheForeignKeyHold() async throws {
