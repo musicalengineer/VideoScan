@@ -3,7 +3,7 @@
 // each processed file and its original, read both through ffmpeg, measure the
 // sound-vs-picture shift (VideoScanCore AVSyncAnalyzer) and say it in words.
 //
-// Design: docs/design/av_sync_analysis.md §6. An MFO job (rule 5): a row with
+// Design: docs/design/issues.md §AV-6. An MFO job (rule 5): a row with
 // progress, Pause/Stop, a per-pair detail on double-click, START from the
 // Center, one log line per pair, and the OUTCOME line the Center writes at the
 // terminal transition. The menu verb (Analyze ▸ Check A/V Sync…) and, later,

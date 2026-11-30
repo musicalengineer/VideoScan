@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """sound_survey_list.py — the file list for the overnight Sound Grade survey (Rick 2026-11-29).
 
-    sound_survey_list.py [--catalog <catalog.sqlite>] --out <list file>
+    sound_survey_list.py [--catalog <catalog database>] --out <list file>
 
 Reads the catalog READ-ONLY (immutable open; nothing is written beside it) and writes one line per
 distinct content that has a sound stream and a copy on a connected drive:
@@ -11,7 +11,10 @@ Archive volume (/Volumes/FamilyArchive — the survey reads working copies, not 
 Smallest files first within each volume, so a deadline cuts the big files, not the many.
 The driver is VideoScan/VideoScanTests/SoundGradeSurveyDriver.swift.
 """
-import argparse, os, sqlite3, sys
+import argparse, os, sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import catalog_db  # noqa: E402  (the one read-only door to the catalog)
 
 
 def volume_of(path: str) -> str:
@@ -21,10 +24,10 @@ def volume_of(path: str) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--catalog", default=os.path.expanduser("~/Library/Application Support/VideoScan/catalog.sqlite"))
+    ap.add_argument("--catalog", default=None, help="default: the app's catalog (catalog_db.DEFAULT_DATABASE)")
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
-    con = sqlite3.connect(f"file:{args.catalog}?mode=ro&immutable=1", uri=True)
+    con = catalog_db.connect(args.catalog)
     rows = con.execute(
         "SELECT content_digest, full_path, size_bytes FROM files "
         "WHERE removal_state IS NULL AND content_digest IS NOT NULL "

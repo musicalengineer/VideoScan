@@ -2,7 +2,7 @@
 // ONE SENTENCE: keep each file's A/V sync signals for the app session, so one
 // original compared against several processed versions is read once.
 //
-// Design: docs/design/av_sync_analysis.md §6 (Rick 2026-11-28: "1 and 2").
+// Design: docs/design/issues.md §AV-6 (Rick 2026-11-28: "1 and 2").
 // The signals are small (≈ 17 MB per 2 hours of footage); reading them costs a
 // full decode of the file (≈ 50 s for a 47-minute 30 GB ProRes file, drive-
 // bound). A key names the CONTENT and the moment it was read: the whole-file

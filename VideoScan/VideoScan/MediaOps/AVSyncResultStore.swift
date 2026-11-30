@@ -5,7 +5,7 @@
 //
 // Feature store (CLAUDE.md rule 12, #337): owned by MediaFileOperationsCenter
 // (`avSyncResults`), never an `extension VideoScanModel`. Session memory only:
-// the design (docs/design/av_sync_analysis.md §6) asks for an evidence row
+// the design (docs/design/issues.md §AV-6) asks for an evidence row
 // keyed by both digests and the policy version, and no existing catalog table
 // fits without DDL (media_checks' kind CHECK, provenance_assertions is
 // provenance) — a schema change is Rick's (rule 6), so until then each result

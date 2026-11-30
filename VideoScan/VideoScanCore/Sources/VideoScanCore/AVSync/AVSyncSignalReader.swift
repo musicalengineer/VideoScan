@@ -4,7 +4,7 @@
 // the picture (32×18 grey frames with their PTS) — streaming, with every
 // failure a named outcome.
 //
-// Design: docs/design/av_sync_analysis.md §3. ffmpeg, not AVFoundation: much
+// Design: docs/design/issues.md §AV-3. ffmpeg, not AVFoundation: much
 // of the archive (DV in AVI, MXF, Matroska, old codecs) does not open in
 // AVFoundation. Two ffmpeg children per file, run side by side (sound and
 // picture), both through ProcessRunner (deadline, cancellation kills the

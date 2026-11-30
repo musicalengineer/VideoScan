@@ -5,7 +5,7 @@
 // cymbals, sibilants, a dense mix with no pauses), plus the streaming
 // contract: any chunking gives the same answer, and poisoned input (silence,
 // DC, NaN, a few samples) gives finite numbers.
-// Design: docs/design/sound_grade.md §2 (the trackers), §10 stage 1.
+// Design: docs/design/issues.md §SG-2 (the trackers), §10 stage 1.
 
 import Foundation
 import Testing

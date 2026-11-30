@@ -3,7 +3,7 @@
 // file's sound — feed PCM in chunks of any size, read hum, noise floor,
 // garbage and bandwidth at the end.
 //
-// Design: docs/design/sound_grade.md §2 (what each tracker is for), §11
+// Design: docs/design/issues.md §SG-2 (what each tracker is for), §11
 // (performance). Pure: no ffmpeg, no file, no catalog. Stage 2 feeds it from
 // the app's one sound decode (SoundContinuityAnalyzer's s32le pipe chunks →
 // `feed(interleavedS32:)`).

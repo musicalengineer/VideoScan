@@ -7,7 +7,7 @@
 //
 // Design: docs/design/issues.md §8.5 (the verb: "always runs again, all
 // detectors, as one MFO job"), §4 (the detectors). It REPLACES Check Sound
-// Quality (docs/design/sound_grade.md §6): this is that job — the same
+// Quality (docs/design/issues.md §SG-6): this is that job — the same
 // gates, the same decode — widened from one detector to all of them. An MFO
 // job (rule 5): a row with progress, Pause/Stop, a per-file detail on
 // double-click, START from the Center, one log line per file, and the

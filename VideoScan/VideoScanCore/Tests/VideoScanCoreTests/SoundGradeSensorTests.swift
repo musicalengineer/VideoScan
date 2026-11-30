@@ -1,5 +1,5 @@
 // SoundGradeSensorTests.swift — source sensors for Sound Grade's Core half
-// (docs/design/sound_grade.md §3): the module is the files the design names,
+// (docs/design/issues.md §SG-3): the module is the files the design names,
 // it is pure (no process, file, database, UI or clock), and every threshold
 // the grader judges by is a policy field.
 

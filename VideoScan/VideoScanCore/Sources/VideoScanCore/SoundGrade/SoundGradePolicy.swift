@@ -3,7 +3,7 @@
 // few the spectrum trackers measure by — in one versioned value, so a change
 // of policy is data and a stored grade can be told from a current one.
 //
-// Design: docs/design/sound_grade.md §4 (the rules table).
+// Design: docs/design/issues.md §SG-4 (the rules table).
 //
 // POLICY v3 (2026-11-30) — PRELIMINARY. v1 was first values. The first
 // corpus survey (4,241 real family files, read-only) marked 70 % of them

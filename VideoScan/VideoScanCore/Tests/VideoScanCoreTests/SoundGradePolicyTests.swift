@@ -2,7 +2,7 @@
 // the policy's versioning (defaults pinned to the version; identity; JSON
 // that tolerates a missing field) and the report's storage format (stable
 // raw strings; a kind or reason a newer analyzer wrote still decodes).
-// Design: docs/design/sound_grade.md §3–§4, §6–§7.
+// Design: docs/design/issues.md §SG-3–§4, §6–§7.
 
 import Foundation
 import Testing

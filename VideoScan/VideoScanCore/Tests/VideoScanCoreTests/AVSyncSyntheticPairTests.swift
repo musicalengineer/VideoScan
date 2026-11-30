@@ -1,5 +1,5 @@
 // AVSyncSyntheticPairTests.swift — synthetic truth for the A/V sync check
-// (docs/design/av_sync_analysis.md §7): pairs made from ONE source with ffmpeg,
+// (docs/design/issues.md §AV-7): pairs made from ONE source with ffmpeg,
 // each with one known change, read through the real reader (ffmpeg) and
 // analysed. Tolerances, from the design: offset ±5 ms, drift ±10 ms/min,
 // jump time ±1 window (10 s); an unchanged re-encode says "in sync".

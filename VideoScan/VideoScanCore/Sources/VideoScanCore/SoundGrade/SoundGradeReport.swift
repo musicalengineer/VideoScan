@@ -3,7 +3,7 @@
 // findings that produced it, the Sound Sync state with its reasons, and the
 // analyzer and policy that judged them.
 //
-// Design: docs/design/sound_grade.md §1, §3, §6–§7. The grade is a RANKING
+// Design: docs/design/issues.md §SG-1, §3, §6–§7. The grade is a RANKING
 // AID derived from measured facts, never a probability: every grade lists
 // its findings and every finding carries its numbers.
 //

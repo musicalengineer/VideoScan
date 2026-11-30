@@ -1,4 +1,4 @@
-// SoundGradeEngineTests.swift — Sound Grade stage 2 (docs/design/sound_grade.md):
+// SoundGradeEngineTests.swift — Sound Grade stage 2 (docs/design/issues.md):
 // the spectrum trackers ride Check Media's ONE sound decode, the report maps
 // to Core's SoundMeasurements, and SoundGradeProbe grades a real file.
 //

@@ -4,7 +4,7 @@
 // issues, its facts as notes, its letter as the summary.
 //
 // Design: docs/design/issues.md §4 (the sound row), §10 (rulings of
-// 2026-11-30); docs/design/sound_grade.md §4 (what a finding is).
+// 2026-11-30); docs/design/issues.md §SG-4 (what a finding is).
 //
 // AN ADAPTER, NOT A JUDGE (hard rule 4): it repeats what Sound Grade said.
 // No threshold is read here and no measurement is weighed; a sentence, its

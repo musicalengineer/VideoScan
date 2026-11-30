@@ -1,5 +1,5 @@
 // AVSyncJobTests.swift — Check A/V Sync in the app (design
-// docs/design/av_sync_analysis.md §6): the one job, its refusals, the result
+// docs/design/issues.md §AV-6): the one job, its refusals, the result
 // store's truth rules, the original's resolution, and the wiring sensors.
 //
 // The job runs through MediaFileOperationsCenter.startAVSync with the REAL

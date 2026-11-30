@@ -2,7 +2,7 @@
 // ONE SENTENCE: every number one decode of a file's sound yields — the facts
 // the grader judges, with no judgement in them.
 //
-// Design: docs/design/sound_grade.md §2–§3. Who fills what (stage 2):
+// Design: docs/design/issues.md §SG-2–§3. Who fills what (stage 2):
 //   * the app's continuity pass (SoundContinuity.swift / SoundLevels.swift):
 //     dropouts, repeated blocks, timing jumps (with their total), clicks
 //     (MediaEventLog → SoundEvents), quiet stretches — every channel, and one side while the
