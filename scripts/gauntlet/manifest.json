@@ -38576,6 +38576,7 @@
         "everyDetectorFailed",
         "failedFile",
         "gateHeldPerFile",
+        "goneAfterTheGate",
         "leftOutLine",
         "logLine",
         "logLineCarriesTheRunsVersions",
@@ -38590,6 +38591,7 @@
         "progress",
         "refusals",
         "refusedFile",
+        "replacedDuringReadSameSizeAndDate",
         "runsAgain",
         "scale",
         "severalFiles",
@@ -41118,6 +41120,7 @@
         "IssuesColumnSensorTests"
       ],
       "tests": [
+        "aFailedReloadBlanksTheColumn",
         "cellEqualsTheInspectorsList",
         "dots",
         "fastPathEqualsTheDigestRule",
@@ -41127,6 +41130,7 @@
         "nothingLooked",
         "poisonedRowAndSessionOnly",
         "sortThroughTheKeyPath",
+        "theCellUsesTheCurrentReportCard",
         "theWiring",
         "unknownAndNoDigest",
         "unknownStoreHasNoKeys"
@@ -41153,14 +41157,18 @@
         "disappearsMidPass",
         "duringAWriteHold",
         "failedIsRetriedThenLeft",
+        "goneBetweenTheGateAndTheRead",
         "insideTheDebounceWindow",
+        "oneAttemptAPass",
         "oneEngine",
         "oneJobThroughTheCenter",
         "planningAHundredThousand",
         "poisonedRowIsRepaired",
         "refusals",
         "registryAndWiring",
+        "replacedDuringTheRead",
         "silentVolumeStoresNothing",
+        "stopWhileWaitingForAVolume",
         "twoSilencesThenAnAnswer",
         "unreachableIsNotAnAttempt",
         "writesOnlyThroughTheStore"
@@ -44038,7 +44046,7 @@
           "reason": "first gauntlet run pending: runs MLX on the GPU in the test host (a few-kilobyte SigLIP built by the test, no weights, no HOME dependence); no MLX suite has run under the Runner's confined home yet \u2014 unblock after one green deep run; runs in the nightly all-tests and coverage passes"
         }
       ],
-      "expected_floor": 4403,
+      "expected_floor": 4411,
       "name": "unit",
       "package_expected_floor": 1404,
       "package_selectors": [

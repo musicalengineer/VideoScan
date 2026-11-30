@@ -155,10 +155,11 @@ struct IssuesBackfillRulesTests {
     }
 }
 
+@Suite("Issues cell and backfill order — scale", .tags(.scale))
 struct IssuesCellScaleTests {
 
     @Test("SCALE: 100,000 contents — building every cell under 2 s, sorting their keys under 0.5 s, ordering a pass under 1 s",
-          .timeLimit(.minutes(1)))
+          .tags(.quietMachine), .timeLimit(.minutes(1)))
     func hundredThousand() {
         let n = 100_000
         let runsByContent: [[DetectorRun]] = (0..<n).map { i in

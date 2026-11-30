@@ -101,9 +101,9 @@ struct IssuesColumnTests {
         #expect(!unknown.help.contains("Not checked"), "not known is never 'not checked'")
         let noDigest = CatalogIssuesCellModel(list: empty, isKnown: true, hasDigest: false)
         #expect(noDigest.dot == nil && noDigest.text.isEmpty && noDigest.help.contains("Full Hashes"))
-        // This session's own check shows whatever the keeper knows.
-        let own = CatalogIssuesCellModel(list: IssueList(runs: [run("sound", [.minor])]), isKnown: false, hasDigest: true)
-        #expect(own.dot == .yellow)
+        // Not known is blank whatever rows are still held (Codex #409 F2): only `IssueRunStore.knows` says known.
+        let stale = CatalogIssuesCellModel(list: IssueList(runs: [run("structure")]), isKnown: false, hasDigest: true)
+        #expect(stale.dot == nil && stale.text.isEmpty && stale.help == CatalogIssuesCellModel.unknownHelp)
     }
 
     @Test("ISOLATION: a content every detector failed on is a dash with its reason in the tooltip — never the grey of 'none found'")
@@ -294,6 +294,52 @@ struct IssuesColumnStoreTests {
         if let committer = scene.model.catalogCutover.committer { await committer.repository.close() }
     }
 
+    @Test("Codex #409 F2: a reload that FAILS after rows were read — the column goes blank ('stored results could not be read'), it does not keep saying 'No issues found'")
+    func aFailedReloadBlanksTheColumn() async throws {
+        let scene = try CutoverScene.make("issues_column_reload"); defer { scene.cleanup() }
+        let (store, views) = try await launch(scene)
+        let d = try digest(scene, .healthy)
+        #expect(store.record(run("structure"), for: d) == .recorded(attempts: 1))
+        #expect(CatalogIssuesCellModel(store: views, digest: d, card: nil, fileSizeBytes: 0).dot == .grey)
+        // The catalog goes away under the store: the next read of the table fails.
+        if let committer = scene.model.catalogCutover.committer { await committer.repository.close() }
+        #expect(await store.load() != nil, "the reload failed")
+        #expect(!views.isKnown)
+        let cell = CatalogIssuesCellModel(store: views, digest: d, card: nil, fileSizeBytes: 0)
+        #expect(cell == CatalogIssuesCellModel(dot: nil, text: "", help: CatalogIssuesCellModel.unknownHelp),
+                "what was read before the failure is not shown as a fact: \(cell)")
+        #expect(views.sortKeys.key(for: d) == IssueCell.notCheckedSortKey)
+        // This session's OWN check of a content is a known measurement and still shows.
+        guard case .sessionOnly = views.keep([run("sound", [.minor])], for: hex(77)) else { Issue.record("expected session-only"); return }
+        #expect(CatalogIssuesCellModel(store: views, digest: hex(77), card: nil, fileSizeBytes: 0).dot == .yellow)
+    }
+
+    @Test("Codex #409 F3: the cell is the Inspector's list as the Inspector builds it — the record's CURRENT report card included")
+    func theCellUsesTheCurrentReportCard() async throws {
+        let scene = try CutoverScene.make("issues_column_card"); defer { scene.cleanup() }
+        let (store, views) = try await launch(scene)
+        let rec = try scene.record(.healthy)
+        let d = try digest(scene, .healthy)
+        #expect(store.record(run("structure"), for: d) == .recorded(attempts: 1))
+        let frozen = MediaCheck(kind: .freeze, verdict: .warning, sentence: "The picture is frozen for a stretch.",
+                                evidence: [MediaEvidence("Stretches", "1")], fix: "")
+        rec.mediaReportCard = MediaReportCard(tier: .full, checkedAt: lookedAt, fileSizeBytes: rec.sizeBytes, headline: "h", checks: [frozen])
+        // The Inspector's own two steps.
+        let inspector = IssueList(runs: IssuesSectionModel.currentRuns(stored: views.runs(for: d), card: rec.mediaReportCard,
+                                                                       fileSizeBytes: rec.sizeBytes))
+        #expect(inspector.count == 1 && inspector.worst == .minor)
+        let cell = CatalogIssuesCellModel(store: views, digest: d, card: rec.mediaReportCard, fileSizeBytes: rec.sizeBytes)
+        #expect(cell.dot == .yellow && cell.text == "1", "the column and the Inspector disagree: \(cell)")
+        #expect(cell.help.hasPrefix(inspector.headline))
+        // A card alone does not make a list: a file nothing has checked stays not checked.
+        let other = try scene.record(.curatedConflictA)
+        other.mediaReportCard = rec.mediaReportCard
+        let unchecked = CatalogIssuesCellModel(store: views, digest: CatalogCommit.digest(of: other), card: other.mediaReportCard,
+                                               fileSizeBytes: other.sizeBytes)
+        #expect(unchecked.dot == nil && unchecked.help == "Not checked yet")
+        if let committer = scene.model.catalogCutover.committer { await committer.repository.close() }
+    }
+
     @Test("ISOLATION: while the store does not know what is stored, no content has a key and the cell is blank")
     func unknownStoreHasNoKeys() {
         let store = IssueStore()
@@ -371,7 +417,8 @@ struct IssuesColumnSensorTests {
     func theWiring() throws {
         let table = try SourceTree.appCode(named: "Catalog/CatalogContent+Table.swift")
         #expect(table.contains(#"TableColumn("Issues", value: \VideoRecord.issueSortKey)"#))
-        #expect(table.contains("CatalogIssuesCell(store: fileOpsCenter.issueRuns, digest: CatalogCommit.digest(of: rec))"))
+        #expect(table.contains("CatalogIssuesCell(store: fileOpsCenter.issueRuns, digest: CatalogCommit.digest(of: rec),"))
+        #expect(table.contains("card: rec.mediaReportCard, fileSizeBytes: rec.sizeBytes)"), "the Inspector's two inputs")
         let folder = try SourceTree.appCode(named: "Catalog/CatalogContent+FolderTable.swift")
         #expect(folder.contains(#"TableColumn("Issues", value: \FootageFolderTableRow.issues)"#))
         #expect(folder.contains("issuesCell(rec)"))
@@ -382,7 +429,9 @@ struct IssuesColumnSensorTests {
         for token in ["model.records", "for record in", ".filter {", "JSONDecoder", "FileManager", "extension VideoScanModel"] {
             #expect(!column.contains(token), "CatalogIssuesColumn.swift contains \(token)")
         }
-        #expect(column.contains("store.list(for: digest)"), "the cell's one lookup")
+        #expect(column.contains("IssuesSectionModel.currentRuns(stored: store.runs(for: digest), card: card, fileSizeBytes: fileSizeBytes)"),
+                "the cell's one lookup, through the Inspector's own rule")
+        #expect(column.contains("isKnown: store.knows(digest)"))
         let app = try SourceTree.appCode(named: "App/VideoScanApp.swift")
         #expect(app.contains("fileOpsCenter.issueRuns.follow(rows: catalogModel.issueStore.rowChanges,"))
         #expect(app.contains("sortKeys: .shared)"))

@@ -23,9 +23,11 @@
 //     one `IssueCell` from an O(1) lookup per visible row. NO O(records)
 //     work in the body.
 //
-// TRUTH (rule 1): the dot, the count and the tooltip come from
-// `IssueRunStore.list(for:)` — the list the Inspector shows for the same
-// digest. When the store does not know what is stored (`isKnown` false) the
+// TRUTH (rule 1): the dot, the count and the tooltip come from the list the
+// Inspector shows for the same record — the store's runs for its digest with
+// the record's CURRENT report card (`IssuesSectionModel.currentRuns`). The
+// ORDER follows the stored runs alone (one key a content): a report card
+// newer than its stored run moves a row's place once a check stores it. When the store does not know what is stored (`isKnown` false) the
 // cell is BLANK and says "stored results could not be read": never "not
 // checked", never "no issues". A record with no whole-file digest has no
 // identity to look up: blank, and the tooltip says to run Full Hashes.
@@ -134,11 +136,13 @@ struct CatalogIssuesCellModel: Equatable {
     static let unknownHelp = "stored results could not be read"
     static let noDigestHelp = "Not checked yet \u{2014} this file has no whole-file fingerprint (run Full Hashes first)"
 
-    /// `list`: the Inspector's list for the record's digest. `isKnown`: the
-    /// store knows what is stored. `hasDigest`: the record has an identity.
+    /// `list`: the Inspector's list for the record's digest. `isKnown`: what
+    /// the store answers for this content is known (`IssueRunStore.knows`).
+    /// `hasDigest`: the record has an identity.
     init(list: IssueList, isKnown: Bool, hasDigest: Bool) {
-        // Runs shown from this session's own check are known whatever the keeper says.
-        guard isKnown || list.isChecked else {
+        // Not known: nothing is shown as a fact — not "not checked", not "no issues", and not the rows
+        // read before a reload failed (`IssueRunStore.knows`).
+        guard isKnown else {
             self.init(dot: nil, text: "", help: Self.unknownHelp)
             return
         }
@@ -149,6 +153,16 @@ struct CatalogIssuesCellModel: Equatable {
         let cell = IssueCell(list: list)
         self.init(dot: cell.dot, text: cell.text,
                   help: list.headline + (cell.preliminary ? " (\(IssuesSectionModel.preliminaryWord))" : ""))
+    }
+
+    /// What the cell shows for one row — the production path (the view calls
+    /// exactly this): the store's runs for the record's digest, with the
+    /// record's report card as it is now.
+    @MainActor
+    init(store: IssueRunStore, digest: String?, card: MediaReportCard?, fileSizeBytes: Int64) {
+        // The Inspector's own two steps (IssuesSectionView): the stored runs, then the record's CURRENT report card.
+        let runs = IssuesSectionModel.currentRuns(stored: store.runs(for: digest), card: card, fileSizeBytes: fileSizeBytes)
+        self.init(list: IssueList(runs: runs), isKnown: store.knows(digest), hasDigest: digest != nil)
     }
 
     init(dot: IssueCell.Dot?, text: String, help: String) {
@@ -172,10 +186,13 @@ struct CatalogIssuesCell: View {
     @ObservedObject var store: IssueRunStore
     /// The record's current whole-file digest; nil when it has none.
     let digest: String?
+    /// The record's report card as it is now, and the file's size (the Inspector reads the same two).
+    var card: MediaReportCard?
+    var fileSizeBytes: Int64 = 0
 
     var body: some View {
         // O(1): one lookup by digest, one list over that content's few runs.
-        let model = CatalogIssuesCellModel(list: store.list(for: digest), isKnown: store.isKnown, hasDigest: digest != nil)
+        let model = CatalogIssuesCellModel(store: store, digest: digest, card: card, fileSizeBytes: fileSizeBytes)
         HStack(spacing: 4) {
             if let dot = model.dot {
                 Circle().fill(CatalogIssuesCellModel.color(dot)).frame(width: 8, height: 8)

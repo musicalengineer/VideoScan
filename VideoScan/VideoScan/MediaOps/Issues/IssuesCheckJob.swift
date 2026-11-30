@@ -330,7 +330,7 @@ final class IssuesCheckJob: @MainActor MediaFileOperationJob, MediaFileOperation
                 return try await checker(request, control, onProgress)
             }
             try Task.checkCancellation()
-            guard await Self.stamp(file.path, stat: stat) == before.stamp else {
+            guard await Self.unchanged(file, since: before.stamp, stat: stat, vouch: vouch) else {
                 return .refused("the file changed while it was being read")
             }
             // Every run is kept, a failed one too: the list's last line says what could not be checked.
@@ -410,7 +410,32 @@ final class IssuesCheckJob: @MainActor MediaFileOperationJob, MediaFileOperation
     nonisolated static func preflight(_ file: AVSyncSide, stat: AVSyncJob.Stat,
                                       vouch: AVSyncJob.Vouch) async -> Preflight {
         if let gate = gate(file, stat: stat, vouch: vouch) { return Preflight(refusal: gate.words(file), stamp: nil, gate: gate) }
-        return Preflight(refusal: nil, stamp: stat(file.path))
+        // The size and date to hold the read to. A file gone (or another size) since the gate asked is
+        // refused HERE: "nothing before, nothing after" must never pass for "unchanged" (Codex #409 F1).
+        guard let stamp = stat(file.path) else {
+            return Preflight(refusal: Gate.notReachable.words(file), stamp: nil, gate: .notReachable)
+        }
+        guard stamp.size == file.sizeBytes else {
+            let gate = Gate.sizeChanged(now: stamp.size)
+            return Preflight(refusal: gate.words(file), stamp: nil, gate: gate)
+        }
+        return Preflight(refusal: nil, stamp: stamp)
+    }
+
+    /// After the read: the file is the one the gates passed — the same size
+    /// and date as before the read, AND the stamp its digest was taken under
+    /// still vouches for it (device, inode, size, mtime, ctime: a file
+    /// swapped for another of the same length with its date put back has
+    /// another inode or change time). False keeps no run: the runs would be
+    /// stored under a digest whose bytes were not the ones read (rule 6;
+    /// Codex #409 F1). Off the main actor: `stat` and `vouch` touch the disk.
+    #if compiler(>=6.2)
+    @concurrent
+    #endif
+    nonisolated static func unchanged(_ file: AVSyncSide, since before: AVSyncJob.FileStamp?, stat: AVSyncJob.Stat,
+                                      vouch: AVSyncJob.Vouch) async -> Bool {
+        guard let before, stat(file.path) == before else { return false }
+        return vouch(file)
     }
 
     /// The file's size and date now, off the main actor.

@@ -483,6 +483,36 @@ struct IssuesCheckJobRunTests {
         #expect(center.soundGrades.isEmpty && !center.issueRuns.list(for: AVSyncAppFixture.d1).isChecked)
     }
 
+    @Test("Codex #409 F1, the verb too: a file REPLACED during the read with the same size and modification time keeps no run — the digest's stamp must vouch for it after the read as before")
+    func replacedDuringReadSameSizeAndDate() async throws {
+        let center = MediaFileOperationsCenter()
+        let asked = AVSyncCallCounter()
+        let vouch: AVSyncJob.Vouch = { _ in
+            asked.bump()
+            return asked.count <= 1          // vouched for at the gate; another file's identity after the read
+        }
+        let job = start(center, [J.file("clip.mov")], J.checker(["clip.mov": .success(F.report(.c, [F.hum]))]), vouch: vouch)
+        await job?.task?.value
+        #expect(job?.items.first?.outcome == .refused("the file changed while it was being read"))
+        #expect(center.soundGrades.isEmpty && !center.issueRuns.list(for: AVSyncAppFixture.d1).isChecked)
+    }
+
+    @Test("Codex #409 F1, the verb too: a file gone between the gate and the read is 'not reachable', never a read")
+    func goneAfterTheGate() async throws {
+        let center = MediaFileOperationsCenter()
+        let stats = AVSyncCallCounter()
+        let stat: AVSyncJob.Stat = { path in
+            stats.bump()
+            return stats.count <= 1 ? J.steadyStat(path) : nil
+        }
+        let calls = AVSyncPathLog()
+        let job = start(center, [J.file("clip.mov")], J.checker(calls: calls), stat: stat)
+        await job?.task?.value
+        #expect(job?.items.first?.outcome == .refused("clip.mov is not reachable \u{2014} connect its drive"))
+        #expect(calls.all.isEmpty, "nothing was read")
+        #expect(!center.issueRuns.list(for: AVSyncAppFixture.d1).isChecked)
+    }
+
     @Test("always runs again: a second check of the same file replaces its runs")
     func runsAgain() async throws {
         let center = MediaFileOperationsCenter()

@@ -22,8 +22,8 @@ struct IssuesBackgroundMediaTests {
     typealias M = SoundFaultMatrix
 
     private static func cell(_ views: IssueRunStore, _ rec: VideoRecord) -> CatalogIssuesCellModel {
-        let digest = CatalogCommit.digest(of: rec)
-        return CatalogIssuesCellModel(list: views.list(for: digest), isKnown: views.isKnown, hasDigest: digest != nil)
+        // The production path: what the table's cell builds for this row.
+        CatalogIssuesCellModel(store: views, digest: CatalogCommit.digest(of: rec), card: rec.mediaReportCard, fileSizeBytes: rec.sizeBytes)
     }
 
     @Test("Rick 2026-11-30, in the engine itself: asked in the background, an audio-only file's sound is NOT decoded (no ffmpeg progress); asked by hand it is",

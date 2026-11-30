@@ -441,6 +441,84 @@ struct IssuesBackgroundJobTests {
         await session.close(); await fresh.close()
     }
 
+    @Test("Codex #409 F1: a file that is gone between the gate and the read is never a failed attempt (the stat after the gate and the stat after the read both answer nothing)")
+    func goneBetweenTheGateAndTheRead() async throws {
+        let session = try await launch("issues_bg_gone_after_gate"); defer { session.scene.cleanup() }
+        let victim = try name(session, .healthy), d = try digest(session, .healthy)
+        let job = session.job(headers: [victim: .toolFailed(reason: "the file could not be read: the drive may be unavailable")])
+        let sizes = Dictionary(session.model.records.map { ($0.fullPath, $0.sizeBytes) }, uniquingKeysWith: { a, _ in a })
+        let asked = RequestCounter()
+        job.stat = { path in
+            guard let size = sizes[path] else { return nil }
+            // original → nil → nil: there for the gate, gone for the baseline and after the read.
+            if (path as NSString).lastPathComponent == victim, asked.bump() > 1 { return nil }
+            return AVSyncJob.FileStamp(size: size, modified: F.when)
+        }
+        await session.run(job)
+        #expect(session.store.runs(for: d).isEmpty, "a missing file keeps no run and burns no attempt: \(session.store.runs(for: d).map(\.outcome))")
+        #expect(job.totals.failed == 0 && job.totals.missing + job.totals.changed == 1, "\(words(job.state))")
+        #expect(session.store.needs("structure", currentVersion: StructureDetector.version, for: d))
+        await session.close()
+    }
+
+    @Test("Codex #409 F1: a file REPLACED during the read (same size, same modification time) keeps no run — the stamp its digest was taken under must still vouch for it after the read")
+    func replacedDuringTheRead() async throws {
+        let session = try await launch("issues_bg_replaced"); defer { session.scene.cleanup() }
+        let victim = try name(session, .healthy), d = try digest(session, .healthy)
+        let job = session.job()
+        // Size and modification time never change; the identity the digest was taken under does, during the read.
+        let vouched = RequestCounter()
+        job.vouch = { side in side.filename != victim || vouched.bump() <= 1 }
+        await session.run(job)
+        #expect(vouched.count >= 2, "the vouch is asked again after the read")
+        #expect(session.store.runs(for: d).isEmpty, "bytes that were not the digest's keep no run: \(session.store.runs(for: d).map(\.detector))")
+        #expect(job.totals.changed == 1 && job.totals.failed == 0)
+        #expect(job.totals.checked == job.totals.planned - 1)
+        await session.close()
+    }
+
+    @Test("Codex #409 F4: ONE attempt a detector a content a pass — two answers of one content in the same batch do not take a failure from two attempts to four")
+    func oneAttemptAPass() async throws {
+        let session = try await launch("issues_bg_one_attempt"); defer { session.scene.cleanup() }
+        let rec = try session.scene.record(.healthy), d = try digest(session, .healthy)
+        // A report card whose checks did not run: the Verify detector's answer for it is FAILED.
+        let idle = MediaCheck(kind: .freeze, verdict: .notRun(reason: "not asked"), sentence: "Not run.", evidence: [], fix: "")
+        rec.mediaReportCard = MediaReportCard(tier: .full, checkedAt: F.when, fileSizeBytes: rec.sizeBytes, headline: "h", checks: [idle])
+        let failed = CheckMediaIssueAdapter.run(try #require(rec.mediaReportCard), fileSizeBytes: rec.sizeBytes)
+        #expect(failed.outcome == .failed(reason: "the report card's checks did not run"))
+        #expect(session.store.record(failed, for: d) == .recorded(attempts: 1))
+        #expect(session.store.record(failed, for: d) == .recorded(attempts: 2))
+        // Both rounds answer for this content (the card rides with each) and land in ONE batch.
+        let job = await session.run(session.job())
+        #expect(job.batchesWritten == 1)
+        #expect(session.store.stored(for: d, detector: "checkMedia")?.attempts == IssueRunNeed.attemptLimit,
+                "one pass is one attempt: \(String(describing: session.store.stored(for: d, detector: "checkMedia")))")
+        #expect(session.store.runs(for: d).count == 3)
+        await session.close()
+    }
+
+    @Test("Codex #409 F5: Stop ends a pass that is waiting for a volume another job holds — it does not wait for that job")
+    func stopWhileWaitingForAVolume() async throws {
+        let session = try await launch("issues_bg_stop_gate"); defer { session.scene.cleanup() }
+        let busy = AsyncSemaphore(limit: 1)
+        try await busy.wait()                                   // another job holds the drive
+        let log = RequestLog()
+        let job = session.job(log)
+        job.gatesFor = { path in
+            [MediaVolumeGate(root: MediaVolumeGatePolicy.volumeRoot(forPath: path), label: "Fixture", semaphore: busy)]
+        }
+        job.start()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(log.all.isEmpty && job.state == .running, "waiting for the gate")
+        job.cancel()
+        try await waitUntil { !job.state.isActive }
+        #expect(job.state == .cancelled, "ended while the other job still held the drive: \(job.state)")
+        #expect(log.all.isEmpty && session.store.contentCount == 0)
+        await busy.signal()
+        await job.task?.value
+        await session.close()
+    }
+
     @Test("a failed file is retried on later passes up to the attempt limit, then left with its failed row")
     func failedIsRetriedThenLeft() async throws {
         let session = try await launch("issues_bg_retries"); defer { session.scene.cleanup() }
@@ -724,7 +802,7 @@ struct IssuesBackgroundSensorTests {
         #expect(job.contains("var checker: IssuesCheckJob.Checker = IssuesCheckJob.realChecker"))
         #expect(job.contains("asked: .inBackground"))
         #expect(job.contains("IssuesCheckJob.preflight(file, stat: stat, vouch: vouch)"), "the verb's own gates before a read")
-        #expect(job.contains("IssuesCheckJob.stamp(file.path, stat: stat) == before.stamp"), "and its stat after")
+        #expect(job.contains("IssuesCheckJob.unchanged(file, since: before.stamp, stat: stat, vouch: vouch)"), "and its check after")
         for token in ["ProcessRunner", "SoundGradeProbe", "StructureDetector.run", "CheckMediaIssueAdapter.run",
                       "CheckMediaProbe", "AudioPCMDecoder", "IssuesProbe.header("] {
             #expect(!job.contains(token), "IssuesBackgroundJob.swift contains \(token): the engine is IssuesProbe.check, through the verb's seam")
@@ -756,7 +834,7 @@ struct IssuesBackgroundSensorTests {
                       "setAttributes", "store.set(", ".userNotes", ".mediaReportCard ="] {
             #expect(!job.contains(token), "IssuesBackgroundJob.swift contains \(token)")
         }
-        #expect(job.contains("entry.runs.filter { IssueBackfillRules.stores($0, due: due) }"), "what is due is asked when the batch is written")
+        #expect(job.contains("guard IssueBackfillRules.stores(run, due: due) else { return false }"), "what is due is asked when the batch is written")
         #expect(job.contains("guard storeIsClear else { return false }"), "a held store is never asked to write")
         #expect(MediaFileOperationKind.checkIssues.writesCatalog)
     }

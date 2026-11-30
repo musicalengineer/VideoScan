@@ -207,6 +207,8 @@ final class IssuesBackgroundJob: @MainActor MediaFileOperationJob, MediaFileOper
     /// Volumes left for this pass (silent, or gone).
     private var leftRoots: Set<String> = []
     private var pending: [Pending] = []
+    /// "content index|detector" of every FAILED run handed to the store in this pass (one attempt a pass).
+    private var failedThisPass: Set<String> = []
     private var lastWrite = Date()
     private var lastProgressLog = Date()
     private var storeRefusedSince: Date?
@@ -265,6 +267,9 @@ final class IssuesBackgroundJob: @MainActor MediaFileOperationJob, MediaFileOper
         stopRequested = true
         subtitleText = "Stopping \u{2014} storing what was checked\u{2026}"
         for work in inFlight.values { work.cancel() }
+        // A lane waiting for a volume another job holds waits on that job, not on a read: cancelling the
+        // pass's own task ends the wait (Codex #409 F5). What was already answered is still stored (`conclude`).
+        task?.cancel()
     }
 
     /// Pause takes effect between files; no volume gate is held while paused.
@@ -488,8 +493,8 @@ final class IssuesBackgroundJob: @MainActor MediaFileOperationJob, MediaFileOper
             setPhase(root, .stopped)
             return false
         }
-        // The stat after the read: a file that changed meanwhile keeps no run.
-        guard await IssuesCheckJob.stamp(file.path, stat: stat) == before.stamp else {
+        // After the read: the same size and date, and the digest's stamp still vouches — else no run is kept.
+        guard await IssuesCheckJob.unchanged(file, since: before.stamp, stat: stat, vouch: vouch) else {
             return await unreadable(index, root: root, fate: .changed,
                                     words: "\(file.filename) changed (or went away) while it was being read", rest: rest)
         }
@@ -619,7 +624,7 @@ final class IssuesBackgroundJob: @MainActor MediaFileOperationJob, MediaFileOper
         setPhase(root, .disconnected)
         for index in waiting { await giveUpOnCopy(index, .driveNotConnected, nil) }
         let label = FullHashBackfillPlanner.label(forRoot: root)
-        let why = "the drive went away \u{2014} \(waiting.count.formatted()) file(s) there wait for a pass with it connected; nothing was stored for them"
+        let why = "the drive went away \u{2014} \(waiting.count.formatted()) file(s) there were not read from it; nothing was stored for them"
         addProblem(label, why)
         note("drive \(label): \(why)")
     }
@@ -764,23 +769,42 @@ final class IssuesBackgroundJob: @MainActor MediaFileOperationJob, MediaFileOper
         guard storeIsClear else { return false }
         let files = pending
         pending = []
-        // A run is stored only for a detector that is STILL due — asked now, not when the pass was planned:
-        // an answer that became current meanwhile (a check Rick ran by hand) is never replaced.
-        var kept: [[DetectorRun]] = []
+        let kept = files.map(storable)
         var batchItems: [IssueStore.Item] = []
-        for entry in files {
-            let digest = items[entry.index].digest
-            let due = IssueBackfillRules.due(hasCard: true) { detector in
-                store.needs(detector, currentVersion: versions[detector] ?? 0, for: digest)
-            }.detectors
-            let runs = entry.runs.filter { IssueBackfillRules.stores($0, due: due) }
-            kept.append(runs)
-            for run in runs { batchItems.append(.init(digest: digest, run: run)) }
+        for (entry, runs) in zip(files, kept) {
+            for run in runs { batchItems.append(.init(digest: items[entry.index].digest, run: run)) }
         }
         lastWrite = Date()
         guard !batchItems.isEmpty else { return true }
         let outcomes = store.record(batchItems)
         if outcomes.contains(where: { if case .refused = $0 { false } else { true } }) { batchesWritten += 1 }
+        noteWhatWasNotStored(files, kept: kept, outcomes: outcomes)
+        return true
+    }
+
+    /// Which of an answer's runs are handed to the store NOW:
+    ///   - only a detector that is STILL due — asked at this moment, not when
+    ///     the pass was planned: an answer that became current meanwhile (a
+    ///     check Rick ran by hand) is never replaced;
+    ///   - ONE failed attempt a detector a content a pass: the header round's
+    ///     and the sound round's answers can both carry the same detector's
+    ///     failure (a report card whose checks did not run), in one batch.
+    private func storable(_ entry: Pending) -> [DetectorRun] {
+        let digest = items[entry.index].digest
+        let due = IssueBackfillRules.due(hasCard: true) { detector in
+            store.needs(detector, currentVersion: versions[detector] ?? 0, for: digest)
+        }.detectors
+        return entry.runs.filter { run in
+            guard IssueBackfillRules.stores(run, due: due) else { return false }
+            guard case .failed = run.outcome else { return true }
+            return failedThisPass.insert("\(entry.index)|\(run.detector)").inserted
+        }
+    }
+
+    /// A file counts as NOT STORED only when the store took NOTHING of it;
+    /// the first reason is kept for the OUTCOME. `outcomes` are the store's,
+    /// one a run, in the order the runs were handed over.
+    private func noteWhatWasNotStored(_ files: [Pending], kept: [[DetectorRun]], outcomes: [IssueStore.RecordOutcome]) {
         var cursor = 0
         for (entry, runs) in zip(files, kept) {
             let own = outcomes[cursor..<min(outcomes.count, cursor + runs.count)]
@@ -789,7 +813,6 @@ final class IssuesBackgroundJob: @MainActor MediaFileOperationJob, MediaFileOper
                 if case .refused(let why) = outcome { return why }
                 return nil
             }
-            // Not stored only when NOTHING of the file was taken.
             guard !own.isEmpty, refusals.count == own.count else { continue }
             if fates[entry.index] == .read {
                 fates[entry.index] = .notStored
@@ -797,7 +820,6 @@ final class IssuesBackgroundJob: @MainActor MediaFileOperationJob, MediaFileOper
             }
             if notStoredReason == nil { notStoredReason = refusals.first }
         }
-        return true
     }
 
     // MARK: Progress

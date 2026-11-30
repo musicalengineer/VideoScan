@@ -224,6 +224,17 @@ final class IssueRunStore: ObservableObject {
     /// is then "not known", never "Not checked yet".
     var isKnown: Bool { keeper.isKnown }
 
+    /// Whether what `runs(for:)` answers for this content is KNOWN: the
+    /// keeper knows what is stored, or the content's runs are this session's
+    /// own check (measured here, whatever the keeper could read). False —
+    /// a reload failed and only the rows read before it are held — means a
+    /// view must show nothing as a fact (Codex #409 F2). O(1).
+    func knows(_ digest: String?) -> Bool {
+        if keeper.isKnown { return true }
+        guard let digest, !digest.isEmpty else { return false }
+        return unsaved.holds(digest)
+    }
+
     /// The runs for the file's CURRENT digest; empty without one. O(1).
     /// A content whose store was refused this session shows that check.
     func runs(for digest: String?) -> [DetectorRun] {
