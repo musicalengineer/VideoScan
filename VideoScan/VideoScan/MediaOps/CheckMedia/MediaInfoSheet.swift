@@ -35,9 +35,12 @@ struct MediaInfoRequest: Identifiable {
     /// Check A/V Sync's session results and this file's whole-file digest:
     /// the "Sound & picture timing" line (AVSyncTimingLine). nil = no line.
     var avSyncResults: AVSyncResultStore?
-    /// Check Sound Quality's session grades: the "Sound quality" line under
+    /// The session's Sound Quality grades: the "Sound quality" line under
     /// it (SoundGradeLine), by the same digest. nil = no line.
     var soundGrades: SoundGradeResultStore?
+    /// Check for Issues' runs: the Issues list above the report card
+    /// (IssuesSectionView), by the same digest. nil = no list.
+    var issueRuns: IssueRunStore?
     var contentDigest: String?
 }
 
@@ -88,6 +91,7 @@ struct MediaInfoSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     factsBody
+                    issuesList      // above the report card (design issues §8.2)
                     if let card = request.record.mediaReportCard {
                         DisclosureGroup("Report card") {
                             MediaReportCardView(card: card).padding(.top, 6)
@@ -106,6 +110,24 @@ struct MediaInfoSheet: View {
         .task {
             await loadFacts()
             await loadSoundAdvice()
+        }
+    }
+
+    // MARK: Issues
+
+    /// The same list the Inspector shows first, read O(1) by this file's
+    /// digest. Its fix button hands off to Repair… like the banner's.
+    @ViewBuilder
+    private var issuesList: some View {
+        if let store = request.issueRuns {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Issues").font(.callout.weight(.semibold))
+                IssuesSectionView(store: store, digest: request.contentDigest,
+                                  card: request.record.mediaReportCard, fileSizeBytes: request.record.sizeBytes,
+                                  onFix: request.onRepair.map { repair in { _ in handOff { repair(nil) } } },
+                                  font: .callout)
+            }
+            .accessibilityIdentifier("mediaInfo.issues")
         }
     }
 

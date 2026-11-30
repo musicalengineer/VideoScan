@@ -1,4 +1,4 @@
-// SoundGradeResultStoreTests.swift — Check Sound Quality's session store
+// SoundGradeResultStoreTests.swift — the Sound Quality grades' session store
 // (docs/design/sound_grade.md §6, §8): keyed by the file's whole-file digest,
 // the analyzer version and the policy; answers only for the digest the caller
 // holds NOW and only for the current analyzer and policy (truth, rule 1);
@@ -164,16 +164,17 @@ struct SoundGradeLineWordsTests {
                 == "B \u{2014} machine estimate \u{00B7} \(F.hiss) (and 1 more) \u{00B7} track 1 of 2")
         #expect(SoundGradeResultStore.line(for: F.report(nil, notGraded: .silent, facts: [SoundFact.firstTrack(of: 3)]))
                 == "not graded \u{2014} silent throughout \u{00B7} track 1 of 3")
-        #expect(SoundGradeJob.gradeWords(F.report(.a, facts: [fact]).quality) == "grade A \u{2014} nothing found \u{00B7} track 1 of 2")
-        #expect(SoundGradeJob.gradeWords(F.report(.c, [F.hum], facts: [fact]).quality)
-                == "grade C \u{2014} \(F.hum) \u{00B7} track 1 of 2")
-        #expect(SoundGradeJob.gradeWords(F.report(nil, notGraded: .silent, facts: [fact]).quality)
-                == "not graded: silent throughout \u{00B7} track 1 of 2")
-        #expect(SoundGradeJob.Outcome.graded(F.report(.a, facts: [fact])).words == "A: nothing found \u{00B7} track 1 of 2")
-        #expect(SoundGradeJob.logLine(file: SoundGradeJobFixture.file("two.mov"), outcome: .graded(F.report(.a, facts: [fact])),
-                                      policy: .default)
-                == "check sound quality: two.mov \u{2014} grade A \u{2014} nothing found \u{00B7} track 1 of 2"
-                + " [analyzer v2, policy v3, sha256 111111111111]")
+        // The verb's log line (Check for Issues): the fact is a note of the sound run, on every kind of answer.
+        typealias J = IssuesCheckJobFixture
+        let said = "Sound track 1 of 2 graded; the others were not listened to"
+        for report in [F.report(.a, facts: [fact]), F.report(.c, [F.hum], facts: [fact]),
+                       F.report(nil, notGraded: .silent, facts: [fact])] {
+            let line = IssuesCheckJob.logLine(file: J.file("two.mov"), outcome: .checked(J.runs(.success(report))))
+            #expect(line.contains("(noted: \(said))"), "\(line)")
+        }
+        #expect(IssuesCheckJob.logLine(file: J.file("two.mov"), outcome: .checked(J.runs(.success(F.report(.a, facts: [fact])))))
+                == "check for issues: two.mov \u{2014} No issues found (noted: \(said)) \u{00B7} sound A \u{00B7} preliminary."
+                + " \(J.checkedBoth) \(J.stamps)")
         let store = SoundGradeResultStore()
         store.record(F.report(.a, facts: [fact]), digest: F.digest(1), filename: "two.mov", at: F.when)
         let help = SoundGradeResultStore.help(for: try #require(store.entry(forDigest: F.digest(1))))
@@ -191,17 +192,21 @@ struct SoundGradeLineWordsTests {
                              sentence: "The right channel goes quiet for 12 s at 0:09 while the left carries on")
         let report = F.report(.a, facts: [fact])
         #expect(SoundGradeResultStore.line(for: report) == "A \u{2014} nothing found")
-        #expect(SoundGradeJob.gradeWords(report.quality) == "grade A \u{2014} nothing found (noted: The sound stops for 15 s at 0:15)")
-        #expect(SoundGradeJob.gradeWords(F.report(.b, [F.hiss], facts: [fact, side, SoundFact.firstTrack(of: 2)]).quality)
-                == "grade B \u{2014} \(F.hiss) (noted: The sound stops for 15 s at 0:15;"
-                + " The right channel goes quiet for 12 s at 0:09 while the left carries on) \u{00B7} track 1 of 2")
+        typealias J = IssuesCheckJobFixture
+        #expect(IssuesCheckJob.logLine(file: J.file("a.mov"), outcome: .checked(J.runs(.success(report))))
+                .contains("No issues found (noted: The sound stops for 15 s at 0:15) \u{00B7} sound A"))
+        let both = F.report(.b, [F.hiss], facts: [fact, side])
+        #expect(IssuesCheckJob.logLine(file: J.file("a.mov"), outcome: .checked(J.runs(.success(both))))
+                .contains("1 issue (minor): \(F.hiss) (noted: The sound stops for 15 s at 0:15;"
+                          + " The right channel goes quiet for 12 s at 0:09 while the left carries on) \u{00B7} sound B"))
         let store = SoundGradeResultStore()
         store.record(report, digest: F.digest(1), filename: "a.mov", at: F.when)
         let help = SoundGradeResultStore.help(for: try #require(store.entry(forDigest: F.digest(1))))
         #expect(help.components(separatedBy: "\n").contains("Also noted: The sound stops for 15 s at 0:15"))
-        // Dual mono is a fact too, but not a quiet note: the log line does not repeat it.
-        let dual = F.report(.a, facts: [SoundFact(kind: SoundFact.dualMono, sentence: "x")])
-        #expect(SoundGradeJob.gradeWords(dual.quality) == "grade A \u{2014} nothing found")
+        // Dual mono is a fact too: every fact is a note in the Issues list, so the log line lists it.
+        let dual = F.report(.a, facts: [SoundFact(kind: SoundFact.dualMono, sentence: "Both channels are the same (dual mono)")])
+        #expect(IssuesCheckJob.logLine(file: J.file("a.mov"), outcome: .checked(J.runs(.success(dual))))
+                .contains("(noted: Both channels are the same (dual mono))"))
     }
 
     @Test("colours: A green, B yellow, C orange; red is kept for damaged or broken sound (Rick 2026-11-29); not graded secondary")

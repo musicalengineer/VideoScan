@@ -38559,25 +38559,28 @@
     },
     {
       "kind": "xcode",
-      "path": "VideoScan/VideoScanTests/SoundGradeJobTests.swift",
+      "path": "VideoScan/VideoScanTests/IssuesCheckJobTests.swift",
       "stage": "unit",
       "suites": [
-        "SoundGradeJobRulesTests",
-        "SoundGradeJobRunTests"
+        "IssuesCheckJobRulesTests",
+        "IssuesCheckJobRunTests"
       ],
       "tests": [
         "aliveWithoutAFraction",
+        "cardsReachTheirFiles",
         "centerGates",
         "changedDuringRead",
+        "checkedFile",
         "duplicateStart",
+        "emptyAnswer",
+        "everyDetectorFailed",
         "failedFile",
         "gateHeldPerFile",
-        "gradedFile",
         "leftOutLine",
         "logLine",
-        "logLineCarriesTheReportsVersions",
-        "logLineListsTheFacts",
-        "notGradedIsAnAnswer",
+        "logLineCarriesTheRunsVersions",
+        "logLineListsTheNotes",
+        "logLineWithACard",
         "nothingToCheck",
         "outcomeWords",
         "pauseResume",
@@ -38587,50 +38590,113 @@
         "progress",
         "refusals",
         "refusedFile",
+        "runsAgain",
         "scale",
         "severalFiles",
         "staleStampIsRefused",
         "stop",
         "summary",
-        "thrownError"
+        "thrownError",
+        "videoOnlyIsAnAnswer"
       ]
     },
     {
       "kind": "xcode",
-      "path": "VideoScan/VideoScanTests/SoundGradeMenuTests.swift",
+      "path": "VideoScan/VideoScanTests/IssuesCheckMenuTests.swift",
       "stage": "unit",
       "suites": [
-        "SoundGradeMenuPlanTests",
-        "SoundGradeWiringSensorTests",
-        "SoundGradeMenuLeftOutTests"
+        "IssuesCheckMenuPlanTests",
+        "IssuesCheckMenuLeftOutTests",
+        "IssuesCheckWiringSensorTests"
       ],
       "tests": [
         "boundaries",
+        "cardsAreCounted",
+        "everyStreamType",
+        "getInfoList",
+        "inspectorSection",
         "kind",
         "leftOutRowsAreLogged",
-        "line",
+        "letterLine",
         "menu",
         "needsLiveAndReachable",
-        "needsSound",
         "nothingLeftOut",
+        "oneEngine",
         "recordsBecomeOneJob",
         "scale",
         "startAndOutcome",
+        "viewIsCheap",
         "wholeSelection",
         "wording"
       ]
     },
     {
-      "blocked_reason": "filesystem/global-state/subprocess isolation audit pending",
       "kind": "xcode",
-      "path": "VideoScan/VideoScanTests/SoundGradeVerbMediaTests.swift",
-      "stage": "integration",
+      "path": "VideoScan/VideoScanTests/IssuesSectionTests.swift",
+      "stage": "unit",
       "suites": [
-        "SoundGradeVerbMediaTests"
+        "IssuesProbeRulesTests",
+        "IssueRunStoreTests",
+        "IssuesSectionModelTests"
       ],
       "tests": [
+        "anotherKeeper",
+        "audioOnlyByHand",
+        "cap",
+        "card",
+        "colours",
+        "facts",
+        "factsAndSound",
+        "failedDoesNotEraseAnAnswer",
+        "fix",
+        "forkAndAvid",
+        "header",
+        "isolation",
+        "keyedByDigest",
+        "notChecked",
+        "oneRunPerDetector",
+        "places",
+        "refusal",
+        "rowsAreTheRunsEvidence",
+        "scale",
+        "scale",
+        "toolFailures"
+      ]
+    },
+    {
+      "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/IssuesReviewTests.swift",
+      "stage": "unit",
+      "suites": [
+        "IssuesReviewFindingsTests"
+      ],
+      "tests": [
+        "checkedCountsOnlyChecked",
+        "colourIsADotNotTheText",
+        "contentComplaintsAreRefusals",
+        "currentCardWins",
+        "noPathInASentence",
+        "pathIsNotPartOfTheComplaint",
+        "silentExitFailsTheFile",
+        "toolTroubleIsNotARefusal"
+      ]
+    },
+    {
+      "blocked_reason": "filesystem/global-state/subprocess isolation audit pending",
+      "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/IssuesCheckVerbMediaTests.swift",
+      "stage": "integration",
+      "suites": [
+        "IssuesCheckVerbMediaTests"
+      ],
+      "tests": [
+        "audioOnlyIsGradedByHand",
         "changedFileIsRefused",
-        "endToEnd"
+        "endToEnd",
+        "noMovieHeader",
+        "oneSidedOffersBalanceAudio",
+        "silentTrackIsNoSound",
+        "storedCard"
       ]
     },
     {
@@ -40834,6 +40900,95 @@
     },
     {
       "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/IssuesSoundAdapterTests.swift",
+      "stage": "unit",
+      "suites": [
+        "IssuesSoundAdapterTests"
+      ],
+      "tests": [
+        "audioOnly",
+        "balanceNamesItsFix",
+        "carriesEvidenceAndTimes",
+        "factsAreNotes",
+        "failedDecode",
+        "failedWithReason",
+        "neitherLetterNorReason",
+        "poisonedJSON",
+        "roundTrip",
+        "severities",
+        "silentIsNoSound",
+        "stamp",
+        "storedJSON",
+        "tooShort",
+        "unknownKindAndSeverity",
+        "unknownLetter",
+        "videoOnly"
+      ]
+    },
+    {
+      "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/IssuesCheckMediaAdapterTests.swift",
+      "stage": "unit",
+      "suites": [
+        "IssuesCheckMediaAdapterTests"
+      ],
+      "tests": [
+        "brokenWhenItCannotBeUsed",
+        "cardsOwnWords",
+        "everyKind",
+        "noPathFromACard",
+        "nothingRan",
+        "poisonedJSON",
+        "severities",
+        "staleCard",
+        "stamp",
+        "storedJSON",
+        "unopenableCard"
+      ]
+    },
+    {
+      "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/IssuesListTests.swift",
+      "stage": "unit",
+      "suites": [
+        "IssuesListTests"
+      ],
+      "tests": [
+        "checkedLine",
+        "checkedLineOutcomes",
+        "checkedThrough",
+        "everythingPreliminaryToday",
+        "headlineSaysWhatCouldNotBeChecked",
+        "newestRunPerDetector",
+        "notCheckedYet",
+        "notesApart",
+        "onlyLookedRunsArePreliminary",
+        "onlyLookedRunsSpeak",
+        "places",
+        "poisonedRuns",
+        "summaries",
+        "unknownKindAndSeverity",
+        "unknownOutcomeAndDetector",
+        "worstFirst"
+      ]
+    },
+    {
+      "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/IssuesAdapterSensorTests.swift",
+      "stage": "unit",
+      "suites": [
+        "IssuesAdapterSensorTests"
+      ],
+      "tests": [
+        "adaptersDoNotJudge",
+        "everySentenceIsTheAnalyzers",
+        "noCleanClaimWithoutARun",
+        "nothingDeclaredChecked",
+        "soundNumbersAreEvidence"
+      ]
+    },
+    {
+      "kind": "package",
       "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/IssuesStructureScaleTests.swift",
       "stage": "performance",
       "suites": [
@@ -40841,6 +40996,18 @@
       ],
       "tests": [
         "hundredThousand"
+      ]
+    },
+    {
+      "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/IssuesListScaleTests.swift",
+      "stage": "performance",
+      "suites": [
+        "IssuesListScaleTests"
+      ],
+      "tests": [
+        "hundredThousandFiles",
+        "oneHugeList"
       ]
     },
     {
@@ -43650,9 +43817,9 @@
           "reason": "first gauntlet run pending: runs MLX on the GPU in the test host (a few-kilobyte SigLIP built by the test, no weights, no HOME dependence); no MLX suite has run under the Runner's confined home yet \u2014 unblock after one green deep run; runs in the nightly all-tests and coverage passes"
         }
       ],
-      "expected_floor": 4292,
+      "expected_floor": 4331,
       "name": "unit",
-      "package_expected_floor": 1329,
+      "package_expected_floor": 1378,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",
@@ -43809,7 +43976,11 @@
         "VideoScanCoreTests.IssuesStructureFalseAlarmTests",
         "VideoScanCoreTests.IssuesStructurePolicyTests",
         "VideoScanCoreTests.IssuesStructureSensorTests",
-        "VideoScanCoreTests.IssuesStructureProbeTests"
+        "VideoScanCoreTests.IssuesStructureProbeTests",
+        "VideoScanCoreTests.IssuesSoundAdapterTests",
+        "VideoScanCoreTests.IssuesCheckMediaAdapterTests",
+        "VideoScanCoreTests.IssuesListTests",
+        "VideoScanCoreTests.IssuesAdapterSensorTests"
       ],
       "selectors": [
         "VideoScanTests/AVKitLinkSensorTests",
@@ -44506,11 +44677,15 @@
         "VideoScanTests/AVSyncEvidenceCacheTests",
         "VideoScanTests/SoundGradeResultStoreTests",
         "VideoScanTests/SoundGradeLineWordsTests",
-        "VideoScanTests/SoundGradeJobRulesTests",
-        "VideoScanTests/SoundGradeJobRunTests",
-        "VideoScanTests/SoundGradeMenuPlanTests",
-        "VideoScanTests/SoundGradeWiringSensorTests",
-        "VideoScanTests/SoundGradeMenuLeftOutTests"
+        "VideoScanTests/IssuesCheckJobRulesTests",
+        "VideoScanTests/IssuesCheckJobRunTests",
+        "VideoScanTests/IssuesCheckMenuPlanTests",
+        "VideoScanTests/IssuesCheckMenuLeftOutTests",
+        "VideoScanTests/IssuesCheckWiringSensorTests",
+        "VideoScanTests/IssuesProbeRulesTests",
+        "VideoScanTests/IssueRunStoreTests",
+        "VideoScanTests/IssuesSectionModelTests",
+        "VideoScanTests/IssuesReviewFindingsTests"
       ]
     },
     {
@@ -45466,7 +45641,7 @@
           "reason": "survey driver: runs only when VS_ISSUES_SURVEY_LIST is set; reads real media (read-only: ffprobe and stat)"
         },
         {
-          "name": "VideoScan/VideoScanTests/SoundGradeVerbMediaTests.swift",
+          "name": "VideoScan/VideoScanTests/IssuesCheckVerbMediaTests.swift",
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         },
         {
@@ -45568,7 +45743,7 @@
       },
       "expected_floor": 70,
       "name": "performance",
-      "package_expected_floor": 21,
+      "package_expected_floor": 23,
       "package_selectors": [
         "VideoScanCoreTests.CatalogRepositoryScaleTests",
         "VideoScanCoreTests.CatalogDataSchemaScaleTests",
@@ -45579,7 +45754,8 @@
         "VideoScanCoreTests.ProbeFixtureDriftTests",
         "VideoScanCoreTests.AVSyncScaleTests",
         "VideoScanCoreTests.SoundGradeScaleTests",
-        "VideoScanCoreTests.IssuesStructureScaleTests"
+        "VideoScanCoreTests.IssuesStructureScaleTests",
+        "VideoScanCoreTests.IssuesListScaleTests"
       ],
       "requires_tools": [
         "/opt/homebrew/bin/ffmpeg",

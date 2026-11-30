@@ -111,6 +111,20 @@ public enum StructureDetector {
         }
     }
 
+    /// ffprobe's stderr as a classifier may read it: every line, its log
+    /// prefix and any path removed. The caller decides what the words mean;
+    /// a path never takes part (a folder may be named like a complaint).
+    public static func wordsWithoutPaths(_ stderr: String) -> String {
+        StructureWords.withoutPaths(stderr)
+    }
+
+    /// The first thing ffprobe said, without its log prefix or a path —
+    /// what a reason may quote. Nil when it said nothing.
+    public static func firstWords(_ stderr: String) -> String? {
+        let words = StructureWords.ffprobeWords(stderr)
+        return words == StructureWords.noReason ? nil : words
+    }
+
     /// Why an "unreadable" probe is not evidence about the file, or nil when
     /// it is: ffprobe must have exited non-zero AND said something. Refuse
     /// rather than guess — "broken" is never built from a silent tool.
@@ -142,11 +156,7 @@ public enum StructureDetector {
     /// Worst first; equals keep the table order (an explicit tie-break: the
     /// standard sort does not promise to be stable).
     static func worstFirst(_ issues: [MediaIssue]) -> [MediaIssue] {
-        issues.enumerated()
-            .sorted { a, b in
-                a.element.severity == b.element.severity ? a.offset < b.offset : a.element.severity > b.element.severity
-            }
-            .map(\.element)
+        MediaIssue.worstFirst(issues)   // the one sort, shared with the adapters (IssueList.swift)
     }
 
     /// A stated number worth judging: finite and over zero.

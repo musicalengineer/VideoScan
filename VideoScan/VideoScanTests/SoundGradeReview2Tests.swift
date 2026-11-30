@@ -138,7 +138,8 @@ struct SoundGradeReview2TruthTests {
             key: .init(digest: "x", analyzerVersion: report.analyzerVersion, policyIdentity: report.policyIdentity),
             report: report, filename: "two.mov", measuredAt: Date())
         let help = SoundGradeResultStore.help(for: entry)
-        let log = SoundGradeJob.gradeWords(report.quality)
+        let log = IssuesCheckJob.logLine(file: IssuesCheckJobFixture.file("two.mov"),
+                                         outcome: .checked([SoundIssueAdapter.run(report)]))
         sg2Say("two tracks: line=\(line) | log=\(log)")
         let saysSo = [line, help, log].contains { $0.localizedCaseInsensitiveContains("track") }
             || report.quality.facts.contains { $0.sentence.localizedCaseInsensitiveContains("track") }
@@ -146,7 +147,8 @@ struct SoundGradeReview2TruthTests {
         // The exact words, in all three places (the fix): the line, the tooltip, the log.
         #expect(line == "A \u{2014} nothing found \u{00B7} track 1 of 2")
         #expect(help.contains("Also noted: Sound track 1 of 2 graded; the others were not listened to"))
-        #expect(log == "grade A \u{2014} nothing found \u{00B7} track 1 of 2")
+        #expect(log.hasPrefix("check for issues: two.mov \u{2014} No issues found"
+                              + " (noted: Sound track 1 of 2 graded; the others were not listened to) \u{00B7} sound A"))
         #expect(report.quality.facts.map(\.kind) == [SoundFact.firstTrackOnly])
         #expect(report.measurements?.soundTrackCount == 2)
     }
@@ -157,10 +159,10 @@ struct SoundGradeReview2TruthTests {
 @MainActor
 @Suite("SG2 review — the job", .serialized)
 struct SoundGradeReview2JobTests {
-    typealias J = SoundGradeJobFixture
+    typealias J = IssuesCheckJobFixture
     typealias F = SoundGradeFixture
 
-    /// PINS SoundGradeJob.swift:222-224 (`refusal(file, stat:, vouch:)` and
+    /// PINS IssuesCheckJob.swift (was SoundGradeJob.swift:222-224) (`refusal(file, stat:, vouch:)` and
     /// `stat(file.path)` inside the @MainActor `grade`) and :244 (the
     /// after-read stat): file-system calls on the UI thread. A sleeping drive
     /// answers stat in seconds; the mount table (the menu's check) says it is
@@ -178,14 +180,14 @@ struct SoundGradeReview2JobTests {
             if Thread.isMainThread { vouchOnMain.bump() }
             return true
         }
-        let job = try #require(center.startSoundGrade(files: [J.file("clip.mov")], grader: J.grader(), stat: stat, vouch: vouch))
+        let job = try #require(center.startIssuesCheck(files: [J.file("clip.mov")], checker: J.checker(), stat: stat, vouch: vouch))
         await job.task?.value
         try #require(calls.count >= 2)
         #expect(statOnMain.count < 1, "\(statOnMain.count) of \(calls.count) stat calls ran on the main thread")
         #expect(vouchOnMain.count < 1, "the stamp check (lstat) ran on the main thread")
     }
 
-    /// PINS SoundGradeJob.swift:185-193 (`run()`): a refused file returns
+    /// PINS IssuesCheckJob.swift `run()` (was SoundGradeJob.swift:185-193): a refused file returns
     /// without one suspension, so N refusals are one unbroken main-actor run
     /// (N stats, N log writes, N copies of the @Published items array).
     @Test("10,000 selected files that are all refused: the main thread answers within 250 ms throughout",
@@ -196,7 +198,7 @@ struct SoundGradeReview2JobTests {
         let probe = SG2MainStallProbe()
         let clock = ContinuousClock(), started = clock.now
         probe.start()
-        let job = try #require(center.startSoundGrade(files: files, grader: J.grader(), stat: J.steadyStat, vouch: J.vouched))
+        let job = try #require(center.startIssuesCheck(files: files, checker: J.checker(), stat: J.steadyStat, vouch: J.vouched))
         await job.task?.value
         let worst = probe.stop()
         sg2Say("10,000 refused: wall \(clock.now - started), worst main-thread stall \(String(format: "%.3f", worst)) s")
@@ -214,7 +216,7 @@ struct SoundGradeReview2JobTests {
         let files = (0..<10_000).map { J.file("f\($0).mov", digest: nil) }
         let probe = SG2MainStallProbe()
         probe.start()
-        let job = try #require(center.startSoundGrade(files: files, grader: J.grader(), stat: J.steadyStat, vouch: J.vouched))
+        let job = try #require(center.startIssuesCheck(files: files, checker: J.checker(), stat: J.steadyStat, vouch: J.vouched))
         await J.until("the first refusals land") { job.items[20].outcome != nil }
         job.cancel()
         await job.task?.value
@@ -237,16 +239,17 @@ struct SoundGradeReview2JobTests {
         let probe = SG2MainStallProbe()
         let clock = ContinuousClock(), started = clock.now
         probe.start()
-        let job = try #require(center.startSoundGrade(files: files, grader: J.grader(), stat: J.steadyStat, vouch: J.vouched))
+        let job = try #require(center.startIssuesCheck(files: files, checker: J.checker(), stat: J.steadyStat, vouch: J.vouched))
         await job.task?.value
         let worst = probe.stop()
         sg2Say("10,000 graded (fake): wall \(clock.now - started), worst main-thread stall \(String(format: "%.3f", worst)) s")
         #expect(center.soundGrades.count == SoundGradeResultStore.cap)
+        #expect(center.issueRuns.revision == 10_000, "every file's runs were kept (the session keeper holds its cap)")
         #expect(worst < 0.25, "the main thread did not answer for \(String(format: "%.2f", worst)) s")
     }
 
     /// PINS CheckMediaProbe+SoundContinuity.swift:111-119 (ProgressMeter) as
-    /// the ONLY kick of SoundGradeJob's watchdog (SoundGradeJob.swift:267-268):
+    /// the ONLY kick of the job's watchdog (IssuesCheckJob.progress; was SoundGradeJob.swift:267-268):
     /// no kick when the header states no length, none once the decode passes
     /// the stated length. AVSyncJob's reader takes `Double?` and ticks with
     /// nil (AVSyncJob.swift:84, 419-421) — the copy lost that.
@@ -387,7 +390,7 @@ struct SoundGradeReview2EngineTests {
 @MainActor
 @Suite("SG2 review — Stop / Pause / stall with real ffmpeg", .serialized)
 struct SoundGradeReview2RealStopTests {
-    typealias J = SoundGradeJobFixture
+    typealias J = IssuesCheckJobFixture
 
     static func pids(matching needle: String) -> [String] {
         let p = Process()
@@ -435,9 +438,9 @@ struct SoundGradeReview2RealStopTests {
         let name = "test_sg2_long_\(UUID().uuidString.prefix(8)).flac"
         let file = try Self.longFile(in: dir, name: name)
         let gate = MediaVolumeGate(root: "/Volumes/Test", label: "Test", semaphore: AsyncSemaphore(limit: 1))
-        let store = SoundGradeResultStore()
+        let store = SoundGradeResultStore(), runs = IssueRunStore()
         let second = J.file("never.mov", digest: SoundGradeFixture.digest(2))
-        let job = SoundGradeJob(files: [file, second], store: store, gatesFor: { _ in [gate] })
+        let job = IssuesCheckJob(files: [file, second], store: runs, soundGrades: store, gatesFor: { _ in [gate] })
         job.start()
         await J.until("real progress arrives") { job.fraction > 0.01 }
         let children = Self.pids(matching: name)
@@ -459,7 +462,7 @@ struct SoundGradeReview2RealStopTests {
         await job.task?.value
         for _ in 0..<200 where !Self.pids(matching: name).isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
         #expect(Self.pids(matching: name).isEmpty, "ffmpeg outlived the job")
-        #expect(store.isEmpty, "nothing may be kept")
+        #expect(store.isEmpty && runs.revision == 0, "nothing may be kept")
         #expect(job.items.map(\.outcome) == [.cancelled, .cancelled], "\(job.items.map { $0.outcome?.words ?? "-" })")
         #expect(job.fraction == 1 && job.finishedAt != nil && !job.isWatchingForStall)
         if ending == .stall {

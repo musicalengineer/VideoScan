@@ -1,7 +1,8 @@
 // SoundGradeLine.swift
 // "Sound quality: B — machine estimate · …" — the one line Media Info (Get
 // Info) and the Inspector show, under the A/V timing line, for a file Check
-// Sound Quality graded this session (design docs/design/sound_grade.md §8).
+// for Issues graded this session (design docs/design/sound_grade.md §8;
+// docs/design/issues.md §2: the letter stays shown beside the Issues list).
 // It observes the store itself, so a grade that lands while the sheet or the
 // Inspector is open appears without a re-select.
 //

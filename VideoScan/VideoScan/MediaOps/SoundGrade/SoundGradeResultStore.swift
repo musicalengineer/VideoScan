@@ -6,9 +6,11 @@
 //
 // Feature store (CLAUDE.md rule 12, #337): owned by MediaFileOperationsCenter
 // (`soundGrades`), never an `extension VideoScanModel`. SESSION MEMORY ONLY:
-// the `sound_grades` table (docs/design/sound_grade.md §7) is a later stage,
-// so until then each grade lives here and in videoscan.log (SoundGradeJob
-// writes one line per file). Nothing here touches the catalog.
+// Check for Issues (IssuesCheckJob) records the sound report behind its
+// `sound` run here, for the letter line; the runs themselves are in
+// IssueRunStore and in videoscan.log (one line per file) until the
+// `issue_runs` table (docs/design/issues.md §6) is built. Nothing here
+// touches the catalog.
 //
 // TRUTH (rule 1): `entry(forDigest:)` answers only for the digest the caller
 // holds NOW, and only for a grade from the CURRENT analyzer and the asked

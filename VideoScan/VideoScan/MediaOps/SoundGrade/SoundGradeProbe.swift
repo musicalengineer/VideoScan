@@ -8,7 +8,7 @@
 // path — what Check Media's Full tier measures and what Sound Grade grades
 // are the same samples through the same trackers.
 //
-// Read-only on the media. Nothing is stored here (stage 3).
+// Read-only on the media. Nothing is stored here.
 
 import Foundation
 import VideoScanCore
@@ -107,6 +107,18 @@ enum SoundGradeProbe {
         case .failure(let skip): return .failure(skip)
         }
         try Task.checkCancellation()
+        return try await grade(path: path, facts: facts, policy: policy, control: control, progress: progress, now: now)
+    }
+
+    /// The same, for a caller that has already read the header (Check for
+    /// Issues probes once and hands the facts to its structure detector and
+    /// to this): no second ffprobe.
+    #if compiler(>=6.2)
+    @concurrent
+    #endif
+    static func grade(path: String, facts: MediaFacts, policy: SoundGradePolicy = .default,
+                      control: ProcessControl? = nil, progress: (@Sendable (Double?) -> Void)? = nil,
+                      now: Date = Date()) async throws -> Result<SoundGradeReport, CheckMediaSkip> {
         guard let audio = facts.audio else {
             return .success(report(SoundMeasurements(hasSound: false), policy: policy, now: now))
         }
