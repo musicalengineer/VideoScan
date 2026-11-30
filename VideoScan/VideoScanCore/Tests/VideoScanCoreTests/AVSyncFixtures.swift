@@ -1,5 +1,5 @@
 // AVSyncFixtures.swift — synthetic sound + picture pairs for the A/V sync
-// suites (docs/design/av_sync_analysis.md §7). No file of Rick's is read.
+// suites (docs/design/issues.md §AV-7). No file of Rick's is read.
 //
 // A SOURCE is rendered in Swift from a seeded PRNG: a 64×36 grey picture at
 // 30 fps (a background that cuts to a new level every 2–7 s, three blocks

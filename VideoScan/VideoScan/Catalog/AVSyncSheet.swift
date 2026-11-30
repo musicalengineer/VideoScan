@@ -1,5 +1,5 @@
 // AVSyncSheet.swift
-// "Analyze ▸ Check A/V Sync…" (design docs/design/av_sync_analysis.md §6):
+// "Analyze ▸ Check A/V Sync…" (design docs/design/issues.md §AV-6):
 // the sheet shows, for each selected processed file, the original it will be
 // compared against — the lineage original (derivedFrom) when the catalog knows
 // it — and lets Rick choose one when it does not. Start hands the pairs to

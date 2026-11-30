@@ -3,7 +3,7 @@
 // sound-vs-picture shift of the processed file against its original, window
 // by window, and judge it — pure, no I/O.
 //
-// Design: docs/design/av_sync_analysis.md §2 and §5.
+// Design: docs/design/issues.md §AV-2 and §5.
 //   1. Coarse: AudioFingerprintMatcher (query = processed, master = original)
 //      gives the whole-file sound offset (64 ms resolution) — or no shared
 //      sound, which is "could not measure", never a guess.

@@ -1912,7 +1912,7 @@ BEGIN SELECT RAISE(ABORT, 'public_marks is append-only history'); END;
 --     Machine observations: everything here is preliminary until Rick declares a detector version
 --     checked (issues.md §7).
 --     av_sync_results: one row per (processed, original, policy) — the pair result of the sync
---     analysis (docs/design/sound_grade.md §7). Created here so the version is raised once; its
+--     analysis (docs/design/issues.md §SG-7). Created here so the version is raised once; its
 --     writer arrives with that feature.
 --     The migration then runs: UPDATE catalog_state SET schema_version = 18; PRAGMA user_version = 18.
 -- ---------------------------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 // MediaFileOperations+AVSync.swift
 // MediaFileOperationsCenter's "Check A/V Sync" dispatch (design
-// docs/design/av_sync_analysis.md §6). Same shape as the other verbs: build
+// docs/design/issues.md §AV-6). Same shape as the other verbs: build
 // the gate plan, refuse a duplicate loudly, add the job, write the START line.
 // The job (AVSyncJob) does the rest; nothing here touches a file.
 

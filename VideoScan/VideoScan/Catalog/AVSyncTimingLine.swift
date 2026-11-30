@@ -1,7 +1,7 @@
 // AVSyncTimingLine.swift
 // "Sound & picture timing: …" — the one line Media Info (Get Info) and the
 // Inspector show for a file Check A/V Sync measured this session (design
-// docs/design/av_sync_analysis.md §6). It observes the store itself, so a
+// docs/design/issues.md §AV-6). It observes the store itself, so a
 // result that lands while the sheet or the Inspector is open appears without
 // a re-select.
 //

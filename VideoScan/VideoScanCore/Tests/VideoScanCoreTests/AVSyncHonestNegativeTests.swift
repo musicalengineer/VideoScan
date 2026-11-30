@@ -1,6 +1,6 @@
 // AVSyncHonestNegativeTests.swift — the A/V sync check says "could not
 // measure" when there is no usable evidence, and never "in sync"
-// (docs/design/av_sync_analysis.md §1, §7; CLAUDE.md rule 1).
+// (docs/design/issues.md §AV-1, §7; CLAUDE.md rule 1).
 //
 // Silence, a static slide, a steady tone, a periodic metronome, two different
 // recordings, and a clip shorter than one window — each read through the real

@@ -2,7 +2,7 @@
 // ONE SENTENCE: what one sync check measured — the verdict in plain words
 // (design §1), every window's evidence, and the policy it was judged by.
 //
-// Words (docs/design/av_sync_analysis.md §1, exactly):
+// Words (docs/design/issues.md §AV-1, exactly):
 //   in sync:  "in sync: sound within 12 ms of the picture across 41 of 44
 //              windows (3 could not be measured: no movement)"
 //   offset:   "sound 80 ms late against the picture, the same through the whole file"

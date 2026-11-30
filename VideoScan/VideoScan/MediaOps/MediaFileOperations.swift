@@ -526,7 +526,7 @@ struct MediaFileOperationKind: Hashable, Sendable, CustomStringConvertible {
     static let findMovedCopies = Self("findMovedCopies", hasDetailView: false,
         style: .init(badge: "Moved Copies", logVerb: "find moved copies", fill: .init(0.45, 0.30, 0.45)))
 
-    // Check A/V Sync (2026-11-27, docs/design/av_sync_analysis.md) — violet:
+    // Check A/V Sync (2026-11-27, docs/design/issues.md) — violet:
     // a reading verb that writes no media and no catalog row (results are
     // session memory + videoscan.log until the evidence table is approved).
     // Δ ≈ 0.38 from every other fill, contrast vs white ≥ 4.

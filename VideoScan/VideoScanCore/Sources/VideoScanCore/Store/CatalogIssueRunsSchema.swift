@@ -3,7 +3,7 @@
 // 2026-11-30 (docs/DECISIONS.md "Issues: the issue_runs table is approved";
 // DDL docs/design/issues.md §6) and `av_sync_results` 2026-11-28/29
 // (DECISIONS "Sound Grade's tables are approved"; DDL
-// docs/design/sound_grade.md §7). `sound_grades` is NOT created:
+// docs/design/issues.md §SG-7). `sound_grades` is NOT created:
 // `issue_runs` replaced it (DECISIONS 2026-11-29 "Issues").
 // ADDITIVE ONLY — two new tables and one partial index, together so the
 // schema version is raised ONCE, to 18, and a build that does not know the

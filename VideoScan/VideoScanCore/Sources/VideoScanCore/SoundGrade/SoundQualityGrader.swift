@@ -2,7 +2,7 @@
 // ONE SENTENCE: measurements + policy → the Sound Quality letter, as a pure
 // function: the worst finding decides (none A, any minor B, any major C).
 //
-// Design: docs/design/sound_grade.md §4 — the table below is that table,
+// Design: docs/design/issues.md §SG-4 — the table below is that table,
 // one rule per row, in its order. A rule looks at the numbers and returns
 // one finding or nothing; it never sees another rule's result. Adding a
 // check later is one more rule in `rules` (and its tracker and tests).

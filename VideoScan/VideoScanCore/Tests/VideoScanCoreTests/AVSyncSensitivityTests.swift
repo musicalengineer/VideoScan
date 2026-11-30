@@ -10,7 +10,7 @@
 // AAC at 44.1 kHz) — the processing that first showed the problem.
 //
 // Every case prints one "AVSYNC-SENSITIVITY" line (input, measured, verdict):
-// the precision table in docs/design/av_sync_analysis.md §7 is read from them.
+// the precision table in docs/design/issues.md §AV-7 is read from them.
 //
 // Sign (design §2): s > 0 sound early, s < 0 sound late; delaying the sound by
 // d ms gives s = −d.

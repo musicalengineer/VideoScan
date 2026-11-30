@@ -4,7 +4,7 @@
 // trackers), mapped to Core's SoundMeasurements and judged by
 // SoundQualityGrader.
 //
-// Design: docs/design/sound_grade.md §2–§4. Hard rule 4: no second decode
+// Design: docs/design/issues.md §SG-2–§4. Hard rule 4: no second decode
 // path — what Check Media's Full tier measures and what Sound Grade grades
 // are the same samples through the same trackers.
 //

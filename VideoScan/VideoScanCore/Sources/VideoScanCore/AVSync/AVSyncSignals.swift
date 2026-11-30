@@ -3,7 +3,7 @@
 // onset envelope and a picture motion signal, both on one 5 ms grid from the
 // file's time zero — and the pure functions that make them.
 //
-// Design: docs/design/av_sync_analysis.md §3. Pure: no I/O here (the ffmpeg
+// Design: docs/design/issues.md §AV-3. Pure: no I/O here (the ffmpeg
 // side is AVSyncSignalReader).
 //
 // SOUND — onset envelope: mono PCM → 5 ms frames → log10 power (floored at

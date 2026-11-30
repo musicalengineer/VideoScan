@@ -1,5 +1,5 @@
 // SoundGradeResultStoreTests.swift — the Sound Quality grades' session store
-// (docs/design/sound_grade.md §6, §8): keyed by the file's whole-file digest,
+// (docs/design/issues.md §SG-6, §8): keyed by the file's whole-file digest,
 // the analyzer version and the policy; answers only for the digest the caller
 // holds NOW and only for the current analyzer and policy (truth, rule 1);
 // FIFO-capped; and the words Media Info and the Inspector show.

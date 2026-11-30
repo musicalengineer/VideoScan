@@ -3,7 +3,7 @@
 // versioned value, so a change of policy is data and a re-measure can tell
 // an old verdict from a current one.
 //
-// Design: docs/design/av_sync_analysis.md §4–§5. Sign convention (§2):
+// Design: docs/design/issues.md §AV-4–§5. Sign convention (§2):
 // s > 0 = the sound comes EARLY against the picture, s < 0 = LATE. People
 // notice early sound sooner (ITU-R BT.1359: detectable at about +45 / −125 ms),
 // so the in-sync band is asymmetric: −60 ms ≤ s ≤ +30 ms.
