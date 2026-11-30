@@ -24,14 +24,27 @@
 // SQL here.
 //
 // Truth: catalog.sqlite is the truth; `index` is a read-only projection of
-// the whole table, loaded once when catalog.sqlite becomes the authority and
-// corrected — for every content a write touched — from the transaction's own
-// read-back after each commit. What a run stores besides itself (worst,
+// the whole table, read when catalog.sqlite becomes the authority, read
+// AGAIN whenever the catalog becomes writable again (Catalog ▸ Reopen, Adopt:
+// another writer may have stored rows) and after a write whose commit could
+// not be confirmed, and corrected — for every content a write touched — from
+// the transaction's own read-back after each commit. What a run stores besides itself (worst,
 // issue_count, summary, attempts) is derived in Core's door from the run and
 // the row it replaces, never passed in. A load snapshot whose read began
 // before a commit or attach is discarded (`commitEpoch`). A content nothing
 // has looked at has NO runs ("Not checked yet"): absent is never "no issues".
-// A row this build cannot read is shown as a FAILED run and analyzed again.
+// A row this build cannot read is shown as a FAILED run; whether it is
+// analyzed again is the need rule's to say. Until the table has been read
+// (`isKnown` false) nothing is known: no work is asked for, and a view must
+// not say "Not checked yet". No work is asked for either in a session that
+// cannot store the answer (viewer, read-only, held, blocked), nor for a
+// content the door refused as not in catalog.sqlite during this session.
+//
+// Writer word: every run is stamped `.ui` in generation_history — also a
+// BACKGROUND detector's. The history's writer words are a CHECKed column; a
+// word of its own ("issues") would be a schema change needing Rick's
+// approval, and the background journal's observations already ride on `.ui`
+// for the same reason. The committer's log line says "via issues".
 //
 // Outcomes of a record (each tested, none reported as stored unless it was):
 //   .recorded(attempts:)  the row now holds this run;
@@ -133,36 +146,85 @@ final class IssueStore: ObservableObject, IssueRunStoring {
     private(set) var unreadable = 0
     private var saidUnreadable: Set<String> = []
     private(set) var backing: IssueRunCatalogBacking?
-    /// True once a whole-table snapshot has been applied since the last attach.
+    /// True once a whole-table snapshot has been applied since the last
+    /// attach, and no later read of the table has failed.
     private(set) var isLoaded = false
+    /// IssueRunStoring: whether an empty answer means "not checked".
+    var isKnown: Bool { isLoaded }
+    /// Digests the door refused as not in catalog.sqlite since the last
+    /// (re)load: no work is asked for them again in this session. Bounded by
+    /// the refusals of one session (64 bytes each).
+    private var contentMissing: Set<String> = []
+    /// The one load in flight; a new load cancels it (its snapshot is then
+    /// never applied and it says nothing).
+    private var loadTask: Task<String?, Never>?
     /// The one log sink (the model's console + catalog.log + videoscan.log).
     var note: (String) -> Void = { _ in }
 
     // MARK: Attach / load
 
     func attach(_ backing: IssueRunCatalogBacking) {
+        loadTask?.cancel()
         self.backing = backing
         index = [:]
         unreadable = 0
         isLoaded = false
+        contentMissing = []
         commitEpoch &+= 1          // a load begun on the old backing is stale
         revision &+= 1
     }
 
     /// The launch's one call: say everything through `note`, write through
-    /// `committer`, and start the one load (until it lands every file reads
-    /// as not checked).
+    /// `committer`, start the load (until it lands nothing is known), and
+    /// read the table again whenever the catalog becomes writable again —
+    /// Catalog ▸ Reopen and Adopt both end in the committer's
+    /// `onWritableAgain`, and Reopen is what follows "another writer
+    /// committed": the table may hold rows this session never saw. The hook
+    /// the launch installed is kept and called first.
     func attachAndLoad(_ committer: CatalogCommitter, note: @escaping (String) -> Void) {
         self.note = note
         attach(IssueRunCatalogBacking(committer: committer))
-        Task { [weak self] in _ = await self?.load() }
+        let earlier = committer.onWritableAgain
+        committer.onWritableAgain = { [weak self] in
+            earlier()
+            self?.reload()
+        }
+        reload()
     }
 
+    /// Start reading the table again, in the background; the projection
+    /// shown meanwhile is the one already held. The load task exists when
+    /// this returns (it is not started by a second, later task), so a load
+    /// begun afterwards always supersedes it — never the other way round.
+    func reload() {
+        _ = startLoad()
+    }
+
+    static let superseded = "superseded by a newer load"
+
     /// Read every row off the main actor (the reports are decoded there
-    /// too) and replace the projection. nil = read; else the words (the
-    /// projection is left as it was).
+    /// too) and replace the projection. nil = read; else the words. A load
+    /// started while another is in flight CANCELS the older one: the older
+    /// returns `superseded`, applies nothing and logs nothing. A load that
+    /// fails leaves the store not known (`isKnown` false) and says so.
     @discardableResult
     func load() async -> String? {
+        await startLoad().value
+    }
+
+    /// The one place a load task is made: cancels the one in flight, holds
+    /// the new one.
+    private func startLoad() -> Task<String?, Never> {
+        loadTask?.cancel()
+        let task = Task { [weak self] () -> String? in
+            guard let self else { return Self.superseded }
+            return await self.readTable()
+        }
+        loadTask = task
+        return task
+    }
+
+    private func readTable() async -> String? {
         do {
             // A commit (or attach) during the read makes the snapshot stale:
             // read again. A read is ~0.5 s at 100k rows and a commit bumps
@@ -177,14 +239,21 @@ final class IssueStore: ObservableObject, IssueRunStoring {
                     try reader.issueRuns { out.append(Loaded(digest: $0.digest, decoded: $0.decoded(using: decoder))) }
                     return out
                 }
+                if Task.isCancelled { return Self.superseded }
                 if apply(rows, takenAt: epoch) { return nil }
             }
+            if Task.isCancelled { return Self.superseded }
             let words = "issue runs kept changing while they were read"
-            note("\(words) — runs stored before this launch are not shown, and no background check is asked for, until VideoScan is relaunched")
+            isLoaded = false
+            revision &+= 1
+            note("\(words) — what has been checked is not known: no background check is asked for in this session, and stored runs may not show, until VideoScan is relaunched or the catalog is reopened")
             return words
         } catch {
+            if Task.isCancelled { return Self.superseded }
             let words = String(describing: error)
-            note("issue runs could not be read from catalog.sqlite (\(words)) — files show as not checked")
+            isLoaded = false
+            revision &+= 1
+            note("issue runs could not be read from catalog.sqlite (\(words)) — what has been checked is not known: no background check is asked for in this session, and stored runs may not show, until VideoScan is relaunched or the catalog is reopened")
             return words
         }
     }
@@ -213,6 +282,7 @@ final class IssueStore: ObservableObject, IssueRunStoring {
             if !row.decoded.readable { bad.append((row.digest, row.decoded.run.detector)) }
         }
         index = fresh
+        contentMissing = []        // a fresh read of the table: ask again what it does not hold
         unreadable = bad.count
         sayUnreadable(bad)
         isLoaded = true
@@ -241,11 +311,15 @@ final class IssueStore: ObservableObject, IssueRunStoring {
     }
 
     /// Whether `detector` at `currentVersion` should look at this content
-    /// (again): Core's `IssueRunNeed.need` over what is stored. False until
-    /// the projection is loaded — an unloaded store never asks for work it
-    /// cannot see was done.
+    /// (again): Core's `IssueRunNeed.need` over what is stored. False —
+    /// no work is asked for — when the answer could not be used:
+    ///   - the table has not been read (work it cannot see was done);
+    ///   - this session cannot store a run now (viewer, read-only, a hold,
+    ///     a blocked catalog): the door would refuse the answer;
+    ///   - the door already refused this content as not in catalog.sqlite
+    ///     since the last (re)load.
     func needs(_ detector: String, currentVersion: Int, for digest: String) -> Bool {
-        guard isLoaded else { return false }
+        guard isLoaded, writeRefusal == nil, !contentMissing.contains(digest.lowercased()) else { return false }
         return IssueRunNeed.need(stored: stored(for: digest, detector: detector), currentVersion: currentVersion)
     }
 
@@ -285,11 +359,12 @@ final class IssueStore: ObservableObject, IssueRunStoring {
         if let why = backing.writeRefusal() { return refuseAll(items, why, scope) }
         var landings: [CatalogRow.IssueRunLanding] = []
         var after: [String: [CatalogRow.IssueRunReading]] = [:]
-        var noneStored = false
+        var noneStored = false, entered = false
         let refusal = backing.write("record \(scope)") { tx in
             landings = []
             after = [:]
             noneStored = false
+            entered = true             // from here on the transaction has run
             for item in items { landings.append(try tx.recordIssueRun(item.run, digest: item.digest)) }
             guard landings.contains(where: \.isRecorded) else {
                 noneStored = true          // roll back: no empty generation for a batch that stored nothing
@@ -301,12 +376,24 @@ final class IssueStore: ObservableObject, IssueRunStoring {
                 if after[key] == nil { after[key] = try tx.issueRuns(digest: key) }
             }
         }
+        for (item, landing) in zip(items, landings) where landing == .contentMissing { contentMissing.insert(item.digest.lowercased()) }
         if let refusal {
-            // Nothing committed. When every run was refused on its own, each keeps its own reason.
-            guard noneStored, landings.count == items.count else { return refuseAll(items, refusal, scope) }
-            let outcomes = zip(items, landings).map { RecordOutcome.refused(Self.words($0.1, $0.0)) }
-            sayRefusals(items, outcomes)
-            return outcomes
+            if noneStored, landings.count == items.count {
+                // Our own roll-back: every run was refused on its own and each keeps its reason. Nothing was written.
+                let outcomes = zip(items, landings).map { RecordOutcome.refused(Self.words($0.1, $0.0)) }
+                sayRefusals(items, outcomes)
+                return outcomes
+            }
+            // The door refused before the transaction ran: nothing was written.
+            guard entered else { return refuseAll(items, refusal, scope) }
+            // The transaction ran and did not end in a confirmed commit (an
+            // engine error part-way, or a COMMIT whose result is not known).
+            // What the table holds now cannot be claimed either way: say so,
+            // and read the table again so what shows is what it holds.
+            note("REFUSED record \(scope) — \(refusal). The runs may not have been stored; the stored runs are being read again.")
+            commitEpoch &+= 1
+            reload()
+            return items.map { _ in .refused(refusal) }
         }
         let decoder = JSONDecoder()
         for (digest, rows) in after {
@@ -363,7 +450,7 @@ final class IssueStore: ObservableObject, IssueRunStoring {
         let fresh = bad.filter { saidUnreadable.insert("\($0.digest)|\($0.detector)").inserted }
         for row in fresh.prefix(10) {
             note("the stored \(row.detector) result for content \(row.digest.prefix(12))… could not be read — "
-                 + "shown as failed; it will be analyzed again. Nothing was changed.")
+                 + "shown as failed. Nothing was changed.")
         }
         if fresh.count > 10 { note("… and \(fresh.count - 10) more stored result(s) this version cannot read — shown as failed") }
     }

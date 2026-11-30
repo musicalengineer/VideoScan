@@ -706,4 +706,28 @@ struct CatalogIssueRunsMigrationTests {
         }
         #expect(words?.contains("schema version 18 is newer than this build understands (17) — open it with a newer VideoScan") == true, "\(words ?? "nil")")
     }
+
+    // REVIEW 2026-11-30 (reviewer agent): the test above fails at the
+    // migration's FIRST statement, so it passes even if the migration were
+    // not one transaction. This one fails at the THIRD (after issue_runs and
+    // its index were created), which is the case a rollback actually undoes.
+    @Test("REVIEW: a stranger's av_sync_results fails the migration at its LAST create — issue_runs and its index are rolled back, the file stays at 17 and opens again once the stranger is gone")
+    func aFailureAtTheLastStatementRollsBackTheFirstTwo() async throws {
+        let fixture = try Self.seventeenFixture(contents: 4)
+        defer { fixture.remove() }
+        #expect(refusal(fixture.url, "CREATE TABLE av_sync_results (x INTEGER) STRICT") == nil)
+        let before = try Self.everyRow(fixture.url)
+        let schemaBefore = try Self.schemaRows(fixture.url)
+        let opened = await Self.open(fixture.url)
+        #expect(opened != .readWrite, "\(opened)")
+        #expect(try scalar(fixture.url, "SELECT schema_version FROM catalog_state") == 17)
+        #expect(try scalar(fixture.url, "PRAGMA user_version") == 17)
+        #expect(try scalar(fixture.url, "SELECT count(*) FROM sqlite_master WHERE name IN ('issue_runs', 'issue_runs_worst')") == 0,
+                "the two statements that DID run were rolled back")
+        #expect(try Self.schemaRows(fixture.url) == schemaBefore)
+        #expect(try Self.everyRow(fixture.url) == before)
+        #expect(refusal(fixture.url, "DROP TABLE av_sync_results") == nil)
+        #expect(await Self.open(fixture.url) == .readWrite, "the same file migrates once the obstacle is gone")
+        #expect(try scalar(fixture.url, "SELECT schema_version FROM catalog_state") == 18)
+    }
 }

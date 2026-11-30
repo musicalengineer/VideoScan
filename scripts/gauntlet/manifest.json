@@ -40861,7 +40861,8 @@
       "stage": "unit",
       "suites": [
         "IssueRunNeedTests",
-        "IssueRunColumnsTests"
+        "IssueRunColumnsTests",
+        "IssueRunUnreadableWordsReviewTests"
       ],
       "tests": [
         "aNewerBuildsRowDisplays",
@@ -40870,11 +40871,14 @@
         "checkedWords",
         "codex406ValuesTheBindingCannotKeepWholeAreRefused",
         "derived",
+        "givenUpAtThisVersion",
         "need",
         "roundTrip",
+        "theWordsFollowTheRule",
         "threeFailuresThenGiveUp",
         "unreadableReports",
-        "unstorable"
+        "unstorable",
+        "writtenByANewerVersion"
       ]
     },
     {
@@ -40888,6 +40892,7 @@
       "tests": [
         "aDigestInAnyCaseIsTheSameContent",
         "aDigestThatIsNotContentAndARunTheTableCannotHoldLandNothingAndTheRestOfTheBatchStillLands",
+        "aFailureAtTheLastStatementRollsBackTheFirstTwo",
         "aFreshCatalogIsEighteenAndReopensQuietly",
         "aPopulatedSeventeenFileMigratesWithEveryRowKept",
         "aPreexistingTableRollsTheMigrationBackWhole",
@@ -40918,17 +40923,25 @@
         "IssueStoreLogicTests",
         "IssueStoreTruthTests",
         "IssueStoreScaleTests",
-        "IssueStoreSensorTests"
+        "IssueStoreSensorTests",
+        "IssueStoreReviewTests"
       ],
       "tests": [
+        "aFailedLoadSaysBackgroundChecksStop",
+        "aNewerLoadCancelsTheOlder",
         "aRunReadsBackEqualAndSurvivesRelaunch",
+        "aViewerAsksForNoWork",
         "acrossAViewerMasterFlip",
+        "afterReopenTheProjectionIsTheTable",
         "anOlderLoadSnapshotNeverWins",
+        "anUnconfirmedCommitIsNotClaimedEitherWay",
+        "applyOnTheMainActorAtThreeHundredThousandRows",
         "codex406ANulSuffixedDigestIsRefused",
         "codex406AttemptsAtTheIntegerLimit",
         "duringAWriteHold",
         "hundredThousandRows",
         "insideTheDebounceWindow",
+        "needsFollowsWhatTheSessionCanStore",
         "nothingElseWritesARun",
         "poisonedReport",
         "projection",
@@ -43739,9 +43752,9 @@
           "reason": "first gauntlet run pending: runs MLX on the GPU in the test host (a few-kilobyte SigLIP built by the test, no weights, no HOME dependence); no MLX suite has run under the Runner's confined home yet \u2014 unblock after one green deep run; runs in the nightly all-tests and coverage passes"
         }
       ],
-      "expected_floor": 4313,
+      "expected_floor": 4320,
       "name": "unit",
-      "package_expected_floor": 1340,
+      "package_expected_floor": 1343,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",
@@ -43900,7 +43913,8 @@
         "VideoScanCoreTests.IssuesStructureSensorTests",
         "VideoScanCoreTests.IssuesStructureProbeTests",
         "VideoScanCoreTests.IssueRunNeedTests",
-        "VideoScanCoreTests.IssueRunColumnsTests"
+        "VideoScanCoreTests.IssueRunColumnsTests",
+        "VideoScanCoreTests.IssueRunUnreadableWordsReviewTests"
       ],
       "selectors": [
         "VideoScanTests/AVKitLinkSensorTests",
@@ -44605,7 +44619,8 @@
         "VideoScanTests/IssueStoreLogicTests",
         "VideoScanTests/IssueStoreTruthTests",
         "VideoScanTests/IssueStoreScaleTests",
-        "VideoScanTests/IssueStoreSensorTests"
+        "VideoScanTests/IssueStoreSensorTests",
+        "VideoScanTests/IssueStoreReviewTests"
       ]
     },
     {
@@ -45085,7 +45100,7 @@
       ],
       "expected_floor": 1263,
       "name": "regression",
-      "package_expected_floor": 432,
+      "package_expected_floor": 433,
       "package_selectors": [
         "VideoScanCoreTests.GRDBCatalogRepositoryTests",
         "VideoScanCoreTests.GRDBCatalogRepositoryLedgerTests",

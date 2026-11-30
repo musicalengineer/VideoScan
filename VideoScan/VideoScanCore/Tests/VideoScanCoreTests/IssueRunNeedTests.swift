@@ -244,3 +244,57 @@ struct IssueRunColumnsTests {
         #expect(read.run.outcome == .failed(reason: "unknown outcome: deferred"))
     }
 }
+
+// MARK: - REVIEW 2026-11-30 (reviewer agent) — RED on 6523bc695
+
+/// Pins CatalogIssueRunRows.swift:145 (`unreadableReason`) and :157-164
+/// (`decoded`): the stand-in's words promise "it will be analyzed again" for
+/// every unreadable row, but `IssueRunNeed.need` says NO for two of them — a
+/// row that really failed three times at this version, and a row a NEWER
+/// detector version wrote. A shown sentence about what will happen must be
+/// what the rule will do (CLAUDE.md rule 1).
+@Suite("REVIEW: an unreadable row never promises a re-analysis the need rule will not ask for")
+struct IssueRunUnreadableWordsReviewTests {
+
+    private static func poisoned(version: Int, outcome: String, attempts: Int) -> CatalogRow.IssueRunDecoded {
+        CatalogRow.IssueRunReading(digest: String(format: "%064x", 6), detector: "structure", detectorVersion: version, policy: "v2",
+                                   outcome: outcome, worst: nil, issueCount: 0, summary: nil, attempts: attempts,
+                                   report: "not json", analyzedAt: 1_796_000_000)
+            .decoded(using: JSONDecoder())
+    }
+
+    private static func promisesAnotherLook(_ read: CatalogRow.IssueRunDecoded) -> Bool {
+        guard case .failed(let reason) = read.run.outcome else { return false }
+        return reason.contains("will be analyzed again")
+    }
+
+    @Test("the words promise a new look exactly where the rule asks for one: unreadableWords follows IssueRunNeed.need")
+    func theWordsFollowTheRule() {
+        let again = Self.poisoned(version: 2, outcome: "looked", attempts: 3)
+        #expect(CatalogRow.IssueRunReading.unreadableReason == "the stored result could not be read")
+        #expect(CatalogRow.IssueRunReading.unreadableWords(stored: again.stored, currentVersion: 2)
+                == "the stored result could not be read; it will be analyzed again")
+        let givenUp = Self.poisoned(version: 2, outcome: "failed", attempts: 3)
+        #expect(CatalogRow.IssueRunReading.unreadableWords(stored: givenUp.stored, currentVersion: 2) == "the stored result could not be read")
+        #expect(CatalogRow.IssueRunReading.unreadableWords(stored: givenUp.stored, currentVersion: 3)
+                == "the stored result could not be read; it will be analyzed again", "a new detector version starts again")
+        let newer = Self.poisoned(version: 9, outcome: "looked", attempts: 1)
+        #expect(CatalogRow.IssueRunReading.unreadableWords(stored: newer.stored, currentVersion: 2) == "the stored result could not be read")
+    }
+
+    @Test("failed three times at this version, then poisoned: the rule has given up, so the words must not say it will be analyzed again")
+    func givenUpAtThisVersion() {
+        let read = Self.poisoned(version: 2, outcome: "failed", attempts: 3)
+        #expect(!read.readable)
+        #expect(!IssueRunNeed.need(stored: read.stored, currentVersion: 2), "the rule: three failures at this version, no fourth look")
+        #expect(!Self.promisesAnotherLook(read), "shown: '\(read.run.outcome)' — but nothing will analyze it again at this version")
+    }
+
+    @Test("a NEWER detector version's row this build cannot read: this build never redoes it, so the words must not say it will")
+    func writtenByANewerVersion() {
+        let read = Self.poisoned(version: 9, outcome: "looked", attempts: 1)
+        #expect(!read.readable)
+        #expect(!IssueRunNeed.need(stored: read.stored, currentVersion: 2), "the rule: a higher version is never redone by an older build")
+        #expect(!Self.promisesAnotherLook(read), "shown: '\(read.run.outcome)' — but this build will not analyze it again")
+    }
+}

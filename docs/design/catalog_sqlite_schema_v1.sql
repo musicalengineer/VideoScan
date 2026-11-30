@@ -1906,7 +1906,7 @@ BEGIN SELECT RAISE(ABORT, 'public_marks is append-only history'); END;
 --     a 'failed' run at the same detector_version, else 1; a detector looks again when there is no
 --     row, the row's version is lower than the build's, or it failed fewer than 3 times at this
 --     version (IssueRunNeed). `report` carries no json_valid CHECK (as approved): a reader shows text
---     it cannot decode as a failed run, and it is analyzed again. `analyzed_at` is whole unix seconds;
+--     it cannot decode as a failed run; the need rule decides if it is analyzed again. `analyzed_at` is whole unix seconds;
 --     the same instant inside `report` ("analyzedAt") is Foundation's exact encoding — seconds since
 --     2001-01-01 UTC, fraction kept — so the run reads back bit-for-bit: SQL readers use the column.
 --     Machine observations: everything here is preliminary until Rick declares a detector version

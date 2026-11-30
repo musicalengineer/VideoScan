@@ -67,6 +67,7 @@ private func loaded(_ digest: String, _ run: DetectorRun, attempts: Int = 1, rea
 @MainActor
 private final class SessionIssueRuns: IssueRunStoring {
     private var held: [String: [String: DetectorRun]] = [:]
+    var isKnown: Bool { true }
     func runs(for digest: String) -> [DetectorRun] {
         (held[digest.lowercased()] ?? [:]).values.sorted { $0.detector < $1.detector }
     }
@@ -74,6 +75,17 @@ private final class SessionIssueRuns: IssueRunStoring {
         for run in runs { held[digest.lowercased(), default: [:]][run.detector] = run }
         return nil
     }
+}
+
+/// A store attached to a door that takes every write and stores nothing —
+/// for the pure projection tests, where `needs` must see a session that
+/// CAN store (an unattached store asks for no work). The repository is
+/// never opened.
+@MainActor
+private func writableStore() -> IssueStore {
+    let store = IssueStore()
+    store.attach(IssueRunCatalogBacking(repository: GRDBCatalogRepository(host: "issue-store-logic"), writeRefusal: { nil }, commit: { _, _ in nil }))
+    return store
 }
 
 /// What a view or the verb does with the seam — never knowing which store.
@@ -99,6 +111,7 @@ struct IssueStoreLogicTests {
         var lines: [String] = []
         store.note = { lines.append($0) }
         #expect(store.runs(for: hex(1)).isEmpty)
+        #expect(!store.isKnown, "nothing has been read: an empty answer is 'not known', never 'not checked yet'")
         #expect(store.stored(for: hex(1), detector: "structure") == nil)
         #expect(!store.needs("structure", currentVersion: 1, for: hex(1)), "an unloaded store never asks for work it cannot see was done")
         #expect(store.writeRefusal == "the catalog is not open for writing in this session")
@@ -120,11 +133,12 @@ struct IssueStoreLogicTests {
         #expect(store.runs(for: hex(3)).isEmpty, "not checked yet — never 'no issues'")
         #expect(store.contentCount == 2)
         #expect(store.isLoaded)
+        #expect(store.isKnown, "the table has been read: empty now means not checked")
     }
 
     @Test("stored and needs follow Core's rule over what the projection holds")
     func storedAndNeeds() {
-        let store = IssueStore()
+        let store = writableStore()
         store.apply([loaded(hex(1), run("structure", version: 2)),
                      loaded(hex(2), run("structure", version: 2, outcome: .failed(reason: "timed out")), attempts: 2),
                      loaded(hex(3), run("structure", version: 2, outcome: .failed(reason: "timed out")), attempts: 3)],
@@ -141,7 +155,7 @@ struct IssueStoreLogicTests {
 
     @Test("ISOLATION: unreadable rows are counted, shown as the failed stand-in, and each said once — not once per load")
     func unreadableSaidOnce() {
-        let store = IssueStore()
+        let store = writableStore()
         var lines: [String] = []
         store.note = { lines.append($0) }
         let stand = run("sound", version: 2, outcome: .failed(reason: CatalogRow.IssueRunReading.unreadableReason))
@@ -153,6 +167,20 @@ struct IssueStoreLogicTests {
         #expect(store.runs(for: hex(1)) == [stand])
         #expect(store.needs("sound", currentVersion: 2, for: hex(1)), "it is analyzed again")
         #expect(lines.filter { $0.contains("could not be read") }.count == 1)
+    }
+
+    @Test("needs is false whenever the answer could not be stored: not loaded, or the session refuses writes — and true again when it can")
+    func needsFollowsWhatTheSessionCanStore() {
+        var refusal: String? = nil
+        let store = IssueStore()
+        store.attach(IssueRunCatalogBacking(repository: GRDBCatalogRepository(host: "issue-store-logic"), writeRefusal: { refusal }, commit: { _, _ in nil }))
+        #expect(!store.needs("structure", currentVersion: 1, for: hex(1)), "attached, not loaded")
+        store.apply([], takenAt: store.commitEpoch)
+        #expect(store.needs("structure", currentVersion: 1, for: hex(1)))
+        refusal = "the catalog can't save (held — a test job); try again when that job finishes"
+        #expect(!store.needs("structure", currentVersion: 1, for: hex(1)), "held: the door would refuse the answer")
+        refusal = nil
+        #expect(store.needs("structure", currentVersion: 1, for: hex(1)))
     }
 
     @Test("the words of each refusal name the content by a short prefix and never a path")
@@ -180,7 +208,11 @@ struct IssueStoreLogicTests {
 private func launch(_ scene: CutoverScene) async throws {
     try await scene.launchOnSQLite()
     try #require(scene.model.catalogCutover.isSQLiteAuthority, "the scene launched on catalog.sqlite")
+    // The launch started its own load in the background. This one CANCELS it
+    // (a cancelled load applies nothing and says nothing), so when it returns
+    // no load of the launch is still in flight to race the test.
     #expect(await scene.model.issueStore.load() == nil)
+    #expect(scene.model.issueStore.isKnown)
 }
 
 /// Quit and launch again: the store closed, a NEW model on the same folder
@@ -412,6 +444,11 @@ struct IssueStoreTruthTests {
         #expect(outcomes[3] == .recorded(attempts: 1))
         #expect(store.runs(for: d) == [good])
         #expect(store.runs(for: hex(0xdead)).isEmpty)
+        #expect(!store.needs("structure", currentVersion: 2, for: hex(0xdead)), "refused as not in catalog.sqlite: not asked for again this session")
+        #expect(!store.needs("structure", currentVersion: 2, for: hex(0xdead).uppercased()))
+        #expect(store.needs("structure", currentVersion: 2, for: hex(0xfeed)), "a content the door has not refused is still asked for")
+        #expect(await store.load() == nil)
+        #expect(store.needs("structure", currentVersion: 2, for: hex(0xdead)), "a fresh read of the table asks again")
         let log = scene.sandbox.catalogLogText()
         #expect(log.contains("Issues: REFUSED structure v2 for content \(hex(0xdead).prefix(12))… — content"))
         #expect(log.contains("Issues: OUTCOME record 4 runs: 1 stored for 1 content, 3 refused"))
@@ -566,6 +603,166 @@ struct IssueStoreScaleTests {
         #expect(fresh.issueStore.contentCount == n, "and the relaunch reads them all back")
         #expect(fresh.issueStore.runs(for: hex(97 + 16_777_216)).map(\.detector) == ["sound", "structure"])
         await close(fresh)
+    }
+}
+
+// MARK: - REVIEW 2026-11-30 (reviewer agent) — written against 6523bc695
+
+@Suite("Issue store — REVIEW 2026-11-30", .serialized)
+@MainActor
+struct IssueStoreReviewTests {
+
+    /// Pins IssueStore.swift:155-159 (`attachAndLoad` is the ONLY load) and
+    /// CatalogCommitter.swift:619-651 (`reopen` tells no store). Reopen is
+    /// what the committer asks for after "another writer committed
+    /// generation N": the table may hold rows this session never saw, and
+    /// the projection — "a read-only projection of the whole table" — is not
+    /// read again until the next launch.
+    @Test("REVIEW: after Catalog ▸ Reopen the projection is the table — a row another writer stored shows, and is not asked for again")
+    func afterReopenTheProjectionIsTheTable() async throws {
+        let scene = try CutoverScene.make("issues_review_reopen"); defer { scene.cleanup() }
+        try await launch(scene)
+        let d = try digest(scene, .healthy)
+        let store = scene.model.issueStore
+        let committer = try #require(scene.model.catalogCutover.committer)
+        // Drain the launch's own unstructured load (attachAndLoad's Task) so it cannot read the row planted below.
+        try await Task.sleep(for: .milliseconds(500))
+        let foreign = run("structure", version: 2, [.broken])
+        let report = try CatalogRow.IssueRunColumns(run: foreign, digest: d).report
+        try #require(!report.contains("'"))
+        try scene.execSQL("""
+            INSERT INTO issue_runs (digest, detector, detector_version, policy, outcome, worst, issue_count, attempts, report, analyzed_at)
+            VALUES ('\(d)', 'structure', 2, 'v2', 'looked', 'broken', 1, 1, '\(report)', 1796000000);
+            """)
+        try await Task.sleep(for: .milliseconds(300))
+        try #require(store.runs(for: d).isEmpty, "precondition: no load of this session has seen the other writer's row")
+        committer.block("another writer committed generation 9 (this session expected 8) — reopen the catalog")
+        await committer.reopen(at: scene.databaseURL)
+        try #require(committer.blockedReason == nil, "the reopen left the catalog writable: \(committer.blockedReason ?? "")")
+        try #require(try await table(scene.model, d).map(\.detectorVersion) == [2], "the table holds the other writer's row")
+        for _ in 0..<100 where store.runs(for: d).isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(store.runs(for: d) == [foreign], "the table holds a BROKEN verdict; the store still says 'not checked yet'")
+        #expect(!store.needs("structure", currentVersion: 2, for: d), "and asks for the analysis again")
+        await close(scene.model)
+    }
+
+    /// Pins IssueStore.swift:247-250: `needs` asks only `isLoaded`. In a
+    /// session that cannot store a run (viewer, read-only, blocked) it still
+    /// says "yes, analyze" for every unchecked file — work whose answer is
+    /// then refused at the door, every pass, for the whole session.
+    /// Review item 2b: after a write whose commit could not be confirmed the
+    /// store claimed "Nothing was written." Here the door stores the run and
+    /// THEN reports a failure (what an unknown COMMIT result looks like from
+    /// above): the store must not claim either way, and must read the table
+    /// again so what shows is what the table holds.
+    @Test("a write whose commit is not confirmed: the log says the runs MAY not have been stored, never 'Nothing was written', and the table is read again — the stored run shows")
+    func anUnconfirmedCommitIsNotClaimedEitherWay() async throws {
+        let scene = try CutoverScene.make("issues_review_unconfirmed"); defer { scene.cleanup() }
+        try await launch(scene)
+        let d = try digest(scene, .healthy)
+        let committer = try #require(scene.model.catalogCutover.committer)
+        let store = IssueStore()
+        var lines: [String] = []
+        store.note = { lines.append($0) }
+        store.attach(IssueRunCatalogBacking(repository: committer.repository, writeRefusal: { nil }, commit: { what, body in
+            _ = committer.commitSideTables(what, via: .issues, body)
+            return "the commit could not be confirmed"
+        }))
+        #expect(await store.load() == nil)
+        let written = run("structure", version: 2, [.broken])
+        #expect(store.record(written, for: d) == .refused("the commit could not be confirmed"))
+        #expect(lines.contains { $0.contains("may not have been stored") && $0.contains("read again") }, "\(lines)")
+        #expect(!lines.contains { $0.contains("Nothing was written") }, "a claim that cannot be known: \(lines)")
+        for _ in 0..<100 where store.runs(for: d).isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(store.runs(for: d) == [written], "the table holds it, so it shows")
+        #expect(try await table(scene.model, d).count == 1)
+        await close(scene.model)
+    }
+
+    /// Review item 6: the load is one held task; a newer load cancels the
+    /// older, which applies nothing and says nothing.
+    @Test("two loads at once: the newer cancels the older — the older says 'superseded', logs nothing, and the store ends loaded with the table's rows")
+    func aNewerLoadCancelsTheOlder() async throws {
+        let scene = try CutoverScene.make("issues_review_cancel"); defer { scene.cleanup() }
+        try await launch(scene)
+        let d = try digest(scene, .healthy)
+        let store = scene.model.issueStore
+        let written = run("structure", version: 2, [.minor])
+        #expect(store.record(written, for: d) == .recorded(attempts: 1))
+        var lines: [String] = []
+        store.note = { lines.append($0) }
+        let older = Task { @MainActor in await store.load() }
+        await Task.yield()                                   // the older load is now suspended in its read
+        let newer = await store.load()
+        let olderWords = await older.value
+        #expect(newer == nil)
+        #expect(olderWords == nil || olderWords == IssueStore.superseded, "\(olderWords ?? "nil")")
+        #expect(store.isKnown)
+        #expect(store.runs(for: d) == [written])
+        #expect(lines.isEmpty, "a superseded load is not a failure: \(lines)")
+        store.attach(try #require(store.backing))           // a re-attach: nothing is known until the next load
+        #expect(!store.isKnown)
+        #expect(await store.load() == nil)
+        #expect(store.isKnown)
+        await close(scene.model)
+    }
+
+    @Test("REVIEW: a session that cannot store a run asks for no analysis (viewer)")
+    func aViewerAsksForNoWork() async throws {
+        let scene = try CutoverScene.make("issues_review_viewer"); defer { scene.cleanup() }
+        try await launch(scene)
+        let d = try digest(scene, .healthy)
+        let store = scene.model.issueStore
+        #expect(store.needs("structure", currentVersion: 2, for: d), "the master asks")
+        scene.model.updateReadOnlyFacts { $0.viewerRole = true }
+        try #require(store.writeRefusal != nil, "the viewer cannot store a run")
+        #expect(!store.needs("structure", currentVersion: 2, for: d), "asked for an analysis whose answer the door will refuse")
+        scene.model.updateReadOnlyFacts { $0.viewerRole = false }
+        await close(scene.model)
+    }
+
+    /// Pins IssueStore.swift:185-188: a load that FAILS leaves `isLoaded`
+    /// false for the session, so `needs` is false for every file — the
+    /// background check is off until relaunch — and the one log line says
+    /// only "files show as not checked". (The give-up line at :183 does say
+    /// it.) Nothing retries.
+    @Test("REVIEW: a failed load says in the log that no background check will be asked for")
+    func aFailedLoadSaysBackgroundChecksStop() async throws {
+        let scene = try CutoverScene.make("issues_review_loadfail"); defer { scene.cleanup() }
+        try await launch(scene)
+        let d = try digest(scene, .healthy)
+        let store = scene.model.issueStore
+        var lines: [String] = []
+        store.note = { lines.append($0) }
+        store.attach(try #require(store.backing))
+        await close(scene.model)                                   // the read now throws
+        try #require(await store.load() != nil, "the load failed")
+        #expect(!store.isLoaded)
+        #expect(!store.isKnown, "the seam says so: a view must not show 'Not checked yet'")
+        #expect(!store.needs("structure", currentVersion: 2, for: d), "no work is asked for — for the rest of the session")
+        #expect(lines.contains { $0.contains("no background check") }, "the log never says the background check is off: \(lines)")
+    }
+
+    /// Measures IssueStore.swift:207-221 alone: `apply` runs on the MAIN
+    /// actor and is O(rows). `hundredThousandRows` times read + decode +
+    /// apply together against 10 s (measured 0.43 s), so it would still pass
+    /// with seconds of main-actor work. 100k contents × 3 detectors.
+    @Test("REVIEW: apply (the main-actor share of the launch load) at 300k rows stays under 250 ms", .timeLimit(.minutes(2)))
+    func applyOnTheMainActorAtThreeHundredThousandRows() {
+        let store = IssueStore()
+        let detectors = [run("checkMedia", version: 1), run("sound", version: 3, summary: "A"), run("structure", version: 2)]
+        var rows: [IssueStore.Loaded] = []
+        rows.reserveCapacity(300_000)
+        for n in 1...100_000 {
+            let d = hex(n + 16_777_216)
+            for r in detectors { rows.append(loaded(d, n % 50 == 0 ? run(r.detector, version: r.version, [.broken, .note]) : r)) }
+        }
+        var applied = false
+        let took = ContinuousClock().measure { applied = store.apply(rows, takenAt: store.commitEpoch) }
+        #expect(applied)
+        #expect(store.contentCount == 100_000)
+        print("[issue-store-review] apply of 300k rows on the main actor: \(took)")
+        #expect(took < .milliseconds(250), "the main actor was held for \(took)")
     }
 }
 

@@ -16,7 +16,9 @@
 //     or that names another detector or version than its own key) is never
 //     dropped and never read as "no issues": it reads back as a FAILED run
 //     for that detector and version (`IssueRunReading.unreadableReason`), so
-//     it displays, and `IssueRunNeed` asks for it to be analyzed again;
+//     it displays, and `IssueRunNeed` decides whether it is analyzed again
+//     (not after three real failures at this version, nor a newer version's
+//     row) — the words promise a new look only where the rule will ask;
 //   * a NEWER build's row displays: an unknown detector name is a name, an
 //     unknown severity is a note, an unknown outcome is failed
 //     (MediaIssue.swift's tolerant decoding).
@@ -141,8 +143,18 @@ extension CatalogRow {
             self.analyzedAt = analyzedAt
         }
 
-        /// The failure a row this build cannot read is shown as.
-        public static let unreadableReason = "the stored result could not be read; it will be analyzed again"
+        /// The failure a row this build cannot read is shown as. It says
+        /// only what is known. Whether the row will be analyzed again is the
+        /// need rule's to say (`unreadableWords`): not for a row that failed
+        /// three times at this version, nor for a newer version's row.
+        public static let unreadableReason = "the stored result could not be read"
+
+        /// The sentence for an unreadable row where the detector's current
+        /// version is known: the reason, plus "it will be analyzed again"
+        /// ONLY when `IssueRunNeed.need` says so for this row.
+        public static func unreadableWords(stored: IssueRunNeed.Stored, currentVersion: Int) -> String {
+            IssueRunNeed.need(stored: stored, currentVersion: currentVersion) ? unreadableReason + "; it will be analyzed again" : unreadableReason
+        }
 
         /// The run this row holds. Never throws: an unreadable report is a
         /// failed run of this row's detector and version, with no issues,
@@ -180,8 +192,9 @@ extension CatalogRow {
             self.readable = readable
         }
 
-        /// What `IssueRunNeed` is asked with. An unreadable row is a failed
-        /// one, so it is analyzed again (up to the attempt limit).
+        /// What `IssueRunNeed` is asked with. An unreadable row is asked
+        /// about as a failed one: the rule, not this value, says whether it
+        /// is analyzed again.
         public var stored: IssueRunNeed.Stored {
             IssueRunNeed.Stored(version: run.version, outcome: run.outcome.state, attempts: attempts)
         }
