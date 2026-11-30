@@ -314,6 +314,35 @@ struct IssuesColumnStoreTests {
         #expect(CatalogIssuesCellModel(store: views, digest: hex(77), card: nil, fileSizeBytes: 0).dot == .yellow)
     }
 
+    @Test("Codex #410 F2: after a failed reload a refused re-check shows ONLY its own runs — rows held from before the failure are never revived as known, seeded before it or after")
+    func aRefusedRecheckNeverRevivesRowsFromBeforeAFailedReload() async throws {
+        let scene = try CutoverScene.make("issues_column_revive"); defer { scene.cleanup() }
+        let (store, views) = try await launch(scene)
+        let early = try digest(scene, .healthy), late = try digest(scene, .curatedConflictA)
+        #expect(store.record([.init(digest: early, run: run("structure")), .init(digest: late, run: run("structure"))])
+                == [.recorded(attempts: 1), .recorded(attempts: 1)])
+        // Seeded BEFORE the failure: a check the catalog refused during a hold, while the stored rows were known.
+        #expect(await scene.model.catalogStore.holdWrites(reason: "a test job", owner: CatalogWriteHoldOwner()) == .taken)
+        guard case .sessionOnly = views.keep([run("sound", [.minor])], for: early) else { Issue.record("expected session-only"); return }
+        #expect(views.list(for: early).checks.map(\.detector) == ["sound", "structure"], "known: the stored run and this session's")
+        scene.model.catalogStore.releaseWriteHold()
+        if let committer = scene.model.catalogCutover.committer { await committer.repository.close() }
+        #expect(await store.load() != nil && !views.isKnown)
+        // Only this session's own measurement is still a fact.
+        #expect(views.list(for: early).checks.map(\.detector) == ["sound"], "the stored row from before the failure is not shown as known")
+        let earlyCell = CatalogIssuesCellModel(store: views, digest: early, card: nil, fileSizeBytes: 0)
+        #expect(earlyCell.dot == .yellow && earlyCell.text == "1")
+        // AFTER the failure: a re-check that could not finish, refused by the keeper.
+        #expect(CatalogIssuesCellModel(store: views, digest: late, card: nil, fileSizeBytes: 0).help == CatalogIssuesCellModel.unknownHelp)
+        guard case .sessionOnly = views.keep([run("structure", outcome: .failed(reason: "timed out"))], for: late) else {
+            Issue.record("expected session-only"); return
+        }
+        let lateCell = CatalogIssuesCellModel(store: views, digest: late, card: nil, fileSizeBytes: 0)
+        #expect(lateCell.dot == nil && lateCell.text == "\u{2014}" && lateCell.help == "Could not be checked",
+                "the grey 'No issues found' of the row read before the failure came back: \(lateCell)")
+        #expect(views.sortKeys.key(for: late) == IssueCell(runs: [run("structure", outcome: .failed(reason: "timed out"))]).sortKey)
+    }
+
     @Test("Codex #409 F3: the cell is the Inspector's list as the Inspector builds it — the record's CURRENT report card included")
     func theCellUsesTheCurrentReportCard() async throws {
         let scene = try CutoverScene.make("issues_column_card"); defer { scene.cleanup() }

@@ -41121,6 +41121,7 @@
       ],
       "tests": [
         "aFailedReloadBlanksTheColumn",
+        "aRefusedRecheckNeverRevivesRowsFromBeforeAFailedReload",
         "cellEqualsTheInspectorsList",
         "dots",
         "fastPathEqualsTheDigestRule",
@@ -41159,6 +41160,7 @@
         "failedIsRetriedThenLeft",
         "goneBetweenTheGateAndTheRead",
         "insideTheDebounceWindow",
+        "nothingIsWrittenDuringAReload",
         "oneAttemptAPass",
         "oneEngine",
         "oneJobThroughTheCenter",
@@ -44046,7 +44048,7 @@
           "reason": "first gauntlet run pending: runs MLX on the GPU in the test host (a few-kilobyte SigLIP built by the test, no weights, no HOME dependence); no MLX suite has run under the Runner's confined home yet \u2014 unblock after one green deep run; runs in the nightly all-tests and coverage passes"
         }
       ],
-      "expected_floor": 4411,
+      "expected_floor": 4413,
       "name": "unit",
       "package_expected_floor": 1404,
       "package_selectors": [

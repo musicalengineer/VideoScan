@@ -157,6 +157,9 @@ final class IssuesBackgroundJob: @MainActor MediaFileOperationJob, MediaFileOper
     var batch = IssueBackfillRules.BatchRule()
     var silenceLimit = 3
     var maxDecodes = AudioDecodeBudget.maxConcurrent
+    /// The stored runs are being read again: what is due is not known until
+    /// that read lands (the store's own flag; a test replaces it).
+    var storeIsReloading: @MainActor () -> Bool
     /// How long a refused store is waited for before the job stops.
     var storeWaitLimit: TimeInterval = 600
     var stallSeconds = StallMonitor.defaultStallThresholdSeconds
@@ -233,6 +236,7 @@ final class IssuesBackgroundJob: @MainActor MediaFileOperationJob, MediaFileOper
     init(store: IssueStore, records: @escaping @MainActor () -> [VideoRecord]) {
         self.store = store
         self.records = records
+        storeIsReloading = { [weak store] in store?.isLoading ?? false }
     }
 
     nonisolated static let realToolsRefusal: @MainActor () -> String? = {
@@ -746,13 +750,15 @@ final class IssuesBackgroundJob: @MainActor MediaFileOperationJob, MediaFileOper
     // MARK: Storing
 
     /// The store can take a batch now: the session may write, and the table
-    /// has been read (while it is being read again after a failure nothing
-    /// is known to be due, and nothing is written).
-    private var storeIsClear: Bool { store.writeRefusal == nil && store.isLoaded }
+    /// has been read and is not being read again (while it is, nothing is
+    /// known to be due, and nothing is written).
+    private var storeIsClear: Bool { storeWaitWords == nil }
 
     private var storeWaitWords: String? {
         if let why = store.writeRefusal { return why }
-        return store.isLoaded ? nil : "the stored results are being read again"
+        // Reopen lets writes through before its reload lands: until it has, `needs` would answer from rows
+        // another writer may have replaced (Codex #410 F3).
+        return store.isLoaded && !storeIsReloading() ? nil : "the stored results are being read again"
     }
 
     private func flushIfDue() {

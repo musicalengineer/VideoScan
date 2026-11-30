@@ -173,6 +173,13 @@ final class IssueStore: ObservableObject, IssueRunStoring {
     /// True once a whole-table snapshot has been applied since the last
     /// attach, and no later read of the table has failed.
     private(set) var isLoaded = false
+    /// True while a read of the table is in flight (a launch's load, a
+    /// reload after Catalog ▸ Reopen or an unconfirmed commit): set the
+    /// moment the load is started, cleared when the NEWEST load has ended.
+    /// While it is true the projection may be older than the table — a
+    /// writer that decides by `needs` waits (Codex #410 F3).
+    private(set) var isLoading = false
+    private var loadNumber = 0
     /// IssueRunStoring: whether an empty answer means "not checked". False
     /// while the attached catalog's table has not been read, or could not
     /// be. With NO catalog behind the store (a launch on catalog.json) there
@@ -248,9 +255,14 @@ final class IssueStore: ObservableObject, IssueRunStoring {
     /// the new one.
     private func startLoad() -> Task<String?, Never> {
         loadTask?.cancel()
+        loadNumber &+= 1
+        let mine = loadNumber
+        isLoading = true
         let task = Task { [weak self] () -> String? in
             guard let self else { return Self.superseded }
-            return await self.readTable()
+            let words = await self.readTable()
+            if self.loadNumber == mine { self.isLoading = false }     // a superseded load leaves the flag to its successor
+            return words
         }
         loadTask = task
         return task

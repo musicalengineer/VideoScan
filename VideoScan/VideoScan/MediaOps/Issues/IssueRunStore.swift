@@ -24,11 +24,13 @@
 // the keeper refuses a file's runs (a viewer or read-only session, a write
 // hold, a content the catalog does not hold yet) the check is kept in
 // `unsaved` — session memory, this run only — and `keep` says so with the
-// keeper's words, so the job can say it once. `unsaved` is first seeded with
-// what the keeper holds for that content, so the one replacement rule is
-// applied against the STORED answers: a failed run shown for this session
-// never hides a stored good one. A later successful store drops the
-// content's unsaved entry.
+// keeper's words, so the job can say it once. `unsaved` holds ONLY this
+// session's own runs; when the content is read they are laid over what the
+// keeper holds by the one replacement rule (`SessionIssueRuns.merged`), so a
+// failed run shown for this session never hides a stored good one — and
+// when the keeper does NOT know what is stored (a reload failed) nothing it
+// still holds is mixed in (Codex #410 F2). A later successful store drops
+// the content's unsaved entry.
 //
 // TRUTH (rule 1): a lookup answers only for the digest the caller holds NOW
 // — a file whose bytes changed has another digest and reads "Not checked
@@ -123,6 +125,21 @@ final class SessionIssueRuns: IssueRunStoring {
 
     /// Whether anything is held for `digest`. O(1).
     func holds(_ digest: String) -> Bool { byDigest[digest.lowercased()] != nil }
+
+    /// `own` runs laid over `stored` ones by the ONE replacement rule (a run
+    /// that failed never hides a good answer of the same version; an older
+    /// detector's run never hides a newer one), in detector order. Pure.
+    static func merged(stored: [DetectorRun], own: [DetectorRun]) -> [DetectorRun] {
+        var held: [String: DetectorRun] = [:]
+        for run in stored { held[run.detector] = run }
+        for run in own {
+            let earlier = held[run.detector]
+            guard IssueRunNeed.replacement(storedVersion: earlier?.version, storedFailed: earlier.map(failed) ?? false,
+                                           newVersion: run.version, newFailed: failed(run)) == .store else { continue }
+            held[run.detector] = run
+        }
+        return held.values.sorted { $0.detector < $1.detector }
+    }
 
     /// Every digest held (at most `cap`).
     var digests: [String] { order }
@@ -240,7 +257,11 @@ final class IssueRunStore: ObservableObject {
     func runs(for digest: String?) -> [DetectorRun] {
         guard let digest, !digest.isEmpty else { return [] }
         let key = digest.lowercased()
-        return unsaved.holds(key) ? unsaved.runs(for: key) : keeper.runs(for: digest)
+        guard unsaved.holds(key) else { return keeper.runs(for: digest) }
+        // This session's own runs, over what is stored WHILE that is known. When the keeper does not know
+        // what is stored (a reload failed), the rows it still holds are not mixed in: only what was
+        // measured here is shown as a fact (Codex #410 F2).
+        return SessionIssueRuns.merged(stored: keeper.isKnown ? keeper.runs(for: digest) : [], own: unsaved.runs(for: key))
     }
 
     /// The list a view shows for the file's current digest.
@@ -255,8 +276,8 @@ final class IssueRunStore: ObservableObject {
         let key = digest.lowercased()
         defer { revision &+= 1 }
         if let why = keeper.set(runs, for: digest) {
-            // Seeded with what is stored, so the replacement rule is applied against the stored answers.
-            if !unsaved.holds(key) { unsaved.set(keeper.runs(for: digest), for: key) }
+            // ONLY this session's own runs are held; what is stored is merged in when the content is read
+            // (`runs(for:)`), so the one replacement rule is still applied against the stored answers.
             unsaved.set(runs, for: key)
             // A session-only check sorts as it shows. (A run the keeper TOOK moves its key through the
             // keeper's own row change — `follow` — so a kept write costs no extra lookup here.)

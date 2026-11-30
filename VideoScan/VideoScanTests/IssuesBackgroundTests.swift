@@ -519,6 +519,35 @@ struct IssuesBackgroundJobTests {
         await session.close()
     }
 
+    @Test("Codex #410 F3: nothing is written while the stored runs are being read again — what is due is asked of a projection that is current")
+    func nothingIsWrittenDuringAReload() async throws {
+        let session = try await launch("issues_bg_reload"); defer { session.scene.cleanup() }
+        // The store's own flag: up the moment a reload starts, down when it has landed.
+        session.store.reload()
+        #expect(session.store.isLoading, "a reload in flight is said at once")
+        #expect(await session.store.load() == nil)
+        #expect(!session.store.isLoading)
+        // The pass holds its batch (and its lanes) while a reload is in flight.
+        let before = session.generation
+        let reloading = RequestCounter()                       // 0 = in flight
+        let job = session.job()
+        job.storeIsReloading = { reloading.count < 1 }
+        job.batch = IssueBackfillRules.BatchRule(files: 1, seconds: 3_600)
+        job.start()
+        try await waitUntil { job.subtitle.hasPrefix("Waiting for the catalog") }
+        #expect(job.subtitle.contains("the stored results are being read again"))
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(session.generation == before && session.store.contentCount == 0 && job.batchesWritten == 0)
+        reloading.bump()
+        await job.task?.value
+        #expect(job.totals.checked == job.totals.planned && job.totals.notStored == 0)
+        // The production wiring: a pass asks its own store.
+        let source = try SourceTree.appCode(named: "Issues/IssuesBackgroundJob.swift")
+        #expect(source.contains("storeIsReloading = { [weak store] in store?.isLoading ?? false }"))
+        #expect(source.contains("return store.isLoaded && !storeIsReloading() ? nil"))
+        await session.close()
+    }
+
     @Test("a failed file is retried on later passes up to the attempt limit, then left with its failed row")
     func failedIsRetriedThenLeft() async throws {
         let session = try await launch("issues_bg_retries"); defer { session.scene.cleanup() }
