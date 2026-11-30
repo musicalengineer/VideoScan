@@ -155,15 +155,15 @@ struct SoundGradeJobRulesTests {
         let file = J.file("clip.mov")
         #expect(SoundGradeJob.logLine(file: file, outcome: .graded(F.report(.b, [F.hiss, F.hum])), policy: .default)
                 == "check sound quality: clip.mov \u{2014} grade B \u{2014} \(F.hiss); \(F.hum)"
-                + " [analyzer v1, policy v1, sha256 111111111111]")
+                + " [analyzer v1, policy v2, sha256 111111111111]")
         #expect(SoundGradeJob.logLine(file: file, outcome: .graded(F.report(.a)), policy: .default)
-                == "check sound quality: clip.mov \u{2014} grade A \u{2014} nothing found [analyzer v1, policy v1, sha256 111111111111]")
+                == "check sound quality: clip.mov \u{2014} grade A \u{2014} nothing found [analyzer v1, policy v2, sha256 111111111111]")
         #expect(SoundGradeJob.logLine(file: file, outcome: .graded(F.report(nil, notGraded: .noSound)), policy: .default)
-                == "check sound quality: clip.mov \u{2014} not graded: no sound track [analyzer v1, policy v1, sha256 111111111111]")
+                == "check sound quality: clip.mov \u{2014} not graded: no sound track [analyzer v1, policy v2, sha256 111111111111]")
         #expect(SoundGradeJob.logLine(file: J.file("clip.mov", digest: nil), outcome: .refused("why"), policy: .default)
-                == "check sound quality: clip.mov \u{2014} not checked: why [analyzer v1, policy v1, sha256 -]")
+                == "check sound quality: clip.mov \u{2014} not checked: why [analyzer v1, policy v2, sha256 -]")
         #expect(SoundGradeJob.logLine(file: file, outcome: .failed("ffmpeg said no"), policy: .default)
-                == "check sound quality: clip.mov \u{2014} failed: ffmpeg said no [analyzer v1, policy v1, sha256 111111111111]")
+                == "check sound quality: clip.mov \u{2014} failed: ffmpeg said no [analyzer v1, policy v2, sha256 111111111111]")
     }
 
     @Test("the log line names the report's own analyzer and policy, not today's")
@@ -179,10 +179,10 @@ struct SoundGradeJobRulesTests {
     func plan() {
         let files = ["a.mov", "b.mov", "c.mov", "d.mov", "e.mov"].map { J.file($0) }
         #expect(MediaFileOperationsCenter.soundGradePlan(files: Array(files.prefix(1)), policy: .default)
-                == "sound quality of 1 file(s) \u{2014} a.mov (analyzer v1, policy v1; one decode of the sound each; reads only)")
+                == "sound quality of 1 file(s) \u{2014} a.mov (analyzer v1, policy v2; one decode of the sound each; reads only)")
         #expect(MediaFileOperationsCenter.soundGradePlan(files: files, policy: .default)
                 == "sound quality of 5 file(s) \u{2014} a.mov; b.mov; c.mov; and 2 more"
-                + " (analyzer v1, policy v1; one decode of the sound each; reads only)")
+                + " (analyzer v1, policy v2; one decode of the sound each; reads only)")
     }
 }
 
@@ -205,9 +205,9 @@ struct SoundGradeJobRunTests {
         let report = F.report(.b, [F.hiss, F.hum])
         let (job, _) = await expectingLog(
             .once(.hasPrefix("check sound quality: clip.mov \u{2014} sound quality of 1 file(s) \u{2014} clip.mov"
-                             + " (analyzer v1, policy v1; one decode of the sound each; reads only)")),
+                             + " (analyzer v1, policy v2; one decode of the sound each; reads only)")),
             .once(.hasPrefix("check sound quality: clip.mov \u{2014} grade B \u{2014} \(F.hiss); \(F.hum)"
-                             + " [analyzer v1, policy v1, sha256 111111111111]")),
+                             + " [analyzer v1, policy v2, sha256 111111111111]")),
             .once(.hasPrefix("check sound quality done: clip.mov \u{2014} B: \(F.hiss) (and 1 more)")),
             .never(.contains("left out")),
             .inOrder(.contains("sound quality of 1 file(s)"), .contains("grade B"), .hasPrefix("check sound quality done: "))
@@ -237,7 +237,7 @@ struct SoundGradeJobRunTests {
             "c.mov": .failure(CheckMediaSkip(reason: "the sound could not be decoded to its end")),
             "e.mov": .success(F.report(nil, notGraded: .noSound))]
         let (job, _) = await expectingLog(
-            .exactly(5, .all(.hasPrefix("check sound quality: "), .contains(" [analyzer v1, policy v1, sha256 "))),
+            .exactly(5, .all(.hasPrefix("check sound quality: "), .contains(" [analyzer v1, policy v2, sha256 "))),
             .once(.hasPrefix("check sound quality: c.mov \u{2014} failed: the sound could not be decoded to its end [")),
             .once(.hasPrefix("check sound quality: d.mov \u{2014} not checked: d.mov has no whole-file fingerprint yet")),
             .once(.hasPrefix("check sound quality: e.mov \u{2014} not graded: no sound track [")),

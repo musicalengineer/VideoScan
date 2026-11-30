@@ -21,13 +21,21 @@ private enum Review {
         return SoundSynth.atLevel(out, dBFS: dBFS)
     }
 
-    static func graded(_ x: [Float], rate: Int = SoundSynth.rate, channels: Int = 1)
+    /// A policy that judges a clip of any length: the 12 s rate fixtures test the MEASUREMENT at each rate,
+    /// not policy v2's "30 s of sound before a background is judged".
+    static var anyLength: SoundGradePolicy {
+        var policy = SoundGradePolicy()
+        policy.minJudgeSeconds = 0
+        return policy
+    }
+
+    static func graded(_ x: [Float], rate: Int = SoundSynth.rate, channels: Int = 1, policy: SoundGradePolicy = .default)
         -> (spectrum: SoundSpectrumResult, report: SoundQualityReport) {
         var m = SoundMeasurements(durationSeconds: Double(x.count / channels) / Double(rate), channelCount: channels,
                                   sampleRate: rate, relation: channels == 1 ? .notEnough : .independent)
         let r = SoundFixtures.analyse(x, channels: channels, rate: rate)
         m.adopt(r)
-        return (r, SoundQualityGrader.grade(m))
+        return (r, SoundQualityGrader.grade(m, policy: policy))
     }
 }
 
@@ -35,7 +43,7 @@ struct SoundGradeReviewTests {
 
     // R1 — SoundQualityGrader.swift:121-123 (noiseFloor) with SoundSpectrumTrackers.swift:603-608 (noiseFact):
     // "loudest tenth − quietest tenth" is small for ANY steady sound, and a broadband one is "flat",
-    // so rain / surf / applause / a waterfall is graded C as "Steady hiss".
+    // so rain / surf / applause / a waterfall was graded C as "Steady hiss" (the noise-floor finding's v1 words).
     @Test("steady broadband programme (rain, surf, applause) is not a noise-floor fault",
           arguments: [-25.0, -35.0])
     func steadyBroadbandProgrammeIsNotHiss(dBFS: Double) {
@@ -159,22 +167,26 @@ struct SoundGradeReviewTests {
                                     cutoffHz: 3_500)
     }
 
-    // R2 — the same sound, properly resampled, at every rate: hiss 44 dB under the speech peaks (no
-    // noise finding), 22 dB under (minor) and 12 dB under (major).
+    // R2 — the same sound, properly resampled, at every rate: hiss 44 dB under the speech peaks (no noise
+    // finding), about 16 dB under (minor) and a few dB under (policy v2: steady sound — a fact, no finding).
+    // Judged at any length (see `Review.anyLength`): the fixture is 12 s.
     @Test("the same sound at 8, 16, 22.05, 32, 44.1, 48 and 96 kHz: the same findings, the noise estimate within 3 dB",
-          arguments: [-52.0, -30.0, -20.0])
+          arguments: [-52.0, -24.0, -10.0])
     func sameSoundAtEveryRate(hissDBFS: Double) throws {
         let band = Self.bandLimited(adding: SoundSynth.hiss(seconds: 12, seed: 31, dBFS: hissDBFS))
-        let reference = Review.graded(band)
+        let reference = Review.graded(band, policy: Review.anyLength)
         let expected = try #require(reference.spectrum.noise)
-        #expect(reference.report.findings.map(\.kind) == (hissDBFS < -40 ? [.narrowBandwidth] : [.noiseFloor, .narrowBandwidth]))
+        #expect(reference.report.findings.map(\.kind) == (hissDBFS == -24 ? [.noiseFloor, .narrowBandwidth] : [.narrowBandwidth]),
+                "estimate \(expected.snrDB) dB: \(reference.report.findings.map(\.sentence))")
+        #expect(reference.report.facts.contains { $0.kind == SoundFact.steadySound } == (hissDBFS == -10))
         for rate in Self.rates {
-            let at = Review.graded(SoundSynth.resampled(band, to: rate), rate: rate)
+            let at = Review.graded(SoundSynth.resampled(band, to: rate), rate: rate, policy: Review.anyLength)
             let noise = try #require(at.spectrum.noise)
             #expect(abs(noise.snrDB - expected.snrDB) <= 3, "\(rate) Hz: \(noise.snrDB) dB, 48 kHz \(expected.snrDB) dB")
             #expect(at.report.findings.map(\.kind) == reference.report.findings.map(\.kind),
                     "\(rate) Hz: \(at.report.findings.map(\.sentence))")
             #expect(at.report.findings.map(\.severity) == reference.report.findings.map(\.severity))
+            #expect(at.report.facts.map(\.kind) == reference.report.facts.map(\.kind), "\(rate) Hz: \(at.report.facts)")
             #expect(abs(at.spectrum.soundingSeconds - reference.spectrum.soundingSeconds) <= 0.5,
                     "\(rate) Hz: sounding \(at.spectrum.soundingSeconds) s, 48 kHz \(reference.spectrum.soundingSeconds) s")
             print(String(format: "SoundGrade rates: hiss %.0f dBFS at %d Hz (frame %d): estimate %.1f dB, quiet flatness %.2f, %@",
@@ -242,33 +254,40 @@ struct SoundGradeReviewTests {
         #expect(report.grade == .c && finding.sentence.hasPrefix("Loud harsh noise for 1"), "\(finding.sentence)")
     }
 
-    @Test("hiss under speech is still found when the speech is only as loud as the hiss (a programme stands over it)",
-          arguments: [(20.0, SoundFinding.Severity.minor), (10.0, .major), (0.0, .major)])
-    func hissUnderSpeechIsStillAFloor(under: Double, severity: SoundFinding.Severity) throws {
-        let loud = try #require(SoundFixtures.analyse(SoundFixtures.speech).noise).loudLevelDBFS
-        let mix = SoundSynth.mixed(SoundFixtures.speech, SoundSynth.hiss(seconds: SoundFixtures.seconds, seed: 31, dBFS: loud - under))
+    // R1's other half. Policy v2 (2026-11-30): the fixture is 36 s (a background is judged from 30 s of sound);
+    // noise is minor only; and hiss within 10 dB of the speech peaks leaves no quiet parts — the report says
+    // "steady sound", a fact, where v1 said major. The loud frames still read as programme (not noise-like)
+    // in every case: the loud-flatness gate is not what silences the last two.
+    @Test("hiss under speech: 15 dB under the peaks is a noise-floor finding; 5 and 0 dB under are 'steady sound' (a fact)",
+          arguments: [(15.0, true), (5.0, false), (0.0, false)])
+    func hissUnderSpeechIsStillAFloor(under: Double, found: Bool) throws {
+        let loud = try #require(SoundFixtures.analyse(SoundFixtures.longSpeech).noise).loudLevelDBFS
+        let mix = SoundSynth.mixed(SoundFixtures.longSpeech,
+                                   SoundSynth.hiss(seconds: SoundFixtures.longSeconds, seed: 31, dBFS: loud - under))
         let (spectrum, report) = Review.graded(mix)
-        #expect(report.findings.first { $0.kind == .noiseFloor }?.severity == severity, "\(report.findings.map(\.sentence))")
+        #expect(report.findings.first { $0.kind == .noiseFloor }?.severity == (found ? .minor : nil),
+                "\(report.findings.map(\.sentence))")
+        #expect(report.facts.contains { $0.kind == SoundFact.steadySound } == !found, "\(report.facts)")
         #expect((spectrum.noise?.loudFlatness ?? 1) < 0.4, "loud flatness \(String(describing: spectrum.noise?.loudFlatness))")
     }
 
-    // The review's test-quality item: speech whose pauses are ROOM TONE (pink, about −45 dBFS), not digital
-    // zero. What it reads is pinned as measured, not as wished: the spread between the speech peaks
-    // (−16.7 dBFS) and the tone is 29.1 dB — 0.9 dB inside the 30 dB minor line — and pink noise reads 0.76
-    // flat in the voice band, so the rule calls it "Steady hiss", B. The same speech over tone 5 dB fainter
-    // (34 dB) is A. The 30 / 15 dB numbers are being calibrated on real files and are NOT retuned here; and
-    // flatness cannot tell room tone from hiss (band-limited white hiss reads 0.57–0.94, pink 0.76).
-    @Test("CALIBRATION PIN: speech over pink room tone — 29 dB spread reads B (minor), 34 dB reads A",
-          arguments: [(-45.0, SoundGrade.b), (-50.0, SoundGrade.a)])
+    // The review's test-quality item: speech whose pauses are ROOM TONE (pink), not digital zero. What it
+    // reads is pinned as measured, not as wished. Policy v2 (2026-11-30, from the first corpus survey): the
+    // minor line moved from 30 dB to 20 dB, so the −45 dBFS tone this test pinned as B (29 dB spread) is now
+    // A; a tone at −33 dBFS (about 17 dB under the speech peaks) is B. Pink noise reads 0.76 flat in the
+    // voice band; flatness cannot tell room tone from hiss (band-limited white hiss reads 0.57–0.94). The
+    // fixture is 36 s: a background is judged from 30 s of sound.
+    @Test("CALIBRATION PIN (policy v2): speech over pink room tone — a 29 dB spread reads A, about 17 dB reads B (minor)",
+          arguments: [(-45.0, SoundGrade.a), (-33.0, SoundGrade.b)])
     func speechOverRoomTone(toneDBFS: Double, grade: SoundGrade) throws {
-        let tone = Review.pink(seconds: SoundFixtures.seconds, seed: 5, dBFS: toneDBFS)
-        let (spectrum, report) = Review.graded(SoundSynth.mixed(SoundFixtures.speech, tone))
+        let tone = Review.pink(seconds: SoundFixtures.longSeconds, seed: 5, dBFS: toneDBFS)
+        let (spectrum, report) = Review.graded(SoundSynth.mixed(SoundFixtures.longSpeech, tone))
         let noise = try #require(spectrum.noise)
         print(String(format: "SoundGrade room tone at %.0f dBFS: estimate %.1f dB (quiet %.1f, loud %.1f dBFS), quiet flatness %.2f, loud flatness %.2f — %@",
                      toneDBFS, noise.snrDB, noise.quietLevelDBFS, noise.loudLevelDBFS, noise.quietFlatness,
                      noise.loudFlatness ?? -1, report.sentence))
         #expect(report.grade == grade, "\(report.sentence)")
-        #expect(abs(noise.snrDB - (-16.7 - toneDBFS)) <= 1, "estimate \(noise.snrDB)")
+        #expect(abs(noise.snrDB - (-16.7 - toneDBFS)) <= 1.5, "estimate \(noise.snrDB)")
         #expect(abs(noise.quietFlatness - 0.76) <= 0.05 && (noise.loudFlatness ?? 1) < 0.2)
         #expect(report.findings.map(\.kind) == (grade == .b ? [.noiseFloor] : []))
         #expect(report.findings.allSatisfy { $0.severity == .minor })

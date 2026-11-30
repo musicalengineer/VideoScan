@@ -20,29 +20,33 @@ private func reflectedFields(_ policy: SoundGradePolicy) -> [String: Double] {
 
 struct SoundGradePolicyTests {
 
-    /// Policy v1, exactly (design §4). Change a default or add a field → bump
-    /// `currentVersion` and this table together.
-    static let version1: [String: Double] = [
-        "programmeFloorDBFS": -60, "digitalSilenceDBFS": -90, "minSoundingSeconds": 1,
-        "clipMinorFraction": 0.0001, "clipMajorFraction": 0.01,
+    /// Policy v2, exactly (design §4; 2026-11-30, from the first corpus survey — preliminary). Change a
+    /// default or add a field → bump `currentVersion` and this table together.
+    /// What v2 changed from v1: clipMinorFraction 0.0001 → 0.001; truePeakMinorDBTP 0 → 1; noiseMinorSNRDB
+    /// 30 → 20 and noiseMajorSNRDB removed (noise is minor only); quietMinorLUFS −36 → −50 and quietMajorLUFS
+    /// removed (never major), with quietFactLUFS −36 for the shown fact; and the new minJudgeSeconds,
+    /// noiseSteadyRangeDB, humMinSeconds, breakMinorPerMinute and breakMinorSeconds.
+    static let version2: [String: Double] = [
+        "programmeFloorDBFS": -60, "digitalSilenceDBFS": -90, "minSoundingSeconds": 1, "minJudgeSeconds": 30,
+        "clipMinorFraction": 0.001, "clipMajorFraction": 0.01,
         "humLineMinDB": 20, "humHarmonicMinDB": 10, "humMinPresence": 0.6,
-        "humMinorWithinDB": 30, "humMajorWithinDB": 12,
-        "noisePercentile": 0.10, "noiseMinorSNRDB": 30, "noiseMajorSNRDB": 15, "noiseMinFlatness": 0.4,
+        "humMinorWithinDB": 30, "humMajorWithinDB": 12, "humMinSeconds": 10,
+        "noisePercentile": 0.10, "noiseMinorSNRDB": 20, "noiseSteadyRangeDB": 10, "noiseMinFlatness": 0.4,
         "garbageLoudDBFS": -9, "garbageFlatness": 0.85, "garbageHighBandFraction": 0.5,
         "garbageHighBandHz": 8_000, "garbageMinRunSeconds": 0.5, "garbageMajorSeconds": 2,
         "garbageMajorFraction": 0.05,
         "crackleMinorPerMinute": 5, "crackleMajorPerMinute": 60,
-        "breakMajorPerMinute": 1, "breakMajorSeconds": 2,
+        "breakMinorPerMinute": 0.2, "breakMinorSeconds": 0.5, "breakMajorPerMinute": 1, "breakMajorSeconds": 2,
         "balanceMinorDB": 6, "balanceMajorDB": 12,
         "dcMinorFraction": 0.01, "dcMajorFraction": 0.05,
-        "quietMinorLUFS": -36, "quietMajorLUFS": -50,
-        "truePeakMinorDBTP": 0,
+        "quietFactLUFS": -36, "quietMinorLUFS": -50,
+        "truePeakMinorDBTP": 1,
         "bandwidthNegligibleDB": 50, "narrowBandwidthHz": 5_000,
         "monoCorrelation": 0.98,
-        // Review R1 (before anything was stored, so still version 1): a noise floor needs a programme above
+        // Review R1: a noise floor needs a programme above
         // it; garbage is near full scale or well over the file's own median (and its loud line rose from −20).
         "noiseMaxLoudFlatness": 0.6, "garbageOverMedianDB": 10, "garbageFullScaleDBFS": -6,
-        // Review round 2 (still nothing stored, still version 1): sound that stops. 10 s is the continuity
+        // Review round 2: sound that stops. 10 s is the continuity
         // pass's own stretch length. Rick 2026-11-29: brief silence is tolerated — stretches totalling 2 % of
         // the file or less are a shown fact; over 2 % minor; over half the file major. Every channel, or one side.
         "quietStretchMinSeconds": 10,
@@ -52,14 +56,14 @@ struct SoundGradePolicyTests {
 
     @Test("the default policy is pinned to its version — change a default or add a field, bump the version")
     func pinned() {
-        #expect(SoundGradePolicy.currentVersion == 1)
-        #expect(SoundGradePolicy.default.version == 1)
+        #expect(SoundGradePolicy.currentVersion == 2)
+        #expect(SoundGradePolicy.default.version == 2)
         let actual = reflectedFields(.default)
-        #expect(actual == Self.version1)
-        for (name, value) in actual where Self.version1[name] != value {
-            Issue.record("\(name): default \(value), pinned \(String(describing: Self.version1[name]))")
+        #expect(actual == Self.version2)
+        for (name, value) in actual where Self.version2[name] != value {
+            Issue.record("\(name): default \(value), pinned \(String(describing: Self.version2[name]))")
         }
-        #expect(SoundGradePolicy.default.identity == "v1")
+        #expect(SoundGradePolicy.default.identity == "v2")
     }
 
     @Test("the fields table lists every threshold exactly once (decode, encode and identity walk it)")
@@ -68,7 +72,7 @@ struct SoundGradePolicyTests {
         #expect(Set(names) == Set(reflectedFields(.default).keys))
         #expect(names.count == Set(names).count, "a name twice")
         for field in SoundGradePolicy.fields {
-            #expect(SoundGradePolicy.default[keyPath: field.path] == Self.version1[field.name], "\(field.name)")
+            #expect(SoundGradePolicy.default[keyPath: field.path] == Self.version2[field.name], "\(field.name)")
         }
     }
 
@@ -76,14 +80,14 @@ struct SoundGradePolicyTests {
     func identity() {
         var tuned = SoundGradePolicy()
         tuned.noiseMinorSNRDB = 27
-        #expect(tuned.identity.hasPrefix("v1~"))
+        #expect(tuned.identity.hasPrefix("v2~"))
         #expect(tuned.identity != SoundGradePolicy.default.identity)
         #expect(tuned.identity.contains("27.0"))
         var same = SoundGradePolicy()
         same.noiseMinorSNRDB = 27
         #expect(same.identity == tuned.identity)
         var other = SoundGradePolicy()
-        other.noiseMajorSNRDB = 27
+        other.noiseSteadyRangeDB = 27
         #expect(other.identity != tuned.identity, "the same number in another field is another policy")
         #expect(tuned.identity.split(separator: ",").count == SoundGradePolicy.fields.count)
     }
@@ -91,11 +95,11 @@ struct SoundGradePolicyTests {
     @Test("identity: default values under another version number never pass for that version's defaults")
     func identityOfAnotherVersion() {
         var old = SoundGradePolicy()
-        old.version = 0
-        #expect(old.identity.hasPrefix("v0~"), "this build cannot know version 0's defaults: spell the values out")
+        old.version = 1
+        #expect(old.identity.hasPrefix("v1~"), "this build no longer holds version 1's defaults: spell the values out")
         var future = SoundGradePolicy()
-        future.version = 2
-        #expect(future.identity.hasPrefix("v2~"))
+        future.version = 3
+        #expect(future.identity.hasPrefix("v3~"))
     }
 
     @Test("the policy round-trips through JSON")
@@ -106,19 +110,19 @@ struct SoundGradePolicyTests {
         let back = try JSONDecoder().decode(SoundGradePolicy.self, from: JSONEncoder().encode(p))
         #expect(back == p && back.identity == p.identity)
         let plain = try JSONDecoder().decode(SoundGradePolicy.self, from: JSONEncoder().encode(SoundGradePolicy.default))
-        #expect(plain == .default && plain.identity == "v1")
+        #expect(plain == .default && plain.identity == "v2")
     }
 
     @Test("the JSON carries the version and every field by name")
     func encodedKeys() throws {
         let object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(SoundGradePolicy.default))
         let keys = Set((object as? [String: Any] ?? [:]).keys)
-        #expect(keys == Set(Self.version1.keys).union(["version"]))
+        #expect(keys == Set(Self.version2.keys).union(["version"]))
     }
 
     @Test("decoding JSON that lacks a field keeps that field's default (GH #542's concern)")
     func missingFieldDecodesToDefault() throws {
-        let json = Data(#"{"version":1,"clipMinorFraction":0.5}"#.utf8)
+        let json = Data(#"{"version":2,"clipMinorFraction":0.5}"#.utf8)
         let p = try JSONDecoder().decode(SoundGradePolicy.self, from: json)
         var expected = SoundGradePolicy()
         expected.clipMinorFraction = 0.5
@@ -131,13 +135,22 @@ struct SoundGradePolicyTests {
         // Every single field may be the missing one.
         let full = try JSONSerialization.jsonObject(with: JSONEncoder().encode(SoundGradePolicy.default))
         let all = try #require(full as? [String: Any])
-        for name in Self.version1.keys {
+        for name in Self.version2.keys {
             var partial = all
             partial[name] = nil
             let decoded = try JSONDecoder().decode(SoundGradePolicy.self,
                                                    from: JSONSerialization.data(withJSONObject: partial))
             #expect(decoded == .default, "without \(name)")
         }
+    }
+
+    @Test("a policy written as v1 still decodes: the two fields v2 removed are ignored, and it is not taken for v2's defaults")
+    func version1JSONStillDecodes() throws {
+        let json = Data(#"{"version":1,"noiseMinorSNRDB":30,"noiseMajorSNRDB":15,"quietMinorLUFS":-36,"quietMajorLUFS":-50,"truePeakMinorDBTP":0,"clipMinorFraction":0.0001}"#.utf8)
+        let p = try JSONDecoder().decode(SoundGradePolicy.self, from: json)
+        #expect(p.version == 1 && p.noiseMinorSNRDB == 30 && p.quietMinorLUFS == -36 && p.truePeakMinorDBTP == 0)
+        #expect(p.minJudgeSeconds == 30, "a field v1 did not have keeps this build's default")
+        #expect(p.identity.hasPrefix("v1~") && p.identity != SoundGradePolicy.default.identity)
     }
 
     @Test("an unknown key in the JSON is ignored (a newer build's field)")
@@ -183,7 +196,7 @@ struct SoundGradeReportTests {
         let back = try JSONDecoder().decode(SoundGradeReport.self, from: JSONEncoder().encode(report))
         #expect(back == report)
         #expect(back.analyzerVersion == 1 && SoundGradeReport.currentAnalyzerVersion == 1)
-        #expect(back.policyIdentity == "v1")
+        #expect(back.policyIdentity == "v2")
 
         let bare = SoundGradeReport(policyIdentity: "v1", quality: SoundQualityReport(grade: nil, notGraded: .silent),
                                     analyzedAt: Date(timeIntervalSince1970: 0))
@@ -200,6 +213,10 @@ struct SoundGradeReportTests {
         ])
         #expect(SoundFact.firstTrackOnly == "firstTrackOnly")
         #expect(SoundFact.quietStretches == "quietStretches" && SoundFact.oneSideQuietStretches == "oneSideQuietStretches")
+        // Policy v2's facts: observed, said, not marked down.
+        #expect(SoundFact.quiet == "quiet" && SoundFact.steadySound == "steadySound")
+        #expect(SoundFact.fewDropouts == "fewDropouts" && SoundFact.fewRepeatedBlocks == "fewRepeatedBlocks")
+        #expect(SoundFact.fewTimingJumps == "fewTimingJumps")
         #expect(SoundNotGraded.names.map(\.1) == ["noSound", "silent", "decodeStoppedEarly", "tooShort", "notMeasured"])
         #expect(SoundGrade.allCases.map(\.rawValue) == ["A", "B", "C"])
         // design §7: CHECK (sync IN ('good','suspicious','intermittent','bad','notEnoughEvidence'))

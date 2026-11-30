@@ -208,8 +208,9 @@ public struct SoundFinding: Codable, Sendable, Equatable {
 }
 
 /// A shown fact that is not a fault (dual mono, mono in stereo, only the
-/// first of several sound tracks heard): it never lowers the grade. `kind`
-/// is a plain string so a newer fact still decodes.
+/// first of several sound tracks heard, a brief quiet stretch, a quiet or
+/// steady file, a stray dropout): it never lowers the grade. `kind` is a
+/// plain string so a newer fact still decodes.
 public struct SoundFact: Codable, Sendable, Equatable {
     public static let mono = "mono"
     public static let dualMono = "dualMono"
@@ -221,6 +222,19 @@ public struct SoundFact: Codable, Sendable, Equatable {
     public static let quietStretches = "quietStretches"
     /// One side quiet while the other carries on, 2 % of the file or less in all.
     public static let oneSideQuietStretches = "oneSideQuietStretches"
+
+    // Policy v2 (2026-11-30): observed, said, not marked down.
+    /// Integrated loudness under the policy's `quietFactLUFS` — and not the
+    /// "very quiet" finding: loudness alone is not a fault.
+    public static let quiet = "quiet"
+    /// The loud and quiet tenths are close: a tone, ambience or a music bed
+    /// has no quiet parts to judge a background noise by.
+    public static let steadySound = "steadySound"
+    /// Breaks too few and too short to be a finding (one 33 ms dropout in a
+    /// long file), one kind each; the sentence says where.
+    public static let fewDropouts = "fewDropouts"
+    public static let fewRepeatedBlocks = "fewRepeatedBlocks"
+    public static let fewTimingJumps = "fewTimingJumps"
 
     public var kind: String
     public var sentence: String

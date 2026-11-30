@@ -7,18 +7,34 @@
 // one finding or nothing; it never sees another rule's result. Adding a
 // check later is one more rule in `rules` (and its tracker and tests).
 //
+// POLICY v2 (2026-11-30, from the first corpus survey; preliminary — see
+// SoundGradePolicy.swift): what v1 marked down on ordinary home-video sound
+// is now OBSERVED, SAID AND NOT MARKED DOWN — a shown fact beside the
+// letter: a quiet file, a steady sound with no quiet parts, a stray short
+// break. A fact is made by the same test its rule uses, so a thing is
+// either a finding or a fact, never both.
+//
 // How each boundary is read (pinned by SoundQualityGraderTests):
-//   "> x"  strictly over   — clipping, crackle, DC offset, true peak,
-//                            garbage's share, a break rate, balance's major,
-//                            the quiet stretches' share of the file
-//   "< x"  strictly under  — noise estimate, loudness
+//   "> x"  strictly over   — clipping, crackle, DC offset, true peak (+1 dBTP),
+//                            garbage's share, a break rate (minor and major),
+//                            balance's major, the quiet stretches' share of
+//                            the file
+//   "< x"  strictly under  — the noise estimate against its minor line (20 dB)
+//                            and against the steady line (under 10 dB: steady
+//                            sound, no finding); loudness (−36 LUFS the fact,
+//                            −50 LUFS the finding); a quiet tenth under the
+//                            programme floor (not judged)
 //   "within x dB", "≥ x", "nothing above x" — inclusive: hum, a hum line,
-//                            a 2 s run or break, balance's minor, bandwidth,
-//                            a 10 s quiet stretch
+//                            a 2 s run or break (major), a 0.5 s break
+//                            (minor), "two or more" breaks, balance's minor,
+//                            bandwidth, a 10 s quiet stretch, 30 s of sound
+//                            (noise floor and very quiet are judged), 10 s
+//                            analysed (hum is judged)
 // A rate is "per minute of the file" with the file counted as at least one
-// minute, so a single dropout in a ten-second clip is "any" (minor), not
-// "six a minute" (major).
-// A number that is NaN compares false every way: it makes no finding.
+// minute, so two dropouts in a ten-second clip are "more than one a minute"
+// (major), not "twelve a minute"; one short dropout anywhere is a fact.
+// A number that is NaN compares false every way: it makes no finding (and
+// no fact drawn from a comparison).
 //
 // Not a probability and not a gate (design §1): a ranking aid whose every
 // letter lists the measured facts behind it.
@@ -49,7 +65,8 @@ public enum SoundQualityGrader {
         let findings = found.filter { $0.severity == .major } + found.filter { $0.severity == .minor }
         let grade: SoundGrade = findings.first.map { $0.severity == .major ? .c : .b } ?? .a
         return SoundQualityReport(grade: grade, findings: findings,
-                                  facts: channelFacts(m, policy) + quietFacts(m, policy) + trackFacts(m))
+                                  facts: channelFacts(m, policy) + quietFacts(m, policy) + breakFacts(m, policy)
+                                      + loudnessFacts(m, policy) + steadyFacts(m, policy) + trackFacts(m))
     }
 
     /// The strongest reason first. `!(x > 0)` is also true for NaN.
@@ -108,24 +125,26 @@ public enum SoundQualityGrader {
 
     // MARK: The rules (design §4, one row each)
 
-    /// Clipped runs in > 0.01 % of sounding seconds; > 1 % major.
+    /// Clipped runs in > 0.1 % of sounding seconds; > 1 % major.
     static func clipping(_ m: SoundMeasurements, _ p: SoundGradePolicy) -> SoundFinding? {
         guard let severity = severity(m.clippedSeconds, over: p.clipMinorFraction * m.soundingSeconds,
                                       p.clipMajorFraction * m.soundingSeconds) else { return nil }
         let share = m.clippedSeconds / m.soundingSeconds
         return SoundFinding(
             kind: .clipping, severity: severity,
-            sentence: "Clipped sound for \(SoundWords.seconds(m.clippedSeconds)) in all (\(SoundWords.percent(share)) of the sound)",
-            evidence: [SoundEvidence("Clipped", SoundWords.seconds(m.clippedSeconds)),
+            sentence: "Clipped sound for \(SoundWords.length(m.clippedSeconds)) in all (\(SoundWords.percent(share)) of the sound)",
+            evidence: [SoundEvidence("Clipped", SoundWords.length(m.clippedSeconds)),
                        SoundEvidence("Share of the sound", SoundWords.percent(share)),
                        SoundEvidence("Clipped runs", "\(m.clipping.count)")],
             whereSeconds: whereHeard(m.clipping.firstSeconds))
     }
 
     /// A hum line ≥ 20 dB over its neighbours, steady, within 30 dB of the
-    /// programme; within 12 dB major.
+    /// programme; within 12 dB major. Not judged on under 10 s of analysed
+    /// sound: too short to resolve a mains line.
     static func hum(_ m: SoundMeasurements, _ p: SoundGradePolicy) -> SoundFinding? {
-        guard let hum = m.spectrum?.hum, hum.lineDB >= p.humLineMinDB, hum.presentFraction >= p.humMinPresence,
+        guard let spectrum = m.spectrum, spectrum.analyzedSeconds >= p.humMinSeconds, let hum = spectrum.hum,
+              hum.lineDB >= p.humLineMinDB, hum.presentFraction >= p.humMinPresence,
               hum.underProgrammeDB <= p.humMinorWithinDB else { return nil }
         let span = hum.presentFraction >= 0.9 ? "through the whole file"
                                               : "in about \(SoundWords.whole(hum.presentFraction * 100)) % of the file"
@@ -141,24 +160,47 @@ public enum SoundQualityGrader {
                 + SoundWords.channelEvidence(hum.channel, m))
     }
 
-    /// Signal-to-noise estimate < 30 dB, the quiet frames noise-like; < 15 dB major.
+    /// The noise estimate, when there is something to judge a background by:
+    /// 30 s of sound or more (the quiet tenth and the loud tenth of a short
+    /// clip are a handful of frames each), and a quiet tenth that is itself
+    /// sound — under the programme floor it is a gap, not a background.
+    static func judgedNoise(_ m: SoundMeasurements, _ p: SoundGradePolicy) -> SoundNoiseFloor? {
+        guard let noise = m.spectrum?.noise, m.soundingSeconds >= p.minJudgeSeconds,
+              noise.quietLevelDBFS >= p.programmeFloorDBFS else { return nil }
+        return noise
+    }
+
+    /// Signal-to-noise estimate < 20 dB, the quiet frames noise-like. MINOR
+    /// ONLY (policy v2): no example of sound spoiled by hiss has been heard
+    /// yet, so there is no major tier until one is.
     /// A noise floor needs a programme above it: when the loud frames are
-    /// noise-like too, the sound IS noise (rain, surf, applause) — any steady
-    /// sound has its loudest tenth close to its quietest — and there is no
-    /// finding. A row with no loud flatness recorded is judged without it.
+    /// noise-like too, the sound IS noise (rain, surf, applause) and there
+    /// is no finding. And it needs quiet parts: an estimate under 10 dB is
+    /// steady sound (`steadyFacts`), not a floor. A row with no loud
+    /// flatness recorded is judged without it.
     static func noiseFloor(_ m: SoundMeasurements, _ p: SoundGradePolicy) -> SoundFinding? {
-        guard let noise = m.spectrum?.noise, noise.quietFlatness >= p.noiseMinFlatness,
-              !((noise.loudFlatness ?? 0) >= p.noiseMaxLoudFlatness),
-              let severity = severity(-noise.snrDB, over: -p.noiseMinorSNRDB, -p.noiseMajorSNRDB) else { return nil }
+        guard let noise = judgedNoise(m, p), noise.snrDB >= p.noiseSteadyRangeDB, noise.snrDB < p.noiseMinorSNRDB,
+              noise.quietFlatness >= p.noiseMinFlatness,
+              !((noise.loudFlatness ?? 0) >= p.noiseMaxLoudFlatness) else { return nil }
         return SoundFinding(
-            kind: .noiseFloor, severity: severity,
-            sentence: "Steady hiss: the quiet parts are only \(SoundWords.whole(noise.snrDB)) dB under the loud parts",
+            kind: .noiseFloor, severity: .minor,
+            sentence: "Background noise: the quiet parts are only \(SoundWords.whole(noise.snrDB)) dB under the loud parts",
             evidence: [SoundEvidence("Signal-to-noise estimate", SoundWords.dB(noise.snrDB)),
                        SoundEvidence("Quietest tenth", SoundWords.level(noise.quietLevelDBFS, "dBFS")),
                        SoundEvidence("Loudest tenth", SoundWords.level(noise.loudLevelDBFS, "dBFS")),
                        SoundEvidence("Flatness of the quiet parts", String(format: "%.2f", noise.quietFlatness))]
                 + (noise.loudFlatness.map { [SoundEvidence("Flatness of the loud parts", String(format: "%.2f", $0))] } ?? [])
                 + SoundWords.channelEvidence(noise.channel, m))
+    }
+
+    /// Steady sound — the loud tenth under 10 dB over the quiet tenth: a
+    /// tone, ambience, a music bed. Whatever its spectrum, it has no quiet
+    /// parts to judge a background by, and the report says so instead of
+    /// staying silent about a check it could not make.
+    static func steadyFacts(_ m: SoundMeasurements, _ p: SoundGradePolicy) -> [SoundFact] {
+        guard let noise = judgedNoise(m, p), noise.snrDB < p.noiseSteadyRangeDB else { return [] }
+        return [SoundFact(kind: SoundFact.steadySound,
+                          sentence: "Steady sound throughout: no quiet parts to judge the background noise by")]
     }
 
     /// ≥ 2 s loud and flat or top-heavy, or > 5 % of sounding time: major. No minor.
@@ -192,19 +234,44 @@ public enum SoundQualityGrader {
             whereSeconds: whereHeard(m.clicks.firstSeconds))
     }
 
-    /// Dropouts, repeated blocks, timing jumps — each on its own count: any
-    /// is minor; more than one a minute, or one of 2 s or longer, major.
+    /// How bad one kind of break is, on its own count. Major: more than one
+    /// a minute, or one of 2 s or longer. Minor: two or more AND more than
+    /// 0.2 a minute, or one of 0.5 s or longer. nil: fewer and shorter than
+    /// that (one 33 ms dropout, the 5 ms jump of a camera pause point) — a
+    /// shown fact (`breakFacts`).
+    static func breakSeverity(_ events: SoundEvents, _ m: SoundMeasurements, _ p: SoundGradePolicy) -> SoundFinding.Severity? {
+        let count = Double(events.count), minutes = minutes(m)
+        if count > p.breakMajorPerMinute * minutes || events.longestSeconds >= p.breakMajorSeconds { return .major }
+        let several = events.count >= 2 && count > p.breakMinorPerMinute * minutes
+        return several || events.longestSeconds >= p.breakMinorSeconds ? .minor : nil
+    }
+
+    /// "3 dropouts to silence, the longest 40 ms" — the finding's words and the fact's.
+    static func breakSentence(_ events: SoundEvents, _ words: SoundBreakWords) -> String {
+        let longest = events.longestSeconds > 0 ? ", the longest \(SoundWords.length(events.longestSeconds))" : ""
+        return "\(events.count) \(events.count == 1 ? words.one : words.many)\(longest)"
+    }
+
+    /// Dropouts, repeated blocks, timing jumps — each on its own count (see `breakSeverity`).
     static func breaks(_ m: SoundMeasurements, _ p: SoundGradePolicy, _ words: SoundBreakWords) -> SoundFinding? {
         let events = m[keyPath: words.path]
-        guard events.count >= 1 else { return nil }
-        let major = Double(events.count) > p.breakMajorPerMinute * minutes(m) || events.longestSeconds >= p.breakMajorSeconds
-        let longest = events.longestSeconds > 0 ? ", the longest \(SoundWords.length(events.longestSeconds))" : ""
+        guard events.count >= 1, let severity = breakSeverity(events, m, p) else { return nil }
         return SoundFinding(
-            kind: words.kind, severity: major ? .major : .minor,
-            sentence: "\(events.count) \(events.count == 1 ? words.one : words.many)\(longest)",
+            kind: words.kind, severity: severity, sentence: breakSentence(events, words),
             evidence: [SoundEvidence("Count", "\(events.count)"),
                        SoundEvidence("Longest", SoundWords.length(events.longestSeconds))],
             whereSeconds: whereHeard(events.firstSeconds))
+    }
+
+    /// The breaks that are heard but are no finding: the same sentence plus
+    /// where ("1 dropout to silence, the longest 33 ms, at 12:03") — a fact
+    /// has no `where` of its own, so the place is in the words.
+    static func breakFacts(_ m: SoundMeasurements, _ p: SoundGradePolicy) -> [SoundFact] {
+        [SoundBreakWords.dropouts, .repeatedBlocks, .timingJumps].compactMap { words in
+            let events = m[keyPath: words.path]
+            guard events.count >= 1, breakSeverity(events, m, p) == nil else { return nil }
+            return SoundFact(kind: words.fact, sentence: breakSentence(events, words) + SoundWords.at(events.firstSeconds))
+        }
     }
 
     // MARK: Sound that stops (three tiers — Rick 2026-11-29)
@@ -352,16 +419,26 @@ public enum SoundQualityGrader {
                                 + SoundWords.channelEvidence(worst, m))
     }
 
-    /// Integrated loudness < −36 LUFS; < −50 major.
+    /// Integrated loudness < −50 LUFS on a file with 30 s of sound or more.
+    /// Minor; never major. Loudness alone is not a fault (the corpus median
+    /// is −33 LUFS): anything less is at most the `quiet` fact.
     static func veryQuiet(_ m: SoundMeasurements, _ p: SoundGradePolicy) -> SoundFinding? {
-        guard let loudness = m.integratedLUFS,
-              let severity = severity(-loudness, over: -p.quietMinorLUFS, -p.quietMajorLUFS) else { return nil }
-        return SoundFinding(kind: .veryQuiet, severity: severity,
+        guard let loudness = m.integratedLUFS, loudness < p.quietMinorLUFS, m.soundingSeconds >= p.minJudgeSeconds
+        else { return nil }
+        return SoundFinding(kind: .veryQuiet, severity: .minor,
                             sentence: "Very quiet: \(SoundWords.level(loudness, "LUFS"))",
                             evidence: [SoundEvidence("Integrated loudness", SoundWords.level(loudness, "LUFS"))])
     }
 
-    /// True peak > 0 dBTP. Minor; never major.
+    /// Integrated loudness < −36 LUFS that is not the finding above: said
+    /// ("Quiet: −44.1 LUFS"), never graded.
+    static func loudnessFacts(_ m: SoundMeasurements, _ p: SoundGradePolicy) -> [SoundFact] {
+        guard let loudness = m.integratedLUFS, loudness < p.quietFactLUFS, veryQuiet(m, p) == nil else { return [] }
+        return [SoundFact(kind: SoundFact.quiet, sentence: "Quiet: \(SoundWords.level(loudness, "LUFS"))")]
+    }
+
+    /// True peak > +1 dBTP (an over under 1 dB is ordinary decoder
+    /// overshoot). Minor; never major.
     static func overFullScale(_ m: SoundMeasurements, _ p: SoundGradePolicy) -> SoundFinding? {
         guard let peak = m.truePeakDBTP, peak > p.truePeakMinorDBTP else { return nil }
         let text = String(format: "%+.1f dBTP", peak)
@@ -379,18 +456,22 @@ public enum SoundQualityGrader {
     }
 }
 
-/// The three break kinds differ only in their field and their nouns.
+/// The three break kinds differ only in their field, their nouns and the
+/// name of the fact they make when they are too few to be a finding.
 struct SoundBreakWords: Sendable {
     let kind: SoundFindingKind
+    /// The `SoundFact.kind` of the tolerated tier.
+    let fact: String
     let path: KeyPath<SoundMeasurements, SoundEvents> & Sendable
     let one: String
     let many: String
 
-    static let dropouts = SoundBreakWords(kind: .dropouts, path: \.dropouts, one: "dropout to silence",
-                                          many: "dropouts to silence")
-    static let repeatedBlocks = SoundBreakWords(kind: .repeatedBlocks, path: \.repeatedBlocks,
+    static let dropouts = SoundBreakWords(kind: .dropouts, fact: SoundFact.fewDropouts, path: \.dropouts,
+                                          one: "dropout to silence", many: "dropouts to silence")
+    static let repeatedBlocks = SoundBreakWords(kind: .repeatedBlocks, fact: SoundFact.fewRepeatedBlocks,
+                                                path: \.repeatedBlocks,
                                                 one: "replayed stretch of sound", many: "replayed stretches of sound")
-    static let timingJumps = SoundBreakWords(kind: .timingJumps, path: \.timingJumps,
+    static let timingJumps = SoundBreakWords(kind: .timingJumps, fact: SoundFact.fewTimingJumps, path: \.timingJumps,
                                              one: "jump in the sound's timing", many: "jumps in the sound's timing")
 }
 
@@ -437,6 +518,12 @@ enum SoundWords {
          SoundEvidence("Longest", wholeSeconds(quiet.longestSeconds)),
          SoundEvidence("In all", wholeSeconds(quiet.totalSeconds)),
          SoundEvidence("Share of the file", percent(quiet.totalSeconds / m.durationSeconds))]
+    }
+
+    /// ", at 12:03" / ", at 1:01, 5:00" — where the first few were heard
+    /// (the trackers keep the first five); "" when no time was kept.
+    static func at(_ seconds: [Double]) -> String {
+        seconds.isEmpty ? "" : ", at " + seconds.map(clock).joined(separator: ", ")
     }
 
     /// "40 ms" under a second, "2.5 s" from there.
