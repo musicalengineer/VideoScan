@@ -179,6 +179,7 @@ extension ArchiveAngelCandidate {
         // Rules v17: the ONE issues standing (ArchiveReadiness), O(1) — the
         // same list the Inspector shows for this record now.
         c.issues = ArchiveReadiness.issuesStanding(of: r, store: issues)
+        c.contentDigest = CatalogCommit.digest(of: r)
         return c
     }
 

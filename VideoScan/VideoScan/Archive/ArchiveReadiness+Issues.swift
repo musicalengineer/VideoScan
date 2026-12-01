@@ -53,9 +53,11 @@ extension ArchiveReadiness {
         /// Every detector that ran looked, and none found an issue.
         case none
         /// Minor issues only (worst first). Never stops a pick.
-        case minorOnly([IssueLine])
+        /// `couldNotCheck`: detectors that could not finish beside the ones
+        /// that found these — the answer is then INCOMPLETE (Codex #411 F2).
+        case minorOnly([IssueLine], couldNotCheck: [String] = [])
         /// At least one significant or broken issue; `issues` worst first.
-        case flawed(worst: IssueSeverity, issues: [IssueLine])
+        case flawed(worst: IssueSeverity, issues: [IssueLine], couldNotCheck: [String] = [])
         /// A detector looked and found no issue, but another could not
         /// check: not evidence of a clean file, never of a flawed one.
         case partlyChecked(couldNotCheck: [String])
@@ -78,7 +80,7 @@ extension ArchiveReadiness {
         /// The issues found (not notes), worst first; empty for every other case.
         var lines: [IssueLine] {
             switch self {
-            case .minorOnly(let lines), .flawed(_, let lines): return lines
+            case .minorOnly(let lines, _), .flawed(_, let lines, _): return lines
             case .none, .partlyChecked, .couldNotCheck, .notChecked, .unknown: return []
             }
         }
@@ -105,7 +107,7 @@ extension ArchiveReadiness {
             case .none: return 0
             case .minorOnly: return 1
             case .partlyChecked, .couldNotCheck, .notChecked, .unknown: return 2
-            case .flawed(let worst, _): return worst == .broken ? 4 : 3
+            case .flawed(let worst, _, _): return worst == .broken ? 4 : 3
             }
         }
 
@@ -115,12 +117,24 @@ extension ArchiveReadiness {
         /// after a checked clean copy and before a flawed one".
         var sortKey: Int { tier * 1_000 + min(lines.count, 999) }
 
-        /// A checked copy whose standing is strictly cleaner than a FLAWED
-        /// `other` — what makes `other` "not recommended". Not checked,
-        /// partly checked and unknown are never cleaner than anything; only
-        /// a flawed file has a cleaner copy.
+        /// The detectors that could not finish beside an answer that found
+        /// issues (or found none, for `partlyChecked` / `couldNotCheck`).
+        var couldNotCheck: [String] {
+            switch self {
+            case .minorOnly(_, let names), .flawed(_, _, let names), .partlyChecked(let names), .couldNotCheck(let names):
+                return names
+            case .none, .notChecked, .unknown: return []
+            }
+        }
+
+        /// A COMPLETE checked copy whose standing is strictly cleaner than a
+        /// FLAWED `other` — what makes `other` "not recommended". Only an
+        /// answer every detector finished is a witness (Codex #411 F2: minor
+        /// structure beside a sound check that failed never established that
+        /// its sound is better). Not checked, partly checked and unknown are
+        /// never cleaner than anything; only a flawed file has a cleaner copy.
         func isCleaner(than other: IssuesStanding) -> Bool {
-            guard other.isFlawed, tier != 2 else { return false }
+            guard other.isFlawed, tier != 2, couldNotCheck.isEmpty else { return false }
             return tier < other.tier
         }
 
@@ -129,7 +143,7 @@ extension ArchiveReadiness {
             switch self {
             case .none: return "none"
             case .minorOnly: return "minor"
-            case .flawed(let worst, _): return worst == .broken ? "broken" : "significant"
+            case .flawed(let worst, _, _): return worst == .broken ? "broken" : "significant"
             case .partlyChecked: return "partlyChecked"
             case .couldNotCheck: return "couldNotCheck"
             case .notChecked: return "notChecked"
@@ -154,9 +168,9 @@ extension ArchiveReadiness {
         switch list.worst {
         case .broken?, .significant?:
             // An issue found is evidence, whatever another detector could not do.
-            return .flawed(worst: list.worst ?? .significant, issues: lines)
+            return .flawed(worst: list.worst ?? .significant, issues: lines, couldNotCheck: list.couldNotCheck)
         case .minor?:
-            return .minorOnly(lines)
+            return .minorOnly(lines, couldNotCheck: list.couldNotCheck)
         case .note?, nil:
             // Nothing found. "None" only when every detector that ran looked;
             // one that could not finish (or nothing that looked) is not

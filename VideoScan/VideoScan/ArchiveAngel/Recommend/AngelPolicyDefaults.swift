@@ -489,15 +489,17 @@ enum AngelPolicyDefaults {
         note: "A broken encode (over 1 Gbit/s) needs a look, not a promote",
         line: absurdBitrateLine)
 
-    /// Rules v17 (DECISIONS 2026-11-30): a significant or broken file the
-    /// Angel would recommend at all — the only copy, or no cleaner copy is
-    /// connected — is "Worth a look", never "Ready": its issues are in its
-    /// evidence, in words, with the fix where there is one.
+    /// Rules v17 (DECISIONS 2026-11-30): a significant or broken file that
+    /// passed the floors — the only copy, or no cleaner copy is connected
+    /// and recommended — is "Worth a look", never "Ready" and never "Not
+    /// now", whatever its grade ("the only copy, however flawed, is shown
+    /// under Worth a look … never silently dropped"; Codex #411 F5): its
+    /// issues are in its evidence, in words, with the fix where there is one.
     static let flawedIssues = ["significant", "broken"]
     static let flawedLine = "Flawed — read its issues before you archive it"
     static let flawedClass = AngelClassRule(
         .worthALook,
-        when: [recommendedAtAll, .init(field: .issues, op: .in, value: .strings(flawedIssues))],
+        when: [.init(field: .issues, op: .in, value: .strings(flawedIssues))],
         note: "A significant or broken file is worth a look, never Ready (DECISIONS 2026-11-30)",
         line: flawedLine)
 

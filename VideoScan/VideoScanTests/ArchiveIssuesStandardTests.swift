@@ -96,13 +96,13 @@ struct ArchiveReadinessIssuesStandingTests {
         #expect(F.standing([F.run()], known: false) == .unknown, "not known means nothing is claimed")
         #expect(F.clean == .none)
         #expect(F.standing([F.run([F.issue(.note, "Recorded in mono")])]) == .none, "a note is a fact, not an issue")
-        guard case .minorOnly(let minors) = F.standing([F.run([F.issue(.minor, F.minorA), F.issue(.minor, F.minorB)])]) else {
+        guard case .minorOnly(let minors, _) = F.standing([F.run([F.issue(.minor, F.minorA), F.issue(.minor, F.minorB)])]) else {
             Issue.record("minor only"); return
         }
         #expect(minors.map(\.sentence) == [F.minorA, F.minorB])
         #expect(F.flawedSignificant == .flawed(worst: .significant, issues: [
             .init(severity: .significant, sentence: F.significant, fix: nil, isPreliminary: true)]))
-        guard case .flawed(let worst, let issues) = F.standing([F.run([F.issue(.minor, F.minorA), F.issue(.broken, F.broken)])]) else {
+        guard case .flawed(let worst, let issues, _) = F.standing([F.run([F.issue(.minor, F.minorA), F.issue(.broken, F.broken)])]) else {
             Issue.record("flawed"); return
         }
         #expect(worst == .broken)
@@ -145,7 +145,7 @@ struct ArchiveReadinessIssuesStandingTests {
     func truth() {
         let runs = [F.run([F.issue(.minor, F.minorB)]), F.run(IssueDetectors.sound, [F.issue(.significant, F.oneSided, fix: "Balance Audio")])]
         let list = IssueList(runs: runs)
-        guard case .flawed(_, let lines) = F.standing(runs) else { Issue.record("flawed"); return }
+        guard case .flawed(_, let lines, _) = F.standing(runs) else { Issue.record("flawed"); return }
         #expect(lines.map(\.sentence) == list.issues.map(\.issue.sentence))
         #expect(lines.map(\.severity) == list.issues.map(\.issue.severity))
         #expect(lines.allSatisfy(\.isPreliminary) == list.isPreliminary)
@@ -425,5 +425,81 @@ struct ArchiveAngelIssuesScaleTests {
         #expect(picked == 10)
         #expect(cleanerMarked > 9_000, "most flawed files have a clean twin in their group (\(cleanerMarked))")
         #expect(elapsed < PerformanceLane.debugCeiling(.seconds(4)), "100k in \(elapsed) (\(PerformanceLane.loadDescription()))")
+    }
+}
+
+// MARK: - Codex #411 (2026-11-30): the pins, red first
+
+@Suite("Issues standard — Codex #411 pins: no false cleaner copy, no silent drop")
+struct ArchiveAngelIssuesCodex411Tests {
+
+    let policy = AngelRecommendationPolicy.builtIn
+
+    private func marked(_ cs: [ArchiveAngelCandidate]) -> [ArchiveAngelCandidate] {
+        var cs = cs
+        S.markCleanerCopies(&cs, policy: policy, now: F.when)
+        return cs
+    }
+
+    private func classify(_ cs: [ArchiveAngelCandidate]) -> [ArchiveAngelRecommendationClass] {
+        var evidence: [UUID: ArchiveAngelEvidenceRecord] = [:]
+        for c in cs {
+            switch S.verdict(c, policy: policy, now: F.when) {
+            case .eligible(let score, let lines):
+                evidence[c.id] = .init(score: score, lines: lines, rejection: nil, useCount: 0, lastUsed: nil,
+                                       computedAt: F.when, bands: policy.grades)
+            case .rejected(let r):
+                evidence[c.id] = .init(score: 0, lines: [], rejection: r, useCount: 0, lastUsed: nil, computedAt: F.when)
+            }
+        }
+        return ArchiveAngelRecommendations.classify(cs, evidence: evidence, rules: policy.recommend, now: F.when).verdicts.map(\.kind)
+    }
+
+    @Test("F2: a copy whose sound could not be checked is no witness — minor structure + failed sound never makes another copy 'not recommended'")
+    func incompleteAnswerIsNoWitness() {
+        let incomplete = F.standing([F.run([F.issue(.minor, F.minorA)]),
+                                     F.run(IssueDetectors.sound, outcome: .failed(reason: "the drive did not answer"))])
+        #expect(incomplete == .minorOnly([.init(severity: .minor, sentence: F.minorA, fix: nil, isPreliminary: true)],
+                                         couldNotCheck: ["sound"]))
+        #expect(!incomplete.isCleaner(than: F.flawedSignificant), "it never established that its sound is better")
+        let fg = UUID()
+        let cs = marked([F.candidate("orig.mov", issues: F.flawedSignificant, footage: fg, rank: 0),
+                         F.candidate("export.mp4", issues: incomplete, footage: fg, rank: 1)])
+        #expect(cs[0].cleanerCopy == nil)
+        guard case .eligible = S.verdict(cs[0], policy: policy, now: F.when) else { Issue.record("not rejected"); return }
+    }
+
+    @Test("F3: the same bytes are never each other's cleaner copy, whatever one record's report card says")
+    func sameContentIsNeverACleanerCopy() {
+        let g = UUID(), digest = String(repeating: "a", count: 64)
+        var flawed = F.candidate("a.mov", issues: F.flawedSignificant, group: g)
+        var twin = F.candidate("b.mov", issues: .none, group: g)
+        flawed.contentDigest = digest
+        twin.contentDigest = digest
+        let cs = marked([flawed, twin])
+        #expect(cs[0].cleanerCopy == nil, "one content, one set of issues: the card overlay is not a second recording")
+        #expect(cs[1].issues == F.flawedSignificant, "one content, one standing: the twin is never Ready for bytes known flawed")
+        guard case .eligible = S.verdict(cs[0], policy: policy, now: F.when) else { Issue.record("not rejected"); return }
+        // A different digest is a different file: then the rule applies.
+        var other = twin
+        other.contentDigest = String(repeating: "b", count: 64)
+        #expect(marked([flawed, other])[0].cleanerCopy?.filename == "b.mov")
+    }
+
+    @Test("F4: a name-and-length lookalike is not the same recording — the issue order never makes it 'Another copy'")
+    func lookalikesDoNotCompeteOnIssues() {
+        var flawed = F.candidate("00000.MTS", issues: F.flawedSignificant)
+        flawed.starRating = 3
+        let clean = F.candidate("00000.MTS", issues: .none, stars: 2)
+        let kinds = classify(marked([flawed, clean]))
+        #expect(kinds[0] == .worthALook, "\(kinds)")
+    }
+
+    @Test("F5: the only copy, however flawed and whatever its grade, is Worth a look — never Not now, never Ready")
+    func unstarredOnlyCopyIsWorthALook() {
+        let only = marked([F.candidate("only.mov", issues: F.flawedBroken, stars: 0)])
+        #expect(classify(only) == [.worthALook])
+        let clean = marked([F.candidate("only.mov", issues: .none, stars: 0)])
+        #expect(classify(clean) == [.notNow], "issues never promote a clean file")
     }
 }

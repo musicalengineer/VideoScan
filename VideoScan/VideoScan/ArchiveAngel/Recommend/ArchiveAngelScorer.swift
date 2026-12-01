@@ -152,6 +152,10 @@ struct ArchiveAngelCandidate: Sendable, Equatable, Identifiable {
     /// Likely or stronger). Set by `markCleanerCopies` (one O(n) set pass);
     /// nil when there is none or the pass has not run.
     var cleanerCopy: ArchiveAngelCleanerCopy?
+    /// Rules v17: the record's whole-file SHA-256 (identity, rule 6) — two
+    /// records with the same digest are the SAME bytes, never each other's
+    /// "cleaner copy" (Codex #411 F3). nil = not fingerprinted.
+    var contentDigest: String?
     /// Rules v17: the set pass found other copies of this recording (true),
     /// none (false); nil = the pass has not run (the duplicate group and
     /// footage group stand in).

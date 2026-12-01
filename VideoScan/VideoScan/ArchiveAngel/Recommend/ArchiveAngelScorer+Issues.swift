@@ -61,6 +61,7 @@ extension ArchiveAngelScorer {
     /// candidate's earlier answer is replaced.
     static func markCleanerCopies(_ candidates: inout [ArchiveAngelCandidate], policy p: AngelRecommendationPolicy,
                                   now: Date = Date()) {
+        oneStandingPerContent(&candidates)
         let comps = ArchiveAngelCopyChooser.components(
             candidates.map { ArchiveAngelCopyChooser.keys($0, collapseBy: cleanerCopyGroupings) })
         var members: [String: [Int]] = [:]
@@ -84,6 +85,24 @@ extension ArchiveAngelScorer {
         }
     }
 
+    /// Identity is the whole-file SHA-256 (rule 6): records with the same
+    /// digest are ONE content and carry ONE standing — the worst any of them
+    /// holds (Codex #411 F3: a Verify card on one path is a finding about
+    /// the same bytes on every path; a clean-looking twin is not a cleaner
+    /// copy and is never Ready for bytes known flawed). O(n). Pure.
+    static func oneStandingPerContent(_ candidates: inout [ArchiveAngelCandidate]) {
+        var worst: [String: Int] = [:]
+        for (i, c) in candidates.enumerated() {
+            guard let d = c.contentDigest else { continue }
+            if let j = worst[d], candidates[j].issues.sortKey >= c.issues.sortKey { continue }
+            worst[d] = i
+        }
+        for i in candidates.indices {
+            guard let d = candidates[i].contentDigest, let j = worst[d], j != i else { continue }
+            candidates[i].issues = candidates[j].issues
+        }
+    }
+
     /// The cleaner copy of the flawed `candidates[i]` among its group
     /// (`cleanestFirst`), in this order: the cleanest one that is connected
     /// and recommended (the floor's case), else one recommended but on a
@@ -93,8 +112,13 @@ extension ArchiveAngelScorer {
     static func cleanerCopy(of i: Int, among cleanestFirst: [Int], in candidates: [ArchiveAngelCandidate],
                             policy p: AngelRecommendationPolicy, now: Date) -> ArchiveAngelCleanerCopy? {
         let flawed = candidates[i].issues
+        let bytes = candidates[i].contentDigest
         var fallback: ArchiveAngelCleanerCopy?
-        for j in cleanestFirst.lazy.filter({ $0 != i && candidates[$0].issues.isCleaner(than: flawed) }).prefix(maxCleanerProbes) {
+        // Never the same bytes (Codex #411 F3): one content has one set of issues.
+        let cleaner = cleanestFirst.lazy.filter {
+            $0 != i && (bytes == nil || candidates[$0].contentDigest != bytes) && candidates[$0].issues.isCleaner(than: flawed)
+        }
+        for j in cleaner.prefix(maxCleanerProbes) {
             guard let found = asCleanerCopy(candidates[j], policy: p, now: now) else { continue }
             if found.online && found.recommended { return found }
             // Offline-but-recommended outranks connected-but-not-recommended.
@@ -139,9 +163,10 @@ extension ArchiveAngelScorer {
         let s = c.issues
         let tail = s.isPreliminary ? " \u{00B7} preliminary" : ""
         switch s {
-        case .minorOnly(let lines):
+        case .minorOnly(let lines, let couldNot):
             let label = lines.count == 1 ? "Minor issue: " : "Minor issues: "
-            return .init(points: 0, line: label + lines.map(\.sentence).joined(separator: "; ") + tail)
+            let more = couldNot.isEmpty ? "" : " \u{00B7} \(couldNot.joined(separator: ", ")) could not be checked"
+            return .init(points: 0, line: label + lines.map(\.sentence).joined(separator: "; ") + more + tail)
         case .flawed:
             guard let worst = s.worstLine else { return nil }
             let more = s.lines.count > 1 ? " (and \(s.lines.count - 1) more)" : ""

@@ -361,6 +361,8 @@ enum ArchiveAngelCopyChooser {
     /// The recording key for `c` under `collapseBy`, or nil (never collapses).
     /// Recording keys from a footage group start with this.
     static let footagePrefix = "footage:"
+    /// Recording keys from a name and a length (a guess, not a grouping) start with this.
+    static let nameKeyPrefix = "name:"
 
     static func key(_ c: ArchiveAngelCandidate, collapseBy: [String]) -> String? {
         keys(c, collapseBy: collapseBy).first
@@ -473,6 +475,16 @@ enum ArchiveAngelCopyChooser {
             }
         }
         return first
+    }
+
+    /// Rules v17: the issue order of one component's members. Codex #411
+    /// F4: issues order only copies of ONE recording (a footage or
+    /// duplicate group) — a component of name-and-length lookalikes alone is
+    /// left in its old order (every member 0). A component's key is its
+    /// smallest: "footage:" < "group:" < "name:". Pure.
+    static func issueOrder(componentKey k: String, _ candidates: [ArchiveAngelCandidate]) -> (Int) -> Int {
+        guard !k.hasPrefix(nameKeyPrefix) else { return { _ in 0 } }
+        return { ArchiveAngelScorer.issueKey(candidates[$0]) }
     }
 
     /// Rules v17: the members with the fewest and mildest issues (the
@@ -590,7 +602,7 @@ enum ArchiveAngelRecommendations {
                     members, prefer: rules.copies.prefer,
                     isKeeper: { candidates[$0].duplicateDisposition == .keep },
                     footageRank: { footage ? candidates[$0].footageRank : nil },
-                    issueKey: { ArchiveAngelScorer.issueKey(candidates[$0]) },
+                    issueKey: ArchiveAngelCopyChooser.issueOrder(componentKey: k, candidates),
                     isBetter: byOrder) else { continue }
             for m in members {
                 verdicts[m].copyKey = k
