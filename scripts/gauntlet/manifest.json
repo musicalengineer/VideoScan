@@ -41351,6 +41351,7 @@
         "noteOnlyEditIsTheRule",
         "offeredBrokenInstanceIsSaid",
         "reorderedIsKept",
+        "sharedEncodingGenerationsKeepARecommendation",
         "threeGenerationsKeepARecommendation"
       ]
     },
@@ -41364,6 +41365,7 @@
       "tests": [
         "angelUIsShowAndAsk",
         "everyPromoteCallerPassesTheAcknowledgement",
+        "reviewOpensWithTheRowsBatch",
         "showCopiesReadsTheDoor",
         "theJobGate"
       ]
@@ -44229,7 +44231,7 @@
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         }
       ],
-      "expected_floor": 4477,
+      "expected_floor": 4479,
       "name": "unit",
       "package_expected_floor": 1405,
       "package_selectors": [

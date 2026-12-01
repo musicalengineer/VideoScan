@@ -66,7 +66,7 @@ struct ArchiveAngelStrip: View {
             if let batch = angel.batches.ready.first {
                 ArchiveAngelReadyDisclosure(
                     plan: batch,
-                    openReview: { openNewestBatch() },
+                    openReview: { reviewRequest = ArchiveAngelReviewRequest(plan: $0) },
                     batchesChanged: { angel.refreshBatches(reason: "batch changed (ready disclosure)") })
                     // Re-seed the row's @State when the sheet edited the same
                     // batch (same id, different content) — cheap fingerprint.

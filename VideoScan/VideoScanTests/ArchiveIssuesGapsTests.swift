@@ -190,18 +190,29 @@ struct AngelPolicyIssuesSafetyTests {
         noted["note"] = "my own words"
         var bare = edited
         bare.removeValue(forKey: "note")
-        for rule in [noted, bare] {
+        // Codex #419 F2: the same membership in another order is the same rule.
+        var reversed = edited
+        if var when = reversed["when"] as? [[String: Any]], let values = when[0]["value"] as? [String] {
+            when[0]["value"] = Array(values.reversed())
+            reversed["when"] = when
+        }
+        #expect((reversed["when"] as? [[String: Any]])?.first?["value"] as? [String] == ["broken", "significant"])
+        for rule in [noted, bare, reversed] {
             let loaded = Self.load(try Self.userFile { r in r["classes"] = Self.classesWithoutFlawed(r) + [rule] })
             #expect(loaded.source == .userOverride, "\(loaded.notices)")
-            #expect(loaded.policy.recommend.classes.filter { $0.when == AngelPolicyDefaults.flawedClass.when }.count == 1)
+            #expect(loaded.policy.recommend.classes.filter {
+                AngelPolicyDefaults.sameMeaning($0.when, AngelPolicyDefaults.flawedClass.when)
+            }.count == 1)
             #expect(!loaded.notices.contains { $0.contains("Worth a look, never Ready") }, "\(loaded.notices)")
         }
         let filler = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(
             AngelClassRule(.worthALook, when: [.init(field: .grade, op: .eq, value: .string("B"))]))) as? [String: Any])
-        let atCap = Self.load(try Self.userFile { r in
-            r["classes"] = [noted] + Array(repeating: filler, count: AngelRule.maxRulesPerSection - 1)
-        })
-        #expect(atCap.source == .userOverride, "\(atCap.notices)")
+        for rule in [noted, reversed] {
+            let atCap = Self.load(try Self.userFile { r in
+                r["classes"] = [rule] + Array(repeating: filler, count: AngelRule.maxRulesPerSection - 1)
+            })
+            #expect(atCap.source == .userOverride, "\(atCap.notices)")
+        }
     }
 
     @Test("the built-in and bundled rules already hold both: unchanged, no notice")
@@ -308,6 +319,31 @@ struct CopyFamilyIssuesTests {
         let a = CopyFamilyAssessor.assess([original, pro])
         #expect(a.recommendedInstanceID == dvID)
         #expect(a.cautions.contains { $0.contains(F.broken) && $0.contains("no cleaner copy") }, "\(a.cautions)")
+    }
+
+    @Test("Codex #419 F3: broken DV → clean ProRes → clean H.264 → clean ProRes (two generations share an encoding): a clean copy is recommended, in every input order")
+    func sharedEncodingGenerationsKeepARecommendation() {
+        let aID = UUID(), bID = UUID(), cID = UUID()
+        let a = Self.dv("orig.dv", hash: "v1:a", issues: F.flawedBroken, id: aID)
+        var b = Self.prores("b.mov", from: aID, issues: F.clean); b.id = bID; b.contentHash = "v1:b"
+        var c = CopyFamilyInput(id: cID, fullPath: "/Volumes/Test/c.mp4", sizeBytes: 500, durationSeconds: 600,
+                                videoCodec: "h264", audioCodec: "pcm_s16le", container: "mov", resolution: "720x480",
+                                frameRate: "29.97", audioChannels: "2", audioSampleRate: "48000",
+                                contentHash: "v1:c", derivedFrom: bID, audioVerifyStatus: "ok")
+        c.issues = F.clean
+        var d = Self.prores("d.mov", from: cID, issues: F.clean); d.contentHash = "v1:d"
+        let all = [a, b, c, d]
+        func permutations(_ xs: [CopyFamilyInput]) -> [[CopyFamilyInput]] {
+            xs.count <= 1 ? [xs] : xs.indices.flatMap { i -> [[CopyFamilyInput]] in
+                var rest = xs; let x = rest.remove(at: i)
+                return permutations(rest).map { [x] + $0 }
+            }
+        }
+        for order in permutations(all) {
+            let r = CopyFamilyAssessor.assess(order)
+            #expect(r.recommendedInstanceID != nil && r.recommendedInstanceID != aID,
+                    "\(order.map(\.filename)): \(r.summary)")
+        }
     }
 
     @Test("LOGIC: minor issues are not flawed — the native original stays, no caution about issues")

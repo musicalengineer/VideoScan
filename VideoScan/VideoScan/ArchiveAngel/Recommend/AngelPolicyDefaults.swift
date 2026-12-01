@@ -505,7 +505,7 @@ enum AngelPolicyDefaults {
         var notes: [String] = []
         // The rule is its class and its conditions; a note or line of the
         // person's own is still the rule (Codex #418 F8).
-        if !r.classes.contains(where: { $0.assign == flawedClass.assign && $0.when == flawedClass.when }) {
+        if !r.classes.contains(where: { $0.assign == flawedClass.assign && sameMeaning($0.when, flawedClass.when) }) {
             r.classes.insert(flawedClass, at: 0)
             notes.append("recommend.classes leaves out the Issues rule (a significant or broken file is Worth a look, "
                          + "never Ready) — added first; it can be moved, not removed")
@@ -520,6 +520,24 @@ enum AngelPolicyDefaults {
     }
 
     static let fewestIssues = "fewestIssues"
+
+    /// Two condition lists say the same thing: the same conditions in any
+    /// order, each list of names in any order, names in any case (Codex
+    /// #419 F2: ["broken", "significant"] is the Issues rule too). Pure.
+    static func sameMeaning(_ a: [AngelCondition], _ b: [AngelCondition]) -> Bool {
+        a.map(conditionKey).sorted() == b.map(conditionKey).sorted()
+    }
+
+    static func conditionKey(_ c: AngelCondition) -> String {
+        let value: String
+        switch c.value {
+        case .strings(let names)?: value = names.map { $0.lowercased() }.sorted().joined(separator: ",")
+        case let other?: value = String(describing: other)
+        case nil: value = ""
+        }
+        let any = (c.any ?? []).map(conditionKey).sorted().joined(separator: ";")
+        return "\(c.field ?? "")|\(c.op ?? "")|\(value)|\(any)"
+    }
 
     /// Rules v12 (§3.3): a file the ONE date rule places within the last
     /// year, with no camera or phone named in its tags (make or model — QA v12 #5), in a codec a

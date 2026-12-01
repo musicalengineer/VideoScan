@@ -642,12 +642,19 @@ extension CopyFamilyAssessor {
         let healthy = drafts.indices.filter {
             !drafts[$0].unreadable && !drafts[$0].durationOff && drafts[$0].cleanerSig == nil
         }
-        let lineageRoots = healthy.filter { standsAsRoot(drafts[$0], in: drafts) }
+        let rooted = healthy.filter { standsAsRoot(drafts[$0], in: drafts) }
+        var lineageRoots = rooted
+        // Setting a flawed original aside must never leave the recording
+        // without a recommendation (Codex #419 F3: generations that share an
+        // encoding collapse into one representation, so their links can form
+        // a loop that no longer reaches the set-aside original). Then every
+        // healthy representation is a candidate, ranked as presumed originals.
+        if lineageRoots.isEmpty, drafts.contains(where: { $0.cleanerSig != nil }) { lineageRoots = healthy }
         // A native copy derived from a record that is no longer in the
         // catalog is NOT "not derived from any other copy" — it cannot be
         // proven original (stage-0 triage R3, 2026-09-29), so it drops to
         // the presumed-original election below.
-        let natives = lineageRoots.filter { drafts[$0].cls == .native && !drafts[$0].hasExternalLineage }
+        let natives = rooted.filter { drafts[$0].cls == .native && !drafts[$0].hasExternalLineage }
         if let n = natives.first {
             e.index = n
             e.reason = "Native acquisition encoding (\(drafts[n].members[0].videoCodec.uppercased()) + \(drafts[n].members[0].audioCodec.uppercased())) and not derived from any other copy."

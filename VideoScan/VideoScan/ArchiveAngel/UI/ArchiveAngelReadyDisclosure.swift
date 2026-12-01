@@ -20,7 +20,10 @@ struct ArchiveAngelReadyDisclosure: View {
 
     @State var plan: ArchiveAngelPlan
     /// Open the full review sheet for this batch.
-    let openReview: () -> Void
+    /// Open the full review sheet with THIS view's current batch (Codex
+    /// #419 F1: its ticks are saved to disk but the strip's cached batch is
+    /// not refreshed — Review must never open on the stale copy).
+    let openReview: (ArchiveAngelPlan) -> Void
     /// The batch list on disk changed (after Promote / edits) — re-read it.
     let batchesChanged: () -> Void
 
@@ -217,7 +220,7 @@ struct ArchiveAngelReadyDisclosure: View {
             if isPromoting, let job = promoter.job {
                 Text(job.subtitle).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
             }
-            Button("Review & edit…") { openReview() }
+            Button("Review & edit…") { openReview(plan) }
                 .disabled(isPromoting)
             if isDone || (selectedCount == 0 && !isPromoting) {
                 // Rick 2026-09-09: a greyed "Promote 0" after a promote reads

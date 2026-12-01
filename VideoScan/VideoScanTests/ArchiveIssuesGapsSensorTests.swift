@@ -73,4 +73,15 @@ struct ArchiveIssuesGapsSensorTests {
         #expect(assessor.contains("isCleaner(than:"), "a flawed copy loses only to a complete, cleaner witness")
         #expect(!assessor.contains("var damaged"), "no 'damaged' judgement of its own")
     }
+
+    @Test("Codex #419 F1: Review opens with the Archive-tab rows' CURRENT batch (their ticks), never a cached copy")
+    func reviewOpensWithTheRowsBatch() throws {
+        let strip = try SourceTree.appCode(named: "ArchiveAngel/UI/ArchiveAngelStrip.swift")
+        #expect(strip.contains("openReview: { reviewRequest = ArchiveAngelReviewRequest(plan: $0) }"),
+                "the strip opens Review with the batch the disclosure hands over")
+        let disclosure = try SourceTree.appCode(named: "ArchiveAngel/UI/ArchiveAngelReadyDisclosure.swift")
+        #expect(disclosure.contains("let openReview: (ArchiveAngelPlan) -> Void"))
+        #expect(disclosure.contains("openReview(plan)"), "the disclosure hands over its own, current plan")
+    }
 }
+
