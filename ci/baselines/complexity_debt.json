@@ -4,7 +4,7 @@
   "ccn": 15,
   "nloc": 80
  },
- "entry_count": 351,
+ "entry_count": 350,
  "entries": {
   "VideoScan/VideoScan/Analyze/AnalyzeCoverage.swift::AnalyzeCoverageCalculator.compute": {
    "ccn": 17,
@@ -47,8 +47,8 @@
    "nloc": 131
   },
   "VideoScan/VideoScan/App/VideoScanApp.swift::AppDelegate.applicationShouldTerminate": {
-   "ccn": 24,
-   "nloc": 84
+   "ccn": 18,
+   "nloc": 74
   },
   "VideoScan/VideoScan/App/VideoScanApp.swift::VideoScanApp.body": {
    "ccn": 13,
@@ -135,8 +135,8 @@
    "nloc": 62
   },
   "VideoScan/VideoScan/ArchiveAngel/Prepare/ArchiveAngelJob.swift::ArchiveAngelJob.run": {
-   "ccn": 24,
-   "nloc": 140
+   "ccn": 16,
+   "nloc": 83
   },
   "VideoScan/VideoScan/ArchiveAngel/Prepare/VideoScanModel+ArchiveAngelCompanions.swift::VideoScanModel.reconcileArchiveAngelBufferAtLaunch": {
    "ccn": 18,
@@ -166,16 +166,12 @@
    "ccn": 18,
    "nloc": 42
   },
-  "VideoScan/VideoScan/ArchiveAngel/Recommend/AngelRuleLanguage.swift::ArchiveAngelRejection.name": {
-   "ccn": 27,
-   "nloc": 30
-  },
   "VideoScan/VideoScan/ArchiveAngel/Recommend/AngelStemMatcher.swift::AngelStemMatcher.matchesNames": {
    "ccn": 16,
    "nloc": 34
   },
   "VideoScan/VideoScan/ArchiveAngel/Recommend/ArchiveAngelRecommendations.swift::ArchiveAngelRecommendations.classify": {
-   "ccn": 18,
+   "ccn": 17,
    "nloc": 61
   },
   "VideoScan/VideoScan/ArchiveAngel/Recommend/ArchiveAngelRecommendations.swift::ArchiveAngelRecommendations.verdict": {
@@ -195,7 +191,7 @@
    "nloc": 35
   },
   "VideoScan/VideoScan/ArchiveAngel/UI/ArchiveAngelReviewSheet.swift::ArchiveAngelReviewSheet.footer": {
-   "ccn": 20,
+   "ccn": 16,
    "nloc": 78
   },
   "VideoScan/VideoScan/Catalog/CatalogAuditFixer.swift::CatalogAuditFixer.apply": {
