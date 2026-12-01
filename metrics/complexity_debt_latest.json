@@ -1,15 +1,15 @@
 {
  "overrides_recent": [],
  "overrides_total": 0,
- "ts": "2026-11-29T13:53:31Z",
- "sha": "b48b9bc9",
+ "ts": "2026-12-01T23:20:18Z",
+ "sha": "5eb9a83b",
  "thresholds": {
   "ccn": 15,
   "nloc": 80
  },
  "offenders": 365,
- "baseline_before": 351,
- "baseline_after": 351,
+ "baseline_before": 350,
+ "baseline_after": 350,
  "new": [
   {
    "key": "VideoScan/VideoScan/MediaOps/DeleteDuplicatesJob.swift::DeleteDuplicatesDiskWorker.deleteQuarantinedWhileReserved",
@@ -52,6 +52,14 @@
    "lang": "swift"
   },
   {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/Store/GRDBCatalogRepository.swift::GRDBCatalogRepository.migrator",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/Store/GRDBCatalogRepository.swift",
+   "function": "GRDBCatalogRepository.migrator",
+   "ccn": 14,
+   "nloc": 89,
+   "lang": "swift"
+  },
+  {
    "key": "VideoScan/VideoScan/Hallie/Shell/HallieShellCLI+Picker.swift::HallieShellCLI.pick",
    "file": "VideoScan/VideoScan/Hallie/Shell/HallieShellCLI+Picker.swift",
    "function": "HallieShellCLI.pick",
@@ -65,14 +73,6 @@
    "function": "VideoScanModel.commitScanResults",
    "ccn": 13,
    "nloc": 96,
-   "lang": "swift"
-  },
-  {
-   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/Store/GRDBCatalogRepository.swift::GRDBCatalogRepository.migrator",
-   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/Store/GRDBCatalogRepository.swift",
-   "function": "GRDBCatalogRepository.migrator",
-   "ccn": 13,
-   "nloc": 83,
    "lang": "swift"
   },
   {
@@ -97,6 +97,14 @@
    "function": "CaptionOrchestrator.runBatch",
    "ccn": 9,
    "nloc": 86,
+   "lang": "swift"
+  },
+  {
+   "key": "VideoScan/VideoScan/Catalog/CatalogAuthorityFlip.swift::VideoScanModel.adoptSQLiteAuthority",
+   "file": "VideoScan/VideoScan/Catalog/CatalogAuthorityFlip.swift",
+   "function": "VideoScanModel.adoptSQLiteAuthority",
+   "ccn": 8,
+   "nloc": 81,
    "lang": "swift"
   },
   {
@@ -126,21 +134,11 @@
  ],
  "worse": [
   {
-   "key": "VideoScan/VideoScan/ArchiveAngel/Recommend/AngelRuleLanguage.swift::ArchiveAngelRejection.name",
-   "file": "VideoScan/VideoScan/ArchiveAngel/Recommend/AngelRuleLanguage.swift",
-   "function": "ArchiveAngelRejection.name",
-   "ccn": 28,
-   "nloc": 31,
-   "lang": "swift",
-   "base_ccn": 27,
-   "base_nloc": 30
-  },
-  {
    "key": "VideoScan/VideoScan/App/VideoScanApp.swift::VideoScanApp.body",
    "file": "VideoScan/VideoScan/App/VideoScanApp.swift",
    "function": "VideoScanApp.body",
    "ccn": 15,
-   "nloc": 271,
+   "nloc": 275,
    "lang": "swift",
    "base_ccn": 13,
    "base_nloc": 238

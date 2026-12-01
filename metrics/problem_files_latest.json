@@ -1,10 +1,21 @@
 {
  "schemaVersion": 1,
- "ts": "2026-11-29T13:54:08Z",
- "sha": "b48b9bc9",
+ "ts": "2026-12-01T23:21:02Z",
+ "sha": "5eb9a83b",
  "formula_version": 1,
- "files_scored": 911,
+ "files_scored": 928,
  "rows": [
+  {
+   "file": "VideoScan/VideoScan/App/VideoScanApp.swift",
+   "offenders": 2,
+   "worst_ccn": 18,
+   "new_or_worse": 1,
+   "lines": 1494,
+   "could_be_private": 12,
+   "widened_for_split": 0,
+   "churn_7d": 9,
+   "score": 53.4
+  },
   {
    "file": "VideoScan/VideoScan/App/ContentView.swift",
    "offenders": 4,
@@ -17,15 +28,15 @@
    "score": 49.9
   },
   {
-   "file": "VideoScan/VideoScan/App/VideoScanApp.swift",
-   "offenders": 2,
-   "worst_ccn": 24,
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/Store/GRDBCatalogRepository.swift",
+   "offenders": 0,
+   "worst_ccn": 0,
    "new_or_worse": 1,
-   "lines": 1452,
-   "could_be_private": 12,
+   "lines": 1923,
+   "could_be_private": 14,
    "widened_for_split": 0,
-   "churn_7d": 6,
-   "score": 44.1
+   "churn_7d": 7,
+   "score": 42.3
   },
   {
    "file": "VideoScan/VideoScan/MediaOps/DeleteDuplicatesJob.swift",
@@ -50,15 +61,26 @@
    "score": 41.4
   },
   {
-   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/Store/GRDBCatalogRepository.swift",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
    "offenders": 0,
    "worst_ccn": 0,
-   "new_or_worse": 1,
-   "lines": 1914,
-   "could_be_private": 15,
+   "new_or_worse": 0,
+   "lines": 818,
+   "could_be_private": 39,
    "widened_for_split": 0,
-   "churn_7d": 6,
-   "score": 39.8
+   "churn_7d": 5,
+   "score": 39.2
+  },
+  {
+   "file": "VideoScan/VideoScan/Catalog/CatalogHelpers.swift",
+   "offenders": 1,
+   "worst_ccn": 11,
+   "new_or_worse": 1,
+   "lines": 1981,
+   "could_be_private": 4,
+   "widened_for_split": 1,
+   "churn_7d": 7,
+   "score": 36.4
   },
   {
    "file": "VideoScan/VideoScan/Catalog/VideoScanModel+DateInference.swift",
@@ -83,26 +105,15 @@
    "score": 31.4
   },
   {
-   "file": "VideoScan/VideoScan/Catalog/CatalogHelpers.swift",
-   "offenders": 1,
-   "worst_ccn": 11,
-   "new_or_worse": 1,
-   "lines": 1977,
-   "could_be_private": 4,
-   "widened_for_split": 1,
-   "churn_7d": 5,
-   "score": 30.3
-  },
-  {
-   "file": "VideoScan/VideoScan/People/POIStorage.swift",
-   "offenders": 1,
-   "worst_ccn": 42,
+   "file": "VideoScan/VideoScan/Model/VideoScanModel.swift",
+   "offenders": 0,
+   "worst_ccn": 0,
    "new_or_worse": 0,
-   "lines": 1284,
-   "could_be_private": 14,
-   "widened_for_split": 0,
-   "churn_7d": 4,
-   "score": 30.3
+   "lines": 1990,
+   "could_be_private": 6,
+   "widened_for_split": 27,
+   "churn_7d": 5,
+   "score": 31.4
   },
   {
    "file": "VideoScan/VideoScan/FamilyTree/FamilyAssetStore.swift",
@@ -114,17 +125,6 @@
    "widened_for_split": 3,
    "churn_7d": 2,
    "score": 28.3
-  },
-  {
-   "file": "VideoScan/VideoScan/Model/VideoScanModel.swift",
-   "offenders": 0,
-   "worst_ccn": 0,
-   "new_or_worse": 0,
-   "lines": 1982,
-   "could_be_private": 6,
-   "widened_for_split": 27,
-   "churn_7d": 4,
-   "score": 28.2
   },
   {
    "file": "VideoScan/VideoScan/Hallie/Shell/HallieShellCLI.swift",

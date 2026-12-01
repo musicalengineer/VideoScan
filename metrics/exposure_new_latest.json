@@ -1,7 +1,7 @@
 {
  "schemaVersion": 1,
- "ts": "2026-11-29T13:54:00Z",
- "sha": "b48b9bc9",
+ "ts": "2026-12-01T23:20:53Z",
+ "sha": "5eb9a83b",
  "new": [
   {
    "key": "VideoScan/VideoScan/Analyze/AnalysisResultsSheet.swift::AnalysisResultsSheet.analyzerName",
@@ -57,6 +57,20 @@
    "file": "VideoScan/VideoScan/Analyze/AnalyzeCoverage.swift",
    "name": "AnalyzePerFileTally.offlineByRoot",
    "kind": "var",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/Analyze/AnalyzeCyclers.swift::AnalyzeRowStateRule.issuesIdleDetail",
+   "file": "VideoScan/VideoScan/Analyze/AnalyzeCyclers.swift",
+   "name": "AnalyzeRowStateRule.issuesIdleDetail",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/Analyze/AnalyzeCyclers.swift::AnalyzeRowStateRule.unknownDetail",
+   "file": "VideoScan/VideoScan/Analyze/AnalyzeCyclers.swift",
+   "name": "AnalyzeRowStateRule.unknownDetail",
+   "kind": "func",
    "classification": "could-be-private"
   },
   {
@@ -858,6 +872,13 @@
    "classification": "could-be-private"
   },
   {
+   "key": "VideoScan/VideoScan/Archive/CopyFamilyAssessor.swift::CopyFamilyAssessor.issueWords",
+   "file": "VideoScan/VideoScan/Archive/CopyFamilyAssessor.swift",
+   "name": "CopyFamilyAssessor.issueWords",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
    "key": "VideoScan/VideoScan/Archive/PreservationChecklist.swift::JourneyAnalysis.coveredCount",
    "file": "VideoScan/VideoScan/Archive/PreservationChecklist.swift",
    "name": "JourneyAnalysis.coveredCount",
@@ -907,6 +928,13 @@
    "classification": "widened-for-split"
   },
   {
+   "key": "VideoScan/VideoScan/Archive/PromoteToArchiveJob+Issues.swift::PromoteToArchiveJob.issuesRefusalWords",
+   "file": "VideoScan/VideoScan/Archive/PromoteToArchiveJob+Issues.swift",
+   "name": "PromoteToArchiveJob.issuesRefusalWords",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
    "key": "VideoScan/VideoScan/Archive/PromoteToArchiveJob+Steps.swift::PromoteToArchiveJob.RefusedByGuard",
    "file": "VideoScan/VideoScan/Archive/PromoteToArchiveJob+Steps.swift",
    "name": "PromoteToArchiveJob.RefusedByGuard",
@@ -933,6 +961,13 @@
    "name": "PromoteToArchiveJob.soundRefusalRows",
    "kind": "var",
    "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/Archive/PromoteToArchiveSheet.swift::PromoteToArchiveSheet.promoteIssues",
+   "file": "VideoScan/VideoScan/Archive/PromoteToArchiveSheet.swift",
+   "name": "PromoteToArchiveSheet.promoteIssues",
+   "kind": "var",
+   "classification": "widened-for-split"
   },
   {
    "key": "VideoScan/VideoScan/Archive/ReadOnlyVolumeProtection.swift::VideoScanModel.archiveBackupProtection",
@@ -1138,6 +1173,76 @@
    "classification": "could-be-private"
   },
   {
+   "key": "VideoScan/VideoScan/ArchiveAngel/Prepare/ArchiveAngelJob+Issues.swift::ArchiveAngelJob.IssuesPass",
+   "file": "VideoScan/VideoScan/ArchiveAngel/Prepare/ArchiveAngelJob+Issues.swift",
+   "name": "ArchiveAngelJob.IssuesPass",
+   "kind": "struct",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/ArchiveAngel/Prepare/ArchiveAngelJob+Issues.swift::ArchiveAngelJob.IssuesTally",
+   "file": "VideoScan/VideoScan/ArchiveAngel/Prepare/ArchiveAngelJob+Issues.swift",
+   "name": "ArchiveAngelJob.IssuesTally",
+   "kind": "struct",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/ArchiveAngel/Prepare/ArchiveAngelJob+Issues.swift::ArchiveAngelJob.checkWords",
+   "file": "VideoScan/VideoScan/ArchiveAngel/Prepare/ArchiveAngelJob+Issues.swift",
+   "name": "ArchiveAngelJob.checkWords",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/ArchiveAngel/Prepare/ArchiveAngelJob+Issues.swift::ArchiveAngelJob.issueCheckRounds",
+   "file": "VideoScan/VideoScan/ArchiveAngel/Prepare/ArchiveAngelJob+Issues.swift",
+   "name": "ArchiveAngelJob.issueCheckRounds",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/ArchiveAngel/Prepare/ArchiveAngelJob+Issues.swift::ArchiveAngelJob.notCheckedLine",
+   "file": "VideoScan/VideoScan/ArchiveAngel/Prepare/ArchiveAngelJob+Issues.swift",
+   "name": "ArchiveAngelJob.notCheckedLine",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/ArchiveAngel/Prepare/ArchiveAngelJob+Issues.swift::ArchiveAngelJob.sayingWhyNotChecked",
+   "file": "VideoScan/VideoScan/ArchiveAngel/Prepare/ArchiveAngelJob+Issues.swift",
+   "name": "ArchiveAngelJob.sayingWhyNotChecked",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/ArchiveAngel/Prepare/ArchiveAngelJob+Issues.swift::ArchiveAngelJob.withCheckedIssues",
+   "file": "VideoScan/VideoScan/ArchiveAngel/Prepare/ArchiveAngelJob+Issues.swift",
+   "name": "ArchiveAngelJob.withCheckedIssues",
+   "kind": "func",
+   "classification": "widened-for-split"
+  },
+  {
+   "key": "VideoScan/VideoScan/ArchiveAngel/Prepare/ArchiveAngelJob.swift::ArchiveAngelJob.Picked.fromEvidence",
+   "file": "VideoScan/VideoScan/ArchiveAngel/Prepare/ArchiveAngelJob.swift",
+   "name": "ArchiveAngelJob.Picked.fromEvidence",
+   "kind": "var",
+   "classification": "widened-for-split"
+  },
+  {
+   "key": "VideoScan/VideoScan/ArchiveAngel/Prepare/ArchiveAngelJob.swift::ArchiveAngelJob.runIssuesSubJob",
+   "file": "VideoScan/VideoScan/ArchiveAngel/Prepare/ArchiveAngelJob.swift",
+   "name": "ArchiveAngelJob.runIssuesSubJob",
+   "kind": "func",
+   "classification": "widened-for-split"
+  },
+  {
+   "key": "VideoScan/VideoScan/ArchiveAngel/Prepare/ArchiveAngelJob.swift::ArchiveAngelJob.stopRequestedForIssues",
+   "file": "VideoScan/VideoScan/ArchiveAngel/Prepare/ArchiveAngelJob.swift",
+   "name": "ArchiveAngelJob.stopRequestedForIssues",
+   "kind": "var",
+   "classification": "widened-for-split"
+  },
+  {
    "key": "VideoScan/VideoScan/ArchiveAngel/Prepare/VideoScanModel+ArchiveAngelCompanions.swift::VideoScanModel.KeptCompanion",
    "file": "VideoScan/VideoScan/ArchiveAngel/Prepare/VideoScanModel+ArchiveAngelCompanions.swift",
    "name": "VideoScanModel.KeptCompanion",
@@ -1187,6 +1292,69 @@
    "classification": "could-be-private"
   },
   {
+   "key": "VideoScan/VideoScan/ArchiveAngel/Recommend/AngelPolicyDefaults.swift::AngelPolicyDefaults.conditionKey",
+   "file": "VideoScan/VideoScan/ArchiveAngel/Recommend/AngelPolicyDefaults.swift",
+   "name": "AngelPolicyDefaults.conditionKey",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/ArchiveAngel/Recommend/AngelPolicyDefaults.swift::AngelPolicyDefaults.flawedIssues",
+   "file": "VideoScan/VideoScan/ArchiveAngel/Recommend/AngelPolicyDefaults.swift",
+   "name": "AngelPolicyDefaults.flawedIssues",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/ArchiveAngel/Recommend/ArchiveAngelRecommendations.swift::ArchiveAngelCopyChooser.anotherCopyReason",
+   "file": "VideoScan/VideoScan/ArchiveAngel/Recommend/ArchiveAngelRecommendations.swift",
+   "name": "ArchiveAngelCopyChooser.anotherCopyReason",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/ArchiveAngel/Recommend/ArchiveAngelRecommendations.swift::ArchiveAngelCopyChooser.issueOrder",
+   "file": "VideoScan/VideoScan/ArchiveAngel/Recommend/ArchiveAngelRecommendations.swift",
+   "name": "ArchiveAngelCopyChooser.issueOrder",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/ArchiveAngel/Recommend/ArchiveAngelScorer+Issues.swift::ArchiveAngelScorer.cleanerCopyWords",
+   "file": "VideoScan/VideoScan/ArchiveAngel/Recommend/ArchiveAngelScorer+Issues.swift",
+   "name": "ArchiveAngelScorer.cleanerCopyWords",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/ArchiveAngel/Recommend/ArchiveAngelScorer+Issues.swift::ArchiveAngelScorer.copiesWords",
+   "file": "VideoScan/VideoScan/ArchiveAngel/Recommend/ArchiveAngelScorer+Issues.swift",
+   "name": "ArchiveAngelScorer.copiesWords",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/ArchiveAngel/Recommend/ArchiveAngelScorer+Issues.swift::ArchiveAngelScorer.issuesLine",
+   "file": "VideoScan/VideoScan/ArchiveAngel/Recommend/ArchiveAngelScorer+Issues.swift",
+   "name": "ArchiveAngelScorer.issuesLine",
+   "kind": "func",
+   "classification": "widened-for-split"
+  },
+  {
+   "key": "VideoScan/VideoScan/ArchiveAngel/Recommend/ArchiveAngelScorer+Issues.swift::ArchiveAngelScorer.maxCleanerProbes",
+   "file": "VideoScan/VideoScan/ArchiveAngel/Recommend/ArchiveAngelScorer+Issues.swift",
+   "name": "ArchiveAngelScorer.maxCleanerProbes",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/ArchiveAngel/Recommend/ArchiveAngelScorer+Issues.swift::ArchiveAngelScorer.oneStandingPerContent",
+   "file": "VideoScan/VideoScan/ArchiveAngel/Recommend/ArchiveAngelScorer+Issues.swift",
+   "name": "ArchiveAngelScorer.oneStandingPerContent",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
    "key": "VideoScan/VideoScan/ArchiveAngel/Recommend/ArchiveAngelScorer+Rules.swift::ArchiveAngelScorer.audioProblemLine",
    "file": "VideoScan/VideoScan/ArchiveAngel/Recommend/ArchiveAngelScorer+Rules.swift",
    "name": "ArchiveAngelScorer.audioProblemLine",
@@ -1211,6 +1379,20 @@
    "key": "VideoScan/VideoScan/ArchiveAngel/Recommend/ArchiveAngelScorer+Rules.swift::ArchiveAngelScorer.materialFloorFires",
    "file": "VideoScan/VideoScan/ArchiveAngel/Recommend/ArchiveAngelScorer+Rules.swift",
    "name": "ArchiveAngelScorer.materialFloorFires",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/ArchiveAngel/Recommend/ArchiveAngelScorer+Rules.swift::ArchiveAngelScorer.mediaFactLine",
+   "file": "VideoScan/VideoScan/ArchiveAngel/Recommend/ArchiveAngelScorer+Rules.swift",
+   "name": "ArchiveAngelScorer.mediaFactLine",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/ArchiveAngel/Recommend/ArchiveAngelScorer.swift::ArchiveAngelScorer.inPreparedClasses",
+   "file": "VideoScan/VideoScan/ArchiveAngel/Recommend/ArchiveAngelScorer.swift",
+   "name": "ArchiveAngelScorer.inPreparedClasses",
    "kind": "func",
    "classification": "could-be-private"
   },
@@ -1600,6 +1782,13 @@
    "classification": "could-be-private"
   },
   {
+   "key": "VideoScan/VideoScan/Catalog/CatalogIssuesColumn.swift::IssueSortKeyBoard.heldKey",
+   "file": "VideoScan/VideoScan/Catalog/CatalogIssuesColumn.swift",
+   "name": "IssueSortKeyBoard.heldKey",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
    "key": "VideoScan/VideoScan/Catalog/CatalogMenu.swift::CatalogMenuLayout.contentAnalysisTitle",
    "file": "VideoScan/VideoScan/Catalog/CatalogMenu.swift",
    "name": "CatalogMenuLayout.contentAnalysisTitle",
@@ -1645,13 +1834,6 @@
    "key": "VideoScan/VideoScan/Catalog/CatalogRescueBasis.swift::CatalogRescueBasis.heldState",
    "file": "VideoScan/VideoScan/Catalog/CatalogRescueBasis.swift",
    "name": "CatalogRescueBasis.heldState",
-   "kind": "func",
-   "classification": "could-be-private"
-  },
-  {
-   "key": "VideoScan/VideoScan/Catalog/CatalogRowContextMenu+Media.swift::CatalogContent.presentRepair",
-   "file": "VideoScan/VideoScan/Catalog/CatalogRowContextMenu+Media.swift",
-   "name": "CatalogContent.presentRepair",
    "kind": "func",
    "classification": "could-be-private"
   },
@@ -2066,13 +2248,6 @@
    "file": "VideoScan/VideoScan/Catalog/CopiesAdvice.swift",
    "name": "CopiesAdviceFacts.keeperIsThis",
    "kind": "var",
-   "classification": "could-be-private"
-  },
-  {
-   "key": "VideoScan/VideoScan/Catalog/CopiesAdvice.swift::CopiesAdviceRow.Fate",
-   "file": "VideoScan/VideoScan/Catalog/CopiesAdvice.swift",
-   "name": "CopiesAdviceRow.Fate",
-   "kind": "enum",
    "classification": "could-be-private"
   },
   {
@@ -2524,13 +2699,6 @@
    "classification": "could-be-private"
   },
   {
-   "key": "VideoScan/VideoScan/Catalog/FootageFolders.swift::FootageFolders.Sort.comparators",
-   "file": "VideoScan/VideoScan/Catalog/FootageFolders.swift",
-   "name": "FootageFolders.Sort.comparators",
-   "kind": "let",
-   "classification": "could-be-private"
-  },
-  {
    "key": "VideoScan/VideoScan/Catalog/FootageFolders.swift::FootageFolders.betterTransfer",
    "file": "VideoScan/VideoScan/Catalog/FootageFolders.swift",
    "name": "FootageFolders.betterTransfer",
@@ -2626,6 +2794,20 @@
    "file": "VideoScan/VideoScan/Catalog/InspectorPanel+Sections.swift",
    "name": "InspectorPanel.possibleSameFootageRow",
    "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/Catalog/IssuesSectionView.swift::IssuesSectionModel.maxPlaces",
+   "file": "VideoScan/VideoScan/Catalog/IssuesSectionView.swift",
+   "name": "IssuesSectionModel.maxPlaces",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/Catalog/IssuesSectionView.swift::IssuesSectionView.showsHeader",
+   "file": "VideoScan/VideoScan/Catalog/IssuesSectionView.swift",
+   "name": "IssuesSectionView.showsHeader",
+   "kind": "var",
    "classification": "could-be-private"
   },
   {
@@ -3354,13 +3536,6 @@
    "file": "VideoScan/VideoScan/Events/VideoScanModel+Events.swift",
    "name": "VideoScanModel.eventsRow",
    "kind": "func",
-   "classification": "could-be-private"
-  },
-  {
-   "key": "VideoScan/VideoScan/Events/VideoScanModel+RelatedEvidence.swift::VideoScanModel.SoundEvidence",
-   "file": "VideoScan/VideoScan/Events/VideoScanModel+RelatedEvidence.swift",
-   "name": "VideoScanModel.SoundEvidence",
-   "kind": "struct",
    "classification": "could-be-private"
   },
   {
@@ -4302,6 +4477,34 @@
    "classification": "could-be-private"
   },
   {
+   "key": "VideoScan/VideoScan/Issues/IssuesBackgroundJob.swift::IssuesBackgroundJob.eachOnce",
+   "file": "VideoScan/VideoScan/Issues/IssuesBackgroundJob.swift",
+   "name": "IssuesBackgroundJob.eachOnce",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/Issues/IssuesBackgroundJob.swift::IssuesBackgroundJob.headerToolFailed",
+   "file": "VideoScan/VideoScan/Issues/IssuesBackgroundJob.swift",
+   "name": "IssuesBackgroundJob.headerToolFailed",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/Issues/IssuesBackgroundJob.swift::IssuesBackgroundJob.quitLeftoverWords",
+   "file": "VideoScan/VideoScan/Issues/IssuesBackgroundJob.swift",
+   "name": "IssuesBackgroundJob.quitLeftoverWords",
+   "kind": "var",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/Issues/IssuesBackgroundJob.swift::IssuesBackgroundJob.realToolsRefusal",
+   "file": "VideoScan/VideoScan/Issues/IssuesBackgroundJob.swift",
+   "name": "IssuesBackgroundJob.realToolsRefusal",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
    "key": "VideoScan/VideoScan/Media/AudioBalanceAnalyzer.swift::AstatsOutputParser.taggedPayloads",
    "file": "VideoScan/VideoScan/Media/AudioBalanceAnalyzer.swift",
    "name": "AstatsOutputParser.taggedPayloads",
@@ -4579,13 +4782,6 @@
    "file": "VideoScan/VideoScan/MediaOps/AVSyncJob.swift",
    "name": "AVSyncJob.readBoth",
    "kind": "func",
-   "classification": "could-be-private"
-  },
-  {
-   "key": "VideoScan/VideoScan/MediaOps/AVSyncResultStore.swift::AVSyncResultStore.Entry.measuredAt",
-   "file": "VideoScan/VideoScan/MediaOps/AVSyncResultStore.swift",
-   "name": "AVSyncResultStore.Entry.measuredAt",
-   "kind": "let",
    "classification": "could-be-private"
   },
   {
@@ -5016,13 +5212,6 @@
    "classification": "could-be-private"
   },
   {
-   "key": "VideoScan/VideoScan/MediaOps/CheckMedia/CheckMediaJob.swift::CheckMediaJob.outcomeWords",
-   "file": "VideoScan/VideoScan/MediaOps/CheckMedia/CheckMediaJob.swift",
-   "name": "CheckMediaJob.outcomeWords",
-   "kind": "func",
-   "classification": "could-be-private"
-  },
-  {
    "key": "VideoScan/VideoScan/MediaOps/CheckMedia/CheckMediaLayout.swift::CheckMediaRules.separatedSentence",
    "file": "VideoScan/VideoScan/MediaOps/CheckMedia/CheckMediaLayout.swift",
    "name": "CheckMediaRules.separatedSentence",
@@ -5072,11 +5261,11 @@
    "classification": "could-be-private"
   },
   {
-   "key": "VideoScan/VideoScan/MediaOps/CheckMedia/CheckMediaProbe+SoundContinuity.swift::CheckMediaProbe.ProgressMeter",
+   "key": "VideoScan/VideoScan/MediaOps/CheckMedia/CheckMediaProbe+SoundContinuity.swift::CheckMediaProbe.ProgressMeter.aliveEverySeconds",
    "file": "VideoScan/VideoScan/MediaOps/CheckMedia/CheckMediaProbe+SoundContinuity.swift",
-   "name": "CheckMediaProbe.ProgressMeter",
-   "kind": "class",
-   "classification": "widened-for-split"
+   "name": "CheckMediaProbe.ProgressMeter.aliveEverySeconds",
+   "kind": "let",
+   "classification": "could-be-private"
   },
   {
    "key": "VideoScan/VideoScan/MediaOps/CheckMedia/CheckMediaProbe+SoundContinuity.swift::CheckMediaProbe.continuityArgs",
@@ -6052,6 +6241,69 @@
    "classification": "could-be-private"
   },
   {
+   "key": "VideoScan/VideoScan/MediaOps/Issues/IssueRunStore.swift::SessionIssueRuns.lastEvicted",
+   "file": "VideoScan/VideoScan/MediaOps/Issues/IssueRunStore.swift",
+   "name": "SessionIssueRuns.lastEvicted",
+   "kind": "var",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/MediaOps/Issues/IssuesCheckJob.swift::IssuesCheckJob.Tally.byWorst",
+   "file": "VideoScan/VideoScan/MediaOps/Issues/IssuesCheckJob.swift",
+   "name": "IssuesCheckJob.Tally.byWorst",
+   "kind": "var",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/MediaOps/Issues/IssuesCheckJob.swift::IssuesCheckJob.Tally.checkedWords",
+   "file": "VideoScan/VideoScan/MediaOps/Issues/IssuesCheckJob.swift",
+   "name": "IssuesCheckJob.Tally.checkedWords",
+   "kind": "var",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/MediaOps/Issues/IssuesCheckJob.swift::IssuesCheckJob.Tally.otherWords",
+   "file": "VideoScan/VideoScan/MediaOps/Issues/IssuesCheckJob.swift",
+   "name": "IssuesCheckJob.Tally.otherWords",
+   "kind": "var",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/MediaOps/Issues/IssuesCheckJob.swift::IssuesCheckJob.sessionOnlyReason",
+   "file": "VideoScan/VideoScan/MediaOps/Issues/IssuesCheckJob.swift",
+   "name": "IssuesCheckJob.sessionOnlyReason",
+   "kind": "var",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/MediaOps/Issues/IssuesCheckJob.swift::IssuesCheckJob.sessionOnlyWords",
+   "file": "VideoScan/VideoScan/MediaOps/Issues/IssuesCheckJob.swift",
+   "name": "IssuesCheckJob.sessionOnlyWords",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/MediaOps/Issues/IssuesProbe.swift::IssuesProbe.headerDeadlineSeconds",
+   "file": "VideoScan/VideoScan/MediaOps/Issues/IssuesProbe.swift",
+   "name": "IssuesProbe.headerDeadlineSeconds",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/MediaOps/Issues/IssuesProbe.swift::IssuesProbe.headerUnreadableReason",
+   "file": "VideoScan/VideoScan/MediaOps/Issues/IssuesProbe.swift",
+   "name": "IssuesProbe.headerUnreadableReason",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/MediaOps/Issues/IssuesProbe.swift::IssuesProbe.soundAnswer",
+   "file": "VideoScan/VideoScan/MediaOps/Issues/IssuesProbe.swift",
+   "name": "IssuesProbe.soundAnswer",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
    "key": "VideoScan/VideoScan/MediaOps/MediaFileOperations+AVSync.swift::MediaFileOperationsCenter.activeAVSyncJob",
    "file": "VideoScan/VideoScan/MediaOps/MediaFileOperations+AVSync.swift",
    "name": "MediaFileOperationsCenter.activeAVSyncJob",
@@ -6217,13 +6469,6 @@
    "file": "VideoScan/VideoScan/MediaOps/Repair/MediaRepairCommand.swift",
    "name": "MediaRepairCommand.sampleWindowSeconds",
    "kind": "let",
-   "classification": "could-be-private"
-  },
-  {
-   "key": "VideoScan/VideoScan/MediaOps/Repair/MediaRepairEngine.swift::MediaRepairEngine.Preflight",
-   "file": "VideoScan/VideoScan/MediaOps/Repair/MediaRepairEngine.swift",
-   "name": "MediaRepairEngine.Preflight",
-   "kind": "enum",
    "classification": "could-be-private"
   },
   {
@@ -6468,6 +6713,27 @@
    "key": "VideoScan/VideoScan/MediaOps/SoundCopyFinder.swift::SoundCopyFinder.soundSourceOffMain",
    "file": "VideoScan/VideoScan/MediaOps/SoundCopyFinder.swift",
    "name": "SoundCopyFinder.soundSourceOffMain",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/MediaOps/SoundGrade/SoundGradeProbe.swift::SoundGradeProbe.inexactTimestampFormats",
+   "file": "VideoScan/VideoScan/MediaOps/SoundGrade/SoundGradeProbe.swift",
+   "name": "SoundGradeProbe.inexactTimestampFormats",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/MediaOps/SoundGrade/SoundGradeResultStore.swift::SoundGradeResultStore.notGradedWords",
+   "file": "VideoScan/VideoScan/MediaOps/SoundGrade/SoundGradeResultStore.swift",
+   "name": "SoundGradeResultStore.notGradedWords",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/MediaOps/SoundGrade/SoundGradeResultStore.swift::SoundGradeResultStore.preliminaryMark",
+   "file": "VideoScan/VideoScan/MediaOps/SoundGrade/SoundGradeResultStore.swift",
+   "name": "SoundGradeResultStore.preliminaryMark",
    "kind": "func",
    "classification": "could-be-private"
   },
@@ -6973,13 +7239,6 @@
    "file": "VideoScan/VideoScan/People/DossierDashboardView+FleetStats.swift",
    "name": "FleetStats.HostStat.aliveLabel",
    "kind": "var",
-   "classification": "could-be-private"
-  },
-  {
-   "key": "VideoScan/VideoScan/People/DossierDashboardView+FleetStats.swift::FleetStats.HostStat.lastWrite",
-   "file": "VideoScan/VideoScan/People/DossierDashboardView+FleetStats.swift",
-   "name": "FleetStats.HostStat.lastWrite",
-   "kind": "let",
    "classification": "could-be-private"
   },
   {
@@ -7900,13 +8159,6 @@
    "classification": "could-be-private"
   },
   {
-   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/AudioFingerprint.swift::SpectralPeakPicker.peaks",
-   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/AudioFingerprint.swift",
-   "name": "SpectralPeakPicker.peaks",
-   "kind": "func",
-   "classification": "could-be-private"
-  },
-  {
    "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/AudioFingerprintCLI.swift::AudioFingerprintCLI.Timed",
    "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/AudioFingerprintCLI.swift",
    "name": "AudioFingerprintCLI.Timed",
@@ -8142,13 +8394,6 @@
    "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/CaptionTextQuality.swift",
    "name": "CaptionTextQuality.repeatedToken",
    "kind": "func",
-   "classification": "could-be-private"
-  },
-  {
-   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/CatalogFreshness.swift::FreshnessPolicy.Tally",
-   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/CatalogFreshness.swift",
-   "name": "FreshnessPolicy.Tally",
-   "kind": "struct",
    "classification": "could-be-private"
   },
   {
@@ -8803,13 +9048,6 @@
    "classification": "could-be-private"
   },
   {
-   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/Import/CatalogJSONValueEncoder.swift::DOMEncoding.float",
-   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/Import/CatalogJSONValueEncoder.swift",
-   "name": "DOMEncoding.float",
-   "kind": "func",
-   "classification": "could-be-private"
-  },
-  {
    "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/Import/CatalogJSONValueEncoder.swift::DOMNode.init",
    "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/Import/CatalogJSONValueEncoder.swift",
    "name": "DOMNode.init",
@@ -8932,6 +9170,139 @@
    "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/Import/RowPreflight.swift::RowPreflight.isVolumeUUID",
    "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/Import/RowPreflight.swift",
    "name": "RowPreflight.isVolumeUUID",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/Issues/CheckMediaIssueAdapter.swift::CheckMediaIssueAdapter.cannotBeUsedPhrases",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/Issues/CheckMediaIssueAdapter.swift",
+   "name": "CheckMediaIssueAdapter.cannotBeUsedPhrases",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/Issues/CheckMediaIssueAdapter.swift::CheckMediaIssueAdapter.nothingRanReason",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/Issues/CheckMediaIssueAdapter.swift",
+   "name": "CheckMediaIssueAdapter.nothingRanReason",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/Issues/CheckMediaIssueAdapter.swift::CheckMediaIssueAdapter.otherSizeReason",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/Issues/CheckMediaIssueAdapter.swift",
+   "name": "CheckMediaIssueAdapter.otherSizeReason",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/Issues/CheckMediaIssueAdapter.swift::CheckMediaIssueAdapter.saysCannotBeUsed",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/Issues/CheckMediaIssueAdapter.swift",
+   "name": "CheckMediaIssueAdapter.saysCannotBeUsed",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/Issues/IssueList.swift::IssueDetectors.listOrder",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/Issues/IssueList.swift",
+   "name": "IssueDetectors.listOrder",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/Issues/StructureDetector.swift::StructureDetector.Context.isTransportStream",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/Issues/StructureDetector.swift",
+   "name": "StructureDetector.Context.isTransportStream",
+   "kind": "var",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/Issues/StructureDetector.swift::StructureDetector.avidReason",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/Issues/StructureDetector.swift",
+   "name": "StructureDetector.avidReason",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/Issues/StructureDetector.swift::StructureDetector.countedRate",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/Issues/StructureDetector.swift",
+   "name": "StructureDetector.countedRate",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/Issues/StructureDetector.swift::StructureDetector.describedSeconds",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/Issues/StructureDetector.swift",
+   "name": "StructureDetector.describedSeconds",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/Issues/StructureDetector.swift::StructureDetector.holdsPictureOrSound",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/Issues/StructureDetector.swift",
+   "name": "StructureDetector.holdsPictureOrSound",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/Issues/StructureDetector.swift::StructureDetector.noMediaReason",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/Issues/StructureDetector.swift",
+   "name": "StructureDetector.noMediaReason",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/Issues/StructureDetector.swift::StructureDetector.notARefusal",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/Issues/StructureDetector.swift",
+   "name": "StructureDetector.notARefusal",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/Issues/StructureDetector.swift::StructureDetector.saneRate",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/Issues/StructureDetector.swift",
+   "name": "StructureDetector.saneRate",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/Issues/StructureDetector.swift::StructureDetector.startAndEnd",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/Issues/StructureDetector.swift",
+   "name": "StructureDetector.startAndEnd",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/Issues/StructureDetector.swift::StructureDetector.tagStartTolerance",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/Issues/StructureDetector.swift",
+   "name": "StructureDetector.tagStartTolerance",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/Issues/StructureDetector.swift::StructureDetector.worstBitRate",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/Issues/StructureDetector.swift",
+   "name": "StructureDetector.worstBitRate",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/Issues/StructureWords.swift::StructureWords.holdsAbsolutePath",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/Issues/StructureWords.swift",
+   "name": "StructureWords.holdsAbsolutePath",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/Issues/StructureWords.swift::StructureWords.withoutLogPrefix",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/Issues/StructureWords.swift",
+   "name": "StructureWords.withoutLogPrefix",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/Issues/StructureWords.swift::StructureWords.withoutPath",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/Issues/StructureWords.swift",
+   "name": "StructureWords.withoutPath",
    "kind": "func",
    "classification": "could-be-private"
   },
@@ -9412,6 +9783,398 @@
    "classification": "could-be-private"
   },
   {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundGradeReport.swift::SoundFact.notLogged",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundGradeReport.swift",
+   "name": "SoundFact.notLogged",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundQualityGrader.swift::SoundQualityGrader.BreakTally",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundQualityGrader.swift",
+   "name": "SoundQualityGrader.BreakTally",
+   "kind": "struct",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundQualityGrader.swift::SoundQualityGrader.BreakTally.saidTotal",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundQualityGrader.swift",
+   "name": "SoundQualityGrader.BreakTally.saidTotal",
+   "kind": "var",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundQualityGrader.swift::SoundQualityGrader.QuietObservation",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundQualityGrader.swift",
+   "name": "SoundQualityGrader.QuietObservation",
+   "kind": "struct",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundQualityGrader.swift::SoundQualityGrader.breakFacts",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundQualityGrader.swift",
+   "name": "SoundQualityGrader.breakFacts",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundQualityGrader.swift::SoundQualityGrader.breakSentence",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundQualityGrader.swift",
+   "name": "SoundQualityGrader.breakSentence",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundQualityGrader.swift::SoundQualityGrader.breakSeverity",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundQualityGrader.swift",
+   "name": "SoundQualityGrader.breakSeverity",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundQualityGrader.swift::SoundQualityGrader.channelFacts",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundQualityGrader.swift",
+   "name": "SoundQualityGrader.channelFacts",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundQualityGrader.swift::SoundQualityGrader.judgedNoise",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundQualityGrader.swift",
+   "name": "SoundQualityGrader.judgedNoise",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundQualityGrader.swift::SoundQualityGrader.loudnessFacts",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundQualityGrader.swift",
+   "name": "SoundQualityGrader.loudnessFacts",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundQualityGrader.swift::SoundQualityGrader.oneSideStopsObservation",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundQualityGrader.swift",
+   "name": "SoundQualityGrader.oneSideStopsObservation",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundQualityGrader.swift::SoundQualityGrader.quietFacts",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundQualityGrader.swift",
+   "name": "SoundQualityGrader.quietFacts",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundQualityGrader.swift::SoundQualityGrader.soundStopsObservation",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundQualityGrader.swift",
+   "name": "SoundQualityGrader.soundStopsObservation",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundQualityGrader.swift::SoundQualityGrader.steadyFacts",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundQualityGrader.swift",
+   "name": "SoundQualityGrader.steadyFacts",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundQualityGrader.swift::SoundQualityGrader.trackFacts",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundQualityGrader.swift",
+   "name": "SoundQualityGrader.trackFacts",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundQualityGrader.swift::SoundWords.channelEvidence",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundQualityGrader.swift",
+   "name": "SoundWords.channelEvidence",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundQualityGrader.swift::SoundWords.quietEvidence",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundQualityGrader.swift",
+   "name": "SoundWords.quietEvidence",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::GarbageRuns.perDB",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "GarbageRuns.perDB",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::GarbageSummary.firstStarts",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "GarbageSummary.firstStarts",
+   "kind": "var",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::GarbageSummary.longestFrames",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "GarbageSummary.longestFrames",
+   "kind": "var",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::GarbageSummary.longestStart",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "GarbageSummary.longestStart",
+   "kind": "var",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::GarbageSummary.totalFrames",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "GarbageSummary.totalFrames",
+   "kind": "var",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::HumLine.harmonic",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "HumLine.harmonic",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::HumScratch.decimated",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "HumScratch.decimated",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::HumTracker.init",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "HumTracker.init",
+   "kind": "init",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::LevelHistogram.perDB",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "LevelHistogram.perDB",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::SpectrumFFT.doubleLogs",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "SpectrumFFT.doubleLogs",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::SpectrumFFT.transform",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "SpectrumFFT.transform",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::SpectrumPlan.binHz",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "SpectrumPlan.binHz",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::SpectrumPlan.decimation",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "SpectrumPlan.decimation",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::SpectrumPlan.emptyGroupShare",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "SpectrumPlan.emptyGroupShare",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::SpectrumPlan.flatFirstBin",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "SpectrumPlan.flatFirstBin",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::SpectrumPlan.flatGroups",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "SpectrumPlan.flatGroups",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::SpectrumPlan.flatnessBandHz",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "SpectrumPlan.flatnessBandHz",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::SpectrumPlan.frameLog2Range",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "SpectrumPlan.frameLog2Range",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::SpectrumPlan.frameSeconds",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "SpectrumPlan.frameSeconds",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::SpectrumPlan.garbageFullScaleDB",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "SpectrumPlan.garbageFullScaleDB",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::SpectrumPlan.garbageHighFraction",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "SpectrumPlan.garbageHighFraction",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::SpectrumPlan.garbageMinFrames",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "SpectrumPlan.garbageMinFrames",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::SpectrumPlan.highBin",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "SpectrumPlan.highBin",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::SpectrumPlan.humBinHz",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "SpectrumPlan.humBinHz",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::SpectrumPlan.humBins",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "SpectrumPlan.humBins",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::SpectrumPlan.humFrame",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "SpectrumPlan.humFrame",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::SpectrumPlan.humHop",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "SpectrumPlan.humHop",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::SpectrumPlan.humLines",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "SpectrumPlan.humLines",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::SpectrumPlan.humLog2",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "SpectrumPlan.humLog2",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::SpectrumPlan.humRateHz",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "SpectrumPlan.humRateHz",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::SpectrumPlan.humTolerance",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "SpectrumPlan.humTolerance",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::SpectrumPlan.humTopHz",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "SpectrumPlan.humTopHz",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::SpectrumPlan.loudDB",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "SpectrumPlan.loudDB",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::SpectrumPlan.lowBin",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "SpectrumPlan.lowBin",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::SpectrumPlan.minBandShare",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "SpectrumPlan.minBandShare",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::SpectrumPlan.minNoiseFrames",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "SpectrumPlan.minNoiseFrames",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::SpectrumPlan.negligibleShare",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "SpectrumPlan.negligibleShare",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::SpectrumPlan.programmeDB",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "SpectrumPlan.programmeDB",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::SpectrumPlan.silenceDB",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "SpectrumPlan.silenceDB",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
    "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundPresencePolicy.swift::SoundPresencePolicy.relaxedSilentTrackVerdict",
    "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundPresencePolicy.swift",
    "name": "SoundPresencePolicy.relaxedSilentTrackVerdict",
@@ -9608,13 +10371,6 @@
    "classification": "could-be-private"
   },
   {
-   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/Store/GRDBCatalogRepository+Load.swift::LoadBoundSQL.sized",
-   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/Store/GRDBCatalogRepository+Load.swift",
-   "name": "LoadBoundSQL.sized",
-   "kind": "func",
-   "classification": "could-be-private"
-  },
-  {
    "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/Store/GRDBCatalogRepository+Load.swift::LoadDigestGroups.init",
    "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/Store/GRDBCatalogRepository+Load.swift",
    "name": "LoadDigestGroups.init",
@@ -9734,13 +10490,6 @@
    "classification": "could-be-private"
   },
   {
-   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/Store/GRDBCatalogRepository.swift::WriterSession.reset",
-   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/Store/GRDBCatalogRepository.swift",
-   "name": "WriterSession.reset",
-   "kind": "func",
-   "classification": "could-be-private"
-  },
-  {
    "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/Store/SQLiteWALSidecar.swift::SQLiteWALSidecar.missingWords",
    "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/Store/SQLiteWALSidecar.swift",
    "name": "SQLiteWALSidecar.missingWords",
@@ -9825,8 +10574,8 @@
    "classification": "widened-for-split"
   }
  ],
- "fixed": 215,
+ "fixed": 221,
  "baseline_before": 2456,
- "baseline_after": 2241,
+ "baseline_after": 2235,
  "shrink_skipped": false
 }
