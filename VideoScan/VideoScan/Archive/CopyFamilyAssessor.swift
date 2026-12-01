@@ -346,7 +346,7 @@ enum CopyFamilyAssessor {
             Self.isRepairDerivative(m) ? m.derivedFrom : nil
         })
 
-        var drafts = makeDrafts(inputs, referenceDuration: referenceDuration)
+        var drafts = makeDrafts(inputs, referenceDuration: referenceDuration, anchors: repairAnchors)
         setAsideOnIssues(&drafts)
 
         // Rule 2/3 — choose the original representation.
@@ -453,8 +453,8 @@ enum CopyFamilyAssessor {
 
     /// Rule 6 — among instances of ONE representation: online › not
     /// retired › not already an archive copy › the REPAIR ANCHOR (the copy
-    /// the user's repairs were made from) › a complete, cleaner copy over a
-    /// flawed one (the one issues standing) › verified audio › then, ONLY
+    /// the user's repairs were made from) › fewest and mildest issues (the
+    /// one standing, in the Angel's copy order) › verified audio › then, ONLY
     /// when every instance is proven byte-identical, drive reliability
     /// before human metadata — otherwise the copies may differ in content
     /// (left-channel-only twin, 2026-08-19), so EVIDENCE outranks the
@@ -467,10 +467,11 @@ enum CopyFamilyAssessor {
             if a.isArchiveCopy != b.isArchiveCopy { return a.isArchiveCopy }
             let aAnchor = anchors.contains(a.id), bAnchor = anchors.contains(b.id)
             if aAnchor != bAnchor { return !aAnchor }
-            // Issues (the one standing): a complete, cleaner copy beats a
-            // flawed one — the Angel's fewestIssues; unknown never wins this.
-            let aCleaner = a.issues.isCleaner(than: b.issues), bCleaner = b.issues.isCleaner(than: a.issues)
-            if aCleaner != bCleaner { return bCleaner }
+            // Issues (the one standing), in the Angel's copy order
+            // (fewestIssues: none, minor, not checked, significant, broken).
+            // A total order on one key, so the answer never depends on the
+            // order the copies arrive in (Codex #418 F4).
+            if a.issues.sortKey != b.issues.sortKey { return a.issues.sortKey > b.issues.sortKey }
             // Only a stored "ok" counts ("unverified" — withdrawn, #518 — and
             // anything unreadable are never verified; StoredAudioStatus).
             let aAudio = StoredAudioStatus(a.audioVerifyStatus).isVerifiedOK
@@ -529,7 +530,7 @@ extension CopyFamilyAssessor {
         /// Nothing can read any of its copies (the catalog's probe).
         var unreadable: Bool
         var durationOff: Bool
-        /// Its cleanest copy's issues (the instance it would offer).
+        /// The issues of the instance it would offer (recommendedInstance).
         var issues: ArchiveReadiness.IssuesStanding
         /// Set aside on issues: the signature of a complete, cleaner
         /// representation of the same recording (nil = not set aside).
@@ -566,7 +567,8 @@ extension CopyFamilyAssessor {
         return sig
     }
 
-    fileprivate static func makeDrafts(_ inputs: [CopyFamilyInput], referenceDuration: Double) -> [Draft] {
+    fileprivate static func makeDrafts(_ inputs: [CopyFamilyInput], referenceDuration: Double,
+                                       anchors: Set<UUID>) -> [Draft] {
         var groups: [String: [CopyFamilyInput]] = [:]
         var order: [String] = []
         for r in inputs {
@@ -590,9 +592,11 @@ extension CopyFamilyAssessor {
             let durationOff = members.allSatisfy { isDurationOff($0, reference: referenceDuration) }
             let lineage = lineage(of: members, sig: sig, idToSig: idToSig)
             let everyMemberDerived = members.allSatisfy { $0.derivedFrom != nil }
-            let cleanest = members.map(\.issues).min { $0.sortKey < $1.sortKey } ?? .unknown
+            // The standing of the copy this representation would OFFER
+            // (Codex #418 F7) — never a better twin's that is not offered.
+            let offered = recommendedInstance(members, anchors: anchors)?.issues ?? .unknown
             return Draft(sig: sig, members: members, cls: cls, unreadable: unreadable,
-                         durationOff: durationOff, issues: cleanest, derivedFromSig: lineage.derivedSig,
+                         durationOff: durationOff, issues: offered, derivedFromSig: lineage.derivedSig,
                          hasExternalLineage: lineage.external && everyMemberDerived)
         }
     }
@@ -638,10 +642,7 @@ extension CopyFamilyAssessor {
         let healthy = drafts.indices.filter {
             !drafts[$0].unreadable && !drafts[$0].durationOff && drafts[$0].cleanerSig == nil
         }
-        // A copy made from a representation set aside on issues stands in
-        // for it: the cleaner witness of the recording (Angel's fewestIssues).
-        let setAside = Set(drafts.filter { $0.cleanerSig != nil }.map(\.sig))
-        let lineageRoots = healthy.filter { drafts[$0].derivedFromSig.map { setAside.contains($0) } ?? true }
+        let lineageRoots = healthy.filter { standsAsRoot(drafts[$0], in: drafts) }
         // A native copy derived from a record that is no longer in the
         // catalog is NOT "not derived from any other copy" — it cannot be
         // proven original (stage-0 triage R3, 2026-09-29), so it drops to
@@ -665,6 +666,23 @@ extension CopyFamilyAssessor {
             e.cautions.append("The original generation cannot be confirmed from metadata alone — the recommended copy is presumed, not proven.")
         }
         return e
+    }
+
+    /// A lineage root: derived from nothing in the family — or a copy made
+    /// (through copies nothing can read or that are cut short) from a
+    /// representation set aside on issues, which it stands in for: the
+    /// cleaner witness of the recording (Codex #418 F6: three generations).
+    /// Without a set-aside ancestor the answer is exactly as before. Pure.
+    fileprivate static func standsAsRoot(_ d: Draft, in drafts: [Draft]) -> Bool {
+        var parent = d.derivedFromSig
+        var seen: Set<String> = [d.sig]
+        while let sig = parent, seen.insert(sig).inserted {
+            guard let p = drafts.first(where: { $0.sig == sig }) else { return false }
+            if p.cleanerSig != nil { return true }
+            guard p.unreadable || p.durationOff else { return false }
+            parent = p.derivedFromSig
+        }
+        return parent == nil && d.derivedFromSig == nil
     }
 
     // No native codec: prefer a lineage root that others derive from,

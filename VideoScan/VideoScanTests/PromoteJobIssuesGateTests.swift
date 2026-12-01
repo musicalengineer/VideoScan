@@ -70,8 +70,8 @@ struct PromoteJobIssuesGateTests {
         let o = try #require(H.outcome(r.job, r.rec.id))
         #expect(o.kind == .promoted, "\(o.kind) — \(o.detail)")
         #expect(r.model.masterArchiveCopy(of: r.rec) != nil)
-        #expect(PromoteSoundGateJobTests.lines(r.model, "ISSUES OUTCOME").contains {
-            $0.contains("broken, acknowledged — archived as it is on your “Archive anyway (I know this file)” tick")
+        #expect(PromoteSoundGateJobTests.lines(r.model, "ISSUES ACKNOWLEDGED").contains {
+            $0.contains("broken — let through on your “Archive anyway (I know this file)” tick")
         }, "\(PromoteSoundGateJobTests.lines(r.model, "ISSUES"))")
     }
 
@@ -104,4 +104,70 @@ struct PromoteJobIssuesGateTests {
         #expect(issues.unacknowledgedFlawed(among: [c, b, a], acknowledged: []) == [a])
         #expect(issues.unacknowledgedFlawed(among: [c, b, a], acknowledged: [a]).isEmpty)
     }
+
+    // MARK: Codex #418 — each seen red first
+
+    /// Replace `rec`'s file with other bytes of the same size (a new stamp).
+    static func replaceBytes(_ rec: VideoRecord, seed: UInt64) throws -> String {
+        _ = try S.writeBlob(at: URL(fileURLWithPath: rec.fullPath), bytes: Int(rec.sizeBytes), seed: seed)
+        return try #require(S.sha256(ofFile: rec.fullPath))
+    }
+
+    /// One file fingerprinted as A, then replaced by B; runs stored for A or B.
+    static func promoteReplaced(_ label: String, seed: UInt64, brokenOn: String) async throws
+        -> (job: PromoteToArchiveJob, rec: VideoRecord, sb: MasterArchiveTestSupport.Sandbox, model: VideoScanModel,
+            before: ArchiveSnapshot.State) {
+        let (sb, model) = try H.setup(label)
+        let a = try H.source(sb, model, name: "test_\(label).mov", seed: seed)
+        try PromoteSoundGateJobTests.fingerprint(a, computedAt: Date())
+        let digestA = try #require(CatalogCommit.digest(of: a))
+        let digestB = try Self.replaceBytes(a, seed: seed + 50)
+        #expect(digestA != digestB)
+        let store = IssueRunStore()
+        store.set(Self.brokenRuns, for: brokenOn == "A" ? digestA : digestB)
+        let before = ArchiveSnapshot.take(sb)
+        let job = try H.job(model, ids: [a.id])
+        job.issueRuns = store
+        job.start()
+        await job.task?.value
+        await job.completionTask?.value
+        await PromoteSoundGateJobTests.consoleSettled()
+        return (job, a, sb, model, before)
+    }
+
+    @Test("REFUSED — Codex #418 F1: the file was replaced after its fingerprint by bytes known BROKEN; the gate judges the bytes Promote copies")
+    func replacedByBrokenBytesIsRefused() async throws {
+        let r = try await Self.promoteReplaced("ig_replaced_broken", seed: 911, brokenOn: "B")
+        defer { r.sb.cleanup() }
+        _ = try PromoteSoundGateJobTests.expectRefused(r.job, r.rec, code: "issues-unacknowledged", r.sb, r.model, before: r.before)
+    }
+
+    @Test("PROMOTED — Codex #418 F1: the OLD bytes were broken, the file was replaced by unchecked bytes; the new bytes do not inherit the refusal")
+    func replacedOldBrokenDoesNotBlockNewBytes() async throws {
+        let r = try await Self.promoteReplaced("ig_replaced_old", seed: 912, brokenOn: "A")
+        defer { r.sb.cleanup() }
+        let o = try #require(H.outcome(r.job, r.rec.id))
+        #expect(o.kind == .promoted, "\(o.kind) — \(o.detail)")
+    }
+
+    @Test("Codex #418 F9: an acknowledged broken file that the SOUND gate then refuses — no line claims it was archived")
+    func acknowledgedThenSoundRefusedClaimsNothing() async throws {
+        let (sb, model) = try H.setup("ig_ack_silent"); defer { sb.cleanup() }
+        let a = try H.source(sb, model, name: "test_ig_ack_silent.mov", seed: 913)
+        try PromoteSoundGateJobTests.fingerprint(a, computedAt: Date())
+        let store = IssueRunStore()
+        store.set(Self.brokenRuns, for: CatalogCommit.digest(of: a))
+        let before = ArchiveSnapshot.take(sb)
+        let job = try H.job(model, ids: [a.id]) { $0.acknowledgedFlawed = [a.id] }
+        job.issueRuns = store
+        job.soundMeasure = S.measure(PromoteSoundGateJobTests.silentPair)
+        job.start()
+        await job.task?.value
+        await job.completionTask?.value
+        await PromoteSoundGateJobTests.consoleSettled()
+        _ = try PromoteSoundGateJobTests.expectRefused(job, a, code: "sound-silent", sb, model, before: before)
+        #expect(!model.dashboard.consoleLines.contains { $0.contains("archived as it is") },
+                "\(PromoteSoundGateJobTests.lines(model, "ISSUES"))")
+    }
 }
+

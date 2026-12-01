@@ -63,7 +63,8 @@ struct ArchiveAngelReviewSheet: View {
     /// Each ready row's issues, as the Promote sheet reads them (DECISIONS
     /// 2026-11-30); a selected flawed row waits for its own tick. O(rows).
     private var issues: PromoteIssues {
-        PromoteIssues(recordIDs: readyEntries.map(\.id), store: fileOpsCenter.issueRuns, record: { model.record(forID: $0) })
+        PromoteIssues(recordIDs: readyEntries.flatMap(ArchiveAngelPromoter.rowRecordIDs), store: fileOpsCenter.issueRuns,
+                      record: { model.record(forID: $0) })
     }
     private var issuesBlock: Bool { ArchiveAngelPromoter.issuesBlockPromote(plan: plan, issues: issues) }
     private var promoteDisabled: Bool {
@@ -130,7 +131,7 @@ struct ArchiveAngelReviewSheet: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 let issues = self.issues
                 ForEach(visibleEntries) { entry in
-                    row(entry, issues: issues.byRecord[entry.id])
+                    row(entry, files: ArchiveAngelRowIssues.files(of: entry, in: issues))
                     Divider()
                 }
                 if !settledEntries.isEmpty {
@@ -147,7 +148,7 @@ struct ArchiveAngelReviewSheet: View {
     }
 
     @ViewBuilder
-    private func row(_ entry: ArchiveAngelPlan.Entry, issues found: PromoteIssues.Entry?) -> some View {
+    private func row(_ entry: ArchiveAngelPlan.Entry, files: [(label: String?, issues: PromoteIssues.Entry)]) -> some View {
         let idx = plan.entries.firstIndex(where: { $0.id == entry.id })
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: 10) {
@@ -214,7 +215,7 @@ struct ArchiveAngelReviewSheet: View {
                             .accessibilityIdentifier("archiveAngel.row.balancedCopyProof")
                     }
                     if entry.status == .ready, let idx {
-                        ArchiveAngelRowIssues(found: found, archiveAnyway: $plan.entries[idx].archiveAnyway,
+                        ArchiveAngelRowIssues(files: files, archiveAnyway: $plan.entries[idx].archiveAnyway,
                                               disabled: isPromoting || isDone)
                         editors(idx, entry: entry)
                     }

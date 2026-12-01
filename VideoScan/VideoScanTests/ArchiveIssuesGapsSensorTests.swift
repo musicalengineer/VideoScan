@@ -34,11 +34,12 @@ struct ArchiveIssuesGapsSensorTests {
 
     @Test("the job refuses through ONE gate, before the copy, reading the standing through the door")
     func theJobGate() throws {
-        let steps = try SourceTree.appCode(named: "Archive/PromoteToArchiveJob+Steps.swift")
-        #expect(steps.contains("if let refusal = issuesAcknowledgementRefusal(source: source, entry: entry, model: model)"),
-                "promoteOne asks the issues gate")
+        // Codex #418 F1: on the PROVEN bytes — beside the sound gate, after the digest proof.
+        let guards = try SourceTree.appCode(named: "Archive/PromoteToArchiveJob+Guards.swift")
+        #expect(guards.contains("issuesAcknowledgementRefusal(source: source, provenDigest: digest, model: model)"),
+                "the issues gate judges the digest Promote proved")
         let gate = try SourceTree.appCode(named: "Archive/PromoteToArchiveJob+Issues.swift")
-        #expect(gate.contains("ArchiveReadiness.issuesStanding(of: source, store:"), "through the one door")
+        #expect(gate.contains("ArchiveReadiness.issuesStanding(of: source, provenDigest: provenDigest, store:"), "through the one door")
         #expect(gate.contains("plan.acknowledgedFlawed.contains(source.id)"), "per file")
         for token in ["FileManager", "Process(", "ProcessRunner"] {
             #expect(!gate.contains(token), "the gate reads, never touches a file: \(token)")
@@ -49,7 +50,7 @@ struct ArchiveIssuesGapsSensorTests {
     func angelUIsShowAndAsk() throws {
         for name in ["ArchiveAngel/UI/ArchiveAngelReviewSheet.swift", "ArchiveAngel/UI/ArchiveAngelReadyDisclosure.swift"] {
             let code = try SourceTree.appCode(named: name)
-            #expect(code.contains("ArchiveAngelRowIssues(found:"), "\(name) shows each row's issues and asks per row")
+            #expect(code.contains("ArchiveAngelRowIssues(files:"), "\(name) shows each row's files' issues and asks per row")
             #expect(code.contains("archiveAnyway: $plan.entries[idx].archiveAnyway"), "\(name) stores the tick on the plan row")
             #expect(code.contains("ArchiveAngelPromoter.issuesBlockPromote("), "\(name) waits for the tick")
         }

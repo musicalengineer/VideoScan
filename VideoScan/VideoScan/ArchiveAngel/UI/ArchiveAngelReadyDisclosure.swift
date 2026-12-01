@@ -24,6 +24,16 @@ struct ArchiveAngelReadyDisclosure: View {
     /// The batch list on disk changed (after Promote / edits) — re-read it.
     let batchesChanged: () -> Void
 
+    /// The disclosure's identity: its `@State plan` is re-seeded whenever
+    /// the review sheet edited the same batch (same id, different content)
+    /// — every field the row shows or Promote sends. Cheap fingerprint. Pure.
+    static func identity(of batch: ArchiveAngelPlan) -> String {
+        "\(batch.id)-\(batch.status.rawValue)-" + batch.entries.map {
+            "\($0.id)\($0.selected)\($0.filename)\($0.proposedName)\($0.proposedDate ?? "")\($0.status.rawValue)"
+                + "\($0.archiveAnyway == true)"   // Codex #418 F3: a tick changed in Review must not linger here
+        }.joined().hashValue.description
+    }
+
     @StateObject private var promoter = ArchiveAngelPromoter()
     @State private var isOpen = false
     /// The pre-Promote fixity stat is running (codex #1659).
@@ -36,7 +46,8 @@ struct ArchiveAngelReadyDisclosure: View {
     /// Each ready row's issues, read as the Promote sheet reads them
     /// (DECISIONS 2026-11-30). O(ready rows) — a batch, never the catalog.
     private var issues: PromoteIssues {
-        PromoteIssues(recordIDs: ready.map(\.id), store: fileOpsCenter.issueRuns, record: { model.record(forID: $0) })
+        PromoteIssues(recordIDs: ready.flatMap(ArchiveAngelPromoter.rowRecordIDs), store: fileOpsCenter.issueRuns,
+                      record: { model.record(forID: $0) })
     }
     /// A selected flawed row waits for its own tick.
     private var issuesBlock: Bool { ArchiveAngelPromoter.issuesBlockPromote(plan: plan, issues: issues) }
@@ -95,7 +106,7 @@ struct ArchiveAngelReadyDisclosure: View {
         let issues = self.issues
         return VStack(alignment: .leading, spacing: 0) {
             ForEach(ready) { entry in
-                row(entry, issues: issues.byRecord[entry.id])
+                row(entry, files: ArchiveAngelRowIssues.files(of: entry, in: issues))
                 Divider()
             }
         }
@@ -103,7 +114,7 @@ struct ArchiveAngelReadyDisclosure: View {
         .clipShape(RoundedRectangle(cornerRadius: 6))
     }
 
-    private func row(_ entry: ArchiveAngelPlan.Entry, issues found: PromoteIssues.Entry?) -> some View {
+    private func row(_ entry: ArchiveAngelPlan.Entry, files: [(label: String?, issues: PromoteIssues.Entry)]) -> some View {
         let idx = plan.entries.firstIndex(where: { $0.id == entry.id })
         return HStack(alignment: .top, spacing: 10) {
             if let idx {
@@ -158,7 +169,7 @@ struct ArchiveAngelReadyDisclosure: View {
                 // The Promote sheet's issue rows; a flawed row asks its own
                 // "Archive anyway (I know this file)" (DECISIONS 2026-11-30).
                 if let idx {
-                    ArchiveAngelRowIssues(found: found, archiveAnyway: $plan.entries[idx].archiveAnyway,
+                    ArchiveAngelRowIssues(files: files, archiveAnyway: $plan.entries[idx].archiveAnyway,
                                           disabled: isPromoting || isDone)
                 }
             }

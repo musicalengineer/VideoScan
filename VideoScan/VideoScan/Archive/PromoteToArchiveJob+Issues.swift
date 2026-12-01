@@ -12,14 +12,22 @@
 // partly checked, could not check, minor and an unreadable store all pass
 // (unknown is not broken), exactly as before this gate.
 //
-// Before anything is written: called from `promoteOne` after the
-// idempotency checks and before the copy — no claim, no destination, no
-// journal intent exists yet, so a refusal leaves the archive as it was.
+// WHICH bytes: the ones Promote PROVED (Codex #418 F1) — called from
+// `provenBytesGuards` right after the digest proof and before the sound
+// gate, so a file replaced since its fingerprint is judged as it is now.
+// Before anything is written: no destination and no journal intent exist
+// yet; the caller releases the digest claim, as for a sound refusal.
+//
+// NOT here (declined, Codex #418 F2, the sound gate's own precedent — Codex
+// #280 F6): the manifest-adoption and journal-reconcile legs register bytes
+// an earlier run ALREADY placed in the archive; refusing would leave an
+// archived file unindexed.
 //
 // Logs: a refusal goes out through the job's one REFUSED line (code
 // `issues-unacknowledged`, no file name); an acknowledged file gets one
-// "ISSUES OUTCOME" line (the condition, no name) — the per-file record of
-// the person's word, as SOUND OUTCOME records the owner's tag.
+// "ISSUES ACKNOWLEDGED" line (the condition, no name) — the per-file record
+// of the person's word. It claims nothing about archiving: later guards may
+// still refuse the file (Codex #418 F9).
 //
 // COST: one O(1) store lookup per file. (For Rick: a guard clause at the
 // top of the per-file loop body — `if (!acked && flawed) return refuse;`.)
@@ -32,13 +40,13 @@ import VideoScanCore
 extension PromoteToArchiveJob {
 
     /// nil = go on; a Refusal = this file is not written (nothing was).
-    func issuesAcknowledgementRefusal(source: VideoRecord, entry: ArchivePromotePlan.Entry,
+    func issuesAcknowledgementRefusal(source: VideoRecord, provenDigest: String,
                                       model: VideoScanModel) -> Refusal? {
-        let standing = ArchiveReadiness.issuesStanding(of: source, store: issuesStore(model))
+        let standing = ArchiveReadiness.issuesStanding(of: source, provenDigest: provenDigest, store: issuesStore(model))
         guard standing.isFlawed, let worst = standing.worstLine else { return nil }
         let condition = standing.conditionName
         if plan.acknowledgedFlawed.contains(source.id) {
-            let line = "ISSUES OUTCOME \(currentOpLabel): \(condition), acknowledged — archived as it is on your "
+            let line = "ISSUES ACKNOWLEDGED \(currentOpLabel): \(condition) — let through on your "
                 + "“\(PromoteIssuesAcknowledgeToggle.label)” tick"
             model.log("Promote: \(line)")
             appLog.write("promote \(line)")

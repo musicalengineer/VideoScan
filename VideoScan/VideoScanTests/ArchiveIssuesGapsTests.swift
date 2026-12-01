@@ -80,6 +80,37 @@ struct ArchiveAngelPromoteIssuesTests {
         #expect(!ArchiveAngelPromoter.issuesBlockPromote(plan: Self.plan([Self.entry(a)]), issues: Self.issues([:])))
     }
 
+    static func withCompanion(_ e: ArchiveAngelPlan.Entry, _ cid: UUID) -> ArchiveAngelPlan.Entry {
+        var e = e
+        let i = e.steps.firstIndex { $0.kind == .accessCopy }!
+        e.steps[i].state = .done
+        e.steps[i].recordID = cid
+        e.steps[i].outputRelPath = "access/\(cid).mp4"
+        return e
+    }
+
+    @Test("Codex #418 F5: a row's companion is sent too — its issues count, and the row's tick acknowledges it, by its own id")
+    func companionsAreAskedAbout() {
+        let o = UUID(), c = UUID()
+        let row = Self.withCompanion(Self.entry(o), c)
+        #expect(ArchiveAngelPromoter.rowRecordIDs(row) == [o, c])
+        let brokenCompanion = Self.issues([o: F.clean, c: F.flawedBroken])
+        #expect(ArchiveAngelPromoter.issuesBlockPromote(plan: Self.plan([row]), issues: brokenCompanion),
+                "a clean original with a broken companion waits for the row's tick")
+        var ticked = row
+        ticked.archiveAnyway = true
+        #expect(!ArchiveAngelPromoter.issuesBlockPromote(plan: Self.plan([ticked]), issues: brokenCompanion))
+        #expect(ArchiveAngelPromoter.acknowledgedFlawed(Self.plan([ticked])) == [o, c])
+    }
+
+    @Test("Codex #418 F3: the Archive-tab rows re-read the batch when the review sheet changes a row's tick")
+    func disclosureIdentityFollowsTheTick() {
+        let off = Self.plan([Self.entry(UUID())])
+        var on = off
+        on.entries[0].archiveAnyway = true
+        #expect(ArchiveAngelReadyDisclosure.identity(of: off) != ArchiveAngelReadyDisclosure.identity(of: on))
+    }
+
     @Test("ISOLATION: a batch written before the tick existed decodes 'not acknowledged'; the tick survives a save")
     func entryDecodesOld() throws {
         let e = Self.entry(UUID(), anyway: true)
@@ -152,6 +183,27 @@ struct AngelPolicyIssuesSafetyTests {
         #expect(!loaded.notices.contains { $0.contains("Worth a look, never Ready") || $0.contains("\"fewestIssues\"") }, "\(loaded.notices)")
     }
 
+    @Test("Codex #418 F8: the Issues rule with only its note edited is the rule — not added twice, no notice; at the rule cap the file is still used")
+    func noteOnlyEditIsTheRule() throws {
+        let edited = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(AngelPolicyDefaults.flawedClass)) as? [String: Any])
+        var noted = edited
+        noted["note"] = "my own words"
+        var bare = edited
+        bare.removeValue(forKey: "note")
+        for rule in [noted, bare] {
+            let loaded = Self.load(try Self.userFile { r in r["classes"] = Self.classesWithoutFlawed(r) + [rule] })
+            #expect(loaded.source == .userOverride, "\(loaded.notices)")
+            #expect(loaded.policy.recommend.classes.filter { $0.when == AngelPolicyDefaults.flawedClass.when }.count == 1)
+            #expect(!loaded.notices.contains { $0.contains("Worth a look, never Ready") }, "\(loaded.notices)")
+        }
+        let filler = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(
+            AngelClassRule(.worthALook, when: [.init(field: .grade, op: .eq, value: .string("B"))]))) as? [String: Any])
+        let atCap = Self.load(try Self.userFile { r in
+            r["classes"] = [noted] + Array(repeating: filler, count: AngelRule.maxRulesPerSection - 1)
+        })
+        #expect(atCap.source == .userOverride, "\(atCap.notices)")
+    }
+
     @Test("the built-in and bundled rules already hold both: unchanged, no notice")
     func builtInUnchanged() throws {
         let loaded = Self.load(try AngelRecommendationPolicy.builtIn.encodedJSON())
@@ -190,10 +242,49 @@ struct CopyFamilyIssuesTests {
         let clean = Self.dv("b.dv", hash: "v1:b", issues: F.clean, volume: 0)
         #expect(CopyFamilyAssessor.recommendedInstance([broken, clean])?.id == clean.id)
         #expect(ArchiveAngelCopyChooser.physicalInstance(of: [broken, clean])?.id == clean.id, "one front door, the same answer")
-        // Unknown is not broken: a not-checked twin does not displace the better drive's copy… unless it is cleaner by evidence.
+        // The Angel's copy order (fewestIssues): not checked comes after a clean copy and BEFORE a flawed one.
         let unchecked = Self.dv("c.dv", hash: "v1:c", issues: .notChecked, volume: 0)
-        #expect(CopyFamilyAssessor.recommendedInstance([broken, unchecked])?.id == broken.id,
-                "a not-checked copy is never a cleaner witness")
+        #expect(CopyFamilyAssessor.recommendedInstance([broken, unchecked])?.id == unchecked.id)
+    }
+
+    @Test("Codex #418 F4: clean / not checked / broken on drives ranked the other way — every order of the inputs gives the clean copy")
+    func instanceChoiceIsStable() {
+        let a = Self.dv("a.dv", hash: "v1:a", issues: F.clean, volume: 0)
+        let b = Self.dv("b.dv", hash: "v1:b", issues: .notChecked, volume: 5)
+        let c = Self.dv("c.dv", hash: "v1:c", issues: F.flawedBroken, volume: 10)
+        let orders = [[a, b, c], [a, c, b], [b, a, c], [b, c, a], [c, a, b], [c, b, a]]
+        for o in orders {
+            #expect(CopyFamilyAssessor.recommendedInstance(o)?.id == a.id, "\(o.map(\.filename))")
+            #expect(ArchiveAngelCopyChooser.physicalInstance(of: o)?.id == a.id, "\(o.map(\.filename))")
+        }
+    }
+
+    @Test("Codex #418 F7: the broken copy stays the one offered (its twin is offline) — and its broken sentence is in the cautions")
+    func offeredBrokenInstanceIsSaid() {
+        var twin = Self.dv("twin.dv", hash: "v1:b", issues: .notChecked, volume: 0)
+        twin.isReachable = false
+        let broken = Self.dv("a.dv", hash: "v1:a", issues: F.flawedBroken, volume: 10)
+        let a = CopyFamilyAssessor.assess([broken, twin])
+        #expect(a.recommendedInstanceID == broken.id)
+        #expect(a.cautions.contains { $0.contains(F.broken) }, "\(a.cautions)")
+    }
+
+    @Test("Codex #418 F6: broken original → unreadable (or cut-short) middle copy → clean grandchild: a recommendation survives")
+    func threeGenerationsKeepARecommendation() {
+        for middleBroken in ["unreadable", "durationOff"] {
+            let aID = UUID(), bID = UUID()
+            let original = Self.dv("orig.dv", hash: "v1:a", issues: F.flawedBroken, id: aID)
+            var middle = Self.prores("mid.mov", from: aID, issues: .notChecked)
+            middle.id = bID
+            if middleBroken == "unreadable" { middle.isPlayable = false } else { middle.durationSeconds = 200 }
+            var grand = CopyFamilyInput(fullPath: "/Volumes/Test/grand.mp4", sizeBytes: 500, durationSeconds: 600,
+                                        videoCodec: "h264", audioCodec: "aac", container: "mp4", resolution: "720x480",
+                                        frameRate: "29.97", audioChannels: "2", audioSampleRate: "48000",
+                                        contentHash: "v1:g", derivedFrom: bID, audioVerifyStatus: "ok")
+            grand.issues = F.clean
+            let a = CopyFamilyAssessor.assess([original, middle, grand])
+            #expect(a.recommendedInstanceID != nil, "\(middleBroken): \(a.summary) \(a.cautions)")
+        }
     }
 
     @Test("LOGIC: a broken native original with a clean ProRes made from it — the ProRes is recommended; the original says why it lost")

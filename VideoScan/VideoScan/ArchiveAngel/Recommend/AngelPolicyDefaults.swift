@@ -503,7 +503,9 @@ enum AngelPolicyDefaults {
     /// notes). A list that already holds them is untouched. Pure.
     static func keepIssuesStandard(_ r: inout AngelRecommendRules) -> [String] {
         var notes: [String] = []
-        if !r.classes.contains(flawedClass) {
+        // The rule is its class and its conditions; a note or line of the
+        // person's own is still the rule (Codex #418 F8).
+        if !r.classes.contains(where: { $0.assign == flawedClass.assign && $0.when == flawedClass.when }) {
             r.classes.insert(flawedClass, at: 0)
             notes.append("recommend.classes leaves out the Issues rule (a significant or broken file is Worth a look, "
                          + "never Ready) — added first; it can be moved, not removed")

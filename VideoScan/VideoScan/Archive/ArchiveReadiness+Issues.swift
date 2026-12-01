@@ -207,6 +207,21 @@ extension ArchiveReadiness {
                               known: store.knows(digest))
     }
 
+    /// The standing of the bytes Promote PROVED (`provenDigest`, lowercase
+    /// hex), which may not be the bytes the catalog fingerprinted: the
+    /// record's own standing when they are the same; otherwise the runs
+    /// stored for the proven bytes alone — the record's report card
+    /// describes other bytes and is not read (Codex #418 F1). No store →
+    /// `.unknown`.
+    @MainActor
+    static func issuesStanding(of r: VideoRecord, provenDigest: String, store: IssueRunStore?) -> IssuesStanding {
+        guard let store else { return .unknown }
+        let proven = provenDigest.lowercased()
+        if proven == CatalogCommit.digest(of: r) { return issuesStanding(of: r, store: store) }
+        return issuesStanding(stored: store.runs(for: proven), card: nil, fileSizeBytes: r.sizeBytes,
+                              known: store.knows(proven))
+    }
+
     /// The Inspector's rows for the same list (the same sentences, colours
     /// and "preliminary") — what Promote shows before it writes. No store →
     /// the unknown headline, no rows.
