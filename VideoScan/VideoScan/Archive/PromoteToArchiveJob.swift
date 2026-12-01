@@ -120,6 +120,11 @@ final class PromoteToArchiveJob: @MainActor MediaFileOperationJob {
     /// assigns this: it stays `.live` (ffprobe + the levels pass on the
     /// source). Tests that promote random bytes replace it before the run.
     var soundMeasure: PromoteSoundGate.Measure = .live
+    /// Where the job reads each file's issues (the Inspector's and the
+    /// sheet's store). `startPromote` hands it the center's; nil = the
+    /// job reads the catalog's keeper itself (PromoteToArchiveJob+Issues) —
+    /// never "no issues".
+    var issueRuns: IssueRunStore?
     /// source record id → the sound gate's note for a file it let through.
     var soundNotes: [UUID: String] = [:]
     /// "<file>: <why>" for each file the sound gate refused, in order — the

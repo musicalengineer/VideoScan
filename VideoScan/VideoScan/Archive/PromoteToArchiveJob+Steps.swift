@@ -55,6 +55,9 @@ extension PromoteToArchiveJob {
             case soundSilent = "sound-silent"
             case soundDamaged = "sound-damaged"
             case soundUnchecked = "sound-unchecked"
+            /// A significant or broken file nobody acknowledged
+            /// (PromoteToArchiveJob+Issues, DECISIONS 2026-11-30).
+            case issuesUnacknowledged = "issues-unacknowledged"
 
             /// True for the sound gate's refusals.
             var isSound: Bool { PromoteSoundGate.Code(rawValue: rawValue) != nil }
@@ -290,6 +293,12 @@ extension PromoteToArchiveJob {
         }
         guard FileManager.default.fileExists(atPath: source.fullPath) else {
             return .failed("source file missing on disk")
+        }
+        // ---- The Issues standard (DECISIONS 2026-11-30): a significant or
+        // broken file needs its own acknowledgement — checked HERE, so no
+        // caller can skip it. Before any claim, destination or write.
+        if let refusal = issuesAcknowledgementRefusal(source: source, entry: entry, model: model) {
+            return .refused(refusal)
         }
         do {
             return try await copyOrAdopt(source: source, entry: entry, model: model, ctx: ctx, bytesDone: bytesDone)

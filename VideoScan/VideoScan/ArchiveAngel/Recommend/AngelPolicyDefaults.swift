@@ -493,6 +493,32 @@ enum AngelPolicyDefaults {
         note: "A significant or broken file is worth a look, never Ready (DECISIONS 2026-11-30)",
         line: flawedLine)
 
+    /// The Issues standard's two policy items are SAFETY items (DECISIONS
+    /// 2026-11-30, "every path to the archive applies the same Issues
+    /// standard"), kept the way the safety floors are kept — but a list may
+    /// MOVE them: a policy.json whose `recommend.classes` leaves out
+    /// `flawedClass`, or whose `recommend.copies.prefer` leaves out
+    /// "fewestIssues", gets them back (the class first; the preference after
+    /// "userKeeper", else first), and the load says so once (the returned
+    /// notes). A list that already holds them is untouched. Pure.
+    static func keepIssuesStandard(_ r: inout AngelRecommendRules) -> [String] {
+        var notes: [String] = []
+        if !r.classes.contains(flawedClass) {
+            r.classes.insert(flawedClass, at: 0)
+            notes.append("recommend.classes leaves out the Issues rule (a significant or broken file is Worth a look, "
+                         + "never Ready) — added first; it can be moved, not removed")
+        }
+        if !r.copies.prefer.contains(fewestIssues) {
+            let at = r.copies.prefer.firstIndex(of: "userKeeper").map { $0 + 1 } ?? 0
+            r.copies.prefer.insert(fewestIssues, at: at)
+            notes.append("recommend.copies.prefer leaves out \"\(fewestIssues)\" (the cleaner copy of a recording wins) — "
+                         + "added \(at == 0 ? "first" : "after \"userKeeper\""); it can be moved, not removed")
+        }
+        return notes
+    }
+
+    static let fewestIssues = "fewestIssues"
+
     /// Rules v12 (§3.3): a file the ONE date rule places within the last
     /// year, with no camera or phone named in its tags (make or model — QA v12 #5), in a codec a
     /// digitizer or an editor writes (FFV1, ProRes, DV, MPEG-2, MJPEG) is

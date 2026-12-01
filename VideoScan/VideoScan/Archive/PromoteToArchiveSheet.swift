@@ -497,6 +497,9 @@ struct PromoteToArchiveSheet: View {
     private func confirm() {
         var confirmed = plan
         confirmed.allowUnprobeable = overrideUnprobeable
+        // The tick acknowledges each flawed file it lists, by id — the job
+        // checks per file (PromoteToArchiveJob+Issues).
+        confirmed.acknowledgedFlawed = promoteIssues.acknowledgement(tick: overrideUnprobeable)
         confirmed.archiveTitles = archiveTitles.compactMapValues { VideoScanModel.normalizedTitle($0) }
         // Only entries with a real answer. An unparseable string is NOT an
         // override — it must not silently become Undated when they meant

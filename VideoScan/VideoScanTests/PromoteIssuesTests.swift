@@ -3,7 +3,8 @@
 // through ArchiveReadiness's ONE standing and the Inspector's rows; a
 // significant or broken file asks for the sheet's existing "Archive anyway
 // (I know this file)" tick — not checked and unknown never block. The
-// Promote JOB is unchanged (its sound gate included).
+// Promote JOB enforces the same per file (PromoteJobIssuesGateTests); its
+// sound gate is unchanged.
 //
 //   LOGIC      the block table (un-probeable × flawed × tick)
 //   TRUTH      the rows are the stored sentences, colours and "preliminary"

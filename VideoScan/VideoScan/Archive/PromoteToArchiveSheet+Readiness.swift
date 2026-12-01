@@ -60,7 +60,7 @@ extension PromoteToArchiveSheet {
                                             .lineLimit(2)
                                     }
                                     if let found = issues.byRecord[entry.recordID] {
-                                        issueRows(found.section)
+                                        PromoteIssueRows(section: found.section)
                                     }
                                 }
                                 .padding(.vertical, 1)
@@ -100,36 +100,6 @@ extension PromoteToArchiveSheet {
         case .refused: return .red
         case .fine: return r.warnings.isEmpty ? .green : .secondary
         case .noted, .unbalanced, .notChecked: return .secondary
-        }
-    }
-
-    /// One file's issues: the Inspector's rows — a dot in the severity's
-    /// colour, the sentence, "preliminary" — and nothing when the file has
-    /// none worth a line (a clean file says nothing new here).
-    @ViewBuilder
-    private func issueRows(_ section: IssuesSectionModel) -> some View {
-        if !section.rows.isEmpty {
-            VStack(alignment: .leading, spacing: 1) {
-                ForEach(section.rows) { row in
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Circle()
-                            .fill(IssuesSectionModel.color(row.severity) ?? Color.secondary.opacity(0.4))
-                            .frame(width: 6, height: 6)
-                            .accessibilityLabel(row.severity.rawValue)
-                        Text(row.text)
-                            .font(.system(size: 10))
-                            .lineLimit(2)
-                    }
-                    .help(row.help)
-                }
-                if section.isPreliminary {
-                    Text(IssuesSectionModel.preliminaryWord)
-                        .font(.system(size: 9))
-                        .foregroundColor(.secondary)
-                        .help(IssuesSectionModel.preliminaryHelp)
-                }
-            }
-            .accessibilityIdentifier("promote.issues")
         }
     }
 

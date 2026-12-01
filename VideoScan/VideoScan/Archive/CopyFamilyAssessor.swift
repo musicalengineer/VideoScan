@@ -31,6 +31,16 @@
 //
 // NOTE `ArchiveReadiness.formatRisk` is longevity advice; it is not a
 // fidelity signal and is deliberately NOT consulted here.
+//
+// ISSUES (DECISIONS 2026-11-30, one standard for every path to the
+// archive): rule 3's "damaged" is ArchiveReadiness's ONE issues standing,
+// projected by the caller (`CopyFamilyInput.issues`) — the same answer the
+// Archive Angel's copy chooser reads ("fewestIssues"). A significant or
+// broken representation is set aside only for a complete, cleaner witness
+// in the family (`IssuesStanding.isCleaner(than:)`); unknown and not checked
+// are never a witness and never set aside. Kept as its own fact, because
+// Issues does not cover it: a copy nothing can read at all (not playable,
+// ffprobe failed, no streams) — the catalog's probe, as the Angel's floors.
 
 import Foundation
 
@@ -71,6 +81,10 @@ struct CopyFamilyInput: Sendable, Equatable, Identifiable {
     var volumeScore: Int
     /// DuplicateKeeperPolicy.humanMetadataScore.
     var humanScore: Int
+    /// The file's issues, as ArchiveReadiness's ONE standing reads them
+    /// (DECISIONS 2026-11-30) — the caller projects it; `.unknown` = not
+    /// asked, which (like not checked) never counts against a copy.
+    var issues: ArchiveReadiness.IssuesStanding = .unknown
 
     init(id: UUID = UUID(), fullPath: String, filename: String? = nil, sizeBytes: Int64 = 0,
          durationSeconds: Double = 0, videoCodec: String = "", audioCodec: String = "",
@@ -81,7 +95,7 @@ struct CopyFamilyInput: Sendable, Equatable, Identifiable {
          cleanupRecipeID: String? = nil, embeddedCreationDate: Date? = nil, originMake: String? = nil,
          audioVerifyStatus: String = "", isReachable: Bool = true, isRetired: Bool = false,
          isMasterArchive: Bool = false, isArchiveCopy: Bool = false,
-         volumeScore: Int = 0, humanScore: Int = 0) {
+         volumeScore: Int = 0, humanScore: Int = 0, issues: ArchiveReadiness.IssuesStanding = .unknown) {
         self.id = id
         self.fullPath = fullPath
         self.filename = filename ?? (fullPath as NSString).lastPathComponent
@@ -111,6 +125,7 @@ struct CopyFamilyInput: Sendable, Equatable, Identifiable {
         self.isArchiveCopy = isArchiveCopy
         self.volumeScore = volumeScore
         self.humanScore = humanScore
+        self.issues = issues
     }
 
     var streamType: StreamType { StreamType(rawValue: streamTypeRaw) ?? .ffprobeFailed }
@@ -331,7 +346,8 @@ enum CopyFamilyAssessor {
             Self.isRepairDerivative(m) ? m.derivedFrom : nil
         })
 
-        let drafts = makeDrafts(inputs, referenceDuration: referenceDuration)
+        var drafts = makeDrafts(inputs, referenceDuration: referenceDuration)
+        setAsideOnIssues(&drafts)
 
         // Rule 2/3 — choose the original representation.
         let election = electOriginal(drafts)
@@ -366,7 +382,7 @@ enum CopyFamilyAssessor {
 
         var audioNeedsWork = false
         if let oi = election.index {
-            let original = originalCautions(drafts[oi].members, reps: reps)
+            let original = originalCautions(drafts[oi].members, reps: reps, issues: drafts[oi].issues)
             out.cautions += original.cautions
             audioNeedsWork = original.audioNeedsWork
         }
@@ -437,7 +453,8 @@ enum CopyFamilyAssessor {
 
     /// Rule 6 — among instances of ONE representation: online › not
     /// retired › not already an archive copy › the REPAIR ANCHOR (the copy
-    /// the user's repairs were made from) › verified audio › then, ONLY
+    /// the user's repairs were made from) › a complete, cleaner copy over a
+    /// flawed one (the one issues standing) › verified audio › then, ONLY
     /// when every instance is proven byte-identical, drive reliability
     /// before human metadata — otherwise the copies may differ in content
     /// (left-channel-only twin, 2026-08-19), so EVIDENCE outranks the
@@ -450,6 +467,10 @@ enum CopyFamilyAssessor {
             if a.isArchiveCopy != b.isArchiveCopy { return a.isArchiveCopy }
             let aAnchor = anchors.contains(a.id), bAnchor = anchors.contains(b.id)
             if aAnchor != bAnchor { return !aAnchor }
+            // Issues (the one standing): a complete, cleaner copy beats a
+            // flawed one — the Angel's fewestIssues; unknown never wins this.
+            let aCleaner = a.issues.isCleaner(than: b.issues), bCleaner = b.issues.isCleaner(than: a.issues)
+            if aCleaner != bCleaner { return bCleaner }
             // Only a stored "ok" counts ("unverified" — withdrawn, #518 — and
             // anything unreadable are never verified; StoredAudioStatus).
             let aAudio = StoredAudioStatus(a.audioVerifyStatus).isVerifiedOK
@@ -505,8 +526,14 @@ extension CopyFamilyAssessor {
         var sig: String
         var members: [CopyFamilyInput]
         var cls: CodecClass
-        var damaged: Bool
+        /// Nothing can read any of its copies (the catalog's probe).
+        var unreadable: Bool
         var durationOff: Bool
+        /// Its cleanest copy's issues (the instance it would offer).
+        var issues: ArchiveReadiness.IssuesStanding
+        /// Set aside on issues: the signature of a complete, cleaner
+        /// representation of the same recording (nil = not set aside).
+        var cleanerSig: String? = nil
         var derivedFromSig: String?       // provenance INSIDE the family
         /// Every member says it was derived from something, and at least
         /// one names a record that is NOT in this family (purged from the
@@ -525,7 +552,7 @@ extension CopyFamilyAssessor {
         var cautions: [String] = []
     }
 
-    // Collapse into representations by encoding signature. Damaged or
+    // Collapse into representations by encoding signature. Unreadable or
     // duration-off INSTANCES are split out of their encoding's group
     // (rules 1/3 are per copy, not per encoding) so a truncated DV does
     // not hide among the complete DVs.
@@ -559,14 +586,35 @@ extension CopyFamilyAssessor {
             let rep = members[0]
             let cls = codecClass(videoCodec: rep.videoCodec, audioCodec: rep.audioCodec,
                                  container: rep.container, originMake: rep.originMake)
-            let damaged = members.allSatisfy(isUnreadable)
+            let unreadable = members.allSatisfy(isUnreadable)
             let durationOff = members.allSatisfy { isDurationOff($0, reference: referenceDuration) }
             let lineage = lineage(of: members, sig: sig, idToSig: idToSig)
             let everyMemberDerived = members.allSatisfy { $0.derivedFrom != nil }
-            return Draft(sig: sig, members: members, cls: cls, damaged: damaged,
-                         durationOff: durationOff, derivedFromSig: lineage.derivedSig,
+            let cleanest = members.map(\.issues).min { $0.sortKey < $1.sortKey } ?? .unknown
+            return Draft(sig: sig, members: members, cls: cls, unreadable: unreadable,
+                         durationOff: durationOff, issues: cleanest, derivedFromSig: lineage.derivedSig,
                          hasExternalLineage: lineage.external && everyMemberDerived)
         }
+    }
+
+    /// Rule 3 on issues: a significant or broken representation is set
+    /// aside when another readable, complete-length one of the same
+    /// recording is a CLEANER WITNESS (complete, strictly milder —
+    /// IssuesStanding.isCleaner; the Angel's own test, Codex #415). The
+    /// cleanest such witness is named. Unknown is never a witness. Pure.
+    fileprivate static func setAsideOnIssues(_ drafts: inout [Draft]) {
+        let readable = drafts.indices.filter { !drafts[$0].unreadable && !drafts[$0].durationOff }
+        for i in drafts.indices where drafts[i].issues.isFlawed {
+            let witnesses = readable.filter { $0 != i && drafts[$0].issues.isCleaner(than: drafts[i].issues) }
+            let best = witnesses.min { drafts[$0].issues.sortKey < drafts[$1].issues.sortKey }
+            drafts[i].cleanerSig = best.map { drafts[$0].sig }
+        }
+    }
+
+    /// "<worst sentence> (and N more)" for a flawed standing. Pure.
+    static func issueWords(_ s: ArchiveReadiness.IssuesStanding) -> String {
+        guard let worst = s.worstLine else { return "" }
+        return worst.sentence + (s.lines.count > 1 ? " (and \(s.lines.count - 1) more)" : "")
     }
 
     /// Where a group's members say they came from: the (last) other
@@ -587,8 +635,13 @@ extension CopyFamilyAssessor {
     // Rule 2/3 — choose the original representation.
     fileprivate static func electOriginal(_ drafts: [Draft]) -> Election {
         var e = Election()
-        let healthy = drafts.indices.filter { !drafts[$0].damaged && !drafts[$0].durationOff }
-        let lineageRoots = healthy.filter { drafts[$0].derivedFromSig == nil }
+        let healthy = drafts.indices.filter {
+            !drafts[$0].unreadable && !drafts[$0].durationOff && drafts[$0].cleanerSig == nil
+        }
+        // A copy made from a representation set aside on issues stands in
+        // for it: the cleaner witness of the recording (Angel's fewestIssues).
+        let setAside = Set(drafts.filter { $0.cleanerSig != nil }.map(\.sig))
+        let lineageRoots = healthy.filter { drafts[$0].derivedFromSig.map { setAside.contains($0) } ?? true }
         // A native copy derived from a record that is no longer in the
         // catalog is NOT "not derived from any other copy" — it cannot be
         // proven original (stage-0 triage R3, 2026-09-29), so it drops to
@@ -635,7 +688,10 @@ extension CopyFamilyAssessor {
                                        referenceDuration: Double) -> (role: CopyRole, reason: String, caution: String?) {
         if i == election.index {
             return (election.role, election.reason, nil)
-        } else if d.damaged {
+        } else if let cleaner = d.cleanerSig {
+            return (.unconfirmedVariant,
+                    "Flawed: \(issueWords(d.issues)) — a cleaner copy of this recording exists (\(cleaner)).", nil)
+        } else if d.unreadable {
             return (.unconfirmedVariant, "Not playable or no readable streams — cannot be verified as the same recording.", nil)
         } else if d.durationOff {
             return (.unconfirmedVariant,
@@ -679,9 +735,16 @@ extension CopyFamilyAssessor {
 
     /// Cautions about the elected original's own copies, in order: unproven
     /// equivalence, then audio. `audioNeedsWork` puts Verify Audio first.
-    fileprivate static func originalCautions(_ m: [CopyFamilyInput],
-                                             reps: [CopyRepresentation]) -> (cautions: [String], audioNeedsWork: Bool) {
+    fileprivate static func originalCautions(_ m: [CopyFamilyInput], reps: [CopyRepresentation],
+                                             issues: ArchiveReadiness.IssuesStanding) -> (cautions: [String], audioNeedsWork: Bool) {
         var cautions: [String] = []
+        // Issues (the one standing): a flawed original with no cleaner
+        // witness is still the one to keep — said, never silent.
+        if issues.isFlawed {
+            let fix = issues.fixes.first.map { ", or \($0) first" } ?? ""
+            cautions.append("The recommended original is flawed: \(issueWords(issues)) — no cleaner copy of this recording; "
+                            + "archive it as it is\(fix).")
+        }
         // Unproven equivalence caution: promoting one of several copies
         // that are NOT all proven byte-identical is a leap of faith —
         // Pair Compare is the proof (and would have caught the

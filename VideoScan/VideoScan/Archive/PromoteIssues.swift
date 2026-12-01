@@ -4,12 +4,14 @@
 // first — read through ArchiveReadiness's ONE issues standing (DECISIONS
 // 2026-11-30: "Promote shows a file's issues before it writes").
 //
-// What it is NOT: a gate in the Promote JOB. The job writes exactly what it
-// wrote before (its sound gate is unchanged). A significant or broken file
-// asks for the sheet's existing acknowledgement — the "Archive anyway (I know
-// this file)" tick the sheet already uses for an un-probeable file — and
-// nothing else: not checked, partly checked and unknown never block (unknown
-// is not broken).
+// One helper, three callers: the Promote sheet, and the Archive Angel's two
+// promote views (its review sheet, the Archive tab's "ready" rows). A
+// significant or broken file asks for "Archive anyway (I know this file)" —
+// the sheet's one tick (which acknowledges each flawed file it lists, by
+// id), or each Angel row's own — and nothing else: not checked, partly
+// checked and unknown never block (unknown is not broken). The JOB enforces
+// the same per file (PromoteToArchiveJob+Issues), so no caller can skip the
+// question; its sound gate is unchanged.
 //
 // TRUTH: the rows are the Inspector's rows (IssuesSectionModel over the same
 // IssueList): the same sentences, the same colours, the same "preliminary".
@@ -50,13 +52,33 @@ struct PromoteIssues: Equatable {
     /// the Inspector reads. O(selection).
     @MainActor
     init(plan: ArchivePromotePlan, store: IssueRunStore?, record: (UUID) -> VideoRecord?) {
+        self.init(recordIDs: plan.entries.map(\.recordID), store: store, record: record)
+    }
+
+    /// The Archive Angel's door (its review sheet and the Archive tab's
+    /// "ready" rows): the same answer for the records it is about to hand
+    /// to the same job. O(ids).
+    @MainActor
+    init(recordIDs: [UUID], store: IssueRunStore?, record: (UUID) -> VideoRecord?) {
         var out: [UUID: Entry] = [:]
-        for entry in plan.entries {
-            guard let rec = record(entry.recordID) else { continue }
-            out[entry.recordID] = Entry(standing: ArchiveReadiness.issuesStanding(of: rec, store: store),
-                                        section: ArchiveReadiness.issuesSection(of: rec, store: store))
+        for id in recordIDs {
+            guard let rec = record(id) else { continue }
+            out[id] = Entry(standing: ArchiveReadiness.issuesStanding(of: rec, store: store),
+                            section: ArchiveReadiness.issuesSection(of: rec, store: store))
         }
         self.init(byRecord: out)
+    }
+
+    /// The flawed files among `ids` the person has not acknowledged, in
+    /// `ids` order. Pure.
+    func unacknowledgedFlawed(among ids: [UUID], acknowledged: Set<UUID>) -> [UUID] {
+        ids.filter { byRecord[$0]?.standing.isFlawed == true && !acknowledged.contains($0) }
+    }
+
+    /// What the sheet's one tick acknowledges: every flawed file it lists,
+    /// each by id (the job checks per file). Pure.
+    func acknowledgement(tick: Bool) -> Set<UUID> {
+        tick ? Set(byRecord.filter { $0.value.standing.isFlawed }.keys) : []
     }
 
     /// Confirm waits for the tick: an un-probeable file, or (rules v17) a

@@ -41327,6 +41327,58 @@
     },
     {
       "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/ArchiveIssuesGapsTests.swift",
+      "stage": "unit",
+      "suites": [
+        "ArchiveAngelPromoteIssuesTests",
+        "AngelPolicyIssuesSafetyTests",
+        "CopyFamilyIssuesTests"
+      ],
+      "tests": [
+        "addedFirstWithoutKeeper",
+        "addedWhenLeftOut",
+        "blockTable",
+        "builtInUnchanged",
+        "carry",
+        "entryDecodesOld",
+        "flawedOnlyCopyStaysWithWords",
+        "flawedOriginalLosesToCleanerWitness",
+        "instanceChoice",
+        "minorStays",
+        "reorderedIsKept"
+      ]
+    },
+    {
+      "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/ArchiveIssuesGapsSensorTests.swift",
+      "stage": "unit",
+      "suites": [
+        "ArchiveIssuesGapsSensorTests"
+      ],
+      "tests": [
+        "angelUIsShowAndAsk",
+        "everyPromoteCallerPassesTheAcknowledgement",
+        "showCopiesReadsTheDoor",
+        "theJobGate"
+      ]
+    },
+    {
+      "blocked_reason": "filesystem/global-state/subprocess isolation audit pending",
+      "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/PromoteJobIssuesGateTests.swift",
+      "stage": "unit",
+      "suites": [
+        "PromoteJobIssuesGateTests"
+      ],
+      "tests": [
+        "flawedAcknowledgedIsPromoted",
+        "flawedWithoutAcknowledgementIsRefused",
+        "sheetTickIsPerFile",
+        "unknownNeverBlocks"
+      ]
+    },
+    {
+      "kind": "xcode",
       "path": "VideoScan/VideoScanTests/PromoteIssuesTests.swift",
       "stage": "unit",
       "suites": [
@@ -44162,9 +44214,13 @@
         {
           "name": "VideoScan/VideoScanTests/ArchiveAngelIssuesPrepareTests.swift",
           "reason": "filesystem/global-state/subprocess isolation audit pending"
+        },
+        {
+          "name": "VideoScan/VideoScanTests/PromoteJobIssuesGateTests.swift",
+          "reason": "filesystem/global-state/subprocess isolation audit pending"
         }
       ],
-      "expected_floor": 4456,
+      "expected_floor": 4471,
       "name": "unit",
       "package_expected_floor": 1405,
       "package_selectors": [
@@ -45067,7 +45123,11 @@
         "VideoScanTests/ArchiveAngelIssuesCodex412Tests",
         "VideoScanTests/ArchiveAngelIssuesCodex413Tests",
         "VideoScanTests/ArchiveAngelIssuesCodex414Tests",
-        "VideoScanTests/ArchiveAngelIssuesCodex415Tests"
+        "VideoScanTests/ArchiveAngelIssuesCodex415Tests",
+        "VideoScanTests/ArchiveAngelPromoteIssuesTests",
+        "VideoScanTests/AngelPolicyIssuesSafetyTests",
+        "VideoScanTests/CopyFamilyIssuesTests",
+        "VideoScanTests/ArchiveIssuesGapsSensorTests"
       ]
     },
     {

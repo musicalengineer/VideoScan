@@ -380,6 +380,9 @@ struct AngelRecommendationPolicy: Codable, Sendable, Equatable {
         } catch {
             return .failure(.undecodable(String(describing: error).prefix(300).description))
         }
+        // The Issues standard cannot be dropped by replacing a list
+        // (AngelPolicyDefaults.keepIssuesStandard); it can be moved.
+        fileNotes += AngelPolicyDefaults.keepIssuesStandard(&policy.recommend)
         if version == 1 {
             policy.schemaVersion = currentSchemaVersion
             fileNotes.append("schema 1 (weights only) read: your weights, the current default floors, signals and classes for everything else")

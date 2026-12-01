@@ -29,6 +29,7 @@ extension MediaFileOperationsCenter {
         let sourcePaths = plan.entries.compactMap { model.record(forID: $0.recordID)?.fullPath }
         let gates = gatePlan(forPaths: sourcePaths + [plan.rootPath])
         let job = PromoteToArchiveJob(plan: plan, model: model, gates: gates)
+        job.issueRuns = issueRuns   // the store the sheet and the Inspector read
         add(job)
 
         let planIDs = Set(plan.entries.map(\.recordID))

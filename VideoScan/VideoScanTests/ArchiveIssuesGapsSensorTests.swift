@@ -1,0 +1,75 @@
+// ArchiveIssuesGapsSensorTests.swift
+// SENSOR — one Issues standard for every path to the archive
+// (DECISIONS 2026-11-30): every caller of the Promote job passes the
+// per-file acknowledgement through; the job reads the standing through
+// ArchiveReadiness's door and refuses before anything is written; both of
+// the Archive Angel's promote UIs show the issues and ask; Show Copies…
+// projects the same standing and decides on it.
+//
+// Reads source only (comments stripped). No media.
+
+import Foundation
+import Testing
+@testable import VideoScan
+
+@Suite("SENSOR — every Promote caller passes the issues acknowledgement; the Angel and Show Copies read the one standing")
+struct ArchiveIssuesGapsSensorTests {
+
+    static let definition = "MediaOps/MediaFileOperations+Promote.swift"
+
+    @Test("every caller of startPromote(plan:) sets the plan's acknowledgedFlawed; the center hands the job its store")
+    func everyPromoteCallerPassesTheAcknowledgement() throws {
+        var callers: [String] = []
+        for source in SourceTree.appSources where source.relative != Self.definition {
+            let code = SourceTree.strippingComments(try String(contentsOf: source.url, encoding: .utf8))
+            guard code.contains("startPromote(plan:") else { continue }
+            callers.append(source.relative)
+            #expect(code.contains("acknowledgedFlawed ="), "\(source.relative) starts Promote without passing the acknowledgement")
+        }
+        #expect(Set(callers) == ["Archive/PromoteToArchiveSheet.swift", "ArchiveAngel/Promote/ArchiveAngelPromoter.swift"],
+                "a new caller of the Promote job: it must pass acknowledgedFlawed — \(callers)")
+        let center = try SourceTree.appCode(named: Self.definition)
+        #expect(center.contains("job.issueRuns = issueRuns"), "the job reads the store the sheet and the Inspector read")
+    }
+
+    @Test("the job refuses through ONE gate, before the copy, reading the standing through the door")
+    func theJobGate() throws {
+        let steps = try SourceTree.appCode(named: "Archive/PromoteToArchiveJob+Steps.swift")
+        #expect(steps.contains("if let refusal = issuesAcknowledgementRefusal(source: source, entry: entry, model: model)"),
+                "promoteOne asks the issues gate")
+        let gate = try SourceTree.appCode(named: "Archive/PromoteToArchiveJob+Issues.swift")
+        #expect(gate.contains("ArchiveReadiness.issuesStanding(of: source, store:"), "through the one door")
+        #expect(gate.contains("plan.acknowledgedFlawed.contains(source.id)"), "per file")
+        for token in ["FileManager", "Process(", "ProcessRunner"] {
+            #expect(!gate.contains(token), "the gate reads, never touches a file: \(token)")
+        }
+    }
+
+    @Test("both of the Angel's promote UIs show each row's issues and wait for its tick")
+    func angelUIsShowAndAsk() throws {
+        for name in ["ArchiveAngel/UI/ArchiveAngelReviewSheet.swift", "ArchiveAngel/UI/ArchiveAngelReadyDisclosure.swift"] {
+            let code = try SourceTree.appCode(named: name)
+            #expect(code.contains("ArchiveAngelRowIssues(found:"), "\(name) shows each row's issues and asks per row")
+            #expect(code.contains("archiveAnyway: $plan.entries[idx].archiveAnyway"), "\(name) stores the tick on the plan row")
+            #expect(code.contains("ArchiveAngelPromoter.issuesBlockPromote("), "\(name) waits for the tick")
+        }
+        let rowView = try SourceTree.appCode(named: "ArchiveAngel/UI/ArchiveAngelRowIssues.swift")
+        #expect(rowView.contains("PromoteIssueRows(section:"), "the Promote sheet's rows, the same view")
+        #expect(rowView.contains("PromoteIssuesAcknowledgeToggle("), "the same tick, per row")
+        let sheet = try SourceTree.appCode(named: "Archive/PromoteToArchiveSheet+Readiness.swift")
+        #expect(sheet.contains("PromoteIssueRows("), "the Promote sheet shows the same rows")
+        let promoter = try SourceTree.appCode(named: "ArchiveAngel/Promote/ArchiveAngelPromoter.swift")
+        #expect(promoter.contains("promotePlan.acknowledgedFlawed = Self.acknowledgedFlawed(plan)"))
+    }
+
+    @Test("Show Copies… projects ArchiveReadiness's standing and decides on it (no 'damaged' logic of its own)")
+    func showCopiesReadsTheDoor() throws {
+        let projection = try SourceTree.appCode(named: "ArchiveAngel/Review/ArchiveAngelShowCopies.swift")
+        #expect(projection.contains("issues: ArchiveReadiness.issuesStanding(of: r, store: issues)"))
+        let facade = try SourceTree.appCode(named: "ArchiveAngel/Facade/ArchiveAngel+ShowCopies.swift")
+        #expect(facade.contains("issues: issueRuns"), "the façade hands Show Copies the store the Angel reads")
+        let assessor = try SourceTree.appCode(named: "Archive/CopyFamilyAssessor.swift")
+        #expect(assessor.contains("isCleaner(than:"), "a flawed copy loses only to a complete, cleaner witness")
+        #expect(!assessor.contains("var damaged"), "no 'damaged' judgement of its own")
+    }
+}

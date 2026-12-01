@@ -60,6 +60,16 @@ struct ArchiveAngelReviewSheet: View {
     private var visibleEntries: [ArchiveAngelPlan.Entry] { showSettled ? plan.entries : readyEntries }
     private var selectedCount: Int { plan.selectedEntries.count }
     private var deselectedCount: Int { readyEntries.count - selectedCount }
+    /// Each ready row's issues, as the Promote sheet reads them (DECISIONS
+    /// 2026-11-30); a selected flawed row waits for its own tick. O(rows).
+    private var issues: PromoteIssues {
+        PromoteIssues(recordIDs: readyEntries.map(\.id), store: fileOpsCenter.issueRuns, record: { model.record(forID: $0) })
+    }
+    private var issuesBlock: Bool { ArchiveAngelPromoter.issuesBlockPromote(plan: plan, issues: issues) }
+    private var promoteDisabled: Bool {
+        model.isReadOnly || isPromoting || verifyingFixity || discarding || unansweredDates > 0 || issuesBlock
+    }
+    private var promoteHelp: String { issuesBlock ? ArchiveAngelPromoter.issuesBlockHelp : "" }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -118,8 +128,9 @@ struct ArchiveAngelReviewSheet: View {
     private var list: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
+                let issues = self.issues
                 ForEach(visibleEntries) { entry in
-                    row(entry)
+                    row(entry, issues: issues.byRecord[entry.id])
                     Divider()
                 }
                 if !settledEntries.isEmpty {
@@ -136,7 +147,7 @@ struct ArchiveAngelReviewSheet: View {
     }
 
     @ViewBuilder
-    private func row(_ entry: ArchiveAngelPlan.Entry) -> some View {
+    private func row(_ entry: ArchiveAngelPlan.Entry, issues found: PromoteIssues.Entry?) -> some View {
         let idx = plan.entries.firstIndex(where: { $0.id == entry.id })
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: 10) {
@@ -203,6 +214,8 @@ struct ArchiveAngelReviewSheet: View {
                             .accessibilityIdentifier("archiveAngel.row.balancedCopyProof")
                     }
                     if entry.status == .ready, let idx {
+                        ArchiveAngelRowIssues(found: found, archiveAnyway: $plan.entries[idx].archiveAnyway,
+                                              disabled: isPromoting || isDone)
                         editors(idx, entry: entry)
                     }
                     whyDisclosure(entry)
@@ -474,7 +487,8 @@ struct ArchiveAngelReviewSheet: View {
                         }
                         Button("Promote \(selectedCount)") { promote() }
                             .keyboardShortcut(.defaultAction)
-                            .disabled(model.isReadOnly || isPromoting || verifyingFixity || discarding || unansweredDates > 0)
+                            .disabled(promoteDisabled)
+                            .help(promoteHelp)
                             .accessibilityIdentifier("archiveAngel.promote")
                     }
                 }
@@ -525,7 +539,7 @@ struct ArchiveAngelReviewSheet: View {
     /// Rick's facts), then promote in the same main-actor turn.
     private func promote() {
         model.archiveAngel.noteInteraction()   // Angel Checks wait while you work (QA MAJOR-2)
-        guard !verifyingFixity, !discarding else { return }
+        guard !verifyingFixity, !discarding, !issuesBlock else { return }
         verifyingFixity = true
         Task { @MainActor in
             let fresh = await ArchiveAngelPromoter.verifiedFixity(for: plan, catalog: model)
