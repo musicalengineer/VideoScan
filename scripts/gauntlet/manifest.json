@@ -40879,10 +40879,36 @@
         "failedLaunchesLeakNothing",
         "finishedProbesLeakNothing",
         "launchFailureIsFailedNotAnIssue",
+        "openEndCheck",
         "realProcesses",
         "resultToRun",
         "retryOnlyAToolFailure",
         "summaryCountsFailed"
+      ]
+    },
+    {
+      "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/IssuesHeaderReadingTests.swift",
+      "stage": "unit",
+      "suites": [
+        "IssuesHeaderReadingTests"
+      ],
+      "tests": [
+        "allowlist",
+        "exitZero",
+        "oneRule"
+      ]
+    },
+    {
+      "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/NullDeviceSensorTests.swift",
+      "stage": "unit",
+      "suites": [
+        "NullDeviceSensorTests"
+      ],
+      "tests": [
+        "onlyStdio",
+        "rule"
       ]
     },
     {
@@ -44061,7 +44087,7 @@
       ],
       "expected_floor": 4419,
       "name": "unit",
-      "package_expected_floor": 1405,
+      "package_expected_floor": 1411,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",
@@ -44219,6 +44245,8 @@
         "VideoScanCoreTests.IssuesStructurePolicyTests",
         "VideoScanCoreTests.IssuesStructureSensorTests",
         "VideoScanCoreTests.IssuesStructureProbeTests",
+        "VideoScanCoreTests.IssuesHeaderReadingTests",
+        "VideoScanCoreTests.NullDeviceSensorTests",
         "VideoScanCoreTests.IssuesSoundAdapterTests",
         "VideoScanCoreTests.IssuesCheckMediaAdapterTests",
         "VideoScanCoreTests.IssuesListTests",

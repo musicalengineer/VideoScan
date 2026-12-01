@@ -11,9 +11,13 @@
 // VS_ISSUES_SURVEY_OUT. Four files at a time.
 //
 // A TOOL FAILURE IS NOT A VERDICT (hard rule 1): a probe that could not be
-// started, timed out, was killed or answered something unreadable is tried
-// once more and then recorded as outcome `failed` with its reason — no
-// issue. IssuesStructureProbeTests holds this on every run.
+// started, timed out, was killed, answered something unreadable or exited
+// non-zero without blaming the file's contents is tried once more and then
+// recorded as outcome `failed` with its reason — no issue. What a finished
+// probe is evidence of is the APP's rule, `IssuesHeaderReading.read`
+// (2026-11-30: this driver used to call any non-zero exit with words the
+// file's refusal). IssuesStructureProbeTests and IssuesHeaderReadingTests
+// hold this on every run.
 //
 // STRICTLY READ-ONLY on media: a file is touched only by ffprobe and stat.
 // Memory: one ffprobe's JSON at a time per worker (tens of KB); results go
@@ -58,17 +62,16 @@ struct IssuesStructureSurveyDriver {
         return url.pathExtension.lowercased() == "mxf" && url.pathComponents.dropLast().contains("Avid MediaFiles")
     }
 
-    /// What one probe came to. Only `refused` is evidence about the FILE;
-    /// `toolFailed` is about the tool (it did not start, did not finish, was
-    /// killed, or answered something unreadable) and never becomes an issue.
-    enum ProbeResult: Equatable {
-        case facts(MediaFacts)
-        /// ffprobe ran to its end and exited non-zero: its status and its words.
-        case refused(exitStatus: Int32, stderr: String)
-        case toolFailed(reason: String)
-    }
+    /// What one probe came to — the app's own type. Only `refused` is
+    /// evidence about the FILE; `toolFailed` is about the tool (it did not
+    /// start, did not finish, was killed, answered something unreadable, or
+    /// did not blame the file's contents) and never becomes an issue.
+    typealias ProbeResult = IssuesHeader
 
-    /// How a finished (or unfinished) process is read. Pure.
+    /// How a finished (or unfinished) process is read. Pure. A process
+    /// that ran to its exit is read by the app's one rule
+    /// (`IssuesHeaderReading.read`); the endings only this driver meets —
+    /// its own deadline, a signal, words that are not text — are its own.
     enum Ending: Equatable { case exited(Int32), killed(Int32), timedOut(seconds: Double) }
 
     static func classify(_ ending: Ending, stdout: Data, stderr: Data) -> ProbeResult {
@@ -78,15 +81,12 @@ struct IssuesStructureSurveyDriver {
         case .killed(let signal):
             return .toolFailed(reason: "ffprobe was ended by signal \(signal)")
         case .exited(0):
-            guard let facts = try? MediaFacts.parse(probeJSON: stdout) else {
-                return .toolFailed(reason: "ffprobe exited 0 but its answer could not be read")
-            }
-            return .facts(facts)
+            return IssuesHeaderReading.read(exitStatus: 0, stdout: String(bytes: stdout, encoding: .utf8), stderr: "")
         case .exited(let status):
             guard let words = String(bytes: stderr, encoding: .utf8) else {
                 return .toolFailed(reason: "ffprobe exited \(status) and wrote something that is not text")
             }
-            return .refused(exitStatus: status, stderr: words)
+            return IssuesHeaderReading.read(exitStatus: status, stdout: nil, stderr: words)
         }
     }
 
@@ -97,13 +97,15 @@ struct IssuesStructureSurveyDriver {
     /// each probe kept two (measured: 60 probes, 120 descriptors), and a
     /// launch that failed stranded both pipes and both reader threads — the
     /// full run hit the 10,240-descriptor limit at file 5,109 and every
-    /// launch after that failed (2026-11-30).
-    static func probe(_ path: String, ffprobe: String, limitSeconds: Double = probeLimitSeconds) -> ProbeResult {
+    /// launch after that failed (2026-11-30). `pipes` is the tests' seam:
+    /// they hand in pipes they keep and check every end is closed after.
+    static func probe(_ path: String, ffprobe: String, limitSeconds: Double = probeLimitSeconds,
+                      pipes: () -> (out: Pipe, err: Pipe) = { (Pipe(), Pipe()) }) -> ProbeResult {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: ffprobe)
         process.arguments = ["-hide_banner", "-v", "error", "-show_entries", MediaFacts.probeEntries, "-of", "json", path]
         process.standardInput = FileHandle.nullDevice
-        let out = Pipe(), err = Pipe()
+        let (out, err) = pipes()
         process.standardOutput = out
         process.standardError = err
         defer { for pipe in [out, err] { try? pipe.fileHandleForReading.close() } }

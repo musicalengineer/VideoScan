@@ -46,6 +46,8 @@ public struct StructureInput: Sendable, Equatable {
         /// 1) — its caller reports the outcome `failed` and builds no input.
         /// The status is asked for so that this cannot be built by accident,
         /// and the detector refuses a zero status or an answer with no words.
+        /// Both callers build it only from `IssuesHeaderReading`'s `refused`
+        /// (words that blame the file's contents) — one rule, 2026-11-30.
         case unreadable(exitStatus: Int32, stderr: String)
     }
 

@@ -7,11 +7,19 @@
 // the driver had turned its own failure to launch a process into evidence
 // about the media. A launch failure, a timeout, a killed probe or an answer
 // that cannot be parsed is the outcome `failed` with its reason and no
-// issue; only an ffprobe that ran and exited non-zero WITH words is
-// "could not be read".
+// issue; only an ffprobe that ran, exited non-zero and blamed the file's
+// CONTENTS (the app's allowlist, IssuesHeaderReading) is "could not be read".
 //
 // These spawn real processes (a missing path, /usr/bin/false, /bin/sh): no
 // media, no ffprobe, nothing written.
+//
+// PARALLEL-SAFE (2026-11-30, red on the M4's parallel phase A): nothing here
+// counts the process's descriptors — other suites open and close theirs
+// meanwhile (312 → 377 there). The descriptor tests hand the probe pipes
+// they keep and check that every end the probe was given is closed when it
+// returns, with a neighbour holding 64 descriptors throughout; and nothing
+// writes to the shared `FileHandle.nullDevice` (NullDeviceSensorTests says
+// why).
 
 import Foundation
 import Testing
@@ -23,9 +31,24 @@ struct IssuesStructureProbeTests {
     static let missing = "/nonexistent-\(UUID().uuidString)/ffprobe"
     static let entry = Driver.Entry(digest: "d0", path: "/nonexistent/synthetic clip.mov")
 
-    /// How many file descriptors this process holds now.
-    static func openDescriptors() throws -> Int {
-        try FileManager.default.contentsOfDirectory(atPath: "/dev/fd").count
+    /// The pipes one probe was given, kept so the test can look at them after.
+    final class Handed: @unchecked Sendable {
+        private(set) var pipes: [Pipe] = []
+        func make() -> (out: Pipe, err: Pipe) {
+            let pair = (out: Pipe(), err: Pipe())
+            pipes += [pair.out, pair.err]
+            return pair
+        }
+        /// Ends still open. A zero-byte write asks the handle object itself
+        /// (no syscall, no descriptor number that a neighbour could have
+        /// reused): a closed handle refuses it; an open one accepts it.
+        var openEnds: [String] {
+            pipes.enumerated().flatMap { index, pipe in
+                [("read", pipe.fileHandleForReading), ("write", pipe.fileHandleForWriting)].compactMap { side, handle in
+                    (try? handle.write(contentsOf: Data())) == nil ? nil : "pipe \(index) \(side) end"
+                }
+            }
+        }
     }
 
     @Test("RED 11/30: a probe that cannot be started is FAILED with its reason — never an issue about the file")
@@ -67,6 +90,9 @@ struct IssuesStructureProbeTests {
         let json = Data(#"{"streams": [{"codec_type": "audio", "codec_name": "pcm_s16le"}], "format": {"format_name": "wav"}}"#.utf8)
         let words = Data("moov atom not found\n".utf8)
         #expect(Driver.classify(.exited(1), stdout: Data(), stderr: words) == .refused(exitStatus: 1, stderr: "moov atom not found\n"))
+        // Words that do not blame the contents are the tool's trouble (the app's allowlist).
+        #expect(Driver.classify(.exited(1), stdout: Data(), stderr: Data("[avi @ 0x6000] error reading header (code 1094995529)\n".utf8))
+                == .toolFailed(reason: "ffprobe exited 1 and did not blame the file: error reading header (code 1094995529)"))
         #expect(Driver.classify(.exited(0), stdout: json, stderr: words) == .facts(try MediaFacts.parse(probeJSON: json)))
         let failures: [(Driver.Ending, Data, Data, String)] = [
             (.timedOut(seconds: 60), json, words, "ffprobe did not answer in 60 s"),
@@ -92,22 +118,28 @@ struct IssuesStructureProbeTests {
         #expect(silent.outcome == .failed(reason: "ffprobe exited 1 and gave no reason") && silent.issues.isEmpty)
     }
 
-    @Test("real processes: one that exits non-zero with words is a refusal; one that says nothing is not evidence")
+    @Test("RED 11/30: real processes — words that do not blame the file, or no words, are not evidence")
     func realProcesses() {
-        // /bin/sh given ffprobe's flags refuses them (exit 2, with words); /usr/bin/false exits 1 in silence.
-        guard case .refused(let status, let stderr) = Driver.probe("/nonexistent/synthetic clip.mov", ffprobe: "/bin/sh") else {
-            Issue.record("/bin/sh did not come back as a refusal")
+        // /bin/sh given ffprobe's flags refuses THEM (exit 2, with words about an option, not the file):
+        // the survey used to file that as "Could not be read"; the app's rule never did.
+        guard case .toolFailed(let reason) = Driver.probe("/nonexistent/synthetic clip.mov", ffprobe: "/bin/sh") else {
+            Issue.record("/bin/sh's complaint about its flags came back as evidence about the file")
             return
         }
-        #expect(status != 0 && !stderr.isEmpty)
-        #expect(Driver.probe("/nonexistent/synthetic clip.mov", ffprobe: "/usr/bin/false") == .refused(exitStatus: 1, stderr: ""))
+        #expect(reason.hasPrefix("ffprobe exited ") && reason.contains("did not blame the file"), "\(reason)")
+        // /usr/bin/false exits 1 in silence.
+        #expect(Driver.probe("/nonexistent/synthetic clip.mov", ffprobe: "/usr/bin/false")
+                == .toolFailed(reason: "ffprobe exited 1 and gave no reason"))
         let run = Driver.run(for: Self.entry, ffprobe: "/usr/bin/false", now: IssuesProbe.now, retryPauseSeconds: 0)
         #expect(run.outcome == .failed(reason: "ffprobe exited 1 and gave no reason") && run.issues.isEmpty)
     }
 
     @Test("the summary line counts FAILED on its own, never among broken or clean")
     func summaryCountsFailed() throws {
-        let tally = Driver.Tally(handle: FileHandle.nullDevice)
+        // Its own handle on /dev/null, never the shared FileHandle.nullDevice (NullDeviceSensorTests).
+        let sink = try #require(FileHandle(forWritingAtPath: "/dev/null"))
+        defer { try? sink.close() }
+        let tally = Driver.Tally(handle: sink)
         let runs = [
             Driver.failedRun("could not start ffprobe: synthetic", now: IssuesProbe.now),
             Driver.failedRun("ffprobe did not answer in 60 s", now: IssuesProbe.now),
@@ -118,20 +150,53 @@ struct IssuesStructureProbeTests {
         #expect(tally.summary == "ISSUES-SURVEY: 5 files — broken 1, significant 0, minor 0, clean 1, not applicable 1, failed 2")
     }
 
+    /// Another suite in the same process, opening and holding descriptors
+    /// while a measurement runs (what the M4's parallel phase A does).
+    final class Neighbour: @unchecked Sendable {
+        private var held: [Int32] = []
+        private let opened = DispatchSemaphore(value: 0)
+        init(holding count: Int) {
+            DispatchQueue.global().async { [self] in
+                held = (0..<count).map { _ in open("/dev/null", O_RDONLY) }
+                opened.signal()
+            }
+        }
+        func waitUntilOpen() { opened.wait() }
+        func leave() { for fd in held where fd >= 0 { close(fd) } }
+    }
+
+    /// 60 probes with `ffprobe`, a neighbour holding 64 descriptors
+    /// throughout; the ends still open afterwards.
+    static func openEndsAfterProbes(ffprobe: String) -> (ends: [String], pipes: Int) {
+        let neighbour = Neighbour(holding: 64)
+        neighbour.waitUntilOpen()
+        defer { neighbour.leave() }
+        let handed = Handed()
+        for _ in 0..<60 { _ = Driver.probe("/nonexistent/synthetic clip.mov", ffprobe: ffprobe, pipes: handed.make) }
+        return (handed.openEnds, handed.pipes.count)
+    }
+
     @Test("RED 11/30: failed launches leak no file descriptors (each one used to strand two pipes and two reader threads)")
-    func failedLaunchesLeakNothing() throws {
-        let before = try Self.openDescriptors()
-        for _ in 0..<60 { _ = Driver.probe("/nonexistent/synthetic clip.mov", ffprobe: Self.missing) }
-        let after = try Self.openDescriptors()
-        // A leak is 4 descriptors a launch (240 here); the slack is for other suites running beside this one.
-        #expect(after - before < 40, "open descriptors \(before) → \(after)")
+    func failedLaunchesLeakNothing() {
+        let (ends, pipes) = Self.openEndsAfterProbes(ffprobe: Self.missing)
+        #expect(pipes == 120, "every probe was handed its two pipes")
+        #expect(ends.isEmpty, "left open by a failed launch: \(ends.prefix(8))")
     }
 
     @Test("probes that run leak no file descriptors either")
-    func finishedProbesLeakNothing() throws {
-        let before = try Self.openDescriptors()
-        for _ in 0..<60 { _ = Driver.probe("/nonexistent/synthetic clip.mov", ffprobe: "/usr/bin/false") }
-        let after = try Self.openDescriptors()
-        #expect(after - before < 40, "open descriptors \(before) → \(after)")
+    func finishedProbesLeakNothing() {
+        let (ends, pipes) = Self.openEndsAfterProbes(ffprobe: "/usr/bin/false")
+        #expect(pipes == 120, "every probe was handed its two pipes")
+        #expect(ends.isEmpty, "left open by a probe that ran: \(ends.prefix(8))")
+    }
+
+    @Test("the open-end check sees an open end, and a closed one, for what they are")
+    func openEndCheck() throws {
+        let handed = Handed()
+        let (out, _) = handed.make()
+        #expect(handed.openEnds.count == 4)
+        try out.fileHandleForReading.close()
+        try out.fileHandleForWriting.close()
+        #expect(handed.openEnds == ["pipe 1 read end", "pipe 1 write end"])
     }
 }
