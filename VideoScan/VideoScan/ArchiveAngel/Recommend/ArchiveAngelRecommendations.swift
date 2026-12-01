@@ -140,9 +140,11 @@ struct AngelCopyRules: Codable, Sendable, Equatable {
     /// filename and length rounded to the second — "00000.MTS" ×4).
     var collapseBy: [String] = ["footageGroup", "duplicateGroup", "nameAndDuration"]
     /// Which copy stays, criteria in order: "userKeeper" (the copy the
-    /// person marked Keep — first one wins), "footageOriginal" (the footage
-    /// group's likely original), "best" (first by `order`).
-    var prefer: [String] = ["userKeeper", "footageOriginal", "best"]
+    /// person marked Keep — first one wins), "fewestIssues" (rules v17: the
+    /// copies with the fewest and mildest issues — the rest of the criteria
+    /// choose among THOSE), "footageOriginal" (the footage group's likely
+    /// original), "best" (first by `order`).
+    var prefer: [String] = ["userKeeper", "fewestIssues", "footageOriginal", "best"]
     /// The classes that collapse (a Not now copy never hides a Ready one).
     var classes: [String] = ["ready", "needsDate", "worthALook"]
     /// Add "N copies — this one" to the kept copy's reasons.
@@ -152,7 +154,7 @@ struct AngelCopyRules: Codable, Sendable, Equatable {
     /// footage group — copies, re-encodes, transcodes, exports of one
     /// recording. "footageOriginal" (prefer): the group's likely original.
     static let collapseKinds = ["footageGroup", "duplicateGroup", "sharedDuplicateGroup", "nameAndDuration"]
-    static let preferKinds = ["userKeeper", "footageOriginal", "best"]
+    static let preferKinds = ["userKeeper", "fewestIssues", "footageOriginal", "best"]
 
     /// The batch filter's keys (one member per recording per batch): the
     /// duplicate group, plus the footage group when the policy collapses by it.
@@ -161,7 +163,7 @@ struct AngelCopyRules: Codable, Sendable, Equatable {
     }
 
     init(collapseBy: [String] = ["footageGroup", "duplicateGroup", "nameAndDuration"],
-         prefer: [String] = ["userKeeper", "footageOriginal", "best"],
+         prefer: [String] = ["userKeeper", "fewestIssues", "footageOriginal", "best"],
          classes: [String] = ["ready", "needsDate", "worthALook"], noteCopies: Bool = true) {
         self.collapseBy = collapseBy
         self.prefer = prefer
@@ -441,12 +443,18 @@ enum ArchiveAngelCopyChooser {
     /// the FIRST such member; "best" keeps the first of equals.
     static func choose(_ members: [Int], prefer: [String], isKeeper: (Int) -> Bool,
                        footageRank: (Int) -> Int? = { _ in nil },
+                       issueKey: (Int) -> Int = { _ in 0 },
                        isBetter: (Int, Int) -> Bool) -> Int? {
-        guard let first = members.first else { return nil }
+        guard var first = members.first else { return nil }
+        var members = members
         for criterion in prefer {
             switch criterion {
             case "userKeeper":
                 if let k = members.first(where: isKeeper) { return k }
+            case "fewestIssues":
+                // Rules v17: the criteria after this one choose among the cleanest copies.
+                members = cleanest(members, issueKey: issueKey)
+                first = members[0]
             case "footageOriginal":
                 // The lowest footage rank present (0 = the likely original);
                 // members without a rank never win this criterion.
@@ -465,6 +473,52 @@ enum ArchiveAngelCopyChooser {
             }
         }
         return first
+    }
+
+    /// Rules v17: which RECORDING each candidate index belongs to — its
+    /// component under the footage (Likely+) and duplicate groups ONLY, the
+    /// groupings that say "the same recording" (never name and length). Pure.
+    static func recordings(_ indices: [Int], _ candidates: [ArchiveAngelCandidate]) -> [Int: String] {
+        let comps = components(indices.map { keys(candidates[$0], collapseBy: ArchiveAngelScorer.cleanerCopyGroupings) })
+        var out: [Int: String] = [:]
+        for (n, i) in indices.enumerated() { if let key = comps[n]?.key { out[i] = key } }
+        return out
+    }
+
+    /// Rules v17: the issue order of one collapsed component's members.
+    /// Issues order only copies of ONE recording: every member in the same
+    /// footage / duplicate component (Codex #411 F4, #412 F3 — a name and a
+    /// length can join unrelated files to a footage pair). Otherwise every
+    /// member is 0: the old order stands. Pure.
+    static func issueOrder(members: [Int], recordings: [Int: String],
+                           _ candidates: [ArchiveAngelCandidate]) -> (Int) -> Int {
+        let first = members.first.flatMap { recordings[$0] }
+        guard first != nil, members.allSatisfy({ recordings[$0] == first }) else { return { _ in 0 } }
+        return { ArchiveAngelScorer.issueKey(candidates[$0]) }
+    }
+
+    /// Why `member` is "Another copy" of `kept`, in words. Rules v17: a
+    /// significant or broken member that lost on issues (`lostOnIssues`: the
+    /// kept copy sorts cleaner within one recording) reads "A cleaner copy of
+    /// this recording exists — <its filename>" (never a path) — but only when
+    /// the kept copy IS a cleaner witness: complete and strictly milder
+    /// (IssuesStanding.isCleaner; Codex #415 — a copy not checked, or whose
+    /// sound check failed, may win the order, never the word "cleaner"). Pure.
+    static func anotherCopyReason(kept: ArchiveAngelCandidate, member: ArchiveAngelCandidate, footage: Bool,
+                                  lostOnIssues: Bool) -> (reason: String, toCleanerCopy: Bool) {
+        if lostOnIssues, kept.issues.isCleaner(than: member.issues) {
+            return ("\(ArchiveAngelRejection.cleanerCopyExists.rawValue) — \(kept.filename)", true)
+        }
+        return (footage ? "Same footage as \(kept.filename) — that one is recommended"
+                        : "Another copy of \(kept.filename) is the one recommended", false)
+    }
+
+    /// Rules v17: the members with the fewest and mildest issues (the
+    /// lowest `issueKey`), in their given order. Equal standings narrow
+    /// nothing. Never empty for a non-empty input. Pure.
+    static func cleanest(_ members: [Int], issueKey: (Int) -> Int) -> [Int] {
+        let least = members.map(issueKey).min()
+        return members.filter { issueKey($0) == least }
     }
 
     /// One per `key` in an already-ranked list: the first seen stays, the
@@ -512,6 +566,11 @@ enum ArchiveAngelRecommendations {
         /// copies (every member of a group of 2+; nil otherwise) — Prepare
         /// reclassifies the group live from it (codex #1643 A4).
         var copyKey: String?
+        /// Rules v17: "Another copy" because a CLEANER copy of the same
+        /// recording is the one recommended (the issues standard's copy
+        /// choice) — counted apart in a batch ("A cleaner copy of this
+        /// recording exists").
+        var lostToCleanerCopy = false
     }
 
     /// A row of a recommended list.
@@ -558,6 +617,7 @@ enum ArchiveAngelRecommendations {
         let eligible = verdicts.indices.filter { collapsing.contains(verdicts[$0].kind) }
         let comps = ArchiveAngelCopyChooser.components(
             eligible.map { ArchiveAngelCopyChooser.keys(candidates[$0], collapseBy: rules.copies.collapseBy) })
+        let recordings = ArchiveAngelCopyChooser.recordings(eligible, candidates)
         var groups: [String: [Int]] = [:]
         var groupOrder: [String] = []
         var footageGroups: Set<String> = []
@@ -574,14 +634,18 @@ enum ArchiveAngelRecommendations {
                     members, prefer: rules.copies.prefer,
                     isKeeper: { candidates[$0].duplicateDisposition == .keep },
                     footageRank: { footage ? candidates[$0].footageRank : nil },
+                    issueKey: ArchiveAngelCopyChooser.issueOrder(members: members, recordings: recordings, candidates),
                     isBetter: byOrder) else { continue }
+            let issueOrder = ArchiveAngelCopyChooser.issueOrder(members: members, recordings: recordings, candidates)
             for m in members {
                 verdicts[m].copyKey = k
                 guard m != kept else { continue }
                 verdicts[m].kind = .anotherCopy
-                verdicts[m].reasons = [footage
-                    ? "Same footage as \(candidates[kept].filename) — that one is recommended"
-                    : "Another copy of \(candidates[kept].filename) is the one recommended"]
+                let why = ArchiveAngelCopyChooser.anotherCopyReason(kept: candidates[kept], member: candidates[m],
+                                                                    footage: footage,
+                                                                    lostOnIssues: issueOrder(kept) < issueOrder(m))
+                verdicts[m].reasons = [why.reason]
+                verdicts[m].lostToCleanerCopy = why.toCleanerCopy
             }
             verdicts[kept].copies = members.count
             if rules.copies.noteCopies {

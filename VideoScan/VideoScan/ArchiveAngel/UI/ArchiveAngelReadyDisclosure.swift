@@ -20,9 +20,22 @@ struct ArchiveAngelReadyDisclosure: View {
 
     @State var plan: ArchiveAngelPlan
     /// Open the full review sheet for this batch.
-    let openReview: () -> Void
+    /// Open the full review sheet with THIS view's current batch (Codex
+    /// #419 F1: its ticks are saved to disk but the strip's cached batch is
+    /// not refreshed — Review must never open on the stale copy).
+    let openReview: (ArchiveAngelPlan) -> Void
     /// The batch list on disk changed (after Promote / edits) — re-read it.
     let batchesChanged: () -> Void
+
+    /// The disclosure's identity: its `@State plan` is re-seeded whenever
+    /// the review sheet edited the same batch (same id, different content)
+    /// — every field the row shows or Promote sends. Cheap fingerprint. Pure.
+    static func identity(of batch: ArchiveAngelPlan) -> String {
+        "\(batch.id)-\(batch.status.rawValue)-" + batch.entries.map {
+            "\($0.id)\($0.selected)\($0.filename)\($0.proposedName)\($0.proposedDate ?? "")\($0.status.rawValue)"
+                + "\($0.archiveAnyway == true)"   // Codex #418 F3: a tick changed in Review must not linger here
+        }.joined().hashValue.description
+    }
 
     @StateObject private var promoter = ArchiveAngelPromoter()
     @State private var isOpen = false
@@ -33,6 +46,14 @@ struct ArchiveAngelReadyDisclosure: View {
     private var selectedCount: Int { plan.selectedEntries.count }
     private var isPromoting: Bool { plan.status == .promoting }
     private var isDone: Bool { plan.status == .promoted }
+    /// Each ready row's issues, read as the Promote sheet reads them
+    /// (DECISIONS 2026-11-30). O(ready rows) — a batch, never the catalog.
+    private var issues: PromoteIssues {
+        PromoteIssues(recordIDs: ready.flatMap(ArchiveAngelPromoter.rowRecordIDs), store: fileOpsCenter.issueRuns,
+                      record: { model.record(forID: $0) })
+    }
+    /// A selected flawed row waits for its own tick.
+    private var issuesBlock: Bool { ArchiveAngelPromoter.issuesBlockPromote(plan: plan, issues: issues) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -85,9 +106,10 @@ struct ArchiveAngelReadyDisclosure: View {
     // MARK: Rows
 
     private var list: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let issues = self.issues
+        return VStack(alignment: .leading, spacing: 0) {
             ForEach(ready) { entry in
-                row(entry)
+                row(entry, files: ArchiveAngelRowIssues.files(of: entry, in: issues))
                 Divider()
             }
         }
@@ -95,7 +117,7 @@ struct ArchiveAngelReadyDisclosure: View {
         .clipShape(RoundedRectangle(cornerRadius: 6))
     }
 
-    private func row(_ entry: ArchiveAngelPlan.Entry) -> some View {
+    private func row(_ entry: ArchiveAngelPlan.Entry, files: [(label: String?, issues: PromoteIssues.Entry)]) -> some View {
         let idx = plan.entries.firstIndex(where: { $0.id == entry.id })
         return HStack(alignment: .top, spacing: 10) {
             if let idx {
@@ -147,6 +169,12 @@ struct ArchiveAngelReadyDisclosure: View {
                 if let failure = entry.failure {
                     Text(failure).font(.system(size: 11)).foregroundStyle(Color.red)
                 }
+                // The Promote sheet's issue rows; a flawed row asks its own
+                // "Archive anyway (I know this file)" (DECISIONS 2026-11-30).
+                if let idx {
+                    ArchiveAngelRowIssues(files: files, archiveAnyway: $plan.entries[idx].archiveAnyway,
+                                          disabled: isPromoting || isDone)
+                }
             }
         }
         .padding(.horizontal, 12)
@@ -192,7 +220,7 @@ struct ArchiveAngelReadyDisclosure: View {
             if isPromoting, let job = promoter.job {
                 Text(job.subtitle).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
             }
-            Button("Review & edit…") { openReview() }
+            Button("Review & edit…") { openReview(plan) }
                 .disabled(isPromoting)
             if isDone || (selectedCount == 0 && !isPromoting) {
                 // Rick 2026-09-09: a greyed "Promote 0" after a promote reads
@@ -202,8 +230,10 @@ struct ArchiveAngelReadyDisclosure: View {
             } else {
                 Button("Promote \(selectedCount)") { promote() }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(isPromoting || model.isReadOnly || verifyingFixity)
-                    .help("Runs the normal Promote job: originals from their source volume, companions from the buffer. Byte-verified, manifest rows, linked catalog records.")
+                    .disabled(isPromoting || model.isReadOnly || verifyingFixity || issuesBlock)
+                    .help(issuesBlock
+                          ? ArchiveAngelPromoter.issuesBlockHelp
+                          : "Runs the normal Promote job: originals from their source volume, companions from the buffer. Byte-verified, manifest rows, linked catalog records.")
             }
         }
     }
@@ -212,7 +242,7 @@ struct ArchiveAngelReadyDisclosure: View {
     /// #1659: only copies whose digest still describes the file may lend
     /// Rick's facts), then promote in the same main-actor turn.
     private func promote() {
-        guard !verifyingFixity else { return }
+        guard !verifyingFixity, !issuesBlock else { return }
         verifyingFixity = true
         Task { @MainActor in
             let fresh = await ArchiveAngelPromoter.verifiedFixity(for: plan, catalog: model)

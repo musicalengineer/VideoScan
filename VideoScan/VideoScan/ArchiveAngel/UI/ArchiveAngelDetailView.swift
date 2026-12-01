@@ -111,8 +111,7 @@ struct ArchiveAngelDetailView: View {
         Button {
             // The plan on disk is the truth: it may have been promoted from
             // the Archive tab since this job finished.
-            let fresh = (try? ArchiveAngelPlanStore.load(batchDir: job.plan.batchDir)) ?? job.plan
-            reviewRequest = ArchiveAngelReviewRequest(plan: fresh)
+            reviewRequest = ArchiveAngelReviewRequest.fromDisk(job.plan)
         } label: {
             Label("Review and Promote \(job.plan.readyCount)…", systemImage: "archivebox")
                 .font(.system(size: 16, weight: .bold))

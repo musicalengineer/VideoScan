@@ -94,6 +94,9 @@ final class ArchiveAngelJob: @MainActor MediaFileOperationJob {
     var provesBalancedCopiesOverride: Bool?
     /// The proof running now — cancelled by Stop, and by a Skip of its row.
     private var proofTask: Task<BalancedCopyProof.Outcome, Never>?
+    /// TEST SEAM (rules v17): the issues engine and the file checks the
+    /// Check for Issues job runs with; nil = the real ones (IssuesProbe.check).
+    var issuesCheckSeams: (checker: IssuesCheckJob.Checker, stat: AVSyncJob.Stat, vouch: AVSyncJob.Vouch)?
 
     var title: String {
         explicitRecordIDs == nil
@@ -234,6 +237,17 @@ final class ArchiveAngelJob: @MainActor MediaFileOperationJob {
     }
 
     private var stopRequested: Bool { state.cancelWasRequested || Task.isCancelled }
+    /// Stage 1a′ (ArchiveAngelJob+Issues.swift) reads Stop through this.
+    var stopRequestedForIssues: Bool { stopRequested }
+
+    /// Stage 1a′: run the Check for Issues sub-job — Stop cancels it with the
+    /// batch (`cancel()` cancels `currentSubJob`).
+    func runIssuesSubJob(_ job: IssuesCheckJob, subtitle: String) async {
+        subtitleText = subtitle
+        currentSubJob = job
+        await job.task?.value
+        currentSubJob = nil
+    }
     /// A plan.json write failed: the job is already `.failed` with the
     /// reason, and nothing after it may run or report success (audit #5).
     private var planSaveFailed = false
@@ -396,8 +410,6 @@ final class ArchiveAngelJob: @MainActor MediaFileOperationJob {
         // ── Stage 1a: pick from FRESH evidence (phase 2 sweep) or walk.
         let policy = model.duplicateKeeperPolicy()
         note("Archive Angel: want \(requestedCount), lossless \(makeLossless ? "on" : "off"), buffer \(plan.batchDir)")
-        let selection: ArchiveAngelSelection
-        let consideredCount: Int
         // Rows already in another batch (preparing / ready / promoting) are
         // not picked again — a second "10" brings the NEXT ten.
         let root = bufferRoot
@@ -405,78 +417,13 @@ final class ArchiveAngelJob: @MainActor MediaFileOperationJob {
             ArchiveAngelPlanStore.inFlightRecordIDs(bufferRoot: root)
         }.value
         if !inFlight.isEmpty { note("Archive Angel: \(inFlight.count) record(s) already in a prepared batch — skipping them") }
-        // QA on S3: a record purged, set aside, superseded or already
-        // promoted since the evidence was written is never projected.
-        let live = { (id: UUID) -> VideoRecord? in
-            guard let r = model.record(forID: id), model.isRecommendableNow(r) else { return nil }
-            return r
+        guard let first = await pick(keeper: policy, inFlight: inFlight, forceWalk: false) else {
+            finishCancelled(); return
         }
-        if let ids = explicitRecordIDs {
-            selection = Self.explicitSelection(
-                ids: ids, inFlight: inFlight, policy: self.policy,
-                project: { id in live(id).map { ArchiveAngelCandidate.project($0, model: model, policy: policy) } })
-            consideredCount = ids.count
-            note("Archive Angel: preparing \(selection.picks.count) of \(ids.count) selected record(s)")
-        } else if let fromEvidence = Self.selectFromEvidence(
-            store: model.archiveAngel.store, count: requestedCount, now: Date(), policy: self.policy, excluding: inFlight,
-            attentionChangedAt: model.archiveAngel.attention.lastEventAt,
-            attentionRevision: model.archiveAngel.attention.revision,
-            catalogRevision: model.archiveAngel.catalogRevision, launchToken: model.archiveAngel.launchToken,
-            birthdays: model.archiveAngel.familyBirthdays,
-            project: { id in live(id).map { ArchiveAngelCandidate.project($0, model: model, policy: policy) } }) {
-            selection = fromEvidence.selection
-            consideredCount = model.archiveAngel.store.consideredCount
-            let age = max(0, Int(Date().timeIntervalSince(fromEvidence.computedAt) / 60))
-            note("Archive Angel: picked from evidence computed \(age) min ago")
-        } else {
-            // The walk (main actor, in the job's task — never a view body).
-            let active = pfActiveRecords(model.records)
-            note("Archive Angel: assessing \(active.count) records")
-            var candidates: [ArchiveAngelCandidate] = []
-            candidates.reserveCapacity(active.count)
-            for (i, r) in active.enumerated() {
-                candidates.append(ArchiveAngelCandidate.project(r, model: model, policy: policy))
-                // O(records) on the main actor: yield every 500 so the UI keeps
-                // painting on an 18k-record catalog (no beachball, GH #104 class).
-                if i % 500 == 499 {
-                    subtitleText = "Considering \(i + 1) of \(active.count) records…"
-                    await Task.yield()
-                    if stopRequested { finishCancelled(); return }
-                }
-            }
-            if stopRequested { finishCancelled(); return }
-            ArchiveAngelScorer.markDerivatives(&candidates, policy: self.policy)   // T10 H3: same rule as the sweep
-            // Rules v12 pass the walk never ran (codex C1 / QA MAJOR-3,
-            // 2026-09-26): a Likely footage sibling of an archived original
-            // is covered here exactly as in the sweep — and the coverage
-            // pre-pass below counts it as archived backlog, so the
-            // "Fills a gap" line agrees between the two paths.
-            ArchiveAngelScorer.markArchivedFootage(&candidates, archivedGroups: model.archivedFootageGroupIDs(active))
-            ArchiveAngelScorer.applyFamilyAttention(&candidates, weights: weights)   // Phase 1: same rule as the sweep
-            if self.policy.coverage.isActive {   // rules v13: the same pre-pass as the sweep; off = rules v12, no cost
-                let backlog = ArchiveAngelEvent.applyCoverage(&candidates, policy: self.policy,
-                                                              birthdays: model.archiveAngel.familyBirthdays)
-                note("Archive Angel: " + ArchiveAngelEvent.summaryLine(backlog))
-            }
-
-            // Spotlight play history for the eligible ones only, off-main.
-            let rules = self.policy
-            let eligiblePaths = candidates.filter { ArchiveAngelScorer.hardFloor($0, policy: rules) == nil }.map(\.fullPath)
-            subtitleText = "Reading play history for \(eligiblePaths.count) eligible files…"
-            let readings = await Self.readPlayHistoryOffMain(paths: eligiblePaths)
-            for i in candidates.indices {
-                if let r = readings[candidates[i].fullPath] {
-                    candidates[i].useCount = r.useCount
-                    candidates[i].lastUsed = r.lastUsed
-                }
-            }
-            if stopRequested { finishCancelled(); return }
-            let skipped = candidates.filter { inFlight.contains($0.id) }.count
-            var walked = ArchiveAngelScorer.select(candidates.filter { !inFlight.contains($0.id) }, count: requestedCount,
-                                                   policy: rules, byClass: true)
-            if skipped > 0 { walked.rejected[.inAnotherBatch, default: 0] += skipped }
-            selection = walked
-            consideredCount = candidates.count
+        // ── Stage 1a′ (rules v17, DECISIONS 2026-11-30): the picks' issues,
+        // checked with the ONE engine before they are presented.
+        guard case let (selection, consideredCount)? = await withCheckedIssues(first, keeper: policy, inFlight: inFlight) else {
+            finishCancelled(); return
         }
         plan.consideredCount = consideredCount
         plan.rejected = Dictionary(uniqueKeysWithValues: selection.rejected.map { ($0.key.rawValue, $0.value) })
@@ -554,6 +501,95 @@ final class ArchiveAngelJob: @MainActor MediaFileOperationJob {
         await prepareEntries(model: model)
         // The setting is read here, when the proof stage is about to start.
         await endBatch(provingBalancedCopies: provesBalancedCopiesOverride ?? model.archiveAngel.proveBalancedCopies)
+    }
+
+    /// One pick: an explicit selection, fresh evidence (unless `forceWalk`),
+    /// or the walk. nil = stopped. Split out of run() so Stage 1a′ can choose
+    /// again once the picks' issues are known (rules v17).
+    struct Picked {
+        var selection: ArchiveAngelSelection
+        var considered: Int
+        /// From the sweep's evidence: each pick projected alone, so its
+        /// cleaner copy (a whole-set question) is the sweep's answer.
+        var fromEvidence: Bool
+    }
+
+    func pick(keeper: DuplicateKeeperPolicy, inFlight: Set<UUID>, forceWalk: Bool) async -> Picked? {
+        guard let model else { return nil }
+        let policy = keeper
+        let issues = center?.issueRuns
+        let selection: ArchiveAngelSelection
+        let consideredCount: Int
+        var fromEvidencePath = false
+        // QA on S3: a record purged, set aside, superseded or already
+        // promoted since the evidence was written is never projected.
+        let live = { (id: UUID) -> VideoRecord? in
+            guard let r = model.record(forID: id), model.isRecommendableNow(r) else { return nil }
+            return r
+        }
+        if let ids = explicitRecordIDs {
+            selection = Self.explicitSelection(
+                ids: ids, inFlight: inFlight, policy: self.policy,
+                project: { id in live(id).map { ArchiveAngelCandidate.project($0, model: model, policy: policy, issues: issues) } })
+            consideredCount = ids.count
+            note("Archive Angel: preparing \(selection.picks.count) of \(ids.count) selected record(s)")
+        } else if !forceWalk, let fromEvidence = Self.selectFromEvidence(
+            store: model.archiveAngel.store, count: requestedCount, now: Date(), policy: self.policy, excluding: inFlight,
+            attentionChangedAt: model.archiveAngel.attention.lastEventAt,
+            attentionRevision: model.archiveAngel.attention.revision,
+            catalogRevision: model.archiveAngel.catalogRevision, launchToken: model.archiveAngel.launchToken,
+            birthdays: model.archiveAngel.familyBirthdays,
+            project: { id in live(id).map { ArchiveAngelCandidate.project($0, model: model, policy: policy, issues: issues) } }) {
+            selection = fromEvidence.selection
+            consideredCount = model.archiveAngel.store.consideredCount
+            let age = max(0, Int(Date().timeIntervalSince(fromEvidence.computedAt) / 60))
+            note("Archive Angel: picked from evidence computed \(age) min ago")
+            fromEvidencePath = true
+        } else {
+            // The walk (main actor, in the job's task — never a view body).
+            let active = pfActiveRecords(model.records)
+            note("Archive Angel: assessing \(active.count) records")
+            var candidates: [ArchiveAngelCandidate] = []
+            candidates.reserveCapacity(active.count)
+            for (i, r) in active.enumerated() {
+                candidates.append(ArchiveAngelCandidate.project(r, model: model, policy: policy, issues: issues))
+                // O(records) on the main actor: yield every 500 so the UI keeps
+                // painting on an 18k-record catalog (no beachball, GH #104 class).
+                if i % 500 == 499 {
+                    subtitleText = "Considering \(i + 1) of \(active.count) records…"
+                    await Task.yield()
+                    if stopRequested { return nil }
+                }
+            }
+            if stopRequested { return nil }
+            // The sweep's whole-set passes, in their ONE order (codex C1 / QA
+            // MAJOR-3: the walk once skipped one) — ArchiveAngelScorer.applySetPasses.
+            if let backlog = ArchiveAngelScorer.applySetPasses(&candidates, policy: self.policy,
+                                                               archivedGroups: model.archivedFootageGroupIDs(active),
+                                                               birthdays: model.archiveAngel.familyBirthdays) {
+                note("Archive Angel: " + ArchiveAngelEvent.summaryLine(backlog))
+            }
+
+            // Spotlight play history for the eligible ones only, off-main.
+            let rules = self.policy
+            let eligiblePaths = candidates.filter { ArchiveAngelScorer.hardFloor($0, policy: rules) == nil }.map(\.fullPath)
+            subtitleText = "Reading play history for \(eligiblePaths.count) eligible files…"
+            let readings = await Self.readPlayHistoryOffMain(paths: eligiblePaths)
+            for i in candidates.indices {
+                if let r = readings[candidates[i].fullPath] {
+                    candidates[i].useCount = r.useCount
+                    candidates[i].lastUsed = r.lastUsed
+                }
+            }
+            if stopRequested { return nil }
+            let skipped = candidates.filter { inFlight.contains($0.id) }.count
+            var walked = ArchiveAngelScorer.select(candidates.filter { !inFlight.contains($0.id) }, count: requestedCount,
+                                                   policy: rules, byClass: true)
+            if skipped > 0 { walked.rejected[.inAnotherBatch, default: 0] += skipped }
+            selection = walked
+            consideredCount = candidates.count
+        }
+        return Picked(selection: selection, considered: consideredCount, fromEvidence: fromEvidencePath)
     }
 
     /// The batch's ending, once the preparation loop has returned: the
@@ -1069,7 +1105,7 @@ final class ArchiveAngelJob: @MainActor MediaFileOperationJob {
     /// the unified log, and the batch's own plan log — so a line is never in
     /// one place and missing from the others (the buffer-full stop of
     /// 2026-09-19 was only in catalog.log).
-    private func note(_ line: String) {
+    func note(_ line: String) {
         model?.log(line)
         appLog.write(line)
         angelLog.info("\(line, privacy: .public)")

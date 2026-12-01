@@ -119,11 +119,14 @@ extension ArchiveAngelCandidate {
 
     /// The projection the job uses: keeper policy built ONCE by the
     /// caller (it snapshots every scan target), readiness computed here.
+    /// `issues`: the store the Inspector reads (the MFO center's
+    /// IssueRunStore); nil = the standing is `.unknown` — the old behaviour.
     @MainActor
     static func project(_ r: VideoRecord,
                         model: VideoScanModel,
                         policy: DuplicateKeeperPolicy,
-                        bufferPrefix: String?? = nil) -> ArchiveAngelCandidate {
+                        bufferPrefix: String?? = nil,
+                        issues: IssueRunStore? = nil) -> ArchiveAngelCandidate {
         let facts = policy.facts(forPath: r.fullPath)
         let readiness = ArchiveReadiness.assess(record: r)
         // codex #1345: the SAME predicate the to-do view negates. A
@@ -173,6 +176,10 @@ extension ArchiveAngelCandidate {
         // (the job's few picks) pays for it here.
         let prefix = bufferPrefix ?? Self.bufferPrefix(model.archiveAngel.environment.bufferRoot)
         c.isAngelWorkingCopy = Self.isUnder(prefix: prefix, path: r.fullPath)
+        // Rules v17: the ONE issues standing (ArchiveReadiness), O(1) — the
+        // same list the Inspector shows for this record now.
+        c.issues = ArchiveReadiness.issuesStanding(of: r, store: issues)
+        c.contentDigest = CatalogCommit.digest(of: r)
         return c
     }
 

@@ -20,7 +20,7 @@ extension ArchiveAngel {
             catalog?.angelLog("Archive Angel: Show Copies — that file is no longer in the catalog.")
             return nil
         }
-        let request = ArchiveAngelCopyFamily.request(for: seed, catalog: catalog)
+        let request = ArchiveAngelCopyFamily.request(for: seed, catalog: catalog, issues: issueRuns)
         showCopiesFacadeLog.info("showCopies done — \(seed.filename, privacy: .public): \(request.familyCount) record(s) · \(request.assessment.headline, privacy: .public)")
         return request
     }

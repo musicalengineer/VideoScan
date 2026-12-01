@@ -32,10 +32,12 @@ extension MediaFileOperationsCenter {
     /// Start ONE job for `files`. Files already being checked are left out;
     /// nil (and a "refused" log line) when nothing is left. Every row left
     /// out of a job that does start — `notEligible` (the menu's rule) and the
-    /// ones already being checked — is named in ONE log line. `checker` /
-    /// `stat` / `vouch` are test seams; production passes nil.
+    /// ones already being checked — is named in ONE log line. `asked`: who
+    /// asked (Archive Angel's Prepare asks as the background pass does).
+    /// `checker` / `stat` / `vouch` are test seams; production passes nil.
     @discardableResult
     func startIssuesCheck(files: [AVSyncSide], cards: [UUID: MediaReportCard] = [:], notEligible: [String] = [],
+                          asked: SoundIssueAdapter.Asked = .byHand,
                           checker: IssuesCheckJob.Checker? = nil,
                           stat: AVSyncJob.Stat? = nil, vouch: AVSyncJob.Vouch? = nil) -> IssuesCheckJob? {
         guard !files.isEmpty else {
@@ -50,7 +52,7 @@ extension MediaFileOperationsCenter {
             appLog.write("check for issues refused: the selected file(s) are already being checked; nothing was started")
             return nil
         }
-        let job = IssuesCheckJob(files: fresh, store: issueRuns, soundGrades: soundGrades, cards: cards,
+        let job = IssuesCheckJob(files: fresh, store: issueRuns, soundGrades: soundGrades, cards: cards, asked: asked,
                                  gatesFor: { [weak self] paths in self?.gatePlan(forPaths: paths) ?? [] },
                                  checker: checker, stat: stat ?? AVSyncJob.realStat, vouch: vouch ?? AVSyncJob.realVouch)
         guard add(job) else { return nil }

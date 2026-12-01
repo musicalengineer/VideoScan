@@ -55,6 +55,9 @@ extension PromoteToArchiveJob {
             case soundSilent = "sound-silent"
             case soundDamaged = "sound-damaged"
             case soundUnchecked = "sound-unchecked"
+            /// A significant or broken file nobody acknowledged
+            /// (PromoteToArchiveJob+Issues, DECISIONS 2026-11-30).
+            case issuesUnacknowledged = "issues-unacknowledged"
 
             /// True for the sound gate's refusals.
             var isSound: Bool { PromoteSoundGate.Code(rawValue: rawValue) != nil }

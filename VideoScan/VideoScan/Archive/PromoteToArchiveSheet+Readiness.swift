@@ -1,8 +1,11 @@
 // PromoteToArchiveSheet+Readiness.swift
 // The archival-readiness section of the Promote confirmation sheet (Rick
 // 2026-08-16): summary counters (audio first), one line per file, and the
-// "Archive anyway (I know this file)" override for un-probeable files.
-// Everything here reads the plan's precomputed entries — O(selection),
+// "Archive anyway (I know this file)" override for un-probeable files —
+// and, rules v17 (DECISIONS 2026-11-30), for significant or broken ones:
+// each file's issues are listed under its line (the Inspector's rows, same
+// colours, "preliminary") before Promote writes. Everything here reads the
+// plan's precomputed entries and one store lookup per file — O(selection),
 // never O(records).
 
 import SwiftUI
@@ -12,6 +15,7 @@ extension PromoteToArchiveSheet {
     @ViewBuilder
     var readinessSection: some View {
         let plan = request.plan
+        let issues = promoteIssues
         if !plan.entries.isEmpty {
             GroupBox("Archival readiness (preserve as-is — assess, record, never alter)") {
                 VStack(alignment: .leading, spacing: 6) {
@@ -30,6 +34,7 @@ extension PromoteToArchiveSheet {
                         counter(plan.atRiskFormatCount, "at-risk format", color: .orange, icon: "film")
                         counter(plan.dateWarningCount, "undated / low-confidence", color: .secondary, icon: "calendar.badge.exclamationmark")
                         counter(plan.unprobeableCount, "un-probeable", color: .red, icon: "xmark.octagon")
+                        counter(issues.flawedCount, "significant or broken issue", color: .orange, icon: "exclamationmark.triangle")
                     }
                     .font(.system(size: 11))
 
@@ -54,6 +59,9 @@ extension PromoteToArchiveSheet {
                                             .foregroundColor(.secondary)
                                             .lineLimit(2)
                                     }
+                                    if let found = issues.byRecord[entry.recordID] {
+                                        PromoteIssueRows(section: found.section)
+                                    }
                                 }
                                 .padding(.vertical, 1)
                             }
@@ -62,16 +70,16 @@ extension PromoteToArchiveSheet {
                     }
                     .frame(maxHeight: min(220, CGFloat(plan.entries.count) * 44 + 8))
 
-                    if plan.unprobeableCount > 0 {
+                    if plan.unprobeableCount > 0 || issues.flawedCount > 0 {
                         Divider()
                         Toggle(isOn: $overrideUnprobeable) {
                             Text("Archive anyway (I know this file)")
                                 .font(.system(size: 12, weight: .medium))
                         }
                         .toggleStyle(.checkbox)
-                        .help("\(plan.unprobeableCount) file(s) could not be probed (no decodable streams). The archive would hold bytes nobody has decoded — promote only if you know what they are.")
+                        .help(PromoteIssues.acknowledgementHelp(unprobeable: plan.unprobeableCount, flawed: issues.flawedCount))
                         .accessibilityIdentifier("promote.overrideUnprobeable")
-                        Text("Two things stop a promotion: an un-probeable file, and missing, silent or damaged sound (checked when you promote). Everything else is a note for later — the original is always preserved byte-for-byte.")
+                        Text("Two things stop a promotion: an un-probeable file, and missing, silent or damaged sound (checked when you promote). A file with a significant or broken issue waits for this tick. Everything else is a note for later — the original is always preserved byte-for-byte.")
                             .font(.system(size: 10))
                             .foregroundColor(.secondary)
                     }

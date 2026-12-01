@@ -41289,6 +41289,171 @@
         "theVerbsRowsSurviveARelaunchAndTheCopySharesThem",
         "theWiring"
       ]
+    },
+    {
+      "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/ArchiveIssuesStandardTests.swift",
+      "stage": "unit",
+      "suites": [
+        "ArchiveReadinessIssuesStandingTests",
+        "ArchiveAngelIssuesRulingTests",
+        "ArchiveAngelIssuesScaleTests",
+        "ArchiveAngelIssuesCodex411Tests",
+        "ArchiveAngelIssuesCodex412Tests",
+        "ArchiveAngelIssuesCodex413Tests",
+        "ArchiveAngelIssuesCodex414Tests",
+        "ArchiveAngelIssuesCodex415Tests"
+      ],
+      "tests": [
+        "attentionCounts",
+        "clean",
+        "cleanerButNotRecommended",
+        "copyChoice",
+        "currentCard",
+        "familySkipsComeFirst",
+        "flawedNoCleaner",
+        "flawedOnlyCopy",
+        "flawedWithCleanerByteCopy",
+        "flawedWithCleanerFootage",
+        "footageCopyChoice",
+        "hundredThousand",
+        "incompleteAnswerIsNoWitness",
+        "incompleteWinnerIsNotCalledCleaner",
+        "liveGroupKeepsTheContentStanding",
+        "lookalikeIsNotACopy",
+        "lookalikesDoNotCompeteOnIssues",
+        "minorListed",
+        "mixedComponentDoesNotCompeteOnIssues",
+        "noClaimWithoutThePass",
+        "offlineCleaner",
+        "orderAndCleaner",
+        "playedCleanerMustRemainRecommendable",
+        "policySwitch",
+        "sameContentIsNeverACleanerCopy",
+        "table",
+        "truth",
+        "unknownIsNotBroken",
+        "unstarredOnlyCopyIsWorthALook",
+        "viability"
+      ]
+    },
+    {
+      "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/ArchiveIssuesStandardSensorTests.swift",
+      "stage": "unit",
+      "suites": [
+        "ArchiveIssuesStandardSensorTests"
+      ],
+      "tests": [
+        "oneEngine",
+        "oneSetPassOrder",
+        "oneStandard",
+        "scorerIsPure"
+      ]
+    },
+    {
+      "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/ArchiveIssuesGapsTests.swift",
+      "stage": "unit",
+      "suites": [
+        "ArchiveAngelPromoteIssuesTests",
+        "AngelPolicyIssuesSafetyTests",
+        "CopyFamilyIssuesTests"
+      ],
+      "tests": [
+        "addedFirstWithoutKeeper",
+        "addedWhenLeftOut",
+        "blockTable",
+        "builtInUnchanged",
+        "carry",
+        "companionsAreAskedAbout",
+        "disclosureIdentityFollowsTheTick",
+        "entryDecodesOld",
+        "flawedOnlyCopyStaysWithWords",
+        "flawedOriginalLosesToCleanerWitness",
+        "instanceChoice",
+        "instanceChoiceIsStable",
+        "minorStays",
+        "noteOnlyEditIsTheRule",
+        "offeredBrokenInstanceIsSaid",
+        "reorderedIsKept",
+        "reviewOpensOnDisk",
+        "sharedEncodingGenerationsKeepARecommendation",
+        "threeGenerationsKeepARecommendation"
+      ]
+    },
+    {
+      "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/ArchiveIssuesGapsSensorTests.swift",
+      "stage": "unit",
+      "suites": [
+        "ArchiveIssuesGapsSensorTests"
+      ],
+      "tests": [
+        "angelUIsShowAndAsk",
+        "everyPromoteCallerPassesTheAcknowledgement",
+        "reviewOpensWithTheRowsBatch",
+        "showCopiesReadsTheDoor",
+        "theJobGate"
+      ]
+    },
+    {
+      "blocked_reason": "filesystem/global-state/subprocess isolation audit pending",
+      "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/PromoteJobIssuesGateTests.swift",
+      "stage": "unit",
+      "suites": [
+        "PromoteJobIssuesGateTests"
+      ],
+      "tests": [
+        "acknowledgedThenSoundRefusedClaimsNothing",
+        "flawedAcknowledgedIsPromoted",
+        "flawedWithoutAcknowledgementIsRefused",
+        "replacedByBrokenBytesIsRefused",
+        "replacedOldBrokenDoesNotBlockNewBytes",
+        "sheetTickIsPerFile",
+        "unknownNeverBlocks"
+      ]
+    },
+    {
+      "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/PromoteIssuesTests.swift",
+      "stage": "unit",
+      "suites": [
+        "PromoteIssuesTests"
+      ],
+      "tests": [
+        "blockTable",
+        "rowsAndCounts",
+        "unknownNeverBlocks"
+      ]
+    },
+    {
+      "blocked_reason": "filesystem/global-state/subprocess isolation audit pending",
+      "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/ArchiveAngelIssuesPrepareTests.swift",
+      "stage": "unit",
+      "suites": [
+        "ArchiveAngelIssuesPrepareTests"
+      ],
+      "tests": [
+        "flawedOnlyCopyIsCheckedAndSaysSo",
+        "flawedPickYieldsToCleanTwin",
+        "toolFailureNeverBlocks",
+        "unknownStoreNeverBlocks"
+      ]
+    },
+    {
+      "blocked_reason": "confinement: the Runner gives the test host HOME=CFFIXED_USER_HOME=<run>/home (Runner.swift prepareRoots/patch), so FileManager's Application Support is <run>/home/Library/Application Support, the live catalog.sqlite + catalog.cutover are absent, the suite's .enabled(if: LiveCatalogCopy.present) skips its test, and classify() fails the stage on any skip; runs in the nightly all-tests pass and scripts/run_catalog_tests.sh on Rick's Mac",
+      "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/ProductionShapeAngelIssuesTests.swift",
+      "stage": "regression",
+      "suites": [
+        "ProductionShapeAngelIssuesTests"
+      ],
+      "tests": [
+        "picksChangeOnlyWhereIssuesSaySo"
+      ]
     }
   ],
   "discovery": "Source declaration inventory; parameterized runtime counts may exceed declaration floors. New tests require explicit reviewed assignment.",
@@ -44083,9 +44248,17 @@
         {
           "name": "VideoScan/VideoScanTests/SigLIPTinyModelTests.swift",
           "reason": "first gauntlet run pending: runs MLX on the GPU in the test host (a few-kilobyte SigLIP built by the test, no weights, no HOME dependence); no MLX suite has run under the Runner's confined home yet \u2014 unblock after one green deep run; runs in the nightly all-tests and coverage passes"
+        },
+        {
+          "name": "VideoScan/VideoScanTests/ArchiveAngelIssuesPrepareTests.swift",
+          "reason": "filesystem/global-state/subprocess isolation audit pending"
+        },
+        {
+          "name": "VideoScan/VideoScanTests/PromoteJobIssuesGateTests.swift",
+          "reason": "filesystem/global-state/subprocess isolation audit pending"
         }
       ],
-      "expected_floor": 4419,
+      "expected_floor": 4480,
       "name": "unit",
       "package_expected_floor": 1411,
       "package_selectors": [
@@ -44980,7 +45153,21 @@
         "VideoScanTests/IssuesBackgroundScaleTests",
         "VideoScanTests/IssuesBackgroundSensorTests",
         "VideoScanTests/IssuesBackgroundReviewTests",
-        "VideoScanTests/IssuesBackgroundStopPauseTests"
+        "VideoScanTests/IssuesBackgroundStopPauseTests",
+        "VideoScanTests/ArchiveReadinessIssuesStandingTests",
+        "VideoScanTests/ArchiveAngelIssuesRulingTests",
+        "VideoScanTests/ArchiveAngelIssuesScaleTests",
+        "VideoScanTests/ArchiveIssuesStandardSensorTests",
+        "VideoScanTests/PromoteIssuesTests",
+        "VideoScanTests/ArchiveAngelIssuesCodex411Tests",
+        "VideoScanTests/ArchiveAngelIssuesCodex412Tests",
+        "VideoScanTests/ArchiveAngelIssuesCodex413Tests",
+        "VideoScanTests/ArchiveAngelIssuesCodex414Tests",
+        "VideoScanTests/ArchiveAngelIssuesCodex415Tests",
+        "VideoScanTests/ArchiveAngelPromoteIssuesTests",
+        "VideoScanTests/AngelPolicyIssuesSafetyTests",
+        "VideoScanTests/CopyFamilyIssuesTests",
+        "VideoScanTests/ArchiveIssuesGapsSensorTests"
       ]
     },
     {
@@ -45455,6 +45642,10 @@
         },
         {
           "name": "VideoScan/VideoScanTests/ProductionShapeRescanCarryTests.swift",
+          "reason": "confinement: the Runner gives the test host HOME=CFFIXED_USER_HOME=<run>/home (Runner.swift prepareRoots/patch), so FileManager's Application Support is <run>/home/Library/Application Support, the live catalog.sqlite + catalog.cutover are absent, the suite's .enabled(if: LiveCatalogCopy.present) skips its test, and classify() fails the stage on any skip; runs in the nightly all-tests pass and scripts/run_catalog_tests.sh on Rick's Mac"
+        },
+        {
+          "name": "VideoScan/VideoScanTests/ProductionShapeAngelIssuesTests.swift",
           "reason": "confinement: the Runner gives the test host HOME=CFFIXED_USER_HOME=<run>/home (Runner.swift prepareRoots/patch), so FileManager's Application Support is <run>/home/Library/Application Support, the live catalog.sqlite + catalog.cutover are absent, the suite's .enabled(if: LiveCatalogCopy.present) skips its test, and classify() fails the stage on any skip; runs in the nightly all-tests pass and scripts/run_catalog_tests.sh on Rick's Mac"
         }
       ],

@@ -130,6 +130,13 @@ struct ArchivePromotePlan: Sendable {
     /// that lets un-probeable entries through (Rick: never block except
     /// un-probeable, and even that within reason). Set by the sheet.
     var allowUnprobeable: Bool = false
+    /// The files whose significant or broken issues the person acknowledged
+    /// ("Archive anyway (I know this file)", per file — DECISIONS
+    /// 2026-11-30). The JOB refuses a flawed file that is not in this set
+    /// (PromoteToArchiveJob+Issues), whichever caller built the plan: the
+    /// Promote sheet sets it from its tick, the Archive Angel from each
+    /// row's own tick. Empty = nothing acknowledged.
+    var acknowledgedFlawed: Set<UUID> = []
 
     // MARK: Readiness counters (O(selection))
     // The five audio counters are an exclusive partition of the selection

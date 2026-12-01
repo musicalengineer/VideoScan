@@ -675,17 +675,20 @@ extension ArchiveAngelJob {
         guard ids.count <= maxLiveGroupMembers else {
             return LiveGroupChoice(choice: nil, projections: 0, inFlight: false, oversized: true)
         }
-        var live: [ArchiveAngelCandidate] = []
+        var projected: [ArchiveAngelCandidate] = []
         var evidence: [UUID: ArchiveAngelEvidenceRecord] = [:]
-        var projections = 0
         for m in ids {
             guard let ev = store.record(for: m), var c = project(m) else { continue }
-            projections += 1
             c.familySkips = ev.familySkips
-            guard ArchiveAngelScorer.hardFloor(c, policy: policy, now: now) == nil else { continue }
-            live.append(c)
+            projected.append(c)
             evidence[m] = ev
         }
+        let projections = projected.count
+        // Rules v17 (Codex #412 F2): the sweep's set pass over the group —
+        // one standing per content, and each flawed member's cleaner copy —
+        // so the live decision applies the same Issues standard.
+        ArchiveAngelScorer.markCleanerCopies(&projected, policy: policy, now: now)
+        let live = projected.filter { ArchiveAngelScorer.hardFloor($0, policy: policy, now: now) == nil }
         let verdicts = ArchiveAngelRecommendations.classify(live, evidence: evidence, rules: policy.recommend, now: now).verdicts
         let prepare = policy.recommend.prepareClasses
         var best: (index: Int, tier: Int)?

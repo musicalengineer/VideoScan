@@ -86,6 +86,7 @@ struct ArchiveAngelFacadeTests {
         var verifyStarts: [UUID] = []
         var footageStarts = 0
         var refuseFootage = false
+        let issueRuns = IssueRunStore()
         func startVerifyAudioForAngel(record: VideoRecord, model: VideoScanModel) -> (any MediaFileOperationJob)? {
             verifyStarts.append(record.id)
             return FakeBackgroundJob(kind: .verifyAudio, title: "Verify Audio — \(record.filename)")

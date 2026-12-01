@@ -103,10 +103,11 @@ extension PromoteToArchiveJob {
         case cancelled
     }
 
-    /// The two guards that judge the source's CURRENT bytes, in order, both
+    /// The guards that judge the source's CURRENT bytes, in order, all
     /// before the journal intent: (1) the digest proof — a stored fingerprint
     /// is read back and refused on any difference (codex 2026-10-02 #1);
-    /// (2) the sound gate, on exactly the bytes just proven. `proven` false =
+    /// (2) the Issues acknowledgement (PromoteToArchiveJob+Issues) and (3)
+    /// the sound gate, both on exactly the bytes just proven. `proven` false =
     /// the digest came from a stored fingerprint and is read back first.
     ///
     /// `stampBeforeDigest`: the source's stat stamp taken BEFORE its digest
@@ -124,6 +125,12 @@ extension PromoteToArchiveJob {
                     detail: Self.storedDigestMismatch(recorded: digest, actual: actual),
                     logFacts: "stored sha256 \(digest.prefix(12))… ≠ current sha256 \(actual.prefix(12))…; nothing written"))
             }
+        }
+        // The Issues standard (DECISIONS 2026-11-30), on exactly the bytes
+        // just proven (Codex #418 F1): a significant or broken file needs
+        // its own acknowledgement. No caller can skip it.
+        if let refusal = issuesAcknowledgementRefusal(source: source, provenDigest: digest, model: model) {
+            return .refused(refusal)
         }
         testHookBeforeSoundCheck?(source)
         if Task.isCancelled { return .cancelled }

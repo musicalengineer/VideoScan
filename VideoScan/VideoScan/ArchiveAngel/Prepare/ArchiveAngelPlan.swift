@@ -214,6 +214,12 @@ struct ArchiveAngelPlan: Codable, Sendable, Identifiable, Equatable {
         /// never read it (ArchiveAngelBalancedProofSensorTests). Written only
         /// by ArchiveAngelJob's last stage. Additive: older plans decode nil.
         var balancedCopyProof: BalancedProofNote?
+        /// "Archive anyway (I know this file)" for THIS row (DECISIONS
+        /// 2026-11-30): its significant or broken issues were read and it is
+        /// to be archived as it is. Carried into the promote plan's
+        /// `acknowledgedFlawed`; the Promote job refuses a flawed file
+        /// without it. Additive: older plans decode nil (not acknowledged).
+        var archiveAnyway: Bool?
 
         var companionsMade: [StepOutcome] {
             steps.filter { $0.state == .done && ($0.outputRelPath != nil || $0.existingPath != nil) }

@@ -231,6 +231,9 @@ final class ArchiveAngelPromoter: ObservableObject {
             return nil
         }
         selection.carry(into: &promotePlan)
+        // Each row's own "Archive anyway (I know this file)" — the job
+        // refuses a flawed file without it (PromoteToArchiveJob+Issues).
+        promotePlan.acknowledgedFlawed = Self.acknowledgedFlawed(plan)
         Self.noteSkips(promotePlan.skipped, plan: &plan, catalog: model)
         guard Self.journalAndAnnounce(plan: &plan, promotePlan: promotePlan, intended: selection.intended,
                                       catalog: model) else { return nil }
@@ -279,6 +282,42 @@ final class ArchiveAngelPromoter: ObservableObject {
     /// false = the undo is still being saved; the plan says so, is saved,
     /// and Promote does not start. Through the Angel's seams, like
     /// `landedInArchive`.
+    /// The files of the rows the person ticked "Archive anyway (I know this
+    /// file)" on, among those Promote will send (selected and ready) — carried into
+    /// the promote plan's `acknowledgedFlawed`, which the JOB checks per
+    /// file (DECISIONS 2026-11-30). Pure.
+    /// A row's files as Promote sends them: the original, then each
+    /// companion the batch made (done, with a catalog record). Pure — the
+    /// buffer's files are checked at Promote (promotableCompanions).
+    static func rowRecordIDs(_ entry: ArchiveAngelPlan.Entry) -> [UUID] {
+        [entry.id] + entry.steps.filter { $0.state == .done }.compactMap(\.recordID)
+    }
+
+    /// The row's files with how the row names them (nil = the original;
+    /// "Access copy", … for a companion). Pure.
+    static func rowFiles(_ entry: ArchiveAngelPlan.Entry) -> [(id: UUID, label: String?)] {
+        [(entry.id, nil)] + entry.steps.filter { $0.state == .done }.compactMap { step in
+            step.recordID.map { ($0, roleLabel(for: step.kind) ?? "Companion") }
+        }
+    }
+
+    static func acknowledgedFlawed(_ plan: ArchiveAngelPlan) -> Set<UUID> {
+        // The row's tick covers each of the row's files, by its own id
+        // (Codex #418 F5: a companion is sent and checked too).
+        Set(plan.entries.filter { $0.status == .ready && $0.selected && $0.archiveAnyway == true }.flatMap(rowRecordIDs))
+    }
+
+    /// Promote waits while a row it would send is significant or broken
+    /// and not acknowledged — the Promote sheet's rule (PromoteIssues),
+    /// per row. Not checked and unknown never wait. Pure.
+    static let issuesBlockHelp = "A selected file has a significant or broken issue — tick its "
+        + "“\(PromoteIssuesAcknowledgeToggle.label)”, or untick the file."
+
+    static func issuesBlockPromote(plan: ArchiveAngelPlan, issues: PromoteIssues) -> Bool {
+        let sending = plan.entries.filter { $0.status == .ready && $0.selected }.flatMap(rowRecordIDs)
+        return !issues.unacknowledgedFlawed(among: sending, acknowledged: acknowledgedFlawed(plan)).isEmpty
+    }
+
     static func settlePreviousUndo(plan: inout ArchiveAngelPlan,
                                    catalog: any AngelCatalog & AngelArchive & AngelLedger) -> Bool {
         if hasAwaitingRestores(plan), let disk = try? ArchiveAngelPlanStore.load(batchDir: plan.batchDir) {

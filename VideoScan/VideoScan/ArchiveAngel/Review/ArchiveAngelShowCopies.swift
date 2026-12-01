@@ -142,7 +142,8 @@ enum ArchiveAngelCopyFamily {
 
     /// The assessor's Sendable inputs, with the duplicate-keeper volume facts.
     @MainActor
-    static func projectInputs(_ family: [VideoRecord], catalog: any AngelCatalog) -> [CopyFamilyInput] {
+    static func projectInputs(_ family: [VideoRecord], catalog: any AngelCatalog,
+                              issues: IssueRunStore? = nil) -> [CopyFamilyInput] {
         let policy = catalog.duplicateKeeperPolicy()
         return family.map { r in
             let facts = policy.facts(forPath: r.fullPath)
@@ -183,15 +184,19 @@ enum ArchiveAngelCopyFamily {
                 isMasterArchive: facts?.isMasterArchive ?? false,
                 isArchiveCopy: catalog.isArchiveCopy(r),
                 volumeScore: policy.precedenceScore(forPath: r.fullPath, facts: facts),
-                humanScore: DuplicateKeeperPolicy.humanMetadataScore(r))
+                humanScore: DuplicateKeeperPolicy.humanMetadataScore(r),
+                // The one issues standing (DECISIONS 2026-11-30): Show
+                // Copies… sets a flawed copy aside exactly as the Angel does.
+                issues: ArchiveReadiness.issuesStanding(of: r, store: issues))
         }
     }
 
     /// The whole Show Copies answer for `seed`: family → inputs → assessment.
     @MainActor
-    static func request(for seed: VideoRecord, catalog: any AngelCatalog) -> ArchiveAngelShowCopiesRequest {
+    static func request(for seed: VideoRecord, catalog: any AngelCatalog,
+                        issues: IssueRunStore? = nil) -> ArchiveAngelShowCopiesRequest {
         let family = collect(seed: seed, catalog: catalog)
-        let assessment = CopyFamilyAssessor.assess(projectInputs(family, catalog: catalog))
+        let assessment = CopyFamilyAssessor.assess(projectInputs(family, catalog: catalog, issues: issues))
         showCopiesLog.debug("show copies: \(seed.filename, privacy: .public) — \(family.count) record(s), \(assessment.headline, privacy: .public)")
         return ArchiveAngelShowCopiesRequest(seedID: seed.id, seedFilename: seed.filename,
                                              familyCount: family.count, assessment: assessment)

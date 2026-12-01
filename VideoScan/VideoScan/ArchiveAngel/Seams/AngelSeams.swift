@@ -125,6 +125,10 @@ protocol AngelJobRunner: AnyObject {
     /// catalog, background origin. The verb queues behind a run in
     /// progress (never refused); nil only when the center could not add it.
     func startFindSimilarFootageForAngel(model: VideoScanModel) -> (any MediaFileOperationJob)?
+    /// Rules v17 (DECISIONS 2026-11-30): the Issues store the Inspector and
+    /// the Catalog column read — one answer per content, for every path to
+    /// the archive.
+    var issueRuns: IssueRunStore { get }
 }
 
 /// The Master Archive: where Promote puts things.

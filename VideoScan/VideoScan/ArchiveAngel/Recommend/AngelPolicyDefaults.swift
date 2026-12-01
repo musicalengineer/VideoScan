@@ -423,6 +423,9 @@ enum AngelPolicyDefaults {
         AngelRule(id: "onlyCopy", kind: .onlyCopy),
         AngelRule(id: "unassignedVolume", kind: .unassignedVolume),
         AngelRule(id: "audioProblem", kind: .audioProblem),
+        // Rules v17: the file's issues in words (0 points) — the minor ones
+        // listed; a flawed file's worst issue and its fix.
+        AngelRule(id: "issues", kind: .issues),
         // Rules v13 coverage: a year the archive is missing earns points
         // (coverage.backlogBonusMax / backlogMinimumUnarchived).
         AngelRule(id: "backlogBonus", kind: .backlogBonus,
@@ -476,6 +479,69 @@ enum AngelPolicyDefaults {
         note: "A broken encode (over 1 Gbit/s) needs a look, not a promote",
         line: absurdBitrateLine)
 
+    /// Rules v17 (DECISIONS 2026-11-30): a significant or broken file that
+    /// passed the floors — the only copy, or no cleaner copy is connected
+    /// and recommended — is "Worth a look", never "Ready" and never "Not
+    /// now", whatever its grade ("the only copy, however flawed, is shown
+    /// under Worth a look … never silently dropped"; Codex #411 F5): its
+    /// issues are in its evidence, in words, with the fix where there is one.
+    static let flawedIssues = ["significant", "broken"]
+    static let flawedLine = "Flawed — read its issues before you archive it"
+    static let flawedClass = AngelClassRule(
+        .worthALook,
+        when: [.init(field: .issues, op: .in, value: .strings(flawedIssues))],
+        note: "A significant or broken file is worth a look, never Ready (DECISIONS 2026-11-30)",
+        line: flawedLine)
+
+    /// The Issues standard's two policy items are SAFETY items (DECISIONS
+    /// 2026-11-30, "every path to the archive applies the same Issues
+    /// standard"), kept the way the safety floors are kept — but a list may
+    /// MOVE them: a policy.json whose `recommend.classes` leaves out
+    /// `flawedClass`, or whose `recommend.copies.prefer` leaves out
+    /// "fewestIssues", gets them back (the class first; the preference after
+    /// "userKeeper", else first), and the load says so once (the returned
+    /// notes). A list that already holds them is untouched. Pure.
+    static func keepIssuesStandard(_ r: inout AngelRecommendRules) -> [String] {
+        var notes: [String] = []
+        // The rule is its class and its conditions; a note or line of the
+        // person's own is still the rule (Codex #418 F8).
+        if !r.classes.contains(where: { $0.assign == flawedClass.assign && sameMeaning($0.when, flawedClass.when) }) {
+            r.classes.insert(flawedClass, at: 0)
+            notes.append("recommend.classes leaves out the Issues rule (a significant or broken file is Worth a look, "
+                         + "never Ready) — added first; it can be moved, not removed")
+        }
+        if !r.copies.prefer.contains(fewestIssues) {
+            let at = r.copies.prefer.firstIndex(of: "userKeeper").map { $0 + 1 } ?? 0
+            r.copies.prefer.insert(fewestIssues, at: at)
+            notes.append("recommend.copies.prefer leaves out \"\(fewestIssues)\" (the cleaner copy of a recording wins) — "
+                         + "added \(at == 0 ? "first" : "after \"userKeeper\""); it can be moved, not removed")
+        }
+        return notes
+    }
+
+    static let fewestIssues = "fewestIssues"
+
+    /// Two condition lists say the same thing: the same conditions in any
+    /// order, each list of names in any order, names in any case, trimmed,
+    /// each once (Codex #419 F2, #420 F3: ["broken", " significant "] is the
+    /// Issues rule too). Pure.
+    static func sameMeaning(_ a: [AngelCondition], _ b: [AngelCondition]) -> Bool {
+        a.map(conditionKey).sorted() == b.map(conditionKey).sorted()
+    }
+
+    static func conditionKey(_ c: AngelCondition) -> String {
+        let value: String
+        switch c.value {
+        // As the condition compiler reads a list: trimmed, any case, each once (Codex #420 F3).
+        case .strings(let names)?:
+            value = Set(names.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }).sorted().joined(separator: ",")
+        case let other?: value = String(describing: other)
+        case nil: value = ""
+        }
+        let any = (c.any ?? []).map(conditionKey).sorted().joined(separator: ";")
+        return "\(c.field ?? "")|\(c.op ?? "")|\(value)|\(any)"
+    }
+
     /// Rules v12 (§3.3): a file the ONE date rule places within the last
     /// year, with no camera or phone named in its tags (make or model — QA v12 #5), in a codec a
     /// digitizer or an editor writes (FFV1, ProRes, DV, MPEG-2, MJPEG) is
@@ -515,6 +581,9 @@ extension AngelRecommendRules {
         vouch: AngelPolicyDefaults.vouch,
         date: AngelDateRule(minimum: "year"),
         classes: [
+            // Rules v17: a flawed file is never Ready — first, so no later
+            // rule can call it Ready or ask only for its date.
+            AngelPolicyDefaults.flawedClass,
             // Rules v12: two truthfulness rules ahead of Ready.
             AngelPolicyDefaults.absurdBitrateClass,
             AngelPolicyDefaults.recentDigitizationClass,
@@ -524,7 +593,7 @@ extension AngelRecommendRules {
             AngelClassRule(.worthALook, when: [.init(field: .grade, op: .eq, value: .string("B"))]),
         ],
         copies: AngelCopyRules(collapseBy: ["footageGroup", "duplicateGroup", "nameAndDuration"],
-                               prefer: ["userKeeper", "footageOriginal", "best"],
+                               prefer: ["userKeeper", "fewestIssues", "footageOriginal", "best"],
                                classes: ["ready", "needsDate", "worthALook"],
                                noteCopies: true),
         order: "angelRank")
