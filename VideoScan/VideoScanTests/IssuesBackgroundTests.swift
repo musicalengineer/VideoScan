@@ -1222,6 +1222,8 @@ struct IssuesBackgroundCodex417Tests {
             .components(separatedBy: "\n    }\n").first)
         #expect(body.contains("await Self.settleIssuesPassForQuit(center)"), "the finish-this-file route")
         #expect(body.contains("await Self.settleStoppedJobsForQuit(center, suspending: suspending)"), "the Quit Anyway route")
+        // …and the Quit Anyway route WAITS by the same predicate this test exercised (Codex #423-3).
+        #expect(body.contains("if Self.quitWaitsAfterStop(center, suspending: suspending) {"), "the route's own condition")
         await session.close()
     }
 

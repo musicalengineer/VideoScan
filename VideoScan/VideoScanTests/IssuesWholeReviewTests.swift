@@ -225,3 +225,38 @@ struct IssuesSilentPreliminaryTests {
                 "nothing measured (no sound track): nothing to qualify")
     }
 }
+
+// MARK: - Codex #423 (round 2's closing pass)
+
+@Suite("Codex #423: structure answers depend on the path too; the kept-earlier words say why")
+@MainActor
+struct IssuesRound2ClosingTests {
+
+    @Test("RED #423-1: an Avid media half's 'not applicable' REPLACES an earlier 'could not be read' (broken) structure verdict for the same digest")
+    func structureCorrectionReplaces() {
+        let (keeper, store) = overlay()
+        let unreadable = StructureDetector.run(StructureInput(probe: .unreadable(exitStatus: 1, stderr: "error reading header\n"),
+                                                              fileSizeBytes: 1_000), now: earlier)
+        let avidHalf = StructureDetector.run(StructureInput(probe: .unreadable(exitStatus: 1, stderr: "error reading header\n"),
+                                                            fileSizeBytes: 1_000, isAvidMediaHalf: true), now: later)
+        #expect(unreadable.outcome == .looked && unreadable.worst == .broken && avidHalf.outcome != .looked)
+        _ = store.keep([unreadable], for: hex(41))
+        _ = store.keep([avidHalf], for: hex(41))
+        #expect(store.runs(for: hex(41)) == [avidHalf], "the path-dependent correction replaces the broken verdict")
+        keeper.refusal = "held"
+        _ = store.keep([unreadable], for: hex(42))
+        keeper.refusal = nil
+        _ = keeper.set([avidHalf], for: hex(42))
+        #expect(store.runs(for: hex(42)) == [avidHalf], "and supersedes a session-only broken verdict")
+    }
+
+    @Test("RED #423-2: the kept-earlier words say why — a failure could not finish; a skip or not-applicable says less than a measurement")
+    func keptEarlierWords() {
+        let failed = IssueStore.Item(digest: hex(43), run: run("sound", outcome: .failed(reason: "x")))
+        let skipped = IssueStore.Item(digest: hex(43), run: run("sound", outcome: .notApplicable(reason: "audio-only: structure check only")))
+        #expect(IssueStore.words(.keptEarlier, failed)
+                == "the earlier answer of sound version 3 stays: a check that could not finish does not replace it")
+        #expect(IssueStore.words(.keptEarlier, skipped)
+                == "the earlier answer of sound version 3 stays: it was measured, and this run (not applicable) says less about the same bytes")
+    }
+}

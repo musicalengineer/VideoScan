@@ -77,11 +77,15 @@ public enum IssueRunNeed {
         /// From an outcome's stored word ("looked", "notApplicable", "failed")
         /// and the detector. A look counts as a MEASUREMENT only for a
         /// detector whose answer is a function of the bytes alone
-        /// (`bytesOnly`: structure, sound) — for those, a later "not
-        /// applicable" at the same version can only be a deliberate skip.
-        /// Verify (checkMedia) reads the record's report card, which can
-        /// change for the same bytes (a card for another size is "not
-        /// applicable"): its looks and non-looks rank alike.
+        /// (`bytesOnly`: sound) — for it, a later "not applicable" at the
+        /// same version can only be a deliberate skip (the background's
+        /// "audio-only: structure check only"). The others' answers also
+        /// depend on more than the bytes, so a newer "not applicable" may be
+        /// a correction and must replace: Verify reads the record's report
+        /// card (a card for another size is "not applicable"); structure
+        /// asks whether the PATH is an Avid media half (an unreadable MXF
+        /// there is "not applicable", elsewhere "could not be read" — Codex
+        /// #423-1).
         public init(outcomeState: String, detector: String) {
             switch outcomeState {
             case "looked": self = Self.bytesOnly.contains(detector) ? .measured : .notMeasured
@@ -90,7 +94,7 @@ public enum IssueRunNeed {
             }
         }
 
-        public static let bytesOnly: Set<String> = [IssueDetectors.structure, IssueDetectors.sound]
+        public static let bytesOnly: Set<String> = [IssueDetectors.sound]
     }
 
     /// THE ONE REPLACEMENT RULE — the catalog door and the session keeper

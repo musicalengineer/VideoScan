@@ -105,7 +105,7 @@ struct IssueRunNeedTests {
         #expect(IssueRunNeed.replacement(storedVersion: 2, stored: held, newVersion: 2, new: new) == expected)
         #expect(IssueRunNeed.replacement(storedVersion: 1, stored: held, newVersion: 2, new: new) == .store, "a newer version")
         #expect(IssueRunNeed.Standing(outcomeState: "looked", detector: "sound") == .measured
-                && IssueRunNeed.Standing(outcomeState: "looked", detector: "structure") == .measured
+                && IssueRunNeed.Standing(outcomeState: "looked", detector: "structure") == .notMeasured   // path-dependent (#423-1)
                 && IssueRunNeed.Standing(outcomeState: "failed", detector: "sound") == .failed
                 && IssueRunNeed.Standing(outcomeState: "notApplicable", detector: "sound") == .notMeasured)
         // Verify reads the record's report card, which can change for the same bytes: a look is no stronger than a non-look.

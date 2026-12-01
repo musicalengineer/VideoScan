@@ -495,7 +495,14 @@ final class IssueStore: ObservableObject, IssueRunStoring {
     nonisolated static func words(_ landing: CatalogRow.IssueRunLanding, _ item: Item) -> String {
         switch landing {
         case .recorded: "stored"
-        case .keptEarlier: "the earlier answer of \(item.run.detector) version \(item.run.version) stays: a check that could not finish does not replace it"
+        case .keptEarlier:
+            // Why the earlier answer stays (Codex #423-2): a failure could not finish; anything else said less.
+            if case .failed = item.run.outcome {
+                "the earlier answer of \(item.run.detector) version \(item.run.version) stays: a check that could not finish does not replace it"
+            } else {
+                "the earlier answer of \(item.run.detector) version \(item.run.version) stays: it was measured, and this run "
+                    + "(\(item.run.outcome.state == "notApplicable" ? "not applicable" : item.run.outcome.state)) says less about the same bytes"
+            }
         case .contentMissing: "content \(item.digest.prefix(12))… is not in catalog.sqlite (its row may still be being saved)"
         case .olderVersion(let stored):
             "catalog.sqlite already holds an answer from \(item.run.detector) version \(stored), newer than this version \(item.run.version)"
