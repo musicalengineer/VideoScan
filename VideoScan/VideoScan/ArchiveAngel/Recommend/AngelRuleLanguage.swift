@@ -85,6 +85,9 @@ enum AngelField: String, CaseIterable, Sendable {
     case people, machinePeople
     // Choices (one of a fixed set of names)
     case mediaDisposition, archiveStage, duplicateDisposition, volumeRole
+    /// Rules v17: the file's issues standing (ArchiveReadiness) — none,
+    /// minor, significant, broken, partlyChecked, notChecked, unknown.
+    case issues
     // true / false
     case isPhoneClip, isLivePhotoMotion, isHumanMarked, hasUserNotes, formatAtRisk, isOnlyCopy
     case isPairedHalf, volumeOnline, isOnMasterArchive, hasArchivedDuplicate, hasDuplicateGroup
@@ -113,6 +116,7 @@ enum AngelField: String, CaseIterable, Sendable {
         case .archiveStage: return .choice(ArchiveStage.allCases.map(Self.name))
         case .duplicateDisposition: return .choice(Self.duplicateDispositions.map(Self.name))
         case .volumeRole: return .choice(VolumeRole.allCases.map(Self.name))
+        case .issues: return .choice(ArchiveReadiness.IssuesStanding.conditionNames)
         case .grade: return .choice(ArchiveAngelGrade.allCases.map(\.rawValue))
         case .isPhoneClip, .isLivePhotoMotion, .isHumanMarked, .hasUserNotes, .formatAtRisk, .isOnlyCopy,
              .isPairedHalf, .volumeOnline, .isOnMasterArchive, .hasArchivedDuplicate, .hasDuplicateGroup,
@@ -610,6 +614,7 @@ struct AngelEvalContext {
         case .archiveStage: return AngelField.name(c.archiveStage)
         case .duplicateDisposition: return AngelField.name(c.duplicateDisposition)
         case .volumeRole: return AngelField.name(c.volumeRole)
+        case .issues: return c.issues.conditionName
         case .grade: return grade?.rawValue
         default: return nil
         }
@@ -669,6 +674,10 @@ enum AngelRuleKind: String, CaseIterable, Sendable {
     /// Rules v15: no sound track, or silent / damaged sound
     /// (ArchiveReadiness.lacksUsableSound). Switch it off to allow silent footage.
     case noSound
+    /// Rules v17 (DECISIONS 2026-11-30): a significant or broken file when a
+    /// cleaner copy of the same recording is connected (ArchiveReadiness's
+    /// issues standing; the copy from `markCleanerCopies`).
+    case cleanerCopy
     // Signals (built-in evidence lines; points come from `weights`).
     case confirmedPeople, machinePeople, playHistory, richness, date, duration, formatAtRisk, onlyCopy
     case unassignedVolume, audioProblem, downloadCap, fatigue
@@ -678,6 +687,10 @@ enum AngelRuleKind: String, CaseIterable, Sendable {
     /// gates it). Reads the per-year table the sweep's pre-pass wrote onto
     /// the candidate; says nothing when that pass has not run.
     case backlogBonus
+    /// Rules v17: the file's issues in words — the minor ones listed, a
+    /// flawed file's worst issue with its fix (0 points: a fact, never a
+    /// grade). Nothing for a clean, unchecked or unknown file.
+    case issues
 }
 
 enum AngelRuleSection: String, Sendable {
@@ -688,10 +701,11 @@ enum AngelRuleSection: String, Sendable {
         case .floors:
             return [.match, .notVideo, .onMasterArchive, .archivedCopy, .notPlayable, .pairedHalf, .livePhotoMotion,
                     .recentPhoneClip, .appCache, .derivativeOfOriginal, .tooShort, .proxyStream, .markedJunk,
-                    .suspectedJunk, .junkScore, .volumeOffline, .resting, .angelWorkingCopy, .noSound]
+                    .suspectedJunk, .junkScore, .volumeOffline, .resting, .angelWorkingCopy, .noSound, .cleanerCopy]
         case .signals:
             return [.match, .stars, .confirmedPeople, .machinePeople, .playHistory, .richness, .date, .duration,
-                    .formatAtRisk, .onlyCopy, .unassignedVolume, .audioProblem, .backlogBonus, .downloadCap, .fatigue]
+                    .formatAtRisk, .onlyCopy, .unassignedVolume, .audioProblem, .backlogBonus, .downloadCap, .fatigue,
+                    .issues]
         case .vouch:
             return [.match, .stars]
         case .exclude:
@@ -839,38 +853,11 @@ struct AngelRule: Codable, Sendable, Equatable {
 // MARK: - Rejection names (for `match` floors that report a built-in reason)
 
 extension ArchiveAngelRejection {
-    /// The Swift case name — the word a policy file uses.
-    var name: String {
-        switch self {
-        case .notVideo: return "notVideo"
-        case .alreadyArchived: return "alreadyArchived"
-        case .duplicateArchived: return "duplicateArchived"
-        case .volumeOffline: return "volumeOffline"
-        case .tooShort: return "tooShort"
-        case .livePhotoMotion: return "livePhotoMotion"
-        case .recentPhoneClip: return "recentPhoneClip"
-        case .junk: return "junk"
-        case .suspectedJunk: return "suspectedJunk"
-        case .notPlayable: return "notPlayable"
-        case .pairedHalf: return "pairedHalf"
-        case .noSound: return "noSound"
-        case .inAnotherBatch: return "inAnotherBatch"
-        case .duplicateOfPick: return "duplicateOfPick"
-        case .derivativeOfOriginal: return "derivativeOfOriginal"
-        case .appCache: return "appCache"
-        case .proxyStream: return "proxyStream"
-        case .resting: return "resting"
-        case .sameFamilyAsPick: return "sameFamilyAsPick"
-        case .policyRule: return "policyRule"
-        case .fileGone: return "fileGone"
-        case .extraCopy: return "extraCopy"
-        case .notRecommendedNow: return "notRecommendedNow"
-        case .angelWorkingCopy: return "angelWorkingCopy"
-        case .footageOriginalArchived: return "footageOriginalArchived"
-        case .sameEventAsPick: return "sameEventAsPick"
-        case .yearCoverage: return "yearCoverage"
-        }
-    }
+    /// The Swift case name — the word a policy file uses. By construction
+    /// (the runtime's case name, ≈ a C++ enum-to-string generated from the
+    /// enum itself), so a new reason can never be missing from the table;
+    /// ArchiveAngelVocabularyTests pins every word.
+    var name: String { String(describing: self) }
 
     static func named(_ name: String) -> ArchiveAngelRejection? {
         allCases.first { $0.name == name }

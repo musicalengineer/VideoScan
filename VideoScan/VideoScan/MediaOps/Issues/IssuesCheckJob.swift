@@ -153,6 +153,10 @@ final class IssuesCheckJob: @MainActor MediaFileOperationJob, MediaFileOperation
     let kind: MediaFileOperationKind = .checkIssues
     let startedAt = Date()
     let policy: SoundGradePolicy
+    /// Who asked (the engine's request flag). By hand from the menu; Archive
+    /// Angel's Prepare checks its picks as the background pass does
+    /// (`.inBackground`: an audio-only file gets the structure check only).
+    let asked: SoundIssueAdapter.Asked
 
     @Published private(set) var items: [Item]
     @Published private(set) var state: MediaFileOperationState = .running
@@ -183,6 +187,7 @@ final class IssuesCheckJob: @MainActor MediaFileOperationJob, MediaFileOperation
 
     init(files: [AVSyncSide], store: IssueRunStore, soundGrades: SoundGradeResultStore,
          cards: [UUID: MediaReportCard] = [:], policy: SoundGradePolicy = .default,
+         asked: SoundIssueAdapter.Asked = .byHand,
          gatesFor: @escaping ([String]) -> [MediaVolumeGate] = { _ in [] },
          checker: Checker? = nil, stat: @escaping AVSyncJob.Stat = AVSyncJob.realStat,
          vouch: @escaping AVSyncJob.Vouch = AVSyncJob.realVouch) {
@@ -191,6 +196,7 @@ final class IssuesCheckJob: @MainActor MediaFileOperationJob, MediaFileOperation
         self.soundGrades = soundGrades
         self.cards = cards
         self.policy = policy
+        self.asked = asked
         self.gatesFor = gatesFor
         self.checker = checker ?? Self.realChecker
         self.stat = stat
@@ -323,7 +329,7 @@ final class IssuesCheckJob: @MainActor MediaFileOperationJob, MediaFileOperation
             self?.progress(index: index, of: f, monitor: monitor)
         }
         let request = IssuesProbe.Request(path: file.path, fileSizeBytes: file.sizeBytes, card: cards[file.recordID],
-                                          policy: policy)
+                                          policy: policy, asked: asked)
         do {
             let answer = try await withGates(gatesFor([file.path])[...]) { [checker] in
                 await beginWatching()

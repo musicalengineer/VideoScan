@@ -392,6 +392,16 @@ enum AngelPolicyDefaults {
         AngelRule(id: "noSound", kind: .noSound,
                   note: "No sound track, or Verify Audio found it silent or damaged — switch off to allow silent footage",
                   explicitPicks: false),
+        // Rules v17 (DECISIONS 2026-11-30, one Issues standard): a
+        // significant or broken file is not recommended when a CLEANER copy
+        // of the same recording (byte duplicate, or footage Likely or
+        // stronger) is connected — that copy is the one. Not a safety floor:
+        // `"enabled": false` in policy.json switches it off. Unknown is not
+        // broken: a file nothing has checked never fires it. An explicit
+        // pick (Prepare on a selection) is the person's choice and goes.
+        AngelRule(id: "cleanerCopy", kind: .cleanerCopy,
+                  note: "A significant or broken file, when a cleaner copy of the same recording is connected — switch off to let flawed copies compete",
+                  explicitPicks: false),
         AngelRule(id: "livePhotoMotion", kind: .livePhotoMotion,
                   note: "Rick 2026-09-21: a Live Photo's motion half is part of a photo", explicitPicks: false),
         AngelRule(id: "recentPhoneClip", kind: .recentPhoneClip,
@@ -423,6 +433,9 @@ enum AngelPolicyDefaults {
         AngelRule(id: "onlyCopy", kind: .onlyCopy),
         AngelRule(id: "unassignedVolume", kind: .unassignedVolume),
         AngelRule(id: "audioProblem", kind: .audioProblem),
+        // Rules v17: the file's issues in words (0 points) — the minor ones
+        // listed; a flawed file's worst issue and its fix.
+        AngelRule(id: "issues", kind: .issues),
         // Rules v13 coverage: a year the archive is missing earns points
         // (coverage.backlogBonusMax / backlogMinimumUnarchived).
         AngelRule(id: "backlogBonus", kind: .backlogBonus,
@@ -476,6 +489,18 @@ enum AngelPolicyDefaults {
         note: "A broken encode (over 1 Gbit/s) needs a look, not a promote",
         line: absurdBitrateLine)
 
+    /// Rules v17 (DECISIONS 2026-11-30): a significant or broken file the
+    /// Angel would recommend at all — the only copy, or no cleaner copy is
+    /// connected — is "Worth a look", never "Ready": its issues are in its
+    /// evidence, in words, with the fix where there is one.
+    static let flawedIssues = ["significant", "broken"]
+    static let flawedLine = "Flawed — read its issues before you archive it"
+    static let flawedClass = AngelClassRule(
+        .worthALook,
+        when: [recommendedAtAll, .init(field: .issues, op: .in, value: .strings(flawedIssues))],
+        note: "A significant or broken file is worth a look, never Ready (DECISIONS 2026-11-30)",
+        line: flawedLine)
+
     /// Rules v12 (§3.3): a file the ONE date rule places within the last
     /// year, with no camera or phone named in its tags (make or model — QA v12 #5), in a codec a
     /// digitizer or an editor writes (FFV1, ProRes, DV, MPEG-2, MJPEG) is
@@ -515,6 +540,9 @@ extension AngelRecommendRules {
         vouch: AngelPolicyDefaults.vouch,
         date: AngelDateRule(minimum: "year"),
         classes: [
+            // Rules v17: a flawed file is never Ready — first, so no later
+            // rule can call it Ready or ask only for its date.
+            AngelPolicyDefaults.flawedClass,
             // Rules v12: two truthfulness rules ahead of Ready.
             AngelPolicyDefaults.absurdBitrateClass,
             AngelPolicyDefaults.recentDigitizationClass,
@@ -524,7 +552,7 @@ extension AngelRecommendRules {
             AngelClassRule(.worthALook, when: [.init(field: .grade, op: .eq, value: .string("B"))]),
         ],
         copies: AngelCopyRules(collapseBy: ["footageGroup", "duplicateGroup", "nameAndDuration"],
-                               prefer: ["userKeeper", "footageOriginal", "best"],
+                               prefer: ["userKeeper", "fewestIssues", "footageOriginal", "best"],
                                classes: ["ready", "needsDate", "worthALook"],
                                noteCopies: true),
         order: "angelRank")

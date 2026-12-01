@@ -16,8 +16,8 @@
 import SwiftUI
 
 struct PromoteToArchiveSheet: View {
-    @EnvironmentObject private var model: VideoScanModel
-    @EnvironmentObject private var fileOpsCenter: MediaFileOperationsCenter
+    @EnvironmentObject var model: VideoScanModel
+    @EnvironmentObject var fileOpsCenter: MediaFileOperationsCenter
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openWindow) private var openWindow
 
@@ -51,11 +51,19 @@ struct PromoteToArchiveSheet: View {
 
     private var plan: ArchivePromotePlan { request.plan }
 
-    /// Confirm is blocked ONLY by un-probeable files without the override
-    /// (plus the pre-existing free-space / read-only / identity gates) and
-    /// by a copies-date question not yet answered.
+    /// Confirm is blocked ONLY by un-probeable files — and (rules v17,
+    /// DECISIONS 2026-11-30) significant or broken ones — without the
+    /// override (plus the pre-existing free-space / read-only / identity
+    /// gates) and by a copies-date question not yet answered.
     private var blockedByReadiness: Bool {
-        plan.unprobeableCount > 0 && !overrideUnprobeable
+        PromoteIssues.blocks(unprobeable: plan.unprobeableCount, flawed: promoteIssues.flawedCount,
+                             acknowledged: overrideUnprobeable)
+    }
+
+    /// Each selected file's issues, read through ArchiveReadiness's one
+    /// standing from the store the Inspector reads. O(selection).
+    var promoteIssues: PromoteIssues {
+        PromoteIssues(plan: plan, store: fileOpsCenter.issueRuns, record: { model.record(forID: $0) })
     }
 
     private var unansweredDateQuestions: Int {

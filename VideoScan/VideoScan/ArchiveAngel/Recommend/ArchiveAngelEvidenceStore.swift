@@ -133,7 +133,7 @@ struct ArchiveAngelEvidenceRecord: Codable, Sendable, Equatable {
     /// "AAA grade B (72) — ★★ · Donna (confirmed) · played 14 times";
     /// a classified record adds its class: "AAA grade A (112) · Ready — …".
     func summary(maxLines: Int = 3) -> String {
-        if let r = rejection { return "AAA excluded — " + (excludedBy.map { r.rawValue + ": " + $0 } ?? r.rawValue) }
+        if let r = rejection { return "AAA excluded — " + Self.rejectionWords(r, excludedBy: excludedBy) }
         let why = lines.prefix(maxLines).map(\.line).joined(separator: " · ")
         var head = "AAA grade \(grade.rawValue) (\(score))"
         if let recommendation { head += " · " + recommendation.label }
@@ -141,6 +141,14 @@ struct ArchiveAngelEvidenceRecord: Codable, Sendable, Equatable {
             return head + " — " + first
         }
         return why.isEmpty ? head : head + " — " + why
+    }
+
+    /// A rejection in words, with what the floor named: a policy rule's own
+    /// line ("Excluded by a rule…: <line>"), or — rules v17 — the cleaner
+    /// copy ("A cleaner copy of this recording exists — <its filename>").
+    static func rejectionWords(_ r: ArchiveAngelRejection, excludedBy: String?) -> String {
+        guard let excludedBy, !excludedBy.isEmpty else { return r.rawValue }
+        return r.rawValue + (r == .cleanerCopyExists ? " — " : ": ") + excludedBy
     }
 }
 

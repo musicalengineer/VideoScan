@@ -431,7 +431,7 @@ final class ArchiveAngelSweep: ObservableObject {
                                                  useCount: 0, lastUsed: nil, computedAt: now,
                                                  timesProposed: c.attention.timesProposed,
                                                  familySkips: c.familySkips, bands: policy.grades,
-                                                 excludedBy: excludedBy(hit))
+                                                 excludedBy: excludedBy(hit, c))
             rec.safetyRejection = safety
             return rec
         }
@@ -585,9 +585,12 @@ final class ArchiveAngelSweep: ObservableObject {
     }
 
     /// A policy floor's own words for the evidence (built-in floors: nil —
-    /// their reason text is the rejection itself).
-    nonisolated static func excludedBy(_ hit: (rejection: ArchiveAngelRejection, rule: AngelRule)) -> String? {
-        hit.rule.resolvedKind == .match ? hit.rule.displayLine : nil
+    /// their reason text is the rejection itself), and — rules v17 — the
+    /// cleaner copy's FILENAME for the `cleanerCopy` floor (never a path).
+    nonisolated static func excludedBy(_ hit: (rejection: ArchiveAngelRejection, rule: AngelRule),
+                                       _ c: ArchiveAngelCandidate? = nil) -> String? {
+        if hit.rule.resolvedKind == .cleanerCopy { return c?.cleanerCopy?.filename }
+        return hit.rule.resolvedKind == .match ? hit.rule.displayLine : nil
     }
 
     nonisolated static func classLine(_ counts: [ArchiveAngelRecommendationClass: Int]) -> String {

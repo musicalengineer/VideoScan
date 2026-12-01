@@ -170,6 +170,9 @@ final class ArchiveAngel: ObservableObject {
     private weak var jobRunner: (any AngelJobRunner)?
 
     var catalog: (any AngelCatalog)? { model }
+    /// Rules v17: the Issues store the Inspector reads (the MFO center's),
+    /// nil until the center is attached — candidates are then `.unknown`.
+    var issueRuns: IssueRunStore? { jobRunner?.issueRuns }
     var navigator: (any AngelNavigator)? { model }
     var archive: (any AngelArchive)? { model }
     var ledger: (any AngelLedger)? { model }

@@ -532,6 +532,7 @@ So the smallest useful file is:
 
 | Class | Default rule |
 |---|---|
+| **Worth a look** (`flawed`, rules v17) | Would be recommended (vouched, or grade A/B) but its issues hold a **significant or broken** one and no cleaner copy of the recording is connected — the only copy, however flawed, is worth a look, never Ready. Reason: "Flawed — read its issues before you archive it"; its evidence says the issue in words (see *Rules v17* below) |
 | **Worth a look** (`absurdBitrate`, rules v12) | Would be recommended (vouched, or grade A/B) but averages 1 Gbit/s or more — a broken encode (a 43 GB file for 37 s) until you have looked. Reason: "Unusually large for its length — check it before archiving" |
 | **Needs a date** (`recentDigitization`, rules v12) | Would be Ready, but the machine's date is within the last year, no camera or phone is named in the tags (neither a make nor a model — `hasCameraOrigin`), no date of yours, and the codec is a digitizer's or an editor's (FFV1, ProRes, DV, MPEG-2, MJPEG) — a tape converted this year, dated by its conversion. Reason: "Dated 2026, but it looks like a digitization of older footage — confirm when it was filmed". A year you type ends it |
 | **Ready** | Passes the floors, AND (someone vouched: Important, ★★ or more, stage Ready/Master, OR grade A), AND dated to at least a year |
@@ -539,7 +540,7 @@ So the smallest useful file is:
 | **Worth a look** | Grade B, nobody vouched |
 | **Not now** | Grade C/D, or nothing recommends it |
 | **Excluded** | A floor fired (including the default `extraCopy` floor: a copy you marked Extra copy — switchable, not a safety floor), or an `exclude` rule matched |
-| **Another copy** | The same recording as a recommended copy (same footage group from Find Similar Footage, same duplicate group, or same name + length). The copy you marked Keep wins; then, in a footage group, its likely original; otherwise the best-ranked copy does. |
+| **Another copy** | The same recording as a recommended copy (same footage group from Find Similar Footage, same duplicate group, or same name + length). The copy you marked Keep wins; then the copies with the fewest and mildest issues (rules v17: none, then minor, then not checked, then significant, then broken); among those, in a footage group, its likely original; otherwise the best-ranked copy does. |
 | **Prepared** | Sitting in a prepared batch, waiting for your review |
 
 5. **Coverage** (`coverage`, rules v13; event labels v14) shapes each *batch* Prepare builds, after the ranking: one pick per **day or labelled occasion** (Christmas 1994, Timmy's birthday 1994), at most `maxPerYearPerBatch` picks per **year**. Neither is an exclusion — a row held back this way waits for a later batch, and a batch is never left short for it (see below).
@@ -587,11 +588,11 @@ A rule is an object. Only `id` and `kind` are required.
 
 ##### Floor kinds (`floors`)
 
-`match`, `notVideo`, `onMasterArchive`, `angelWorkingCopy`, `archivedCopy`, `notPlayable`, `pairedHalf`, `noSound` (rules v15 — see below), `livePhotoMotion`, `recentPhoneClip` (`weights.recentPhoneClipYears`), `appCache` (`tables`), `derivativeOfOriginal`, `tooShort` (`weights.minimumDurationSeconds`; explicit picks use `explicitPickMinimumDurationSeconds`), `proxyStream` (`weights.minimumAverageKilobitsPerSecond`), `markedJunk`, `suspectedJunk`, `junkScore` (`weights.junkFloor`), `volumeOffline`, `resting` (the attention memory).
+`match`, `notVideo`, `onMasterArchive`, `angelWorkingCopy`, `archivedCopy`, `notPlayable`, `pairedHalf`, `noSound` (rules v15 — see below), `cleanerCopy` (rules v17 — see below), `livePhotoMotion`, `recentPhoneClip` (`weights.recentPhoneClipYears`), `appCache` (`tables`), `derivativeOfOriginal`, `tooShort` (`weights.minimumDurationSeconds`; explicit picks use `explicitPickMinimumDurationSeconds`), `proxyStream` (`weights.minimumAverageKilobitsPerSecond`), `markedJunk`, `suspectedJunk`, `junkScore` (`weights.junkFloor`), `volumeOffline`, `resting` (the attention memory).
 
 ##### Signal kinds (`signals`)
 
-`match`, `stars`, `confirmedPeople`, `machinePeople`, `playHistory` (`playHistoryPerDoubling` × log2(1+plays), capped, plus the recent-play bonus inside `playedRecentlyDays`), `richness`, `date`, `duration` (the tape tiers), `formatAtRisk`, `onlyCopy`, `unassignedVolume`, `audioProblem`, `backlogBonus` (rules v13 — see `coverage`), `downloadCap`, `fatigue`.
+`match`, `stars`, `confirmedPeople`, `machinePeople`, `playHistory` (`playHistoryPerDoubling` × log2(1+plays), capped, plus the recent-play bonus inside `playedRecentlyDays`), `richness`, `date`, `duration` (the tape tiers), `formatAtRisk`, `onlyCopy`, `unassignedVolume`, `audioProblem`, `issues` (rules v17 — the file's issues in words, 0 points), `backlogBonus` (rules v13 — see `coverage`), `downloadCap`, `fatigue`.
 
 `downloadCap` and `fatigue` act on the total of the lines above them, so keep them last.
 
@@ -609,7 +610,7 @@ A condition is `{ "field": …, "op": …, "value": … }`. To say "any of these
 | text | `filename` `path` `videoCodec` `deviceModel` `volumeName` | `==` `!=` `contains` `notContains` `hasPrefix` `hasSuffix` · `in` `notIn` | a string · a list of strings |
 | number | `durationSeconds` `durationMinutes` `sizeMB` `averageKbps` `starRating` `junkScore` `tagCount` `useCount` `peopleCount` `year` (yours, else the inferred date) `captureYear` (camera/phone stamp) `yearsAgo` (this year minus the year the one date rule places the file under — the year Promote would file it by; unknown when undated, so it never matches) `duplicateGroupCount` | `==` `!=` `<` `<=` `>` `>=` | a number |
 | names | `people` (confirmed) `machinePeople` (detected + suspected) | `contains` `notContains` · `in` `notIn` | a string · a list |
-| choice | `mediaDisposition` (unreviewed, important, recoverable, suspectedJunk, confirmedJunk) · `archiveStage` (none, healthy, masterAssigned, backedUp, readyForArchive, archived, manuallyDeleted, salvageFailed) · `duplicateDisposition` (none, keep, review, extraCopy) · `volumeRole` (unassigned, system, workspace, backup, cloud, archive) | `==` `!=` `in` `notIn` | a case name, or the label the app shows ("Suspected Junk") |
+| choice | `mediaDisposition` (unreviewed, important, recoverable, suspectedJunk, confirmedJunk) · `archiveStage` (none, healthy, masterAssigned, backedUp, readyForArchive, archived, manuallyDeleted, salvageFailed) · `duplicateDisposition` (none, keep, review, extraCopy) · `volumeRole` (unassigned, system, workspace, backup, cloud, archive) · `issues` (rules v17: none, minor, significant, broken, partlyChecked, couldNotCheck, notChecked, unknown) | `==` `!=` `in` `notIn` | a case name, or the label the app shows ("Suspected Junk") |
 | true/false | `isPhoneClip` `isLivePhotoMotion` `isHumanMarked` `hasUserNotes` `formatAtRisk` `isOnlyCopy` `isPairedHalf` `volumeOnline` `isOnMasterArchive` `hasArchivedDuplicate` `hasDuplicateGroup` `hasUserDate` `hasCaptions` `hasOCRText` `hasCameraOrigin` | `==` `!=` | `true` / `false` |
 | class rules only | `grade` (A–X) · `eligible` · `vouched` · `dated` · `vouchPoints` | as above | |
 
@@ -826,3 +827,16 @@ Rick found a video-only DV export with no sound track recommended as Ready (grad
 The reason reads "No usable sound — no sound track, or the sound is silent or damaged; find its audio and combine first". A correlated video-only half still hears `pairedHalf` ("Half of an A/V pair — combine first"), because that floor runs first. A sound track that has simply not been checked is **not** refused: it stays a candidate, Prepare checks it, and it is never "Ready" until it has been checked ("Needs audio checked"). Informational notes (surround, two live tracks, mono) pass.
 
 `noSound` is not a safety floor. Switching it off (`{ "id": "noSound", "enabled": false }`) is how a policy allows silent footage. It has `explicitPicks: false`, so "Prepare with Archive Angel" on files you selected may still take silent film. It is not star-exempt. Every v14 evidence file re-scores.
+
+#### Rules v17 (2026-11-30) — one Issues standard for every path to the archive
+
+DECISIONS 2026-11-30: Archive Angel, Promote and any later archiving workflow read a file's **Issues** (the list the Inspector shows) through one door, `ArchiveReadiness`, and check an unchecked file with the one engine (Check for Issues). Unknown is not broken: a file nothing has checked, one only partly checked, or one whose stored results could not be read is never rejected or demoted for it.
+
+- **A cleaner copy exists** (`cleanerCopy` floor, default on, not a safety floor). A file with a **significant or broken** issue is not recommended when another copy of the same recording — its **duplicate group** (byte copies) or its **footage group** at Likely or stronger — is checked, cleaner, connected and itself recommendable. The reason reads "A cleaner copy of this recording exists — <its filename>". Switch it off with `{ "id": "cleanerCopy", "enabled": false }`. It has `explicitPicks: false`.
+- **The only copy, however flawed, is worth a look.** With no cleaner copy (or only one on a drive that is not connected) the file stays a candidate, never Ready, with one evidence line: "Only copy, and flawed: <the worst issue's sentence>; archive as it is, or <fix> first" (the fix only when the issue names one), "No cleaner copy, and flawed: …" when its other copies are as flawed, or "Flawed: …; a cleaner copy exists on <volume>, not connected".
+- **Minor issues never stop a pick.** They are listed: "Minor issues: <sentence>; <sentence>".
+- **Copies:** among copies of one recording the one with the fewest and mildest issues is chosen (after your Keep), not checked after a checked clean copy and before a flawed one.
+- **Prepare checks its picks.** Before a batch is shown, the picks nothing has checked are checked (the Check for Issues job, as the background pass asks) and the batch is chosen again with what was found, at most twice. A pick whose check could not run keeps its place and says "Not checked for issues — <why>".
+- **Promote shows each file's issues** under its line in the confirmation sheet (the Inspector's rows, colours and "preliminary"); a significant or broken file waits for the sheet's "Archive anyway (I know this file)" tick. The Promote job itself is unchanged.
+
+Every v16 evidence file re-scores.

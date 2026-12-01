@@ -98,6 +98,8 @@ extension ArchiveAngelScorer {
             return materialFloorFires(kind, c, policy: p, now: now)
         case .markedJunk, .suspectedJunk, .junkScore, .resting:
             return judgementFloorFires(kind, c, weights: p.weights, now: now)
+        case .cleanerCopy:
+            return cleanerCopyFloorFires(c)   // rules v17 (ArchiveAngelScorer+Issues.swift)
         default:
             return nil   // a signal kind in the floors list — validation refuses it
         }
@@ -206,6 +208,13 @@ extension ArchiveAngelScorer {
 
     // MARK: Signals
 
+    /// The lines that say a fact about the file's own media in words, for
+    /// 0 points (never a grade): its one-sided sound, and — rules v17 — its
+    /// issues (ArchiveAngelScorer+Issues.swift). Pure.
+    static func mediaFactLine(_ kind: AngelRuleKind, _ c: ArchiveAngelCandidate) -> ArchiveAngelEvidence? {
+        kind == .issues ? issuesLine(c) : audioProblemLine(c)
+    }
+
     /// "Audio: … — will balance", said only of what Prepare actually
     /// balances: sound on one side. Mono, surround and two live tracks are
     /// facts, not problems (Rick 2026-11-16), and a silent or damaged track
@@ -266,8 +275,8 @@ extension ArchiveAngelScorer {
         case .unassignedVolume:
             return c.volumeRole == .unassigned
                 ? .init(points: w.riskyVolume, line: "Lives on \(c.volumeName) (no role assigned)") : nil
-        case .audioProblem:
-            return audioProblemLine(c)
+        case .audioProblem, .issues:
+            return mediaFactLine(kind, c)
         case .backlogBonus:
             return backlogBonusLine(c, coverage: p.coverage)
         case .downloadCap:

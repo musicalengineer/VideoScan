@@ -648,7 +648,21 @@ struct ArchiveAngelVocabularyTests {
             "Another pick from the same day is already in this batch — spreading picks across events",
             "Held for a later batch — this batch already has its share of that year",
             "No usable sound — no sound track, or the sound is silent or damaged; find its audio and combine first",
+            // Rules v17 (2026-11-30): ADDED — one Issues standard (a flawed file when a cleaner copy is connected).
+            "A cleaner copy of this recording exists",
         ])
+        // The words a policy file names a reason by (`rejection` on a match
+        // floor) — the Swift case names, every one (2026-11-30: derived from
+        // the case itself; pinned here so a rename is seen).
+        #expect(ArchiveAngelRejection.allCases.map(\.name) == [
+            "notVideo", "alreadyArchived", "duplicateArchived", "volumeOffline", "tooShort",
+            "livePhotoMotion", "recentPhoneClip", "junk", "suspectedJunk", "notPlayable",
+            "pairedHalf", "inAnotherBatch", "duplicateOfPick", "derivativeOfOriginal", "appCache",
+            "proxyStream", "resting", "sameFamilyAsPick", "policyRule", "fileGone",
+            "extraCopy", "notRecommendedNow", "angelWorkingCopy", "footageOriginalArchived", "sameEventAsPick",
+            "yearCoverage", "noSound", "cleanerCopyExists",
+        ])
+        #expect(ArchiveAngelRejection.allCases.allSatisfy { ArchiveAngelRejection.named($0.name) == $0 })
     }
 
     @Test("grades, plan status / entry status / step kind / step state raw values unchanged")
@@ -665,7 +679,7 @@ struct ArchiveAngelVocabularyTests {
         #expect(ArchiveAngelPlan.planFilename == "plan.json")
         #expect(ArchiveAngelEvidenceStore.filename == "evidence.json")
         #expect(ArchiveAngelEvidenceFile.currentVersion == 1)
-        #expect(ArchiveAngelScorer.rulesVersion == 16, "v16 2026-11-16: \"will balance\" only for one-sided sound — a v15 sidecar rescored")
+        #expect(ArchiveAngelScorer.rulesVersion == 17, "v17 2026-11-30: one Issues standard (cleanerCopy floor, issues signal, flawed class, fewestIssues) — a v16 sidecar rescored")
     }
 
     @Test("grade bands unchanged: A ≥ 100, B 60–99, C 25–59, D 1–24, else X")
