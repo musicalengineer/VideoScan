@@ -41164,6 +41164,21 @@
     },
     {
       "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/IssuesWholeReviewTests.swift",
+      "stage": "unit",
+      "suites": [
+        "IssuesSessionOverlayReconcileTests"
+      ],
+      "tests": [
+        "aKeptRunKeepsTheOtherUnsavedDetector",
+        "aNewerStoredAnswerSupersedes",
+        "aStoredFailureDoesNotSupersede",
+        "aStructureCommitKeepsTheUnsavedSound",
+        "anOlderVersionDoesNotSupersede"
+      ]
+    },
+    {
+      "kind": "xcode",
       "path": "VideoScan/VideoScanTests/IssuesBackgroundTests.swift",
       "stage": "unit",
       "suites": [
@@ -44079,7 +44094,7 @@
           "reason": "first gauntlet run pending: runs MLX on the GPU in the test host (a few-kilobyte SigLIP built by the test, no weights, no HOME dependence); no MLX suite has run under the Runner's confined home yet \u2014 unblock after one green deep run; runs in the nightly all-tests and coverage passes"
         }
       ],
-      "expected_floor": 4419,
+      "expected_floor": 4424,
       "name": "unit",
       "package_expected_floor": 1410,
       "package_selectors": [
@@ -44972,7 +44987,8 @@
         "VideoScanTests/IssuesBackgroundScaleTests",
         "VideoScanTests/IssuesBackgroundSensorTests",
         "VideoScanTests/IssuesBackgroundReviewTests",
-        "VideoScanTests/IssuesBackgroundStopPauseTests"
+        "VideoScanTests/IssuesBackgroundStopPauseTests",
+        "VideoScanTests/IssuesSessionOverlayReconcileTests"
       ]
     },
     {

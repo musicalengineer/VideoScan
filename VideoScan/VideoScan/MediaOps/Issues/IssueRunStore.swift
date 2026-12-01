@@ -29,8 +29,10 @@
 // keeper holds by the one replacement rule (`SessionIssueRuns.merged`), so a
 // failed run shown for this session never hides a stored good one — and
 // when the keeper does NOT know what is stored (a reload failed) nothing it
-// still holds is mixed in (Codex #410 F2). A later successful store drops
-// the content's unsaved entry.
+// still holds is mixed in (Codex #410 F2). A later successful store drops,
+// DETECTOR BY DETECTOR, only the unsaved runs a stored run now supersedes
+// (`SessionIssueRuns.supersedes`): a background structure commit says
+// nothing about an unsaved sound finding, which stays (Codex #417-2).
 //
 // TRUTH (rule 1): a lookup answers only for the digest the caller holds NOW
 // — a file whose bytes changed has another digest and reads "Not checked
@@ -148,6 +150,33 @@ final class SessionIssueRuns: IssueRunStoring {
     /// Every digest held (at most `cap`).
     var digests: [String] { order }
 
+    /// Whether a STORED run makes this session's own run of the same
+    /// detector unnecessary (Codex #417-2): the one replacement rule would
+    /// not let the own run replace it (a newer detector version is stored,
+    /// or the own run failed and a good answer of that version is stored),
+    /// or the stored run is an answer at least as good — not a failure
+    /// unless the own run failed too — of the same version, measured at the
+    /// same moment or later. A stored FAILURE never supersedes a good answer
+    /// this session holds. Pure.
+    static func supersedes(stored: DetectorRun, own: DetectorRun) -> Bool {
+        let rule = IssueRunNeed.replacement(storedVersion: stored.version, storedFailed: failed(stored),
+                                            newVersion: own.version, newFailed: failed(own))
+        if rule != .store { return true }
+        return stored.version == own.version && stored.analyzedAt >= own.analyzedAt && (!failed(stored) || failed(own))
+    }
+
+    /// Drop, detector by detector, only the runs held for `digest` that a
+    /// stored run now supersedes; the rest stay (a commit of the structure
+    /// detector says nothing about the sound). O(detectors).
+    func reconcile(_ digest: String, against stored: [DetectorRun]) {
+        let digest = digest.lowercased()
+        guard var held = byDigest[digest] else { return }
+        for run in stored {
+            if let own = held[run.detector], Self.supersedes(stored: run, own: own) { held[run.detector] = nil }
+        }
+        if held.isEmpty { forget(digest) } else { byDigest[digest] = held }
+    }
+
     /// Let go of one content's runs.
     func forget(_ digest: String) {
         let digest = digest.lowercased()
@@ -209,18 +238,28 @@ final class IssueRunStore: ObservableObject {
             case .all:
                 self.rebuildSortKeys(stored: stored())
             case .contents(let digests):
-                // A later successful store drops the content's session-only check: what is stored now shows.
-                for digest in digests { self.unsaved.forget(digest) }
+                // A later successful store drops, detector by detector, only the session-only runs it
+                // superseded (Codex #417-2: a structure commit used to erase an unsaved sound finding).
+                for digest in digests { self.reconcileUnsaved(digest) }
                 for digest in digests { self.refreshSortKey(digest) }
             }
         }
         rebuildSortKeys(stored: stored())
     }
 
+    /// This session's unsaved runs for `digest`, held against what the
+    /// keeper now stores — only when the keeper KNOWS what it stores.
+    private func reconcileUnsaved(_ digest: String) {
+        guard keeper.isKnown, unsaved.holds(digest) else { return }
+        unsaved.reconcile(digest, against: keeper.runs(for: digest))
+    }
+
     /// Every stored content's key (and this session's unsaved checks), in
     /// one pass. O(contents); an event handler's work, never a view body's.
     private func rebuildSortKeys(stored: [String]) {
         var fresh: [String: Int] = [:]
+        // A reload may hold rows another writer stored: the unsaved runs they supersede go (≤ `cap` contents).
+        for digest in unsaved.digests { reconcileUnsaved(digest) }
         if keeper.isKnown {
             fresh.reserveCapacity(stored.count)
             for digest in stored { fresh[digest] = cell(for: digest).sortKey }
@@ -293,7 +332,9 @@ final class IssueRunStore: ObservableObject {
             refreshSortKey(key)
             return .sessionOnly(why)
         }
-        unsaved.forget(key)
+        // Only the unsaved runs these stored runs superseded go; another detector's unsaved run stays.
+        reconcileUnsaved(key)
+        refreshSortKey(key)
         return .kept
     }
 
