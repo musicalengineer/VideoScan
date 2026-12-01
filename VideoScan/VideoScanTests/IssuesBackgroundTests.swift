@@ -350,12 +350,20 @@ struct IssuesBackgroundJobTests {
         let quiet = Dictionary(ordered.prefix(2).map { ($0.filename, silent) }, uniquingKeysWith: { a, _ in a })
         let job = await session.run(session.job(headers: quiet))
         #expect(job.totals.volumeSilent == 0 && job.lanes.first?.phase == .finished)
-        #expect(job.totals.failed == 2 && job.totals.checked == plan.items.count - 2)
+        // Codex #417-7: a released file goes through the copy fallback — a content with a byte copy is read
+        // there (and checked); only a content with no other copy is stored as a failed attempt.
+        let single = ordered.prefix(2).filter { file in plan.items.first { $0.digest == file.digest }?.copies.count == 1 }
+        #expect(job.totals.failed == single.count && job.totals.checked == plan.items.count - single.count, "\(words(job.state))")
         for file in ordered.prefix(2) {
             let d = try #require(file.digest)
-            #expect(session.store.stored(for: d, detector: "structure") == .init(version: StructureDetector.version, outcome: "failed", attempts: 1))
-            #expect(session.views.cell(for: d).dot == nil, "a failed check is never 'none found'")
+            if single.contains(file) {
+                #expect(session.store.stored(for: d, detector: "structure") == .init(version: StructureDetector.version, outcome: "failed", attempts: 1))
+                #expect(session.views.cell(for: d).dot == nil, "a failed check is never 'none found'")
+            } else {
+                #expect(session.store.stored(for: d, detector: "structure")?.outcome == "looked", "read at its byte copy")
+            }
         }
+        try #require(!single.isEmpty, "the guard's failed-attempt path is still exercised")
         await session.close()
     }
 
@@ -1020,4 +1028,131 @@ struct IssuesBackgroundReviewTests {
                 "any copy's bytes are the content's: \(String(describing: session.store.stored(for: shared, detector: "structure")))")
         await session.close()
     }
+}
+
+// MARK: - Codex #417 (the whole module's review): each RED before its fix
+
+@Suite("Issues in the background — Codex #417", .serialized)
+@MainActor
+struct IssuesBackgroundCodex417Tests {
+
+    @Test("RED #417-7: a copy the consent guard held (it timed out) and then released goes through the copy fallback like any tool failure — the byte copy is read, no failed attempt is stored")
+    func aReleasedTimeoutTriesTheByteCopy() async throws {
+        let session = try await launch("issues_417_released_copy"); defer { session.scene.cleanup() }
+        let shared = try digest(session, .curatedConflictA)
+        let plan = session.plan()
+        let copies = try #require(plan.items.first { $0.digest == shared }?.copies)
+        try #require(copies.count == 2 && copies[0].filename != copies[1].filename)
+        // Another content is read after the first copy (header order is path order): its answer releases the hold.
+        let later = plan.items.filter { $0.digest != shared }.compactMap { $0.copies.first?.path }.filter { $0 > copies[0].path }
+        try #require(!later.isEmpty, "a file after the held copy answers")
+        let log = RequestLog()
+        let job = await session.run(session.job(log, headers: [copies[0].filename: silent]))
+        #expect(log.all.contains { ($0.path as NSString).lastPathComponent == copies[1].filename }, "the byte copy is opened")
+        #expect(session.store.stored(for: shared, detector: "structure")?.outcome == "looked",
+                "\(String(describing: session.store.stored(for: shared, detector: "structure")))")
+        #expect(session.store.stored(for: shared, detector: "sound")?.outcome == "looked", "the sound was not settled by the timeout")
+        #expect(job.totals.failed == 0, "\(words(job.state))")
+        await session.close()
+    }
+
+    @Test("RED #417-8: a decode slot freed while another lane waits goes to THAT lane (FIFO) — a lane cannot take it back between polls")
+    func aFreedSlotGoesToTheWaitingLane() async throws {
+        let session = try await launch("issues_417_fifo"); defer { session.scene.cleanup() }
+        // Two volumes: lane A holds two contents, lane B one; all copies of a content on one volume.
+        let digests = session.plan().items.map(\.digest).sorted()
+        try #require(digests.count >= 3, "three contents: \(digests.count)")
+        var lane: [String: String] = [:]
+        for (offset, d) in digests.enumerated() { lane[d] = offset == 1 ? "LaneB" : "LaneA" }
+        for record in session.model.records {
+            guard let d = CatalogCommit.digest(of: record), let root = lane[d] else { continue }
+            record.fullPath = "/Volumes/\(root)/\(record.filename)"
+        }
+        let latch = try await J.latch()
+        let log = RequestLog()
+        let canned = engine(log)
+        let gate = J.held(latch)
+        let order = SoundOrder()
+        let job = session.job()
+        job.maxDecodes = 1
+        // Lane B's stat is slow, so lane A takes the only slot first and lane B queues behind it.
+        let base = job.stat
+        job.stat = { path in
+            if path.contains("/LaneB/") { usleep(150_000) }
+            return base(path)
+        }
+        job.checker = { request, control, progress in
+            if request.listens {
+                // The first sound read holds the only slot until the test lets it go.
+                if order.add(request.path) == 1 { _ = try await gate(request, control, progress) }
+            }
+            return try await canned(request, control, progress)
+        }
+        job.start()
+        try await waitUntil { job.soundReads == 1 }
+        try await Task.sleep(for: .milliseconds(400))       // the other lane is waiting for the slot by now
+        await latch.signal()
+        await job.task?.value
+        let roots = order.all.map { MediaVolumeGatePolicy.volumeRoot(forPath: $0) }
+        try #require(roots.count >= 3 && roots[0] == "/Volumes/LaneA", "\(roots)")
+        #expect(roots[1] == "/Volumes/LaneB", "the slot freed by the first read went to the lane that was waiting: \(roots)")
+        await session.close()
+    }
+
+    @Test("#417-6: the quit wait stops the pass, reaps a read whose child IGNORES SIGTERM (SIGKILL after the grace), and stores what was already answered", .timeLimit(.minutes(1)))
+    func quitSettlesThePassAndItsChild() async throws {
+        let session = try await launch("issues_417_quit"); defer { session.scene.cleanup() }
+        let plan = session.plan()
+        let pidFile = session.scene.sandbox.root.appendingPathComponent("issues-417-child.pid")
+        let center = MediaFileOperationsCenter()
+        let job = session.job()
+        job.maxDecodes = 1
+        let canned = engine(RequestLog())
+        job.checker = { request, control, progress in
+            if request.listens {
+                // A sound read whose tool ignores SIGTERM (exec keeps the ignored disposition) and never ends by itself.
+                _ = await ProcessRunner.runProcess(executable: "/bin/sh",
+                                                   arguments: ["-c", "trap '' TERM; echo $$ > '\(pidFile.path)'; exec sleep 120"])
+                try Task.checkCancellation()
+            }
+            return try await canned(request, control, progress)
+        }
+        #expect(center.add(job))
+        job.start()
+        func childPID() -> pid_t? {
+            (try? String(contentsOf: pidFile, encoding: .utf8)).flatMap { pid_t($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        }
+        try await waitUntil { childPID() != nil }
+        let pid = try #require(childPID())
+        #expect(kill(pid, 0) == 0, "the child is running")
+        #expect(job.batchesWritten == 0 && session.store.contentCount == 0, "the header answers are still waiting for their batch")
+        center.stopAllForQuit()
+        let started = Date()
+        let left = await center.waitForIssuesBackgroundToSettle(deadline: MediaFileOperationsCenter.issuesBackgroundQuitDeadline)
+        #expect(left == nil, "settled within the bound: \(left ?? "")")
+        #expect(Date().timeIntervalSince(started) >= ProcessRunner.defaultKillGraceSeconds - 1, "it waited out the SIGTERM grace")
+        #expect(job.state == .cancelled)
+        #expect(kill(pid, 0) == -1 && errno == ESRCH, "the child that ignored SIGTERM is gone")
+        for item in plan.items {
+            #expect(session.store.runs(for: item.digest).contains { $0.detector == "structure" }, "the answered headers were stored")
+        }
+        await session.close()
+    }
+
+    @Test("RED #417-6: Quit waits (bounded) for the background Issues pass to settle — its last batch stored, its children escalated")
+    func quitWaitsForTheIssuesPass() throws {
+        let app = try SourceTree.appCode(named: "App/VideoScanApp.swift")
+        #expect(app.contains("center.hasActiveIssuesBackground"), "the Quit Anyway path knows the pass is live")
+        #expect(app.contains("center.waitForIssuesBackgroundToSettle("), "and waits for it, bounded")
+        #expect(MediaFileOperationsCenter.issuesBackgroundQuitDeadline > ProcessRunner.defaultKillGraceSeconds,
+                "the bound outlasts the SIGTERM → SIGKILL grace")
+    }
+}
+
+/// The paths of the sound reads, in the order they began.
+private final class SoundOrder: @unchecked Sendable {   // guarded by `lock`
+    private let lock = NSLock()
+    private var paths: [String] = []
+    func add(_ path: String) -> Int { lock.lock(); defer { lock.unlock() }; paths.append(path); return paths.count }
+    var all: [String] { lock.lock(); defer { lock.unlock() }; return paths }
 }

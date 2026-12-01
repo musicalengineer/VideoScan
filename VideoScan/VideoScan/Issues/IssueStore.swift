@@ -342,16 +342,19 @@ final class IssueStore: ObservableObject, IssueRunStoring {
     /// Every detector's latest run for this content, in detector order.
     /// Empty = nothing has looked at it. O(1) in the catalog's size.
     /// A stored row this build cannot read is the failed stand-in, saying
-    /// whether it will be analyzed again (the need rule's answer for this
-    /// build's version of that detector; a detector this build does not
-    /// have promises nothing).
+    /// whether it is eligible to be checked again (the need rule's answer for
+    /// this build's version of that detector; a detector this build does not
+    /// have promises nothing), or that this session cannot store a new check.
     func runs(for digest: String) -> [DetectorRun] {
-        entries(for: digest).map { entry in
+        let held = entries(for: digest)
+        // The session's refusal is asked only when a row could not be read (one closure call, O(1)).
+        let cannotStore = held.allSatisfy(\.readable) ? nil : writeRefusal
+        return held.map { entry in
             guard !entry.readable else { return entry.run }
             var run = entry.run
             let stored = IssueRunNeed.Stored(version: run.version, outcome: run.outcome.state, attempts: entry.attempts)
             run.outcome = .failed(reason: CatalogRow.IssueRunReading.unreadableWords(
-                stored: stored, currentVersion: currentVersions[run.detector] ?? 0))
+                stored: stored, currentVersion: currentVersions[run.detector] ?? 0, cannotStore: cannotStore))
             return run
         }
     }

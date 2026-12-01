@@ -108,12 +108,13 @@ struct SoundGradeLineWordsTests {
 
     @Test("A, B and C")
     func grades() {
-        #expect(SoundGradeResultStore.line(for: F.report(.a)) == "A \u{2014} nothing found")
+        // " (preliminary)" while the sound detector has not been declared checked (Codex #417-9).
+        #expect(SoundGradeResultStore.line(for: F.report(.a)) == "A \u{2014} nothing found (preliminary)")
         #expect(SoundGradeResultStore.line(for: F.report(.b, [F.hiss]))
-                == "B \u{2014} machine estimate \u{00B7} Background noise: the quiet parts are only 17 dB under the loud parts")
+                == "B \u{2014} machine estimate \u{00B7} Background noise: the quiet parts are only 17 dB under the loud parts (preliminary)")
         #expect(SoundGradeResultStore.line(for: F.report(.c, [F.hum, F.hiss]))
-                == "C \u{2014} machine estimate \u{00B7} Mains hum at 60 Hz, 24 dB under the programme (and 1 more)")
-        #expect(SoundGradeResultStore.line(for: F.report(.c, [F.hum, F.hiss, "x"])).hasSuffix("(and 2 more)"))
+                == "C \u{2014} machine estimate \u{00B7} Mains hum at 60 Hz, 24 dB under the programme (and 1 more) (preliminary)")
+        #expect(SoundGradeResultStore.line(for: F.report(.c, [F.hum, F.hiss, "x"])).hasSuffix("(and 2 more) (preliminary)"))
     }
 
     @Test("not graded: each reason in words", arguments: [
@@ -159,9 +160,9 @@ struct SoundGradeLineWordsTests {
     @MainActor
     func firstTrackOnly() throws {
         let fact = SoundFact.firstTrack(of: 2)
-        #expect(SoundGradeResultStore.line(for: F.report(.a, facts: [fact])) == "A \u{2014} nothing found \u{00B7} track 1 of 2")
+        #expect(SoundGradeResultStore.line(for: F.report(.a, facts: [fact])) == "A \u{2014} nothing found (preliminary) \u{00B7} track 1 of 2")
         #expect(SoundGradeResultStore.line(for: F.report(.b, [F.hiss, F.hum], facts: [fact]))
-                == "B \u{2014} machine estimate \u{00B7} \(F.hiss) (and 1 more) \u{00B7} track 1 of 2")
+                == "B \u{2014} machine estimate \u{00B7} \(F.hiss) (and 1 more) (preliminary) \u{00B7} track 1 of 2")
         #expect(SoundGradeResultStore.line(for: F.report(nil, notGraded: .silent, facts: [SoundFact.firstTrack(of: 3)]))
                 == "not graded \u{2014} silent throughout \u{00B7} track 1 of 3")
         // The verb's log line (Check for Issues): the fact is a note of the sound run, on every kind of answer.
@@ -180,7 +181,7 @@ struct SoundGradeLineWordsTests {
         let help = SoundGradeResultStore.help(for: try #require(store.entry(forDigest: F.digest(1))))
         #expect(help.components(separatedBy: "\n").contains("Also noted: Sound track 1 of 2 graded; the others were not listened to"))
         // One track: nothing is added anywhere.
-        #expect(SoundGradeResultStore.line(for: F.report(.a)) == "A \u{2014} nothing found")
+        #expect(SoundGradeResultStore.line(for: F.report(.a)) == "A \u{2014} nothing found (preliminary)")
     }
 
     /// Rick 2026-11-29: brief silence is tolerated — recorded and said, the file not marked down.
@@ -191,7 +192,7 @@ struct SoundGradeLineWordsTests {
         let side = SoundFact(kind: SoundFact.oneSideQuietStretches,
                              sentence: "The right channel goes quiet for 12 s at 0:09 while the left carries on")
         let report = F.report(.a, facts: [fact])
-        #expect(SoundGradeResultStore.line(for: report) == "A \u{2014} nothing found")
+        #expect(SoundGradeResultStore.line(for: report) == "A \u{2014} nothing found (preliminary)")
         typealias J = IssuesCheckJobFixture
         #expect(IssuesCheckJob.logLine(file: J.file("a.mov"), outcome: .checked(J.runs(.success(report))))
                 .contains("No issues found (noted: The sound stops for 15 s at 0:15) \u{00B7} sound A"))

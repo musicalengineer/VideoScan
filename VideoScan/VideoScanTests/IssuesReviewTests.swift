@@ -126,9 +126,9 @@ struct IssuesReviewFindingsTests {
     @Test("8: 'N checked' counts the files that were checked — not the ones refused, failed or stopped")
     func checkedCountsOnlyChecked() {
         #expect(IssuesCheckJob.summary([.checked(J.runs()), .refused("x"), .failed("y"), .cancelled])
-                == "1 checked: 0 with issues, 1 with none found; 1 not checked, 1 failed, 1 stopped")
+                == "1 checked: 0 with issues, 1 with none found; 1 not checked, 1 failed, 1 stopped" + J.prelim)
         #expect(IssuesCheckJob.summary([.refused("x"), .refused("y")]) == "0 checked; 2 not checked")
         #expect(IssuesCheckJob.summary([.checked(J.runs()), .checked(J.runs(.success(F.report(.c, [F.hum]))))])
-                == "2 checked: 1 with issues (1 significant), 1 with none found")
+                == "2 checked: 1 with issues (1 significant), 1 with none found" + J.prelim)
     }
 }

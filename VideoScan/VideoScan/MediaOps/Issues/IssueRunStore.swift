@@ -68,6 +68,24 @@
 // MEMORY: one entry per checked content (a 64-character key and an Int,
 // ≈ 150 bytes) ⇒ ≈ 15 MB at 100,000 contents.
 //
+// A FILE PROVEN CHANGED (Codex #417-3): the app has ONE rule for whether a
+// record's whole-file digest still names its file — the persistent digest
+// policy, `ContentFixity.describesFileNow`, asked against a fresh stamp — and
+// it keeps no stored "stale" flag (a rescan drops a fixity that fails it;
+// Full Hashes replaces it). When the Issues verb or pass asks that rule and
+// it says NO for a record, the store remembers that answer for THAT record
+// and THAT fixity (`fingerprintChanged`), for the session only; nothing is
+// written and no row is touched (other copies of the old digest keep their
+// answers). The Issues displays then treat the record as having no digest —
+// the existing "no whole-file fingerprint" path — with words saying the file
+// changed since it was fingerprinted. A new fixity (Full Hashes) is another
+// key, so the memo no longer applies. MEMORY: one entry a record proven
+// changed (a UUID and a ContentFixity, ≈ 250 bytes), FIFO-capped at
+// `changedCap` (10,000) ⇒ ≤ 2.5 MB. The Catalog column's SORT still reads the
+// shared board by digest (a per-comparison record lookup would cost the
+// 100k-row sort budget); its cell, the Inspector, the dossier and Get Info
+// do not show the old answer.
+//
 // (For Rick: `IssueRunStore` ≈ a thin model object holding a pointer to the
 // abstract keeper plus a small std::map of "could not be saved" results and
 // a change signal SwiftUI subscribes to.)
@@ -201,6 +219,10 @@ final class IssueRunStore: ObservableObject {
 
     /// Bumped on every write, and when the keeper's rows change, so observers re-render.
     @Published private(set) var revision = 0
+    /// Record → the fixity the persistent digest policy said NO to, this session (Codex #417-3).
+    private var fingerprintChangedFor: [UUID: ContentFixity] = [:]
+    private var fingerprintChangedOrder: [UUID] = []
+    static let changedCap = 10_000
     private var keeper: any IssueRunStoring
     /// Runs the keeper refused, this session only (FIFO-capped like any session keeper).
     private let unsaved = SessionIssueRuns()
@@ -332,10 +354,44 @@ final class IssueRunStore: ObservableObject {
             refreshSortKey(key)
             return .sessionOnly(why)
         }
-        // Only the unsaved runs these stored runs superseded go; another detector's unsaved run stays.
-        reconcileUnsaved(key)
-        refreshSortKey(key)
+        // Only the unsaved runs these stored runs superseded go; another detector's unsaved run stays. (A
+        // keeper that reports its rows — the catalog store — has already done this through `follow`.)
+        if unsaved.holds(key) {
+            reconcileUnsaved(key)
+            refreshSortKey(key)
+        }
         return .kept
+    }
+
+    // MARK: A file proven changed (Codex #417-3)
+
+    /// The Issues verb or pass asked `ContentFixity.describesFileNow` for this
+    /// record and it said no: from now on this record's Issues displays do
+    /// not show the answer kept for `fixity`'s digest. Writes nothing.
+    func noteFingerprintNoLongerDescribes(recordID: UUID, fixity: ContentFixity) {
+        if fingerprintChangedFor.updateValue(fixity, forKey: recordID) == nil {
+            fingerprintChangedOrder.append(recordID)
+            if fingerprintChangedOrder.count > Self.changedCap {
+                let excess = fingerprintChangedOrder.count - Self.changedCap
+                for evicted in fingerprintChangedOrder.prefix(excess) { fingerprintChangedFor[evicted] = nil }
+                fingerprintChangedOrder.removeFirst(excess)
+            }
+        }
+        revision &+= 1
+    }
+
+    /// True when this record's CURRENT fixity is one the digest policy was
+    /// seen to refuse. O(1). A record rehashed since has another fixity: false.
+    func fingerprintChanged(_ record: VideoRecord) -> Bool {
+        guard let judged = fingerprintChangedFor[record.id] else { return false }
+        return judged == record.contentFixity
+    }
+
+    /// The digest the Issues displays look a record up by: the one rule
+    /// (`CatalogCommit.digest`), or nil when that digest was proven not to
+    /// name the file any more. O(1).
+    func displayDigest(of record: VideoRecord) -> String? {
+        fingerprintChanged(record) ? nil : CatalogCommit.digest(of: record)
     }
 
     /// `keep`, for callers that only ask whether the check now shows.

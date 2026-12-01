@@ -127,6 +127,10 @@ final class IssuesCheckJob: @MainActor MediaFileOperationJob, MediaFileOperation
     /// attempt and not a failure.
     enum Gate: Sendable, Equatable {
         case noDigest
+        /// The digest has no stamp to vouch that it is still this file's
+        /// (it came from an archive fixity): like "no fingerprint yet" —
+        /// nothing is read, nothing stored, no attempt (Codex #417-1).
+        case noStamp
         case notReachable
         case sizeChanged(now: Int64)
         case stampChanged
@@ -135,6 +139,9 @@ final class IssuesCheckJob: @MainActor MediaFileOperationJob, MediaFileOperation
             switch self {
             case .noDigest:
                 "\(file.filename) has no whole-file fingerprint yet \u{2014} run Full Hashes first"
+            case .noStamp:
+                "\(file.filename) has no whole-file fingerprint taken from this file that can vouch for it now "
+                    + "\u{2014} run Full Hashes first"
             case .notReachable:
                 "\(file.filename) is not reachable \u{2014} connect its drive"
             case .sizeChanged(let now):
@@ -143,6 +150,18 @@ final class IssuesCheckJob: @MainActor MediaFileOperationJob, MediaFileOperation
                 "\(file.filename) may have changed since its whole-file fingerprint was taken \u{2014} run Full Hashes again"
             }
         }
+    }
+
+    /// The Issues verb's and pass's vouch: the stamp the digest was taken
+    /// under must exist AND still describe the file (the persistent digest
+    /// policy, `ContentFixity.describesFileNow`). A digest with NO stamp (an
+    /// archive fixity's) vouches for nothing here: a same-size file put in
+    /// its place would pass a size check and its findings would be stored
+    /// under the old digest, for every copy (Codex #417-1). Check A/V Sync's
+    /// own vouch (`AVSyncJob.realVouch`) is not changed.
+    nonisolated static let realVouch: AVSyncJob.Vouch = { side in
+        guard let fixity = side.fixity else { return false }
+        return fixity.describesFileNow(FileIdentityStamp.capture(path: side.path))
     }
 
     nonisolated static let realChecker: Checker = { request, control, progress in
@@ -185,7 +204,7 @@ final class IssuesCheckJob: @MainActor MediaFileOperationJob, MediaFileOperation
          cards: [UUID: MediaReportCard] = [:], policy: SoundGradePolicy = .default,
          gatesFor: @escaping ([String]) -> [MediaVolumeGate] = { _ in [] },
          checker: Checker? = nil, stat: @escaping AVSyncJob.Stat = AVSyncJob.realStat,
-         vouch: @escaping AVSyncJob.Vouch = AVSyncJob.realVouch) {
+         vouch: @escaping AVSyncJob.Vouch = IssuesCheckJob.realVouch) {
         items = files.map { Item(file: $0, outcome: nil) }
         self.store = store
         self.soundGrades = soundGrades
@@ -306,7 +325,14 @@ final class IssuesCheckJob: @MainActor MediaFileOperationJob, MediaFileOperation
     /// refuse if it changed meanwhile; keep the runs.
     private func check(_ file: AVSyncSide, index: Int) async -> Outcome {
         let before = await Self.preflight(file, stat: stat, vouch: vouch)
-        if let why = before.refusal { return .refused(why) }
+        if let why = before.refusal {
+            // The digest policy said its stamp no longer describes the file: the displays stop showing the
+            // old digest's answer for THIS record (Codex #417-3); nothing is written.
+            if before.gate == .stampChanged, let fixity = file.fixity {
+                store.noteFingerprintNoLongerDescribes(recordID: file.recordID, fixity: fixity)
+            }
+            return .refused(why)
+        }
         if Task.isCancelled || wasCancelled { return .cancelled }
         status = Self.readingStatus(file, index: index, of: items.count, fraction: 0)
         let monitor = StallMonitor(label: "check for issues \(file.filename)") { [weak self] silent in
@@ -461,8 +487,9 @@ final class IssuesCheckJob: @MainActor MediaFileOperationJob, MediaFileOperation
         guard let stamp = stat(file.path) else { return .notReachable }
         if stamp.size != file.sizeBytes { return .sizeChanged(now: stamp.size) }
         // The digest is evidence only while its stamp still describes the
-        // file (device, inode, size, mtime, ctime) — the #523 precedent.
-        if !vouch(file) { return .stampChanged }
+        // file (device, inode, size, mtime, ctime) — the #523 precedent. No
+        // stamp at all is not "changed": it was never vouched for.
+        if !vouch(file) { return file.fixity == nil ? .noStamp : .stampChanged }
         return nil
     }
 
@@ -496,6 +523,8 @@ final class IssuesCheckJob: @MainActor MediaFileOperationJob, MediaFileOperation
         if !failed.isEmpty, list.checks.contains(where: { $0.outcome == .looked }) {
             said += " \u{00B7} could not check: " + failed.joined(separator: ", ")
         }
+        // The list's own predicate (a detector that looked has not been declared checked): Codex #417-9.
+        if list.isPreliminary { said += " \u{00B7} preliminary" }
         return said
     }
 
@@ -525,6 +554,8 @@ final class IssuesCheckJob: @MainActor MediaFileOperationJob, MediaFileOperation
         /// Checked, but no detector had anything to look at.
         var nothingLooked = 0
         var refused = 0, failed = 0, stopped = 0
+        /// A checked file's list is preliminary (IssueList.isPreliminary).
+        var preliminary = false
 
         init(_ outcomes: [Outcome]) {
             for outcome in outcomes {
@@ -538,6 +569,7 @@ final class IssuesCheckJob: @MainActor MediaFileOperationJob, MediaFileOperation
         }
 
         private mutating func count(_ list: IssueList) {
+            preliminary = preliminary || list.isPreliminary
             if let worst = list.worst {
                 byWorst[worst, default: 0] += 1
             } else if list.checks.contains(where: { $0.outcome == .looked }) {
@@ -568,6 +600,7 @@ final class IssuesCheckJob: @MainActor MediaFileOperationJob, MediaFileOperation
 
         var words: String {
             "\(checked) checked" + (checked > 0 ? ": " + checkedWords : "") + (otherWords.isEmpty ? "" : "; " + otherWords)
+                + (preliminary ? " \u{00B7} preliminary" : "")
         }
     }
 

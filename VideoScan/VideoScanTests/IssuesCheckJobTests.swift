@@ -100,9 +100,11 @@ enum IssuesCheckJobFixture {
     }
 
     /// The end of every per-file log line for a file whose two standing detectors looked.
-    static let checkedBoth = "Checked: sound (v2), structure (v2). Not checked: picture."
-    static let stamps = "[sound v2 policy v3; structure v2 policy v2; sha256 111111111111]"
+    static let checkedBoth = "Checked: sound (v2), structure (v3). Not checked: picture."
+    static let stamps = "[sound v2 policy v3; structure v3 policy v2; sha256 111111111111]"
     static let cleanA = "No issues found \u{00B7} sound A"
+    /// What the job's result words end with while a detector that looked is preliminary (Codex #417-9).
+    static let prelim = " \u{00B7} preliminary"
 }
 
 // MARK: - Refusals and words (pure)
@@ -121,8 +123,14 @@ struct IssuesCheckJobRulesTests {
         let grown: AVSyncJob.Stat = { _ in AVSyncJob.FileStamp(size: 2_000, modified: Date()) }
         #expect(IssuesCheckJob.refusal(ok, stat: grown)
                 == "clip.mov changed since it was catalogued (2000 bytes, catalog says 1000)")
-        #expect(IssuesCheckJob.refusal(ok, stat: J.steadyStat, vouch: { _ in false })
+        let stamped = J.file("clip.mov", fixity: ContentFixity(digest: AVSyncAppFixture.d1, byteCount: 1_000,
+                                                                stamp: FileIdentityStamp(device: 1, inode: 1, size: 1_000, mtimeNs: 0),
+                                                                computedAt: Date()))
+        #expect(IssuesCheckJob.refusal(stamped, stat: J.steadyStat, vouch: { _ in false })
                 == "clip.mov may have changed since its whole-file fingerprint was taken \u{2014} run Full Hashes again")
+        // No stamp at all (the digest came from an archive fixity) is "no fingerprint yet", not "changed" (Codex #417-1).
+        #expect(IssuesCheckJob.refusal(ok, stat: J.steadyStat, vouch: IssuesCheckJob.realVouch)
+                == "clip.mov has no whole-file fingerprint taken from this file that can vouch for it now \u{2014} run Full Hashes first")
     }
 
     @Test("the real vouch: a stored stamp no file on disk carries is refused, whatever the size says")
@@ -130,7 +138,7 @@ struct IssuesCheckJobRulesTests {
         let stamp = FileIdentityStamp(device: 1, inode: 1, size: 1_000, mtimeNs: 0)
         let stale = ContentFixity(digest: AVSyncAppFixture.d1, byteCount: 1_000, stamp: stamp, computedAt: Date())
         let file = J.file("clip.mov", fixity: stale)
-        #expect(IssuesCheckJob.refusal(file, stat: J.steadyStat, vouch: AVSyncJob.realVouch)
+        #expect(IssuesCheckJob.refusal(file, stat: J.steadyStat, vouch: IssuesCheckJob.realVouch)
                 == "clip.mov may have changed since its whole-file fingerprint was taken \u{2014} run Full Hashes again")
     }
 
@@ -175,16 +183,16 @@ struct IssuesCheckJobRulesTests {
     @Test("an outcome in words: the headline, the worst issue, the sound letter, and what could not be checked")
     func outcomeWords() {
         typealias O = IssuesCheckJob.Outcome
-        #expect(O.checked(J.runs()).words == "No issues found \u{00B7} sound A")
+        #expect(O.checked(J.runs()).words == "No issues found \u{00B7} sound A\(J.prelim)")
         #expect(O.checked(J.runs(.success(F.report(.b, [F.hiss, F.hum])))).words
-                == "2 issues (minor): \(F.hiss) (and 1 more) \u{00B7} sound B")
-        #expect(O.checked(J.runs(.success(F.report(.c, [F.hum])))).words == "1 issue (significant): \(F.hum) \u{00B7} sound C")
-        #expect(O.checked(J.runs(.success(F.report(nil, notGraded: .noSound)))).words == "No issues found",
+                == "2 issues (minor): \(F.hiss) (and 1 more) \u{00B7} sound B\(J.prelim)")
+        #expect(O.checked(J.runs(.success(F.report(.c, [F.hum])))).words == "1 issue (significant): \(F.hum) \u{00B7} sound C\(J.prelim)")
+        #expect(O.checked(J.runs(.success(F.report(nil, notGraded: .noSound)))).words == "No issues found\(J.prelim)",
                 "video only: the structure check looked; there is no letter")
         #expect(O.checked(J.runs(.success(F.report(nil, notGraded: .silent)))).words
-                == "1 issue (minor): No sound: the sound track is silent throughout")
+                == "1 issue (minor): No sound: the sound track is silent throughout\(J.prelim)")
         #expect(O.checked(J.runs(.failure(CheckMediaSkip(reason: "the decode stopped")))).words
-                == "No issues found \u{00B7} could not check: sound (the decode stopped)")
+                == "No issues found \u{00B7} could not check: sound (the decode stopped)\(J.prelim)")
         #expect(O.checked([]).words == "Not checked yet", "no run is never 'No issues'")
         #expect(O.refused("why").words == "not checked: why")
         #expect(O.failed("why").words == "failed: why")
@@ -207,18 +215,18 @@ struct IssuesCheckJobRulesTests {
     func summary() {
         typealias O = IssuesCheckJob.Outcome
         #expect(IssuesCheckJob.summary([.checked(J.runs(.success(F.report(.b, [F.hiss]))))])
-                == "1 issue (minor): \(F.hiss) \u{00B7} sound B")
+                == "1 issue (minor): \(F.hiss) \u{00B7} sound B\(J.prelim)")
         let broken = J.runs(header: .refused(exitStatus: 1, stderr: "moov atom not found"))
         let five: [O] = [.checked(J.runs()), .checked(J.runs()), .checked(J.runs(.success(F.report(.b, [F.hiss])))),
                          .checked(J.runs(.success(F.report(.c, [F.hum])))), .checked(broken)]
-        #expect(IssuesCheckJob.summary(five) == "5 checked: 3 with issues (1 broken, 1 significant, 1 minor), 2 with none found")
+        #expect(IssuesCheckJob.summary(five) == "5 checked: 3 with issues (1 broken, 1 significant, 1 minor), 2 with none found\(J.prelim)")
         #expect(IssuesCheckJob.summary([.checked(J.runs()), .refused("x"), .failed("y"), .cancelled])
-                == "1 checked: 0 with issues, 1 with none found; 1 not checked, 1 failed, 1 stopped")
+                == "1 checked: 0 with issues, 1 with none found; 1 not checked, 1 failed, 1 stopped\(J.prelim)")
         // A file where no detector had anything to look at is not "none found".
         let notMedia = [DetectorRun(detector: "structure", version: 2, policy: "v2",
                                     outcome: .notApplicable(reason: "no picture or sound"), analyzedAt: F.when)]
         #expect(IssuesCheckJob.summary([.checked(notMedia), .checked(J.runs())])
-                == "2 checked: 0 with issues, 1 with none found, 1 with nothing to check")
+                == "2 checked: 0 with issues, 1 with none found, 1 with nothing to check\(J.prelim)")
     }
 
     @Test("the log line: file, headline, EVERY issue's sentence, the letter, which checks ran, each detector's version and policy, the digest")
@@ -230,10 +238,10 @@ struct IssuesCheckJobRulesTests {
         #expect(IssuesCheckJob.logLine(file: file, outcome: .checked(J.runs()))
                 == "check for issues: clip.mov \u{2014} \(J.cleanA) \u{00B7} preliminary. \(J.checkedBoth) \(J.stamps)")
         #expect(IssuesCheckJob.logLine(file: file, outcome: .checked(J.runs(.success(F.report(nil, notGraded: .noSound)))))
-                == "check for issues: clip.mov \u{2014} No issues found \u{00B7} preliminary. Checked: structure (v2)."
+                == "check for issues: clip.mov \u{2014} No issues found \u{00B7} preliminary. Checked: structure (v3)."
                 + " Not applicable: sound (video only: no sound track). Not checked: picture. \(J.stamps)")
         #expect(IssuesCheckJob.logLine(file: file, outcome: .checked(J.runs(.failure(CheckMediaSkip(reason: "ffmpeg said no")))))
-                == "check for issues: clip.mov \u{2014} No issues found \u{00B7} preliminary. Checked: structure (v2)."
+                == "check for issues: clip.mov \u{2014} No issues found \u{00B7} preliminary. Checked: structure (v3)."
                 + " Could not check: sound (ffmpeg said no). Not checked: picture. \(J.stamps)")
         #expect(IssuesCheckJob.logLine(file: J.file("clip.mov", digest: nil), outcome: .refused("why"))
                 == "check for issues: clip.mov \u{2014} not checked: why [sha256 -]")
@@ -257,7 +265,7 @@ struct IssuesCheckJobRulesTests {
         let broken = J.runs(header: .refused(exitStatus: 1, stderr: "[mov @ 0x1] moov atom not found\n"))
         let line = IssuesCheckJob.logLine(file: J.file("clip.mov"), outcome: .checked(broken))
         #expect(line.hasPrefix("check for issues: clip.mov \u{2014} 1 issue (broken): No movie header: the file holds media"
-                               + " but nothing that describes it \u{00B7} preliminary. Checked: structure (v2)."
+                               + " but nothing that describes it \u{00B7} preliminary. Checked: structure (v3)."
                                + " Not applicable: sound (the file's header could not be read). Not checked: picture. ["))
         #expect(!line.contains("0x1") && !line.contains("/Volumes"), "no path and no pointer in a log sentence: \(line)")
     }
@@ -268,8 +276,8 @@ struct IssuesCheckJobRulesTests {
         report.analyzerVersion = 7
         report.policyIdentity = "v9~tuned"
         #expect(IssuesCheckJob.logLine(file: J.file("clip.mov"), outcome: .checked(J.runs(.success(report))))
-                .hasSuffix("Checked: sound (v7), structure (v2). Not checked: picture."
-                           + " [sound v7 policy v9~tuned; structure v2 policy v2; sha256 111111111111]"))
+                .hasSuffix("Checked: sound (v7), structure (v3). Not checked: picture."
+                           + " [sound v7 policy v9~tuned; structure v3 policy v2; sha256 111111111111]"))
     }
 
     @Test("a stored report card adds its detector to the line; its issues are listed with the others, worst first")
@@ -280,15 +288,15 @@ struct IssuesCheckJobRulesTests {
         #expect(runs.map(\.detector) == ["structure", "sound", "checkMedia"])
         #expect(IssuesCheckJob.logLine(file: J.file("clip.mov"), outcome: .checked(runs))
                 == "check for issues: clip.mov \u{2014} 2 issues (significant): The picture is frozen the whole way through.;"
-                + " \(F.hiss) \u{00B7} sound B \u{00B7} preliminary. Checked: sound (v2), structure (v2), Verify (v1)."
-                + " Not checked: picture. [sound v2 policy v3; structure v2 policy v2; checkMedia v1 policy full;"
+                + " \(F.hiss) \u{00B7} sound B \u{00B7} preliminary. Checked: sound (v2), structure (v3), Verify (v1)."
+                + " Not checked: picture. [sound v2 policy v3; structure v3 policy v2; checkMedia v1 policy full;"
                 + " sha256 111111111111]")
     }
 
     @Test("the START line's plan names the files and every detector with its version and policy")
     func plan() {
         let files = ["a.mov", "b.mov", "c.mov", "d.mov", "e.mov"].map { J.file($0) }
-        let detectors = "(structure v2 policy v2, sound v2 policy v3, Verify v1 on"
+        let detectors = "(structure v3 policy v2, sound v2 policy v3, Verify v1 on"
         #expect(MediaFileOperationsCenter.issuesCheckPlan(files: Array(files.prefix(1)), storedCards: 0, policy: .default)
                 == "issues of 1 file(s) \u{2014} a.mov \(detectors) 0 stored report card(s);"
                 + " one header probe and one decode of the sound each; reads only)")
@@ -318,7 +326,7 @@ struct IssuesCheckJobRunTests {
         let report = F.report(.b, [F.hiss, F.hum])
         let (job, _) = await expectingLog(
             .once(.hasPrefix("check for issues: clip.mov \u{2014} issues of 1 file(s) \u{2014} clip.mov"
-                             + " (structure v2 policy v2, sound v2 policy v3, Verify v1 on 0 stored report card(s);"
+                             + " (structure v3 policy v2, sound v2 policy v3, Verify v1 on 0 stored report card(s);"
                              + " one header probe and one decode of the sound each; reads only)")),
             .once(.hasPrefix("check for issues: clip.mov \u{2014} 2 issues (minor): \(F.hiss); \(F.hum) \u{00B7} sound B"
                              + " \u{00B7} preliminary. \(J.checkedBoth) \(J.stamps)")),
@@ -333,7 +341,7 @@ struct IssuesCheckJobRunTests {
         }
         let done = try #require(job)
         #expect(done.kind == .checkIssues && done.title == "clip.mov")
-        #expect(done.state == .finished(summary: "2 issues (minor): \(F.hiss) (and 1 more) \u{00B7} sound B"))
+        #expect(done.state == .finished(summary: "2 issues (minor): \(F.hiss) (and 1 more) \u{00B7} sound B\(J.prelim)"))
         #expect(done.finishedAt != nil && done.fraction == 1)
         #expect(done.items.first?.outcome == .checked(J.runs(.success(report))))
         // The runs, by digest: what the Inspector's list is built from.
@@ -360,10 +368,10 @@ struct IssuesCheckJobRunTests {
         let headers: [String: IssuesProbe.Header] = ["f.mov": .toolFailed(reason: "the drive did not answer in 30 s")]
         let (job, _) = await expectingLog(
             .exactly(6, .all(.hasPrefix("check for issues: "), .contains("sha256 "), .contains(".mov \u{2014} "))),
-            .once(.hasPrefix("check for issues: c.mov \u{2014} No issues found \u{00B7} preliminary. Checked: structure (v2)."
+            .once(.hasPrefix("check for issues: c.mov \u{2014} No issues found \u{00B7} preliminary. Checked: structure (v3)."
                              + " Could not check: sound (the sound could not be decoded to its end).")),
             .once(.hasPrefix("check for issues: d.mov \u{2014} not checked: d.mov has no whole-file fingerprint yet")),
-            .once(.hasPrefix("check for issues: e.mov \u{2014} No issues found \u{00B7} preliminary. Checked: structure (v2)."
+            .once(.hasPrefix("check for issues: e.mov \u{2014} No issues found \u{00B7} preliminary. Checked: structure (v3)."
                              + " Not applicable: sound (video only: no sound track).")),
             .once(.hasPrefix("check for issues: f.mov \u{2014} failed: structure: the drive did not answer in 30 s;"
                              + " sound: the file's header could not be read: the drive did not answer in 30 s [sha256 ")),
@@ -383,7 +391,7 @@ struct IssuesCheckJobRunTests {
         #expect(center.issueRuns.list(for: F.digest(1)).headline == "No issues found")
         #expect(center.issueRuns.list(for: F.digest(2)).worst == .significant)
         #expect(center.issueRuns.list(for: F.digest(3)).checkedLine
-                == "Checked: structure (v2). Could not check: sound (the sound could not be decoded to its end). Not checked: picture.")
+                == "Checked: structure (v3). Could not check: sound (the sound could not be decoded to its end). Not checked: picture.")
         #expect(center.issueRuns.list(for: F.digest(5)).summary(of: "sound") == nil)
         #expect(center.issueRuns.list(for: F.digest(6)).headline == "Could not be checked")
         #expect(!center.issueRuns.list(for: F.digest(4)).isChecked)
@@ -400,7 +408,7 @@ struct IssuesCheckJobRunTests {
         let center = MediaFileOperationsCenter()
         let job = start(center, [J.file("mute.mov")], J.checker(["mute.mov": .success(F.report(nil, notGraded: .noSound))]))
         await job?.task?.value
-        #expect(job?.state == .finished(summary: "No issues found"))
+        #expect(job?.state == .finished(summary: "No issues found\(J.prelim)"))
     }
 
     @Test("each file's stored report card reaches its own check, and only its own")
@@ -414,7 +422,7 @@ struct IssuesCheckJobRunTests {
         let withCard = center.issueRuns.list(for: F.digest(1)), without = center.issueRuns.list(for: F.digest(2))
         #expect(withCard.issues.map(\.issue.sentence) == ["The picture is frozen for 62 % of its length."])
         #expect(withCard.issues.first?.detector == "checkMedia" && withCard.worst == .minor)
-        #expect(withCard.checkedLine == "Checked: sound (v2), structure (v2), Verify (v1). Not checked: picture.")
+        #expect(withCard.checkedLine == "Checked: sound (v2), structure (v3), Verify (v1). Not checked: picture.")
         #expect(without.issues.isEmpty && without.checkedLine == J.checkedBoth)
     }
 
@@ -457,7 +465,11 @@ struct IssuesCheckJobRunTests {
                              + " since its whole-file fingerprint was taken \u{2014} run Full Hashes again")),
             .never(.hasPrefix("check for issues done: "))
         ) {
-            let job = start(center, [J.file("clip.mov")], J.checker(calls: calls), vouch: { _ in false })
+            // A file whose stamp exists but no longer describes it (no stamp at all is another refusal: Codex #417-1).
+            let stamped = J.file("clip.mov", fixity: ContentFixity(digest: AVSyncAppFixture.d1, byteCount: 1_000,
+                                                                   stamp: FileIdentityStamp(device: 1, inode: 1, size: 1_000, mtimeNs: 0),
+                                                                   computedAt: Date()))
+            let job = start(center, [stamped], J.checker(calls: calls), vouch: { _ in false })
             await job?.task?.value
             return job
         }
@@ -539,7 +551,7 @@ struct IssuesCheckJobRunTests {
         await latch.signal()
         await job.task?.value
         #expect(job.fraction == 1)
-        #expect(job.state == .finished(summary: "2 checked: 0 with issues, 2 with none found"))
+        #expect(job.state == .finished(summary: "2 checked: 0 with issues, 2 with none found\(J.prelim)"))
     }
 
     @Test("a read that reports only 'alive' (no stated length) reaches its answer; the bar does not move on it")
@@ -561,7 +573,7 @@ struct IssuesCheckJobRunTests {
         #expect(job.state == .running && job.isWatchingForStall)
         await latch.signal()
         await job.task?.value
-        #expect(job.state == .finished(summary: J.cleanA))
+        #expect(job.state == .finished(summary: J.cleanA + J.prelim))
     }
 
     @Test("Stop mid-file: the read is cancelled, the row says Stopped, the next file is not read, nothing is kept")
@@ -606,7 +618,7 @@ struct IssuesCheckJobRunTests {
         #expect(!job.isPaused && seen.control?.isSuspended == false && job.isWatchingForStall)
         await latch.signal()
         await job.task?.value
-        #expect(job.state == .finished(summary: J.cleanA))
+        #expect(job.state == .finished(summary: J.cleanA + J.prelim))
         #expect(center.soundGrades.count == 1 && center.issueRuns.list(for: AVSyncAppFixture.d1).isChecked)
     }
 
@@ -683,7 +695,7 @@ struct IssuesCheckJobRunTests {
         await job.task?.value
         #expect(events.all == ["a.mov", "another job has the drive", "b.mov"])
         #expect(asked.all == ["/Volumes/Test/a.mov", "/Volumes/Test/b.mov"], "one file read per gate hold")
-        #expect(job.state == .finished(summary: "2 checked: 0 with issues, 2 with none found"))
+        #expect(job.state == .finished(summary: "2 checked: 0 with issues, 2 with none found\(J.prelim)"))
         // Released at the end: a fresh wait is granted at once.
         let free = AVSyncCallCounter()
         let taker = Task { try await gate.semaphore.wait(); free.bump() }
@@ -707,7 +719,7 @@ struct IssuesCheckJobRunTests {
         #expect(job.state == .running)
         await gate.semaphore.signal()
         await job.task?.value
-        #expect(job.state == .finished(summary: J.cleanA))
+        #expect(job.state == .finished(summary: J.cleanA + J.prelim))
     }
 
     // MARK: Isolation and scale
@@ -746,7 +758,7 @@ struct IssuesCheckJobRunTests {
         let job = try #require(start(center, files, J.checker()))
         await job.task?.value
         #expect(clock.now - started < .seconds(20), "\(clock.now - started)")
-        #expect(job.state == .finished(summary: "\(count) checked: 0 with issues, \(count) with none found"))
+        #expect(job.state == .finished(summary: "\(count) checked: 0 with issues, \(count) with none found\(J.prelim)"))
         #expect(center.soundGrades.count == SoundGradeResultStore.cap)
         // The oldest 500 files' runs were let go; the newest are there.
         #expect(!center.issueRuns.list(for: F.digest(10_000)).isChecked)

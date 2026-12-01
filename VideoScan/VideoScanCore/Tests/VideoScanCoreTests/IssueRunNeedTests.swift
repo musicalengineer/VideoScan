@@ -290,19 +290,25 @@ struct IssueRunUnreadableWordsReviewTests {
 
     private static func promisesAnotherLook(_ read: CatalogRow.IssueRunDecoded) -> Bool {
         guard case .failed(let reason) = read.run.outcome else { return false }
-        return reason.contains("will be analyzed again")
+        return reason.contains("eligible to be checked again") || reason.contains("will be analyzed again")
     }
 
     @Test("the words promise a new look exactly where the rule asks for one: unreadableWords follows IssueRunNeed.need")
     func theWordsFollowTheRule() {
         let again = Self.poisoned(version: 2, outcome: "looked", attempts: 3)
         #expect(CatalogRow.IssueRunReading.unreadableReason == "the stored result could not be read")
-        #expect(CatalogRow.IssueRunReading.unreadableWords(stored: again.stored, currentVersion: 2)
-                == "the stored result could not be read; it will be analyzed again")
+        // Codex #417-10: "eligible" and how — never a promise that anything will run.
+        let eligible = "the stored result could not be read; eligible to be checked again "
+            + "(Analyze \u{25B8} Issues \u{25B8} Run now, or Check for Issues)"
+        #expect(CatalogRow.IssueRunReading.unreadableWords(stored: again.stored, currentVersion: 2) == eligible)
+        #expect(CatalogRow.IssueRunReading.unreadableWords(stored: again.stored, currentVersion: 2, cannotStore: "a viewer session")
+                == "the stored result could not be read; a new check cannot be stored in this session (a viewer session)")
         let givenUp = Self.poisoned(version: 2, outcome: "failed", attempts: 3)
         #expect(CatalogRow.IssueRunReading.unreadableWords(stored: givenUp.stored, currentVersion: 2) == "the stored result could not be read")
-        #expect(CatalogRow.IssueRunReading.unreadableWords(stored: givenUp.stored, currentVersion: 3)
-                == "the stored result could not be read; it will be analyzed again", "a new detector version starts again")
+        #expect(CatalogRow.IssueRunReading.unreadableWords(stored: givenUp.stored, currentVersion: 3) == eligible,
+                "a new detector version starts again")
+        #expect(CatalogRow.IssueRunReading.unreadableWords(stored: givenUp.stored, currentVersion: 2, cannotStore: "held")
+                == "the stored result could not be read", "not due: nothing to say about storing")
         let newer = Self.poisoned(version: 9, outcome: "looked", attempts: 1)
         #expect(CatalogRow.IssueRunReading.unreadableWords(stored: newer.stored, currentVersion: 2) == "the stored result could not be read")
     }

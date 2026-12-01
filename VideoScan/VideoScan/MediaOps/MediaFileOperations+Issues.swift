@@ -52,7 +52,7 @@ extension MediaFileOperationsCenter {
         }
         let job = IssuesCheckJob(files: fresh, store: issueRuns, soundGrades: soundGrades, cards: cards,
                                  gatesFor: { [weak self] paths in self?.gatePlan(forPaths: paths) ?? [] },
-                                 checker: checker, stat: stat ?? AVSyncJob.realStat, vouch: vouch ?? AVSyncJob.realVouch)
+                                 checker: checker, stat: stat ?? AVSyncJob.realStat, vouch: vouch ?? IssuesCheckJob.realVouch)
         guard add(job) else { return nil }
         job.start()
         let withCards = fresh.count { cards[$0.recordID] != nil }

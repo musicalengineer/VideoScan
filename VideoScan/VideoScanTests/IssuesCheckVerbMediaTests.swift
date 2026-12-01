@@ -74,11 +74,11 @@ struct IssuesCheckVerbMediaTests {
             #expect(list.issues.isEmpty && list.headline == "No issues found",
                     "\(rec.filename): \(list.issues.map(\.issue.sentence))")
             #expect(list.summary(of: "sound") == "A", "\(rec.filename)")
-            #expect(list.checkedLine == "Checked: sound (v2), structure (v2). Not checked: picture.", "\(rec.filename)")
+            #expect(list.checkedLine == "Checked: sound (v2), structure (v3). Not checked: picture.", "\(rec.filename)")
             #expect(list.isPreliminary, "nothing is declared checked yet")
             // The letter line still has its grade.
             let entry = try #require(center.soundGrades.entry(forDigest: CatalogCommit.digest(of: rec)), "\(rec.filename)")
-            #expect(SoundGradeResultStore.line(for: entry.report) == "A \u{2014} nothing found", "\(rec.filename)")
+            #expect(SoundGradeResultStore.line(for: entry.report) == "A \u{2014} nothing found (preliminary)", "\(rec.filename)")
         }
         for rec in clippedRecs {
             let list = Self.list(center, rec)
@@ -100,7 +100,7 @@ struct IssuesCheckVerbMediaTests {
         // A picture with no sound track: the structure check looked; sound is "video only", not an issue.
         let mutedList = Self.list(center, noSound)
         #expect(mutedList.issues.isEmpty && mutedList.headline == "No issues found")
-        #expect(mutedList.checkedLine == "Checked: structure (v2). Not applicable: sound (video only: no sound track)."
+        #expect(mutedList.checkedLine == "Checked: structure (v3). Not applicable: sound (video only: no sound track)."
                 + " Not checked: picture.")
         #expect(mutedList.summary(of: "sound") == nil)
 
@@ -159,7 +159,7 @@ struct IssuesCheckVerbMediaTests {
         await job.task?.value
         let list = Self.list(center, rec)
         #expect(list.summary(of: "sound") != nil, "graded: \(list.checkedLine) — \(job.subtitle)")
-        #expect(list.checkedLine.hasPrefix("Checked: sound (v2), structure (v2)."), "\(list.checkedLine)")
+        #expect(list.checkedLine.hasPrefix("Checked: sound (v2), structure (v3)."), "\(list.checkedLine)")
         // The same report through the background's door is structure-only.
         let report = try #require(center.soundGrades.entry(forDigest: CatalogCommit.digest(of: rec))?.report)
         #expect(SoundIssueAdapter.run(report, isAudioOnly: true, asked: .inBackground).outcome
@@ -182,7 +182,7 @@ struct IssuesCheckVerbMediaTests {
         let list = Self.list(center, rec)
         #expect(list.issues.map(\.issue.kind) == ["structure.noMovieHeader"], "\(list.issues.map(\.issue.sentence)) — \(job.subtitle)")
         #expect(list.worst == .broken && IssuesSectionModel.colorName(list.worst) == "red")
-        #expect(list.checkedLine == "Checked: structure (v2). Not applicable: sound (the file's header could not be read)."
+        #expect(list.checkedLine == "Checked: structure (v3). Not applicable: sound (the file's header could not be read)."
                 + " Not checked: picture.")
         #expect(center.soundGrades.isEmpty)
         for issue in list.issues {
@@ -207,7 +207,7 @@ struct IssuesCheckVerbMediaTests {
         let list = Self.list(center, rec)
         #expect(list.issues.map(\.issue.sentence) == [frozen.sentence], "\(job.subtitle)")
         #expect(list.issues.first?.detector == "checkMedia" && list.worst == .significant)
-        #expect(list.checkedLine == "Checked: sound (v2), structure (v2), Verify (v1). Not checked: picture.")
+        #expect(list.checkedLine == "Checked: sound (v2), structure (v3), Verify (v1). Not checked: picture.")
         let row = try #require(IssuesSectionModel(list: list).rows.first)
         #expect(row.evidence == ["Stretches: 1", "Total: 0:30"] && row.fixVerb == nil && row.fixWords == frozen.fix)
         // A card taken at another size is not this file's card.

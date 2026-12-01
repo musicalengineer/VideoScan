@@ -390,7 +390,9 @@ struct CatalogQuitRecoverySensorTests {
         #expect(app.components(separatedBy: "NSApp.reply(toApplicationShouldTerminate: reply == .terminateNow)").count == 4)
         #expect(app.components(separatedBy: "await self?.finishQuit() ?? .terminateNow").count == 4, "all three terminateLater paths")
         #expect(!app.contains("NSApp.reply(toApplicationShouldTerminate: true)"), "a path that replies without finishQuit skips the catalog's final commit")
-        #expect(app.contains("if suspending || center.hasActivePruneApply {"))
+        #expect(app.contains("if Self.quitWaitsAfterStop(center, suspending: suspending) {"))
+        #expect(app.contains("suspending || center.hasActivePruneApply || center.hasActiveIssuesBackground"),
+                "Delete Duplicates, Move to Trash and the background Issues pass are waited for (Codex #417-6)")
         #expect(app.contains("CatalogQuitRecovery.saveAtTermination(model: model, rescued: quitRescue)"))
         #expect(!app.contains("catalogModel?.saveCatalogNow()"))
         #expect(app.contains("catalogModel?.announceCatalogRecoveryCopies()"))

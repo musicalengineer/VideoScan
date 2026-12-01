@@ -218,7 +218,7 @@ extension InspectorPanel {
     func issuesSection(_ rec: VideoRecord) -> some View {
         if let issueRuns {
             inspectorSection("Issues", systemImage: "exclamationmark.bubble") {
-                IssuesSectionView(store: issueRuns, digest: contentDigest,
+                IssuesSectionView(store: issueRuns, digest: contentDigest, liveRecord: rec,
                                   card: rec.mediaReportCard, fileSizeBytes: rec.sizeBytes,
                                   onFix: onFixIssue.map { fix in { verb in fix(rec, verb) } })
             }
@@ -228,7 +228,7 @@ extension InspectorPanel {
 
     func issuesInput(_ rec: VideoRecord) -> IssuesDossierInput? {
         issueRuns.map { store in
-            IssuesDossierInput(store: store, digest: contentDigest, card: rec.mediaReportCard,
+            IssuesDossierInput(store: store, digest: contentDigest, record: rec, card: rec.mediaReportCard,
                                fileSizeBytes: rec.sizeBytes,
                                onFix: onFixIssue.map { fix in { verb in fix(rec, verb) } })
         }

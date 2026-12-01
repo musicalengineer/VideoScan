@@ -293,6 +293,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                             ? "quit: Delete Duplicates finished its file and suspended (plan kept for resume)"
                             : "quit: Delete Duplicates did not finish in time — finish revoked, put-back requested")
                         for line in center.deleteDuplicatesQuitOutcomeLines { appLog.write("quit: \(line)") }
+                        // Nothing else was stopped on this path: a background Issues pass is stopped and settled here.
+                        await Self.settleIssuesPassForQuit(center)
                         let reply = await self?.finishQuit() ?? .terminateNow
                         NSApp.reply(toApplicationShouldTerminate: reply == .terminateNow)
                     }
@@ -303,27 +305,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                  + (suspending ? " (Delete Duplicates suspended, plan kept for resume)" : ""))
                     center.stopAllForQuit()
                     stoppedForQuit.append(Self.stoppedOperationsWords(running: running, suspending: suspending))
-                    // Two jobs promise the file in flight is put back or
-                    // settled before the process goes away — wait for
-                    // whichever is active, bounded, and log what was seen.
-                    // Delete Duplicates (codex 1606): the restore + plan save.
-                    // Move to Trash: a file past its guard is mid-trashItem
-                    // on a detached task; its purgedAt + ledger line land
-                    // only when the job's task returns.
-                    if suspending || center.hasActivePruneApply {
+                    // Jobs that promise their work in flight is settled before the process goes away:
+                    // waited for, bounded, and what was seen is logged (`settleStoppedJobsForQuit`).
+                    if Self.quitWaitsAfterStop(center, suspending: suspending) {
                         Task { @MainActor [weak self] in
-                            if suspending {
-                                let stopped = await center.waitForDeleteDuplicatesToStop(deadline: Self.deleteDuplicatesStopDeadline)
-                                appLog.write(stopped
-                                    ? "quit: Delete Duplicates stopped and its plan is saved"
-                                    : "quit: Delete Duplicates did not settle within \(Int(Self.deleteDuplicatesStopDeadline))s — quitting anyway; the next launch offers recovery from the plan")
-                                for line in center.deleteDuplicatesQuitOutcomeLines { appLog.write("quit: \(line)") }
-                            }
-                            if center.hasActivePruneApply {
-                                appLog.write("quit: waiting up to \(Int(Self.pruneApplySettleDeadline))s for Move to Trash to settle its file")
-                                let settled = await center.waitForPruneApplyToSettle(deadline: Self.pruneApplySettleDeadline)
-                                appLog.write(settled ? "quit: Move to Trash settled" : "quit: Move to Trash did not settle in time — proceeding")
-                            }
+                            await Self.settleStoppedJobsForQuit(center, suspending: suspending)
                             let reply = await self?.finishQuit() ?? .terminateNow
                             NSApp.reply(toApplicationShouldTerminate: reply == .terminateNow)
                         }
@@ -381,6 +367,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// rename plus one cancelled read noticing (1 MiB blocks); a minute
     /// is generous, and past it the plan on disk names the file anyway.
     static let deleteDuplicatesStopDeadline: TimeInterval = 60
+
+    /// Whether "Stop now" / "Quit Anyway" must wait for a stopped job to
+    /// settle before the process goes away (`settleStoppedJobsForQuit`).
+    @MainActor
+    static func quitWaitsAfterStop(_ center: MediaFileOperationsCenter, suspending: Bool) -> Bool {
+        suspending || center.hasActivePruneApply || center.hasActiveIssuesBackground
+    }
+
+    /// After "Stop now" / "Quit Anyway": each stopped job that promised to
+    /// settle what it had in flight is waited for, bounded, and what was seen
+    /// is logged.
+    ///   - Delete Duplicates (codex 1606): the restore + plan save.
+    ///   - Move to Trash: a file past its guard is mid-trashItem on a
+    ///     detached task; its purgedAt + ledger line land only when the
+    ///     job's task returns.
+    ///   - The background Issues pass (Codex #417-6): its cut reads escalate
+    ///     SIGTERM → SIGKILL and its last batch is stored.
+    @MainActor
+    static func settleStoppedJobsForQuit(_ center: MediaFileOperationsCenter, suspending: Bool) async {
+        if suspending {
+            let stopped = await center.waitForDeleteDuplicatesToStop(deadline: deleteDuplicatesStopDeadline)
+            appLog.write(stopped
+                ? "quit: Delete Duplicates stopped and its plan is saved"
+                : "quit: Delete Duplicates did not settle within \(Int(deleteDuplicatesStopDeadline))s — quitting anyway; the next launch offers recovery from the plan")
+            for line in center.deleteDuplicatesQuitOutcomeLines { appLog.write("quit: \(line)") }
+        }
+        if center.hasActivePruneApply {
+            appLog.write("quit: waiting up to \(Int(pruneApplySettleDeadline))s for Move to Trash to settle its file")
+            let settled = await center.waitForPruneApplyToSettle(deadline: pruneApplySettleDeadline)
+            appLog.write(settled ? "quit: Move to Trash settled" : "quit: Move to Trash did not settle in time — proceeding")
+        }
+        await settleIssuesPassForQuit(center)
+    }
+
+    /// The background Issues pass at quit (Codex #417-6): stopped if still
+    /// live, waited for up to `issuesBackgroundQuitDeadline`; if the bound is
+    /// hit, the log says what was dropped.
+    @MainActor
+    static func settleIssuesPassForQuit(_ center: MediaFileOperationsCenter) async {
+        guard center.hasActiveIssuesBackground else { return }
+        let deadline = MediaFileOperationsCenter.issuesBackgroundQuitDeadline
+        appLog.write("quit: waiting up to \(Int(deadline))s for the background Issues check to store its results and end its reads")
+        if let left = await center.waitForIssuesBackgroundToSettle(deadline: deadline) {
+            appLog.write("quit: the background Issues check did not settle within \(Int(deadline))s — proceeding; \(left)")
+        } else {
+            appLog.write("quit: the background Issues check stored its results and ended its reads")
+        }
+    }
 
     /// "2 file operations (Delete Duplicates suspended; its plan is kept)" —
     /// what a cancelled quit's alert names as stopped (Codex #381 P2).

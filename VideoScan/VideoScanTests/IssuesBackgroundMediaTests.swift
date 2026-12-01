@@ -124,7 +124,7 @@ struct IssuesBackgroundMediaTests {
             let list = views.list(for: CatalogCommit.digest(of: rec))
             #expect(list.issues.isEmpty && list.headline == "No issues found", "\(rec.filename): \(list.issues.map(\.issue.sentence))")
             #expect(list.summary(of: "sound") == "A", "\(rec.filename)")
-            #expect(list.checkedLine == "Checked: sound (v2), structure (v2). Not checked: picture.", "\(rec.filename)")
+            #expect(list.checkedLine == "Checked: sound (v2), structure (v3). Not checked: picture.", "\(rec.filename)")
             #expect(Self.cell(views, rec) == CatalogIssuesCellModel(dot: .grey, text: "", help: "No issues found (preliminary)"), "\(rec.filename)")
         }
         let clippedList = views.list(for: CatalogCommit.digest(of: clipped))
@@ -138,11 +138,11 @@ struct IssuesBackgroundMediaTests {
         #expect(clippedCell.text == String(clippedList.count) && clippedCell.help.hasPrefix(clippedList.headline))
 
         let mutedList = views.list(for: CatalogCommit.digest(of: noSound))
-        #expect(mutedList.checkedLine == "Checked: structure (v2). Not applicable: sound (video only: no sound track). Not checked: picture.")
+        #expect(mutedList.checkedLine == "Checked: structure (v3). Not applicable: sound (video only: no sound track). Not checked: picture.")
         #expect(Self.cell(views, noSound).dot == .grey)
 
         let audioList = views.list(for: CatalogCommit.digest(of: audioOnly))
-        #expect(audioList.checkedLine == "Checked: structure (v2). Not applicable: sound (audio-only: structure check only)."
+        #expect(audioList.checkedLine == "Checked: structure (v3). Not applicable: sound (audio-only: structure check only)."
                 + " Not checked: picture.", "\(audioList.checkedLine)")
         #expect(audioList.summary(of: "sound") == nil, "never graded in the background")
 

@@ -293,7 +293,7 @@ struct IssuesSectionModelTests {
         #expect(model.headline == "4 issues" && model.header == "4 issues \u{00B7} preliminary")
         #expect(model.worst == .broken && IssuesSectionModel.colorName(model.worst) == "red")
         #expect(model.isPreliminary && model.isChecked)
-        #expect(model.checkedLine == "Checked: sound (v2), structure (v2), Verify (v1). Not checked: picture.")
+        #expect(model.checkedLine == "Checked: sound (v2), structure (v3), Verify (v1). Not checked: picture.")
         #expect(model.notesTitle == "Notes (1)")
     }
 

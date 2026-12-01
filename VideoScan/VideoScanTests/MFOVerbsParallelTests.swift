@@ -323,7 +323,8 @@ enum MFOVerbFixtures {
                               sizeBytes: RepairFixtures.size(file), durationSeconds: Double(len),
                               digest: String(repeating: "c", count: 64))
         let before = MFOVerbHarness.sha256(file.path)
-        return MFOVerbRun(start: { $0.startIssuesCheck(files: [side]) },
+        // The stated digest has no fingerprint stamp, which the verb's own vouch refuses (Codex #417-1): vouched here.
+        return MFOVerbRun(start: { $0.startIssuesCheck(files: [side], vouch: { _ in true }) },
                           facts: { MFOVerbHarness.state($0, root: sb.root)
                                    + " | file same=\(MFOVerbHarness.sha256(file.path) == before)" },
                           cleanup: sb.cleanup)

@@ -1,4 +1,5 @@
 import SwiftUI
+import VideoScanCore
 
 // MARK: - "Get Info…" ⌘I (Rick 2026-10-08; was "Get Media Info…", and
 // before that "Audio Info…")
@@ -41,7 +42,12 @@ struct MediaInfoRequest: Identifiable {
     /// Check for Issues' runs: the Issues list above the report card
     /// (IssuesSectionView), by the same digest. nil = no list.
     var issueRuns: IssueRunStore?
-    var contentDigest: String?
+
+    /// The record's whole-file digest NOW (`CatalogCommit.digest`), read each
+    /// time it is asked — never captured when the sheet opened: a rehash
+    /// while the sheet is open rebinds the record (the same object) to
+    /// another digest, and the sheet must answer for that one (Codex #417-4).
+    var contentDigest: String? { CatalogCommit.digest(of: record) }
 }
 
 /// What Get Info needs to say where the sound is and act on it. Closures,
@@ -122,7 +128,8 @@ struct MediaInfoSheet: View {
         if let store = request.issueRuns {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Issues").font(.callout.weight(.semibold))
-                IssuesSectionView(store: store, digest: request.contentDigest,
+                // `liveRecord`: the list asks the record's digest at every redraw (the store's changes redraw it).
+                IssuesSectionView(store: store, digest: request.contentDigest, liveRecord: request.record,
                                   card: request.record.mediaReportCard, fileSizeBytes: request.record.sizeBytes,
                                   onFix: request.onRepair.map { repair in { _ in handOff { repair(nil) } } },
                                   font: .callout)

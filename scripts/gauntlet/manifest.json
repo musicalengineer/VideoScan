@@ -41167,14 +41167,26 @@
       "path": "VideoScan/VideoScanTests/IssuesWholeReviewTests.swift",
       "stage": "unit",
       "suites": [
-        "IssuesSessionOverlayReconcileTests"
+        "IssuesSessionOverlayReconcileTests",
+        "IssuesPreliminaryWordsTests",
+        "IssuesUnreadableWordsTests",
+        "IssuesNoStampTests",
+        "IssuesProvenChangedTests",
+        "IssuesGetInfoLiveDigestTests"
       ],
       "tests": [
         "aKeptRunKeepsTheOtherUnsavedDetector",
         "aNewerStoredAnswerSupersedes",
+        "aProvenChangeHidesTheOldAnswer",
         "aStoredFailureDoesNotSupersede",
         "aStructureCommitKeepsTheUnsavedSound",
-        "anOlderVersionDoesNotSupersede"
+        "anOlderVersionDoesNotSupersede",
+        "jobWordsSayPreliminary",
+        "noStampStoresNothing",
+        "soundLineSaysPreliminary",
+        "theSheetFollowsTheRecord",
+        "viewerSessionSaysItCannotStore",
+        "writableSessionSaysEligible"
       ]
     },
     {
@@ -41187,16 +41199,19 @@
         "IssuesBackgroundWriterTests",
         "IssuesBackgroundScaleTests",
         "IssuesBackgroundSensorTests",
-        "IssuesBackgroundReviewTests"
+        "IssuesBackgroundReviewTests",
+        "IssuesBackgroundCodex417Tests"
       ],
       "tests": [
         "aByHandGradeIsNotReplaced",
         "aByHandGradeStoredMidPassStays",
         "aContentReadAtAnotherCopyIsNotCountedUnread",
+        "aFreedSlotGoesToTheWaitingLane",
+        "aPassThenNothingIsDue",
+        "aReleasedTimeoutTriesTheByteCopy",
+        "aToolFailureOnOneCopyTriesTheByteCopy",
         "acrossAViewerMasterFlip",
         "anotherCopyIsReadWhenTheFirstCannotBe",
-        "aPassThenNothingIsDue",
-        "aToolFailureOnOneCopyTriesTheByteCopy",
         "audioOnlyIsNotDecoded",
         "batches",
         "disappearsMidPass",
@@ -41211,6 +41226,8 @@
         "pauseBetweenFiles",
         "planningAHundredThousand",
         "poisonedRowIsRepaired",
+        "quitSettlesThePassAndItsChild",
+        "quitWaitsForTheIssuesPass",
         "refusals",
         "registryAndWiring",
         "replacedDuringTheRead",
@@ -44094,7 +44111,7 @@
           "reason": "first gauntlet run pending: runs MLX on the GPU in the test host (a few-kilobyte SigLIP built by the test, no weights, no HOME dependence); no MLX suite has run under the Runner's confined home yet \u2014 unblock after one green deep run; runs in the nightly all-tests and coverage passes"
         }
       ],
-      "expected_floor": 4424,
+      "expected_floor": 4435,
       "name": "unit",
       "package_expected_floor": 1410,
       "package_selectors": [
@@ -44988,7 +45005,13 @@
         "VideoScanTests/IssuesBackgroundSensorTests",
         "VideoScanTests/IssuesBackgroundReviewTests",
         "VideoScanTests/IssuesBackgroundStopPauseTests",
-        "VideoScanTests/IssuesSessionOverlayReconcileTests"
+        "VideoScanTests/IssuesSessionOverlayReconcileTests",
+        "VideoScanTests/IssuesBackgroundCodex417Tests",
+        "VideoScanTests/IssuesPreliminaryWordsTests",
+        "VideoScanTests/IssuesUnreadableWordsTests",
+        "VideoScanTests/IssuesNoStampTests",
+        "VideoScanTests/IssuesProvenChangedTests",
+        "VideoScanTests/IssuesGetInfoLiveDigestTests"
       ]
     },
     {

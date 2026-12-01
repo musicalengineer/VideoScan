@@ -136,6 +136,8 @@ struct CatalogIssuesCellModel: Equatable {
 
     static let unknownHelp = "stored results could not be read"
     static let noDigestHelp = "Not checked yet \u{2014} this file has no whole-file fingerprint (run Full Hashes first)"
+    /// The digest policy said the record's fingerprint no longer describes the file (Codex #417-3).
+    static let fingerprintChangedHelp = IssuesSectionModel.fingerprintChangedHeadline
 
     /// `list`: the Inspector's list for the record's digest. `isKnown`: what
     /// the store answers for this content is known (`IssueRunStore.knows`).
@@ -160,7 +162,12 @@ struct CatalogIssuesCellModel: Equatable {
     /// exactly this): the store's runs for the record's digest, with the
     /// record's report card as it is now.
     @MainActor
-    init(store: IssueRunStore, digest: String?, card: MediaReportCard?, fileSizeBytes: Int64) {
+    init(store: IssueRunStore, digest: String?, card: MediaReportCard?, fileSizeBytes: Int64, fingerprintChanged: Bool = false) {
+        // A record the digest policy refused shows that, not the old digest's answer (Codex #417-3).
+        guard !fingerprintChanged else {
+            self.init(dot: nil, text: "", help: Self.fingerprintChangedHelp)
+            return
+        }
         // The Inspector's own two steps (IssuesSectionView): the stored runs, then the record's CURRENT report card.
         let runs = IssuesSectionModel.currentRuns(stored: store.runs(for: digest), card: card, fileSizeBytes: fileSizeBytes)
         self.init(list: IssueList(runs: runs), isKnown: store.knows(digest), hasDigest: digest != nil)
@@ -187,13 +194,18 @@ struct CatalogIssuesCell: View {
     @ObservedObject var store: IssueRunStore
     /// The record's current whole-file digest; nil when it has none.
     let digest: String?
+    /// When given, the digest is asked of the record at every redraw, and a
+    /// record the digest policy refused shows that (Codex #417-3). O(1).
+    var record: VideoRecord?
     /// The record's report card as it is now, and the file's size (the Inspector reads the same two).
     var card: MediaReportCard?
     var fileSizeBytes: Int64 = 0
 
     var body: some View {
         // O(1): one lookup by digest, one list over that content's few runs.
-        let model = CatalogIssuesCellModel(store: store, digest: digest, card: card, fileSizeBytes: fileSizeBytes)
+        let model = CatalogIssuesCellModel(store: store, digest: record.map { store.displayDigest(of: $0) } ?? digest,
+                                           card: card, fileSizeBytes: fileSizeBytes,
+                                           fingerprintChanged: record.map(store.fingerprintChanged) ?? false)
         HStack(spacing: 4) {
             if let dot = model.dot {
                 // Hollow: nothing found by what looked, but a detector could not check (the tooltip names it).

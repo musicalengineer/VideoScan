@@ -544,7 +544,7 @@ extension CatalogContent {
     /// The Issues cell: the list for the record's CURRENT whole-file digest,
     /// as a dot and a count. O(1) per cell.
     func issuesCell(_ rec: VideoRecord) -> some View {
-        CatalogIssuesCell(store: fileOpsCenter.issueRuns, digest: CatalogCommit.digest(of: rec),
+        CatalogIssuesCell(store: fileOpsCenter.issueRuns, digest: CatalogCommit.digest(of: rec), record: rec,
                           card: rec.mediaReportCard, fileSizeBytes: rec.sizeBytes)
     }
 

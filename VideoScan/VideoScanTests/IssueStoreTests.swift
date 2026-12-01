@@ -146,7 +146,7 @@ struct IssueStoreLogicTests {
         store.note = { lines.append($0) }
         let stored = run("sound", version: 2, outcome: .failed(reason: CatalogRow.IssueRunReading.unreadableReason))
         // What shows: the reason, and — because the rule WILL ask (failed once at this build's version) — the promise.
-        let stand = run("sound", version: 2, outcome: .failed(reason: "the stored result could not be read; it will be analyzed again"))
+        let stand = run("sound", version: 2, outcome: .failed(reason: "the stored result could not be read; eligible to be checked again (Analyze \u{25B8} Issues \u{25B8} Run now, or Check for Issues)"))
         let rows = [loaded(hex(1), stored, readable: false), loaded(hex(2), run("sound", version: 2))]
         #expect(store.apply(rows, takenAt: store.commitEpoch))
         #expect(store.apply(rows, takenAt: store.commitEpoch))
@@ -403,7 +403,7 @@ struct IssueStoreTruthTests {
         #expect(await store.load() == nil)
         #expect(store.unreadable == 1)
         let shown = try #require(store.runs(for: d).first)
-        #expect(shown.outcome == .failed(reason: "the stored result could not be read; it will be analyzed again"),
+        #expect(shown.outcome == .failed(reason: "the stored result could not be read; eligible to be checked again (Analyze \u{25B8} Issues \u{25B8} Run now, or Check for Issues)"),
                 "structure v2 is this build's version and the row had not failed: the rule will ask again, so the words say so")
         #expect(shown.detector == "structure")
         #expect(shown.version == 2)
