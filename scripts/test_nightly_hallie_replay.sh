@@ -6,7 +6,10 @@
 # the app's SELECTED brain, after the M5 slept through the 09/11->12 night.
 # Run: scripts/test_nightly_hallie_replay.sh
 set -u
-REPO=${REPO:-$HOME/dev/VideoScan}
+# The tree this file lives in, not Rick's checkout: run from a worktree (or the
+# nightly's own clone) it must test THAT tree's script (2026-12-01: it tested
+# ~/dev/VideoScan's copy, so a fix could not go green before it was on main).
+REPO=${REPO:-$(cd "$(dirname "$0")/.." && pwd)}
 T=$(mktemp -d /tmp/hallie-replay-test.XXXXXX)
 PASS=0; FAIL=0
 ok()   { PASS=$((PASS+1)); echo "  ok   $1"; }
