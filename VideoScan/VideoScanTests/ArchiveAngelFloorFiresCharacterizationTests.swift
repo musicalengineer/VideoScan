@@ -216,9 +216,6 @@ struct ArchiveAngelFloorFiresCharacterizationTests {
             c.mediaDisposition = .confirmedJunk; c.junkScore = 99; c.volumeOnline = false
             c.isPairedHalf = true; c.isPlayable = "no"; c.streamTypeRaw = StreamType.audioOnly.rawValue
             c.attention.skipped = (1...3).map { Self.now.addingTimeInterval(Double(-$0) * 86_400) }
-            // Rules v17: flawed, with a connected cleaner copy.
-            c.issues = .flawed(worst: .significant, issues: [.init(severity: .significant, sentence: "Cut short", fix: nil, isPreliminary: true)])
-            c.cleanerCopy = ArchiveAngelCleanerCopy(filename: "twin.mov", volumeName: "T", online: true)
         }
         let floors = AngelRuleSection.floors.allowedKinds.subtracting([.match])
         let row = Self.row(everything)

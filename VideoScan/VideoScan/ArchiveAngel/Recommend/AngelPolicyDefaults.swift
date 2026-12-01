@@ -392,16 +392,6 @@ enum AngelPolicyDefaults {
         AngelRule(id: "noSound", kind: .noSound,
                   note: "No sound track, or Verify Audio found it silent or damaged — switch off to allow silent footage",
                   explicitPicks: false),
-        // Rules v17 (DECISIONS 2026-11-30, one Issues standard): a
-        // significant or broken file is not recommended when a CLEANER copy
-        // of the same recording (byte duplicate, or footage Likely or
-        // stronger) is connected — that copy is the one. Not a safety floor:
-        // `"enabled": false` in policy.json switches it off. Unknown is not
-        // broken: a file nothing has checked never fires it. An explicit
-        // pick (Prepare on a selection) is the person's choice and goes.
-        AngelRule(id: "cleanerCopy", kind: .cleanerCopy,
-                  note: "A significant or broken file, when a cleaner copy of the same recording is connected — switch off to let flawed copies compete",
-                  explicitPicks: false),
         AngelRule(id: "livePhotoMotion", kind: .livePhotoMotion,
                   note: "Rick 2026-09-21: a Live Photo's motion half is part of a photo", explicitPicks: false),
         AngelRule(id: "recentPhoneClip", kind: .recentPhoneClip,

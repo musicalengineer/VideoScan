@@ -13,9 +13,9 @@ extension ArchiveAngelScorer {
     /// candidate set — the sweep (VideoScanModel+ArchiveAngelSweep) and
     /// Prepare's walk (ArchiveAngelJob.pick): derivatives, archived footage,
     /// the family's skips, the coverage table (when on), then — rules v17 —
-    /// the cleaner copies, LAST of all, so a cleaner copy is judged on the
-    /// score it ends with (Codex #413: the family's skips can make it Not
-    /// now). Returns the coverage table when coverage is on. O(n) passes.
+    /// one standing per content and the cleaner copies (for the WORDS; the
+    /// copy chooser decides which copy is recommended, on final scores).
+    /// Returns the coverage table when coverage is on. O(n) passes.
     @discardableResult
     static func applySetPasses(_ candidates: inout [ArchiveAngelCandidate], policy p: AngelRecommendationPolicy,
                                archivedGroups: Set<UUID>, birthdays: [FamilyBirthday] = [],
@@ -27,9 +27,8 @@ extension ArchiveAngelScorer {
         // group's members count as archived backlog. All keys off = rules v12, no cost.
         let table = p.coverage.isActive
             ? ArchiveAngelEvent.applyCoverage(&candidates, policy: p, now: now, birthdays: birthdays) : nil
-        // Rules v17, LAST: every score input above is in place (Codex #413).
-        // Play history, read later by the walk, only ADDS points — a copy
-        // judged not recommended here can only become more recommendable.
+        // Rules v17: one standing per content (the copy order and the class
+        // rule read it) and each flawed file's cleaner copy, for its words.
         markCleanerCopies(&candidates, policy: p, now: now)
         return table
     }

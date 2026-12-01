@@ -497,6 +497,19 @@ enum ArchiveAngelCopyChooser {
         return { ArchiveAngelScorer.issueKey(candidates[$0]) }
     }
 
+    /// Why `member` is "Another copy" of `kept`, in words. Rules v17: a
+    /// significant or broken member that lost on issues (`lostOnIssues`: the
+    /// kept copy sorts cleaner within one recording) reads "A cleaner copy of
+    /// this recording exists — <its filename>" (never a path). Pure.
+    static func anotherCopyReason(kept: ArchiveAngelCandidate, member: ArchiveAngelCandidate, footage: Bool,
+                                  lostOnIssues: Bool) -> (reason: String, toCleanerCopy: Bool) {
+        if lostOnIssues, member.issues.isFlawed {
+            return ("\(ArchiveAngelRejection.cleanerCopyExists.rawValue) — \(kept.filename)", true)
+        }
+        return (footage ? "Same footage as \(kept.filename) — that one is recommended"
+                        : "Another copy of \(kept.filename) is the one recommended", false)
+    }
+
     /// Rules v17: the members with the fewest and mildest issues (the
     /// lowest `issueKey`), in their given order. Equal standings narrow
     /// nothing. Never empty for a non-empty input. Pure.
@@ -550,6 +563,11 @@ enum ArchiveAngelRecommendations {
         /// copies (every member of a group of 2+; nil otherwise) — Prepare
         /// reclassifies the group live from it (codex #1643 A4).
         var copyKey: String?
+        /// Rules v17: "Another copy" because a CLEANER copy of the same
+        /// recording is the one recommended (the issues standard's copy
+        /// choice) — counted apart in a batch ("A cleaner copy of this
+        /// recording exists").
+        var lostToCleanerCopy = false
     }
 
     /// A row of a recommended list.
@@ -615,13 +633,16 @@ enum ArchiveAngelRecommendations {
                     footageRank: { footage ? candidates[$0].footageRank : nil },
                     issueKey: ArchiveAngelCopyChooser.issueOrder(members: members, recordings: recordings, candidates),
                     isBetter: byOrder) else { continue }
+            let issueOrder = ArchiveAngelCopyChooser.issueOrder(members: members, recordings: recordings, candidates)
             for m in members {
                 verdicts[m].copyKey = k
                 guard m != kept else { continue }
                 verdicts[m].kind = .anotherCopy
-                verdicts[m].reasons = [footage
-                    ? "Same footage as \(candidates[kept].filename) — that one is recommended"
-                    : "Another copy of \(candidates[kept].filename) is the one recommended"]
+                let why = ArchiveAngelCopyChooser.anotherCopyReason(kept: candidates[kept], member: candidates[m],
+                                                                    footage: footage,
+                                                                    lostOnIssues: issueOrder(kept) < issueOrder(m))
+                verdicts[m].reasons = [why.reason]
+                verdicts[m].lostToCleanerCopy = why.toCleanerCopy
             }
             verdicts[kept].copies = members.count
             if rules.copies.noteCopies {

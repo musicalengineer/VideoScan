@@ -359,8 +359,8 @@ enum ArchiveAngelRejection: String, Sendable, Codable, CaseIterable {
     /// audio — never recommended unless the policy switches `noSound` off.
     case noSound = "No usable sound — no sound track, or the sound is silent or damaged; find its audio and combine first"
     /// Rules v17 (DECISIONS 2026-11-30; appended): a significant or broken
-    /// file when a cleaner copy of the same recording is connected — that
-    /// copy is the one to archive. The evidence names it (`excludedBy`).
+    /// copy left out of a batch because a cleaner copy of the same recording
+    /// is the one recommended (the copy choice — never a floor).
     case cleanerCopyExists = "A cleaner copy of this recording exists"
 }
 
@@ -559,9 +559,10 @@ enum ArchiveAngelScorer {
     /// sound facts are not problems (2026-11-16): "will balance" is said
     /// only of one-sided sound, never of mono, surround or two-track
     /// files — a v15 sidecar still carries the old line, so it rescores;
-    /// 17 = one Issues standard (DECISIONS 2026-11-30): the `cleanerCopy`
-    /// floor, the `issues` signal, the flawed → Worth a look class rule and
-    /// the `fewestIssues` copy preference — every v16 sidecar rescores.
+    /// 17 = one Issues standard (DECISIONS 2026-11-30): the `issues` signal,
+    /// the flawed → Worth a look class rule and the `fewestIssues` copy
+    /// preference (a cleaner copy wins its recording) — every v16 sidecar
+    /// rescores.
     static let rulesVersion = 17
 
     /// The verdict for one record under the built-in rules with these
@@ -711,12 +712,12 @@ enum ArchiveAngelScorer {
         if byClass, !p.recommend.prepareClasses.isEmpty {
             let result = ArchiveAngelRecommendations.classify(candidates, evidence: evidence, rules: p.recommend, now: now)
             let prepare = p.recommend.prepareClasses
+            var lostToCleaner = Set<UUID>()
             for (i, v) in result.verdicts.enumerated() {
                 if let t = prepare.firstIndex(of: v.kind) { tier[candidates[i].id] = t }
+                if v.lostToCleanerCopy { lostToCleaner.insert(candidates[i].id) }
             }
-            let before = picks.count
-            picks = picks.filter { tier[$0.id] != nil }
-            if before > picks.count { rejected[.notRecommendedNow, default: 0] += before - picks.count }
+            picks = inPreparedClasses(picks, tier: tier, lostToCleaner: lostToCleaner, rejected: &rejected)
             order = { [tier] a, b in
                 let ta = tier[a.id] ?? .max, tb = tier[b.id] ?? .max
                 return ta != tb ? ta < tb : rank(a, b, tables: tables)
@@ -734,6 +735,21 @@ enum ArchiveAngelScorer {
         picks = coverageCut(picks, coverage: p.coverage, count: max(0, count), rejected: &rejected, now: now, by: order).picks
         let kept = withFreshSlots(picks, count: max(0, count), weights: w, by: order)
         return .init(picks: kept, overflow: max(0, picks.count - kept.count), rejected: rejected)
+    }
+
+    /// The picks in a class Prepare takes (`tier`); the rest are counted —
+    /// rules v17: a flawed copy whose cleaner copy is the one recommended
+    /// under "A cleaner copy of this recording exists", any other under "Not
+    /// in a class the Angel prepares now". Pure.
+    static func inPreparedClasses(_ picks: [ArchiveAngelPick], tier: [UUID: Int], lostToCleaner: Set<UUID>,
+                                  rejected: inout [ArchiveAngelRejection: Int]) -> [ArchiveAngelPick] {
+        var kept: [ArchiveAngelPick] = []
+        kept.reserveCapacity(picks.count)
+        for p in picks {
+            if tier[p.id] != nil { kept.append(p); continue }
+            rejected[lostToCleaner.contains(p.id) ? .cleanerCopyExists : .notRecommendedNow, default: 0] += 1
+        }
+        return kept
     }
 
     /// Phase 1's explore arm: of `count` slots, `ceil(count × freshShare)`

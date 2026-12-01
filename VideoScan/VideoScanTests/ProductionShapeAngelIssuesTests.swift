@@ -9,9 +9,8 @@
 // The invariants, true of ANY real catalog:
 //   (a) unknown is not broken: no candidate whose issues are not known as
 //       significant or broken is rejected for issues or loses Ready for them;
-//   (b) every "A cleaner copy of this recording exists" names a flawed file
-//       with a connected, cleaner copy the classifier recommends, in its
-//       byte-duplicate or footage group;
+//   (b) every "A cleaner copy of this recording exists" is a flawed file
+//       that is "Another copy" of a cleaner copy the classifier recommends;
 //   (c) every class that changed belongs to a recording whose issues are
 //       known (the file's own, or a copy's in its group);
 //   (d) the projection with issues stays O(1) per row and the passes O(n).
@@ -38,6 +37,7 @@ struct ProductionShapeAngelIssuesTests {
         var picks: [UUID]
         var classes: [UUID: ArchiveAngelRecommendationClass]
         var rejections: [UUID: ArchiveAngelRejection]
+        var lostToCleaner: [UUID: Bool]
     }
 
     /// The sweep's passes over the copy, as `archiveAngelSweepCandidates` runs them.
@@ -47,11 +47,7 @@ struct ProductionShapeAngelIssuesTests {
         let rules = AngelRecommendationPolicy.builtIn
         let prefix = ArchiveAngelCandidate.bufferPrefix(model.archiveAngel.environment.bufferRoot)
         var cs = active.map { ArchiveAngelCandidate.project($0, model: model, policy: keeper, bufferPrefix: .some(prefix), issues: store) }
-        S.markDerivatives(&cs, policy: rules)
-        S.markArchivedFootage(&cs, archivedGroups: model.archivedFootageGroupIDs(active))
-        S.markCleanerCopies(&cs, policy: rules)
-        S.applyFamilyAttention(&cs, weights: rules.weights, now: now)
-        if rules.coverage.isActive { _ = ArchiveAngelEvent.applyCoverage(&cs, policy: rules, birthdays: []) }
+        S.applySetPasses(&cs, policy: rules, archivedGroups: model.archivedFootageGroupIDs(active), now: now)
         var evidence: [UUID: ArchiveAngelEvidenceRecord] = [:]
         var rejections: [UUID: ArchiveAngelRejection] = [:]
         for c in cs {
@@ -66,9 +62,10 @@ struct ProductionShapeAngelIssuesTests {
         }
         let result = ArchiveAngelRecommendations.classify(cs, evidence: evidence, rules: rules.recommend, now: now)
         var classes: [UUID: ArchiveAngelRecommendationClass] = [:]
-        for (c, v) in zip(cs, result.verdicts) { classes[c.id] = v.kind }
+        var lost: [UUID: Bool] = [:]
+        for (c, v) in zip(cs, result.verdicts) { classes[c.id] = v.kind; lost[c.id] = v.lostToCleanerCopy }
         let picks = S.select(cs, count: 50, policy: rules, now: now, byClass: true).picks.map(\.id)
-        return Pass(candidates: cs, picks: picks, classes: classes, rejections: rejections)
+        return Pass(candidates: cs, picks: picks, classes: classes, rejections: rejections, lostToCleaner: lost)
     }
 
     @Test("the Angel's picks on the live catalog change only where issues say so; unknown is never broken")
@@ -102,14 +99,12 @@ struct ProductionShapeAngelIssuesTests {
             Self.isKnown(after.candidates[i].issues) || comps[i].map { knownComp.contains($0.key) } == true
         }
 
-        // (a) and (b)
+        // (b) every "A cleaner copy of this recording exists" is a flawed file whose kept copy is cleaner.
+        let afterKinds = after.classes
         var cleanerRejected = 0, badRejection = 0
-        for (id, r) in after.rejections where r == .cleanerCopyExists {
+        for (id, lost) in after.lostToCleaner where lost {
             cleanerRejected += 1
-            let c = byID[id]
-            if c?.issues.isFlawed != true || c?.cleanerCopy?.online != true || c?.cleanerCopy?.recommended != true {
-                badRejection += 1
-            }
+            if byID[id]?.issues.isFlawed != true || afterKinds[id] != .anotherCopy { badRejection += 1 }
         }
         // (c) class transitions, and whether each is explained by known issues.
         var transitions: [String: Int] = [:]
@@ -126,7 +121,7 @@ struct ProductionShapeAngelIssuesTests {
         var why: [String: Int] = [:]
         for id in gone {
             let c = byID[id]
-            if after.rejections[id] == .cleanerCopyExists { why["left: a cleaner copy exists", default: 0] += 1 }
+            if after.lostToCleaner[id] == true { why["left: a cleaner copy exists", default: 0] += 1 }
             else if c?.issues.isFlawed == true { why["left: flawed — Worth a look, behind the Ready files", default: 0] += 1 }
             else if after.classes[id] == .anotherCopy { why["left: a cleaner copy of the same recording was chosen", default: 0] += 1 }
             else { why["left: displaced by the batch order", default: 0] += 1 }

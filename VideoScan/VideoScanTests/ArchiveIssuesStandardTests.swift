@@ -207,18 +207,21 @@ struct ArchiveAngelIssuesRulingTests {
         #expect(F.lines(old).isEmpty == false)
     }
 
-    @Test("flawed + a cleaner BYTE DUPLICATE connected → not recommended, the reason in words; the clean twin is eligible")
+    @Test("flawed + a cleaner BYTE DUPLICATE the Angel recommends → not recommended ('Another copy'), the reason in words; the clean twin is the one")
     func flawedWithCleanerByteCopy() {
         let g = UUID()
         let cs = marked([F.candidate("flawed.mov", issues: F.flawedSignificant, group: g),
                          F.candidate("twin.mov", issues: .none, group: g, volume: "Other")])
         #expect(cs[0].cleanerCopy == ArchiveAngelCleanerCopy(filename: "twin.mov", volumeName: "Other", online: true))
-        #expect(verdict(cs[0]) == .rejected(.cleanerCopyExists))
-        guard case .eligible = verdict(cs[1]) else { Issue.record("the clean twin stays"); return }
+        guard case .eligible = verdict(cs[0]) else { Issue.record("no floor: the copy choice decides, on final scores"); return }
+        let result = classify(cs)
+        #expect(result.verdicts.map(\.kind) == [.anotherCopy, .ready])
+        #expect(result.verdicts[0].reasons == ["A cleaner copy of this recording exists — twin.mov"], "the filename, never a path")
+        #expect(result.verdicts[0].lostToCleanerCopy)
+        let batch = S.select(cs, count: 5, policy: policy, now: F.when, byClass: true)
+        #expect(batch.picks.map(\.candidate.filename) == ["twin.mov"])
+        #expect(batch.rejected[.cleanerCopyExists] == 1, "\(batch.rejected)")
         #expect(ArchiveAngelRejection.cleanerCopyExists.rawValue == "A cleaner copy of this recording exists")
-        let record = ArchiveAngelSweep.floorRecord(cs[0], policy: policy, now: F.when)
-        #expect(record?.summary() == "AAA excluded — A cleaner copy of this recording exists — twin.mov",
-                "the filename, never a path")
     }
 
     @Test("flawed + a cleaner copy in its FOOTAGE GROUP (Likely or stronger) → not recommended; a Possible group decides nothing")
@@ -227,11 +230,11 @@ struct ArchiveAngelIssuesRulingTests {
         let likely = marked([F.candidate("orig.mov", issues: F.flawedBroken, footage: fg, rank: 0),
                              F.candidate("export.mp4", issues: F.minor, footage: fg, rank: 1)])
         #expect(likely[0].cleanerCopy?.filename == "export.mp4")
-        #expect(verdict(likely[0]) == .rejected(.cleanerCopyExists))
+        #expect(classify(likely).verdicts.map(\.kind) == [.anotherCopy, .ready])
         let possible = marked([F.candidate("orig.mov", issues: F.flawedBroken, footage: fg, rank: 0, confidence: .possible),
                                F.candidate("export.mp4", issues: .none, footage: fg, rank: 1, confidence: .possible)])
         #expect(possible[0].cleanerCopy == nil, "a Possible group is shown to the person, never decided for them")
-        guard case .eligible = verdict(possible[0]) else { Issue.record("eligible"); return }
+        #expect(classify(possible).verdicts[0].kind == .worthALook)
     }
 
     @Test("a name-and-length lookalike is not 'the same recording' for this rule")
@@ -312,16 +315,15 @@ struct ArchiveAngelIssuesRulingTests {
         // The person's ★★★ original is flawed; the clean export carries no star (grade C: Not now).
         let cs = marked([F.candidate("orig.mov", issues: F.flawedSignificant, footage: fg, rank: 0),
                          F.candidate("export.mp4", issues: .none, footage: fg, rank: 1, stars: 0)])
-        #expect(cs[0].cleanerCopy == ArchiveAngelCleanerCopy(filename: "export.mp4", volumeName: "Vol", online: true,
-                                                             recommended: false))
+        #expect(cs[0].cleanerCopy == ArchiveAngelCleanerCopy(filename: "export.mp4", volumeName: "Vol", online: true))
         let v = verdict(cs[0])
         guard case .eligible = v else { Issue.record("the recording would be recommended through neither copy"); return }
-        #expect(F.lines(v).contains("Flawed: \(F.significant); a cleaner copy exists — export.mp4 — but nothing recommends it on its own; look at both · preliminary"))
+        #expect(F.lines(v).contains("Flawed: \(F.significant); a cleaner copy exists — export.mp4 · preliminary"))
         #expect(classify(cs).verdicts.map(\.kind) == [.worthALook, .notNow])
         // Starred, the export IS recommended: then it is the one, and the flawed original yields to it.
         let starred = marked([F.candidate("orig.mov", issues: F.flawedSignificant, footage: fg, rank: 0),
                               F.candidate("export.mp4", issues: .none, footage: fg, rank: 1, stars: 2)])
-        #expect(verdict(starred[0]) == .rejected(.cleanerCopyExists))
+        #expect(classify(starred).verdicts.map(\.kind) == [.anotherCopy, .ready])
     }
 
     @Test("copy choice: within a duplicate group the fewest and mildest issues win before the score; not checked after clean, before flawed; the person's Keep still wins")
@@ -361,24 +363,31 @@ struct ArchiveAngelIssuesRulingTests {
                 "equal issues: the footage original, as before")
     }
 
-    @Test("policy: the floor is 'cleanerCopy' (default on, not a safety floor), switchable off in policy.json like noSound; rules v17")
+    @Test("policy: the rule is the copy preference 'fewestIssues' (default on), switchable in policy.json; the signal and class rule are named; rules v17")
     func policySwitch() throws {
-        let floor = try #require(policy.floors.first { $0.id == "cleanerCopy" })
-        #expect(floor.enabled && floor.resolvedKind == .cleanerCopy && !floor.explicitPicks)
-        #expect(!AngelPolicyDefaults.safetyFloorIDs.contains("cleanerCopy"))
+        #expect(!policy.floors.contains { $0.id == "cleanerCopy" }, "not a floor: a floor cannot know the final class of the copy it defers to")
         #expect(policy.signals.contains { $0.id == "issues" && $0.resolvedKind == .issues })
         #expect(policy.recommend.classes.first == AngelPolicyDefaults.flawedClass)
         #expect(policy.recommend.copies.prefer == ["userKeeper", "fewestIssues", "footageOriginal", "best"])
         #expect(S.rulesVersion == 17)
         #expect(policy.validationProblems().isEmpty)
         let off = try AngelRecommendationPolicy.decodeMerged(
-            ["schemaVersion": 2, "floors": [["id": "cleanerCopy", "kind": "cleanerCopy", "enabled": false]]])
+            ["schemaVersion": 2, "recommend": ["copies": ["prefer": ["userKeeper", "footageOriginal", "best"]]]])
         #expect(off.validationProblems().isEmpty)
         let g = UUID()
-        var cs = [F.candidate("flawed.mov", issues: F.flawedSignificant, group: g), F.candidate("twin.mov", issues: .none, group: g)]
+        var flawed = F.candidate("flawed.mov", issues: F.flawedSignificant, group: g)
+        flawed.confirmedPeople = ["Person A"]   // the better score
+        var cs = [flawed, F.candidate("twin.mov", issues: .none, group: g)]
         S.markCleanerCopies(&cs, policy: off)
-        guard case .eligible(_, let ev) = S.verdict(cs[0], policy: off, now: F.when) else { Issue.record("switched off"); return }
-        #expect(ev.map(\.line).contains("Flawed: \(F.significant); a cleaner copy exists — twin.mov · preliminary"))
+        var evidence: [UUID: ArchiveAngelEvidenceRecord] = [:]
+        for c in cs {
+            if case .eligible(let score, let lines) = S.verdict(c, policy: off, now: F.when) {
+                evidence[c.id] = .init(score: score, lines: lines, rejection: nil, useCount: 0, lastUsed: nil,
+                                       computedAt: F.when, bands: off.grades)
+            }
+        }
+        let kinds = ArchiveAngelRecommendations.classify(cs, evidence: evidence, rules: off.recommend, now: F.when).verdicts.map(\.kind)
+        #expect(kinds == [.worthALook, .anotherCopy], "switched off, the issues no longer choose the copy: \(kinds)")
     }
 
     private func classify(_ cs: [ArchiveAngelCandidate]) -> ArchiveAngelRecommendations.Result {
@@ -539,7 +548,6 @@ struct ArchiveAngelIssuesCodex412Tests {
         export.attention = skipped
         var cs = [F.candidate("orig.mov", issues: F.flawedSignificant, footage: fg, rank: 0), export]
         S.markCleanerCopies(&cs, policy: policy, now: F.when)
-        #expect(cs[0].cleanerCopy?.recommended != true, "\(String(describing: cs[0].cleanerCopy))")
         #expect(classify(cs) == [.worthALook, .notNow])
     }
 
@@ -602,10 +610,32 @@ struct ArchiveAngelIssuesCodex413Tests {
         var cs = [original, copy]
         S.applySetPasses(&cs, policy: policy, archivedGroups: [], now: F.when)
         #expect(cs[1].familySkips > 0, "fixture: the copy carries the family's skips")
-        #expect(cs[0].cleanerCopy?.recommended != true, "judged before the family's skips: \(String(describing: cs[0].cleanerCopy))")
         var evidence: [UUID: ArchiveAngelEvidenceRecord] = [:]
         for c in cs { evidence[c.id] = ArchiveAngelIssuesCodex412Tests.evidence(c, policy: policy) }
         let kinds = ArchiveAngelRecommendations.classify(cs, evidence: evidence, rules: policy.recommend, now: F.when).verdicts.map(\.kind)
         #expect(kinds == [.worthALook, .notNow], "never recommended through neither copy: \(kinds)")
+    }
+}
+
+// MARK: - Codex #414 (closing pass 3, 2026-11-30): the pin, red first
+
+@Suite("Issues standard — Codex #414 pin: which copy is recommended is decided on final scores (a policy may penalize play history)")
+struct ArchiveAngelIssuesCodex414Tests {
+
+    @Test("F1: a cleaner copy a played-history penalty makes Not now never displaces the flawed original — the batch takes the original")
+    func playedCleanerMustRemainRecommendable() {
+        var p = AngelRecommendationPolicy.builtIn
+        p.signals.append(AngelRule(id: "playedPenalty", kind: .match,
+                                   when: [.init(field: .useCount, op: .ge, value: .number(1))],
+                                   points: -60, line: "Already watched"))
+        #expect(p.validationProblems().isEmpty)
+        let group = UUID()
+        var clean = F.candidate("clean.mp4", issues: .none, footage: group, rank: 1, stars: 0)
+        clean.durationSeconds = 3_600
+        var candidates = [F.candidate("original.mov", issues: F.flawedSignificant, footage: group, rank: 0), clean]
+        S.applySetPasses(&candidates, policy: p, archivedGroups: [], now: F.when)
+        candidates[1].useCount = 1   // both producers read play history afterwards
+        let result = S.select(candidates, count: 1, policy: p, now: F.when, byClass: true)
+        #expect(result.picks.map(\.id) == [candidates[0].id], "never recommended through neither copy")
     }
 }

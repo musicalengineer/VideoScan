@@ -98,8 +98,6 @@ extension ArchiveAngelScorer {
             return materialFloorFires(kind, c, policy: p, now: now)
         case .markedJunk, .suspectedJunk, .junkScore, .resting:
             return judgementFloorFires(kind, c, weights: p.weights, now: now)
-        case .cleanerCopy:
-            return cleanerCopyFloorFires(c)   // rules v17 (ArchiveAngelScorer+Issues.swift)
         default:
             return nil   // a signal kind in the floors list — validation refuses it
         }

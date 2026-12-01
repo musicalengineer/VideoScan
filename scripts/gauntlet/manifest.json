@@ -41274,7 +41274,8 @@
         "ArchiveAngelIssuesScaleTests",
         "ArchiveAngelIssuesCodex411Tests",
         "ArchiveAngelIssuesCodex412Tests",
-        "ArchiveAngelIssuesCodex413Tests"
+        "ArchiveAngelIssuesCodex413Tests",
+        "ArchiveAngelIssuesCodex414Tests"
       ],
       "tests": [
         "attentionCounts",
@@ -41298,6 +41299,7 @@
         "noClaimWithoutThePass",
         "offlineCleaner",
         "orderAndCleaner",
+        "playedCleanerMustRemainRecommendable",
         "policySwitch",
         "sameContentIsNeverACleanerCopy",
         "table",
@@ -44160,7 +44162,7 @@
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         }
       ],
-      "expected_floor": 4454,
+      "expected_floor": 4455,
       "name": "unit",
       "package_expected_floor": 1405,
       "package_selectors": [
@@ -45061,7 +45063,8 @@
         "VideoScanTests/PromoteIssuesTests",
         "VideoScanTests/ArchiveAngelIssuesCodex411Tests",
         "VideoScanTests/ArchiveAngelIssuesCodex412Tests",
-        "VideoScanTests/ArchiveAngelIssuesCodex413Tests"
+        "VideoScanTests/ArchiveAngelIssuesCodex413Tests",
+        "VideoScanTests/ArchiveAngelIssuesCodex414Tests"
       ]
     },
     {

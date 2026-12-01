@@ -674,10 +674,6 @@ enum AngelRuleKind: String, CaseIterable, Sendable {
     /// Rules v15: no sound track, or silent / damaged sound
     /// (ArchiveReadiness.lacksUsableSound). Switch it off to allow silent footage.
     case noSound
-    /// Rules v17 (DECISIONS 2026-11-30): a significant or broken file when a
-    /// cleaner copy of the same recording is connected (ArchiveReadiness's
-    /// issues standing; the copy from `markCleanerCopies`).
-    case cleanerCopy
     // Signals (built-in evidence lines; points come from `weights`).
     case confirmedPeople, machinePeople, playHistory, richness, date, duration, formatAtRisk, onlyCopy
     case unassignedVolume, audioProblem, downloadCap, fatigue
@@ -701,7 +697,7 @@ enum AngelRuleSection: String, Sendable {
         case .floors:
             return [.match, .notVideo, .onMasterArchive, .archivedCopy, .notPlayable, .pairedHalf, .livePhotoMotion,
                     .recentPhoneClip, .appCache, .derivativeOfOriginal, .tooShort, .proxyStream, .markedJunk,
-                    .suspectedJunk, .junkScore, .volumeOffline, .resting, .angelWorkingCopy, .noSound, .cleanerCopy]
+                    .suspectedJunk, .junkScore, .volumeOffline, .resting, .angelWorkingCopy, .noSound]
         case .signals:
             return [.match, .stars, .confirmedPeople, .machinePeople, .playHistory, .richness, .date, .duration,
                     .formatAtRisk, .onlyCopy, .unassignedVolume, .audioProblem, .backlogBonus, .downloadCap, .fatigue,

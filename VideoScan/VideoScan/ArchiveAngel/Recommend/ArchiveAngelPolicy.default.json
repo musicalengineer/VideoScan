@@ -74,12 +74,6 @@
     },
     {
       "explicitPicks" : false,
-      "id" : "cleanerCopy",
-      "kind" : "cleanerCopy",
-      "note" : "A significant or broken file, when a cleaner copy of the same recording is connected — switch off to let flawed copies compete"
-    },
-    {
-      "explicitPicks" : false,
       "id" : "livePhotoMotion",
       "kind" : "livePhotoMotion",
       "note" : "Rick 2026-09-21: a Live Photo's motion half is part of a photo"
