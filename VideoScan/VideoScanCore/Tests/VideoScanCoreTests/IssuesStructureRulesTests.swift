@@ -25,7 +25,8 @@ struct IssuesStructureRulesTests {
     @Test("a sound file's run is stamped: detector, version, policy, time — and has looked and found nothing")
     func cleanRun() throws {
         let run = try P.run(P.plain())
-        #expect(run.detector == "structure" && run.version == StructureDetector.version && run.version == 2)
+        // v3 (Codex #417-5): ends compared on one timeline — every stored v2 row is due again.
+        #expect(run.detector == "structure" && run.version == StructureDetector.version && run.version == 3)
         #expect(run.policy == "v2" && run.analyzedAt == P.now && run.summary == nil)
         #expect(run.outcome == .looked)
         #expect(run.issues.isEmpty && run.worst == nil && run.issueCount == 0)
@@ -209,6 +210,69 @@ struct IssuesStructureRulesTests {
         let zero = P.json(duration: "60.0", streams: [P.video(duration: "60.0"), P.audio(duration: "0.000000")])
         #expect(try P.run(noSound).faults.isEmpty)
         #expect(try P.run(zero).faults.isEmpty)
+    }
+
+    // Codex #417 finding 5: a stream's LENGTH is not where it ENDS. The ends are compared on the file's one
+    // timeline: start_time + stated length per stream; when that cannot be known, nothing is claimed.
+
+    @Test("RED #417-5: picture 0–60 s, sound 10–60 s (starts late, ends WITH the picture) is not 'ending apart'")
+    func lateStartEndingTogetherIsNotApart() throws {
+        let run = try P.run(P.json(duration: "60.000000", streams: [
+            P.video(duration: "60.000000", start: "0.000000"), P.audio(duration: "50.000000", start: "10.000000"),
+        ]))
+        #expect(run.issue("structure.endApart") == nil, "\(run.issues.map(\.sentence))")
+        #expect(run.issue("structure.soundStartsLate") != nil, "the late start is still a note")
+    }
+
+    @Test("RED #417-5: sound that truly ends early is still apart — measured from where each stream starts")
+    func endsComparedOnOneTimeline() throws {
+        // Sound 5–45 s (ends 45), picture 0–60 s: the sound ends 15 s early, although the lengths differ by 20.
+        let run = try P.run(P.json(duration: "60.000000", streams: [
+            P.video(duration: "60.000000", start: "0.000000"), P.audio(duration: "40.000000", start: "5.000000"),
+        ]))
+        let issue = try #require(run.issue("structure.endApart"))
+        #expect(issue.sentence == "The sound ends 15 s before the picture")
+        #expect(issue.whereSeconds == [45])
+        #expect(issue.evidence.contains(IssueEvidence(label: "Sound ends at", value: "0:45 (45.00 s)")))
+        #expect(issue.evidence.contains(IssueEvidence(label: "Picture ends at", value: "1:00 (60.00 s)")))
+    }
+
+    @Test("RED #417-5: a transport stream's start offset is shared: ends compared on its timeline, 'where' from its start")
+    func transportStreamOffset() throws {
+        // AVCHD shape: picture 1.4667 + 20 = 21.4667; sound 1.4453 + 11.8613 = 13.3067 → ends 8.16 s early.
+        let run = try P.run(P.json(format: "mpegts", duration: "20.021334", streams: [
+            P.video(duration: "20.000000", start: "1.466667"), P.audio(duration: "11.861333", start: "1.445333"),
+        ]))
+        let issue = try #require(run.issue("structure.endApart"))
+        #expect(issue.sentence == "The sound ends 8.2 s before the picture")
+        let at = try #require(issue.whereSeconds?.first)
+        #expect(abs(at - 11.8613) < 0.001, "where = the sound's end less the clock's start (1.4453): \(at)")
+    }
+
+    @Test("RED #417-5: when a stream's start is not stated, where it ends is unknown: no claim", arguments: [
+        (nil, "0.000000"), ("0.000000", nil), ("nan", "0.000000"),
+    ] as [(String?, String?)])
+    func unknownStartMakesNoClaim(pictureStart: String?, soundStart: String?) throws {
+        let run = try P.run(P.json(duration: "60.000000", streams: [
+            P.video(duration: "60.000000", start: pictureStart), P.audio(duration: "40.000000", start: soundStart),
+        ]))
+        #expect(run.issue("structure.endApart") == nil, "\(run.issues.map(\.sentence))")
+    }
+
+    @Test("RED #417-5: Matroska's DURATION tag on a stream that does not start at 0 is ambiguous (end or length): no claim")
+    func matroskaTagWithLateStartMakesNoClaim() throws {
+        // ffmpeg writes the stream's END there (sound from 5 s: DURATION 20.021); other writers its length.
+        func tagged(_ tag: String, start: String) -> String {
+            #"{"codec_type": "audio", "codec_name": "aac", "start_time": "\#(start)", "tags": {"DURATION": "\#(tag)"}}"#
+        }
+        let video = #"{"codec_type": "video", "codec_name": "ffv1", "start_time": "0.000000", "tags": {"DURATION": "00:00:20.000000000"}}"#
+        let late = try P.run(P.json(format: "matroska,webm", duration: "20.021", streams: [video, tagged("00:00:20.021000000", start: "5.000000")]))
+        #expect(late.issue("structure.endApart") == nil)
+        let lateShort = try P.run(P.json(format: "matroska,webm", duration: "20.0", streams: [video, tagged("00:00:12.000000000", start: "5.000000")]))
+        #expect(lateShort.issue("structure.endApart") == nil, "8 s or 3 s apart cannot be told: say nothing")
+        // From 0 both readings agree: 12 s of sound under 20 s of picture is apart.
+        let early = try P.run(P.json(format: "matroska,webm", duration: "20.0", streams: [video, tagged("00:00:12.000000000", start: "0.000000")]))
+        #expect(early.issue("structure.endApart")?.sentence == "The sound ends 8 s before the picture")
     }
 
     @Test("an unfinished header whose picture and sound STATE the same length is not also 'ending apart'")

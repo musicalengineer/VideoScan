@@ -73,7 +73,10 @@ public struct StructureInput: Sendable, Equatable {
 public enum StructureDetector {
     public static let name = "structure"
     /// Bump on any change to what is measured or how it is judged (design §7).
-    public static let version = 2
+    /// v3 (2026-11-30, Codex #417-5): "end apart" compares END times on one
+    /// timeline, not lengths. Every stored v2 row is due again: one header
+    /// probe per content (~0.1 s) on the next background pass.
+    public static let version = 3
 
     static let avidReason = "an Avid media half: read by the app's own reader"
     static let noMediaReason = "no picture or sound"
@@ -243,24 +246,48 @@ public enum StructureDetector {
 
     // MARK: Picture and sound end apart (§5 row 5)
 
-    /// Compares what the header STATES for the first picture and first sound
-    /// stream — so an unfinished header whose two stated lengths agree is
-    /// not also reported here.
+    /// Where a stream starts and ENDS on the file's one timeline (ffprobe
+    /// states every stream's start_time on the container's clock), or nil
+    /// when the end cannot be known. A LENGTH is not an end: sound that
+    /// starts 10 s late and runs 50 s ends with a 60 s picture (Codex #417-5).
+    ///  - a stated duration (or AVI's PCM count) runs from the stream's start;
+    ///  - Matroska's DURATION tag is ambiguous — ffmpeg writes the stream's
+    ///    END there (a sound from 5 s: DURATION 20.021, measured 2026-11-30),
+    ///    other writers its length — so it is used only when the stream
+    ///    starts at 0, where the two readings agree;
+    ///  - no stated start: unknown. Unknowns stay unknown.
+    static func startAndEnd(_ stream: MediaStreamFacts?) -> (start: Double, end: Double)? {
+        guard let stream, let start = stream.startTimeSeconds, start.isFinite, abs(start) < 1e7 else { return nil }
+        if let length = stated(stream.durationSeconds ?? stream.countedSeconds) { return (start, start + length) }
+        if let tag = stated(stream.tagDurationSeconds), abs(start) < tagStartTolerance { return (start, tag) }
+        return nil
+    }
+
+    /// "Starts at 0" for the Matroska tag: a millisecond (one tick of its
+    /// default 1 ms timestamp scale).
+    static let tagStartTolerance = 0.001
+
+    /// Compares where the first picture and first sound stream END, as the
+    /// header states them — so an unfinished header whose two stated lengths
+    /// agree is not also reported here. "Where" in the sentence's evidence is
+    /// measured from the container's own start (an MPEG-TS clock starts at
+    /// ~1.4 s), as a player shows it.
     static func endApart(_ c: Context) -> MediaIssue? {
-        guard let picture = stated(c.facts.video?.statedSeconds), let sound = stated(c.facts.audio?.statedSeconds)
-        else { return nil }
-        let gap = abs(picture - sound)
-        guard gap > max(c.p.endApartMinSeconds, c.p.endApartMinFraction * max(picture, sound)) else { return nil }
+        guard let picture = startAndEnd(c.facts.video), let sound = startAndEnd(c.facts.audio) else { return nil }
+        let gap = abs(picture.end - sound.end)
+        let origin = c.facts.startTimeSeconds.flatMap { $0.isFinite ? $0 : nil } ?? min(picture.start, sound.start)
+        let covered = max(picture.end, sound.end) - min(picture.start, sound.start)
+        guard gap.isFinite, gap > max(c.p.endApartMinSeconds, c.p.endApartMinFraction * covered) else { return nil }
         let by = StructureWords.span(gap)
-        let sentence = picture < sound ? "The picture ends \(by) before the sound"
-                                       : "The sound ends \(by) before the picture"
+        let sentence = picture.end < sound.end ? "The picture ends \(by) before the sound"
+                                               : "The sound ends \(by) before the picture"
         return MediaIssue(
             kind: "structure.endApart", severity: gap > c.p.endApartSignificantSeconds ? .significant : .minor,
             sentence: sentence,
-            evidence: [IssueEvidence(label: "Picture length", value: StructureWords.length(picture)),
-                       IssueEvidence(label: "Sound length", value: StructureWords.length(sound)),
+            evidence: [IssueEvidence(label: "Picture ends at", value: StructureWords.length(picture.end - origin)),
+                       IssueEvidence(label: "Sound ends at", value: StructureWords.length(sound.end - origin)),
                        IssueEvidence(label: "Difference", value: by)],
-            whereSeconds: [min(picture, sound)])
+            whereSeconds: [max(0, min(picture.end, sound.end) - origin)])
     }
 
     // MARK: Impossible timing (§5 row 6)

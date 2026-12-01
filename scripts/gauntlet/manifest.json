@@ -40827,6 +40827,7 @@
         "endApartNeedsBothStated",
         "endApartPictureFirst",
         "endApartSoundFirst",
+        "endsComparedOnOneTimeline",
         "everyFieldIsListed",
         "identity",
         "impossibleBitRate",
@@ -40835,8 +40836,10 @@
         "impossibleFrameRate",
         "impossibleFrameRateBoundary",
         "impossibleNeverFromRateText",
+        "lateStartEndingTogetherIsNotApart",
         "livePhoto",
         "longVariableRateClip",
+        "matroskaTagWithLateStartMakesNoClaim",
         "noMovieHeader",
         "noMovieHeaderWithFork",
         "noPictureOrSoundIsNotApplicable",
@@ -40859,10 +40862,12 @@
         "soundStreamBitRate",
         "soundTracks",
         "thumbnailStreamBitRate",
+        "transportStreamOffset",
         "unfinishedBoundary",
         "unfinishedHeader",
         "unfinishedIsNotAlsoApart",
         "unfinishedRateFallback",
+        "unknownStartMakesNoClaim",
         "unnamedCodecIsNotMedia",
         "zeroStatusIsNotARefusal"
       ]
@@ -41010,6 +41015,21 @@
       "tests": [
         "hundredThousandFiles",
         "oneHugeList"
+      ]
+    },
+    {
+      "blocked_reason": "package adapter needs separate component build/count extraction and confinement audit",
+      "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/IssuesStructureEndsMatrixTests.swift",
+      "stage": "integration",
+      "suites": [
+        "IssuesStructureEndsMatrixTests"
+      ],
+      "tests": [
+        "aviLateSoundIsWrittenFromZero",
+        "earlyEndIsApart",
+        "lateStartIsNotApart",
+        "mxfNeverFalselyApart"
       ]
     },
     {
@@ -44061,7 +44081,7 @@
       ],
       "expected_floor": 4419,
       "name": "unit",
-      "package_expected_floor": 1405,
+      "package_expected_floor": 1410,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",
@@ -45931,6 +45951,10 @@
         },
         {
           "name": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/AVSyncMediaMatrixTests.swift",
+          "reason": "package adapter needs separate component build/count extraction and confinement audit"
+        },
+        {
+          "name": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/IssuesStructureEndsMatrixTests.swift",
           "reason": "package adapter needs separate component build/count extraction and confinement audit"
         },
         {
