@@ -10,8 +10,8 @@
 //   (a) unknown is not broken: no candidate whose issues are not known as
 //       significant or broken is rejected for issues or loses Ready for them;
 //   (b) every "A cleaner copy of this recording exists" names a flawed file
-//       with a connected, cleaner, recommendable copy in its byte-duplicate
-//       or footage group;
+//       with a connected, cleaner copy the classifier recommends, in its
+//       byte-duplicate or footage group;
 //   (c) every class that changed belongs to a recording whose issues are
 //       known (the file's own, or a copy's in its group);
 //   (d) the projection with issues stays O(1) per row and the passes O(n).
@@ -107,7 +107,9 @@ struct ProductionShapeAngelIssuesTests {
         for (id, r) in after.rejections where r == .cleanerCopyExists {
             cleanerRejected += 1
             let c = byID[id]
-            if c?.issues.isFlawed != true || c?.cleanerCopy?.online != true { badRejection += 1 }
+            if c?.issues.isFlawed != true || c?.cleanerCopy?.online != true || c?.cleanerCopy?.recommended != true {
+                badRejection += 1
+            }
         }
         // (c) class transitions, and whether each is explained by known issues.
         var transitions: [String: Int] = [:]

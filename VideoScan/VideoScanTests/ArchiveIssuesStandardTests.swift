@@ -295,6 +295,35 @@ struct ArchiveAngelIssuesRulingTests {
         #expect(unchecked[0].cleanerCopy == nil, "not checked is never 'cleaner'")
     }
 
+    @Test("TRUTH: a flawed pick judged alone (no set pass: an explicit pick) claims nothing about copies nobody looked at")
+    func noClaimWithoutThePass() {
+        let alone = F.candidate("alone.mov", issues: F.flawedSignificant)
+        #expect(F.lines(verdict(alone)).contains("Only copy, and flawed: \(F.significant); archive as it is · preliminary"),
+                "no duplicate group and no footage group: the catalog itself says it is the only copy")
+        let grouped = F.candidate("grouped.mov", issues: F.flawedSignificant, group: UUID())
+        #expect(grouped.hasOtherCopies == nil)
+        #expect(F.lines(verdict(grouped)).contains("Flawed: \(F.significant); archive as it is · preliminary"),
+                "copies exist and nobody compared them: neither 'only copy' nor 'no cleaner copy'")
+    }
+
+    @Test("a cleaner copy nobody would recommend never displaces the flawed one: it stays (Worth a look) and names that copy")
+    func cleanerButNotRecommended() {
+        let fg = UUID()
+        // The person's ★★★ original is flawed; the clean export carries no star (grade C: Not now).
+        let cs = marked([F.candidate("orig.mov", issues: F.flawedSignificant, footage: fg, rank: 0),
+                         F.candidate("export.mp4", issues: .none, footage: fg, rank: 1, stars: 0)])
+        #expect(cs[0].cleanerCopy == ArchiveAngelCleanerCopy(filename: "export.mp4", volumeName: "Vol", online: true,
+                                                             recommended: false))
+        let v = verdict(cs[0])
+        guard case .eligible = v else { Issue.record("the recording would be recommended through neither copy"); return }
+        #expect(F.lines(v).contains("Flawed: \(F.significant); a cleaner copy exists — export.mp4 — but nothing recommends it on its own; look at both · preliminary"))
+        #expect(classify(cs).verdicts.map(\.kind) == [.worthALook, .notNow])
+        // Starred, the export IS recommended: then it is the one, and the flawed original yields to it.
+        let starred = marked([F.candidate("orig.mov", issues: F.flawedSignificant, footage: fg, rank: 0),
+                              F.candidate("export.mp4", issues: .none, footage: fg, rank: 1, stars: 2)])
+        #expect(verdict(starred[0]) == .rejected(.cleanerCopyExists))
+    }
+
     @Test("copy choice: within a duplicate group the fewest and mildest issues win before the score; not checked after clean, before flawed; the person's Keep still wins")
     func copyChoice() {
         let g = UUID()

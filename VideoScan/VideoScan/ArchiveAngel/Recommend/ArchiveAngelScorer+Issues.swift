@@ -35,12 +35,17 @@
 import Foundation
 import VideoScanCore
 
-/// The cleanest viable other copy of a flawed file's recording.
+/// The cleanest other copy of a flawed file's recording that is cleaner
+/// and passes the floors.
 struct ArchiveAngelCleanerCopy: Sendable, Equatable {
     var filename: String
     var volumeName: String
     /// Its drive is connected (the floor fires only then).
     var online: Bool
+    /// The one classifier would recommend it (Ready, Needs a date or Worth a
+    /// look) — the recording is then still recommended, through it. A
+    /// cleaner copy nobody would recommend never displaces the flawed one.
+    var recommended: Bool = true
 }
 
 extension ArchiveAngelScorer {
@@ -54,7 +59,8 @@ extension ArchiveAngelScorer {
     /// One O(n) pass over a candidate set: `hasOtherCopies` for every
     /// candidate, `cleanerCopy` for every flawed one. Pure. Idempotent: a
     /// candidate's earlier answer is replaced.
-    static func markCleanerCopies(_ candidates: inout [ArchiveAngelCandidate], policy p: AngelRecommendationPolicy) {
+    static func markCleanerCopies(_ candidates: inout [ArchiveAngelCandidate], policy p: AngelRecommendationPolicy,
+                                  now: Date = Date()) {
         let comps = ArchiveAngelCopyChooser.components(
             candidates.map { ArchiveAngelCopyChooser.keys($0, collapseBy: cleanerCopyGroupings) })
         var members: [String: [Int]] = [:]
@@ -73,50 +79,57 @@ extension ArchiveAngelScorer {
                 return a.issues.sortKey != b.issues.sortKey ? a.issues.sortKey < b.issues.sortKey : a.filename < b.filename
             }
             for i in group where candidates[i].issues.isFlawed {
-                candidates[i].cleanerCopy = cleanerCopy(of: i, among: cleanestFirst, in: candidates, policy: p)
+                candidates[i].cleanerCopy = cleanerCopy(of: i, among: cleanestFirst, in: candidates, policy: p, now: now)
             }
         }
     }
 
     /// The cleaner copy of the flawed `candidates[i]` among its group
-    /// (`cleanestFirst`): the cleanest viable one that is connected, else the
-    /// cleanest viable one on a drive that is not; nil when none is cleaner
-    /// and recommendable. At most `maxCleanerProbes` members are asked. Pure.
+    /// (`cleanestFirst`), in this order: the cleanest one that is connected
+    /// and recommended (the floor's case), else one recommended but on a
+    /// drive that is not connected, else one that passes the floors but
+    /// nobody would recommend; nil when none is cleaner or every cleaner one
+    /// is excluded. At most `maxCleanerProbes` members are asked. Pure.
     static func cleanerCopy(of i: Int, among cleanestFirst: [Int], in candidates: [ArchiveAngelCandidate],
-                            policy p: AngelRecommendationPolicy) -> ArchiveAngelCleanerCopy? {
+                            policy p: AngelRecommendationPolicy, now: Date) -> ArchiveAngelCleanerCopy? {
         let flawed = candidates[i].issues
-        var offline: ArchiveAngelCleanerCopy?
+        var fallback: ArchiveAngelCleanerCopy?
         for j in cleanestFirst.lazy.filter({ $0 != i && candidates[$0].issues.isCleaner(than: flawed) }).prefix(maxCleanerProbes) {
-            switch viability(candidates[j], policy: p) {
-            case true?: return copy(candidates[j], online: true)
-            case false?: offline = offline ?? copy(candidates[j], online: false)
-            case nil: continue
-            }
+            guard let found = asCleanerCopy(candidates[j], policy: p, now: now) else { continue }
+            if found.online && found.recommended { return found }
+            // Offline-but-recommended outranks connected-but-not-recommended.
+            if fallback == nil || (found.recommended && fallback?.recommended == false) { fallback = found }
         }
-        return offline
+        return fallback
     }
 
-    private static func copy(_ c: ArchiveAngelCandidate, online: Bool) -> ArchiveAngelCleanerCopy {
-        ArchiveAngelCleanerCopy(filename: c.filename, volumeName: c.volumeName, online: online)
-    }
-
-    /// Would `c` itself be recommendable — i.e. is it a copy to archive
-    /// INSTEAD? true = yes, connected; false = yes but its drive is not
-    /// connected (the first floor it meets is `volumeOffline`); nil = no
-    /// (another floor excludes it: junk, an extra copy, archived, too
-    /// short…). Its own issues floor and attention memory are left out: a
-    /// file the person passed on is still the cleaner copy. Pure.
-    static func viability(_ c: ArchiveAngelCandidate, policy p: AngelRecommendationPolicy) -> Bool? {
+    /// `c` as a copy to archive INSTEAD, or nil when a floor other than
+    /// `volumeOffline` excludes it (junk, an extra copy, archived, too
+    /// short…). `recommended`: the ONE classifier (ArchiveAngelRecommendations
+    /// .verdict, steps 1–4) puts it in a recommended class, judged as if its
+    /// drive were connected. Its own issues floor and the attention memory
+    /// are left out: a file the person passed on is still the cleaner copy.
+    /// Pure.
+    static func asCleanerCopy(_ c: ArchiveAngelCandidate, policy p: AngelRecommendationPolicy,
+                              now: Date) -> ArchiveAngelCleanerCopy? {
         var probe = c
         probe.attention = .none
         probe.cleanerCopy = nil
-        guard let hit = floorHit(probe, policy: p) else { return true }
-        return hit.rejection == .volumeOffline ? false : nil
+        let online = probe.volumeOnline
+        probe.volumeOnline = true
+        guard case .eligible(let score, let lines) = verdict(probe, policy: p, now: now) else { return nil }
+        let evidence = ArchiveAngelEvidenceRecord(score: score, lines: lines, rejection: nil, useCount: 0, lastUsed: nil,
+                                                  computedAt: now, bands: p.grades)
+        let kind = ArchiveAngelRecommendations.verdict(probe, evidence: evidence, rules: p.recommend, now: now).kind
+        return ArchiveAngelCleanerCopy(filename: c.filename, volumeName: c.volumeName, online: online,
+                                       recommended: kind.isRecommended)
     }
 
-    /// The `cleanerCopy` floor: flawed, and a cleaner copy is connected. Pure.
+    /// The `cleanerCopy` floor: flawed, and a cleaner copy is connected and
+    /// recommended — the recording is still recommended, through it. Pure.
     static func cleanerCopyFloorFires(_ c: ArchiveAngelCandidate) -> ArchiveAngelRejection? {
-        c.issues.isFlawed && c.cleanerCopy?.online == true ? .cleanerCopyExists : nil
+        guard c.issues.isFlawed, let other = c.cleanerCopy, other.online, other.recommended else { return nil }
+        return .cleanerCopyExists
     }
 
     /// The `issues` signal's line (0 points), or nil. Pure. Every sentence
@@ -134,15 +147,10 @@ extension ArchiveAngelScorer {
             let more = s.lines.count > 1 ? " (and \(s.lines.count - 1) more)" : ""
             let what = worst.sentence + more
             if let other = c.cleanerCopy {
-                // Online only when the floor is switched off (else it rejected the file).
-                return .init(points: 0, line: other.online
-                    ? "Flawed: \(what); a cleaner copy exists — \(other.filename)\(tail)"
-                    : "Flawed: \(what); a cleaner copy exists on \(other.volumeName), not connected\(tail)")
+                return .init(points: 0, line: "Flawed: \(what); " + cleanerCopyWords(other) + tail)
             }
             let fix = worst.fix.map { ", or \($0) first" } ?? ""
-            let alone = !(c.hasOtherCopies ?? (!c.isOnlyCopy || c.footageGroupID != nil))
-            return .init(points: 0, line: (alone ? "Only copy, and flawed: " : "No cleaner copy, and flawed: ")
-                         + "\(what); archive as it is\(fix)\(tail)")
+            return .init(points: 0, line: copiesWords(c) + "\(what); archive as it is\(fix)\(tail)")
         case .partlyChecked(let names):
             return .init(points: 0, line: "Partly checked for issues — \(names.joined(separator: ", ")) could not be checked")
         case .couldNotCheck(let names):
@@ -151,6 +159,28 @@ extension ArchiveAngelScorer {
         case .none, .notChecked, .unknown:
             return nil
         }
+    }
+
+    /// How a flawed file with no cleaner copy begins its line — only what
+    /// is known: the set pass found no other copy ("Only copy"), found
+    /// others none cleaner ("No cleaner copy"); without the pass (a pick
+    /// projected alone) the catalog's own groups say "Only copy" when it has
+    /// none, and otherwise nothing is claimed about the other copies.
+    static func copiesWords(_ c: ArchiveAngelCandidate) -> String {
+        switch c.hasOtherCopies {
+        case false?: return "Only copy, and flawed: "
+        case true?: return "No cleaner copy, and flawed: "
+        case nil: return c.isOnlyCopy && c.footageGroupID == nil ? "Only copy, and flawed: " : "Flawed: "
+        }
+    }
+
+    /// Where the cleaner copy is, in words (a filename or a volume name,
+    /// never a path). Connected and recommended only when the floor is
+    /// switched off (else it rejected the file).
+    static func cleanerCopyWords(_ other: ArchiveAngelCleanerCopy) -> String {
+        if !other.online { return "a cleaner copy exists on \(other.volumeName), not connected" }
+        if !other.recommended { return "a cleaner copy exists — \(other.filename) — but nothing recommends it on its own; look at both" }
+        return "a cleaner copy exists — \(other.filename)"
     }
 
     /// The copy order key among copies of one recording: lower = cleaner.
