@@ -6,7 +6,10 @@
 # the app's SELECTED brain, after the M5 slept through the 09/11->12 night.
 # Run: scripts/test_nightly_hallie_replay.sh
 set -u
-REPO=${REPO:-$HOME/dev/VideoScan}
+# The tree this file lives in, not Rick's checkout: run from a worktree (or the
+# nightly's own clone) it must test THAT tree's script (2026-12-01: it tested
+# ~/dev/VideoScan's copy, so a fix could not go green before it was on main).
+REPO=${REPO:-$(cd "$(dirname "$0")/.." && pwd)}
 T=$(mktemp -d /tmp/hallie-replay-test.XXXXXX)
 PASS=0; FAIL=0
 ok()   { PASS=$((PASS+1)); echo "  ok   $1"; }
@@ -15,7 +18,7 @@ fail() { FAIL=$((FAIL+1)); echo "  FAIL $1"; }
 # A stub /api/tags server listing the models named in its argument. Its
 # output is redirected so the $(…) that captures the PID returns at once.
 stub() {
-    python3 - "$1" "$2" > "$T/stub.log" 2>&1 <<'PYEOF' &
+    python3 - "$1" "$2" "$T/posts.jsonl" > "$T/stub.log" 2>&1 <<'PYEOF' &
 import http.server, json, sys
 port = int(sys.argv[1]); names = [n for n in sys.argv[2].split(",") if n]
 class H(http.server.BaseHTTPRequestHandler):
@@ -28,14 +31,16 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send({"models": [{"name": n} for n in names]})
     def do_POST(self):
         # The load call (/api/generate, no prompt). "broken:1b" is listed but will not load.
-        want = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0)) or 0) or b"{}").get("model")
+        req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0)) or 0) or b"{}")
+        with open(sys.argv[3], "a") as f: f.write(json.dumps(req) + "\n")   # every load/unload call, for Tests 16-17
+        want = req.get("model")
         self.send({"error": "llama runner process has terminated"} if want == "broken:1b" else {"done": True})
 http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
 PYEOF
     echo $!
 }
 PORT=$(( 20000 + RANDOM % 10000 ))
-PID=$(stub "$PORT" "qwen3.8:27b-mlx,devstral:24b,broken:1b")
+PID=$(stub "$PORT" "qwen3.8:27b-mlx,devstral:24b,broken:1b,leak:1b")
 STUB="http://127.0.0.1:$PORT"
 # Wait until the stub answers, up to 15 s. A fixed half second was not enough on
 # a busy M4 (2026-11-10: the first four cases ran before python had bound the
@@ -198,6 +203,41 @@ reason=$(reason_of "$T/r15.json"); status="$(field_of "$T/r15.json" hallie_repla
 [ "$rc" = 1 ] && [ "$status" = "failed not-run" ] \
     && echo "$reason" | grep -q "^model broken:1b (--model) is on $STUB but did not load: llama runner process has terminated" \
     && ok "$reason" || fail "rc=$rc status=$status reason=$reason"
+
+# ── 2026-12-01: the model is unloaded when the replay ends; a runner that ──
+# outlives the unload is reported, not killed. The Ultra ran out of memory at
+# 07:15 on 12/01 behind a 99 GB runner ollama had "stopped" at 02:39. The
+# lanes are stood in for by a PY that does nothing (each lane then fails at
+# once); the stub records every load/unload body.
+posts_for() { python3 -c 'import json,sys
+for l in open(sys.argv[1]):
+    d = json.loads(l)
+    if d.get("model") == sys.argv[2]: print(json.dumps(d, sort_keys=True))' "$T/posts.jsonl" "$1" 2>/dev/null; }
+
+echo "Test 16: after the lanes the model is unloaded (keep_alive 0); the load asked for the app's 32k window; no leftover runner"
+out=$(run PY=/usr/bin/true VIDEOSCAN_HALLIE_REPLAY_UNLOAD_WAIT_TENTHS=5 VIDEOSCAN_HALLIE_REPLAY_APP_DEFAULTS="$UNSET" "$REPO/scripts/nightly_hallie_replay.sh" --out "$T/r16.json" --host "$STUB" --model devstral:24b --strict-only 2>&1); rc=$?
+posts=$(posts_for devstral:24b)
+if echo "$posts" | grep -q '"keep_alive": "60m", "model": "devstral:24b", "options": {"num_ctx": 32768}' \
+   && echo "$posts" | tail -1 | grep -q '"keep_alive": 0, "model": "devstral:24b"}' \
+   && echo "$out" | grep -q "^hallie replay: devstral:24b unloaded from $STUB" \
+   && [ "$(field_of "$T/r16.json" hallie_replay_leftover_runners)" = "[]" ]; then
+    ok "loaded at 32k, unloaded at the end"
+else
+    fail "rc=$rc posts=$posts leftover=$(field_of "$T/r16.json" hallie_replay_leftover_runners) out=$out"
+fi
+
+echo "Test 17: a runner for the model still alive after the unload is reported in the row and on stdout, and is NOT killed"
+bash -c 'exec -a "ollama runner --model leak:1b --port 1" sleep 60' &
+LEAK=$!
+out=$(run PY=/usr/bin/true VIDEOSCAN_HALLIE_REPLAY_UNLOAD_WAIT_TENTHS=5 VIDEOSCAN_HALLIE_REPLAY_APP_DEFAULTS="$UNSET" "$REPO/scripts/nightly_hallie_replay.sh" --out "$T/r17.json" --host "$STUB" --model leak:1b --strict-only 2>&1); rc=$?
+leftover=$(field_of "$T/r17.json" hallie_replay_leftover_runners)
+if echo "$leftover" | grep -q "'pid': $LEAK" && echo "$out" | grep -q "WARNING — a runner for leak:1b is still alive after the unload" \
+   && kill -0 "$LEAK" 2>/dev/null; then
+    ok "reported, still alive: $leftover"
+else
+    fail "rc=$rc leak=$LEAK alive=$(kill -0 "$LEAK" 2>/dev/null && echo yes || echo no) leftover=$leftover out=$out"
+fi
+kill "$LEAK" 2>/dev/null; wait "$LEAK" 2>/dev/null
 
 kill "$PID" 2>/dev/null; wait "$PID" 2>/dev/null
 rm -rf "$T"

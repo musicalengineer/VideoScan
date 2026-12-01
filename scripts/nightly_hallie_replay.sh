@@ -203,7 +203,12 @@ start_local_ollama() {
 # server's reason on stdout.
 load_model() {
     local started=$(date +%s) body resp rc
-    body=$(MODEL="$MODEL" python3 -c 'import json,os; print(json.dumps({"model": os.environ["MODEL"], "keep_alive": "60m"}))')
+    # num_ctx = the app's own window (OllamaQueryTranslator.defaultContextTokens),
+    # so a GGUF model is loaded once at the size every question asks for, not
+    # loaded at its default and reloaded by the first question. (ollama
+    # 0.40.19's MLX engine ignores it and sizes for 262k regardless — see
+    # unload_model below for why that matters.)
+    body=$(MODEL="$MODEL" python3 -c 'import json,os; print(json.dumps({"model": os.environ["MODEL"], "keep_alive": "60m", "options": {"num_ctx": 32768}}))')
     resp=$(curl -s --max-time "${VIDEOSCAN_HALLIE_REPLAY_LOAD_SECONDS:-600}" -H 'Content-Type: application/json' \
                 -d "$body" "$HOST/api/generate" 2>/dev/null); rc=$?
     if [ "$rc" != 0 ]; then echo "no answer to the load call (curl rc $rc)"; return 1; fi
@@ -216,6 +221,46 @@ except ValueError:
 print(next((str(d["error"])[:200] for d in lines if isinstance(d, dict) and d.get("error")), ""))' 2>/dev/null)
     if [ -n "$err" ]; then echo "$err"; return 1; fi
     echo $(( $(date +%s) - started ))
+}
+
+# THE MODEL GOES WHEN THE REPLAY DOES (2026-12-01). The night of 11/30->12/01
+# the Ultra ran out of memory at 07:15: at 02:39 a failed /api/chat made the
+# app restart the model (unload, reload); ollama logged "stopping mlx runner
+# subprocess" for the old runner but the process never exited, and it held
+# ~99 GB until the kernel's low-swap kill four and a half hours later. The
+# MLX engine sizes every load for 262k tokens (~45 GB of KV on top of 18 GB
+# of weights) whatever num_ctx asks. So when the lanes are done:
+#   1. unload the model now (keep_alive 0, ollama's documented unload) rather
+#      than leave it resident for its 60-minute keep_alive;
+#   2. look for a runner process for this model that is STILL alive after the
+#      unload. That is the leak above. It is reported (stdout and the row,
+#      hallie_replay_leftover_runners), never killed: no script kills a
+#      process on Rick's machines without his say-so (CLAUDE.md).
+# Loopback hosts only: a remote host's processes are not ours to look at.
+LEFTOVER_RUNNERS="[]"
+unload_model() {
+    local body
+    body=$(MODEL="$MODEL" python3 -c 'import json,os; print(json.dumps({"model": os.environ["MODEL"], "keep_alive": 0}))')
+    curl -s -o /dev/null --max-time 30 -H 'Content-Type: application/json' -d "$body" "$HOST/api/generate" 2>/dev/null || true
+    is_loopback "$HOST" || return 0
+    local tenths=${VIDEOSCAN_HALLIE_REPLAY_UNLOAD_WAIT_TENTHS:-150} pids=""
+    for _ in $(seq 1 "$tenths"); do
+        pids=$(pgrep -f "ollama runner --model $MODEL( |\$)" 2>/dev/null | tr '\n' ' ')
+        [ -z "${pids// /}" ] && break
+        sleep 0.1
+    done
+    [ -z "${pids// /}" ] && { echo "hallie replay: $MODEL unloaded from $HOST"; return 0; }
+    LEFTOVER_RUNNERS=$(python3 - $pids <<'PYEOF'
+import json, subprocess, sys
+out = []
+for pid in sys.argv[1:]:
+    r = subprocess.run(["ps", "-o", "rss=", "-p", pid], capture_output=True, text=True)
+    kb = int(r.stdout.strip() or 0)
+    out.append({"pid": int(pid), "rss_gb": round(kb / 1048576, 1)})
+print(json.dumps(out, separators=(",", ":")))
+PYEOF
+)
+    echo "hallie replay: WARNING — a runner for $MODEL is still alive after the unload (ollama leak; not killed): $LEFTOVER_RUNNERS"
 }
 
 if [ "$DRY_RUN" != 1 ] && [ "${VIDEOSCAN_HALLIE_REPLAY_START_OLLAMA:-1}" = 1 ] && is_loopback "$HOST" && ! host_alive; then
@@ -364,6 +409,7 @@ for lane in $LANES; do
     [ "${ADVISORY_RC:-0}" -lt 128 ] || exit "$ADVISORY_RC"
 done
 ELAPSED=$(( $(date +%s) - STARTED ))
+unload_model
 
 # One verdict for the lane that gates: ok only when the strict lane completed
 # clean. Incomplete stays incomplete. The advisory lane never changes it.
@@ -380,7 +426,7 @@ PYEOF
 
 python3 - "$OUT" "$STATUS" "$STRICT_JSON" "$ADVISORY_JSON" "$ELAPSED" "$SHA" "$BIN" "$HOST" "$MODEL" "$TREE_GEN" \
         "$(sha256 "$STRICT_CORPUS")" "$(sha256 "$ADVISORY_CORPUS")" "$STAMP" "$MODEL_SOURCE" "$LIVE" "${GEDCOM:-}" \
-        "$GEDCOM_PULLS" "$OLLAMA_STARTED" "$MODEL_LOAD_S" <<'PYEOF'
+        "$GEDCOM_PULLS" "$OLLAMA_STARTED" "$MODEL_LOAD_S" "$LEFTOVER_RUNNERS" <<'PYEOF'
 import json, os, sys, time
 out, status, strict, advisory, elapsed, sha, binary, host, model, tree, msha, csha, stamp, source = sys.argv[1:15]
 def incomplete_count(s):
@@ -427,6 +473,8 @@ row = {"hallie_replay_status": status,
        # 2026-11-15: did this run have to start the local Ollama, and how long the model took to load.
        "hallie_replay_ollama_started": len(sys.argv) > 18 and sys.argv[18] == "true",
        "hallie_replay_model_load_s": (int(sys.argv[19]) if len(sys.argv) > 19 and sys.argv[19].isdigit() else None),
+       # 2026-12-01: model runners still alive after the end-of-run unload (the ollama leak behind the 12/01 out-of-memory).
+       "hallie_replay_leftover_runners": (json.loads(sys.argv[20]) if len(sys.argv) > 20 and sys.argv[20] else []),
        # Which family tree answered: "archive" (the promoted tree, as in the
        # app) or the explicit --gedcom a test host without the archive used.
        "hallie_replay_gedcom": (sys.argv[16] if len(sys.argv) > 16 and sys.argv[16] else "archive"),
