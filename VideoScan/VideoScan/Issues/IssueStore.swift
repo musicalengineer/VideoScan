@@ -342,16 +342,19 @@ final class IssueStore: ObservableObject, IssueRunStoring {
     /// Every detector's latest run for this content, in detector order.
     /// Empty = nothing has looked at it. O(1) in the catalog's size.
     /// A stored row this build cannot read is the failed stand-in, saying
-    /// whether it will be analyzed again (the need rule's answer for this
-    /// build's version of that detector; a detector this build does not
-    /// have promises nothing).
+    /// whether it is eligible to be checked again (the need rule's answer for
+    /// this build's version of that detector; a detector this build does not
+    /// have promises nothing), or that this session cannot store a new check.
     func runs(for digest: String) -> [DetectorRun] {
-        entries(for: digest).map { entry in
+        let held = entries(for: digest)
+        // The session's refusal is asked only when a row could not be read (one closure call, O(1)).
+        let cannotStore = held.allSatisfy(\.readable) ? nil : writeRefusal
+        return held.map { entry in
             guard !entry.readable else { return entry.run }
             var run = entry.run
             let stored = IssueRunNeed.Stored(version: run.version, outcome: run.outcome.state, attempts: entry.attempts)
             run.outcome = .failed(reason: CatalogRow.IssueRunReading.unreadableWords(
-                stored: stored, currentVersion: currentVersions[run.detector] ?? 0))
+                stored: stored, currentVersion: currentVersions[run.detector] ?? 0, cannotStore: cannotStore))
             return run
         }
     }
@@ -492,7 +495,14 @@ final class IssueStore: ObservableObject, IssueRunStoring {
     nonisolated static func words(_ landing: CatalogRow.IssueRunLanding, _ item: Item) -> String {
         switch landing {
         case .recorded: "stored"
-        case .keptEarlier: "the earlier answer of \(item.run.detector) version \(item.run.version) stays: a check that could not finish does not replace it"
+        case .keptEarlier:
+            // Why the earlier answer stays (Codex #423-2): a failure could not finish; anything else said less.
+            if case .failed = item.run.outcome {
+                "the earlier answer of \(item.run.detector) version \(item.run.version) stays: a check that could not finish does not replace it"
+            } else {
+                "the earlier answer of \(item.run.detector) version \(item.run.version) stays: it was measured, and this run "
+                    + "(\(item.run.outcome.state == "notApplicable" ? "not applicable" : item.run.outcome.state)) says less about the same bytes"
+            }
         case .contentMissing: "content \(item.digest.prefix(12))… is not in catalog.sqlite (its row may still be being saved)"
         case .olderVersion(let stored):
             "catalog.sqlite already holds an answer from \(item.run.detector) version \(stored), newer than this version \(item.run.version)"

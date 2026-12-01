@@ -70,7 +70,7 @@ Two crude passes produced 3,400 hits, nearly all false; these are what survived 
 | Cannot be read (ffprobe ran, exited non-zero and said why; not an Avid half, which has its own reader) | broken | "Could not be read: <ffprobe's words>" | 1 |
 | Recording cut short: timecode track at least 5 % and 2 s longer than the media | broken | "Recording cut short: ends at 19:27; its timecode track describes 50:12" | 3 |
 | Unfinished header: frame count × frame length under half the stated length | significant | "The header was never finished (it describes 150 frames; the file runs 19:27): the recording was interrupted" | the same 3 |
-| Picture and sound end apart by more than max(0.5 s, 1 %) | significant over 5 s, else minor | "The picture ends 42 s before the sound" | 12 |
+| Picture and sound END apart (start_time + stated length, on the container's clock; unknown start = no claim; Codex #417-5, structure v3) by more than max(0.5 s, 1 %) | significant over 5 s, else minor | "The picture ends 42 s before the sound" | 12 |
 | Impossible timing: frame rate from count ÷ length over 240 fps, or bit rate over 2 Gb/s on the container, first picture or first sound stream, each only when it states a length of 1 s or more | broken | "Broken timing: 60,000 frames a second" (#543) | 1 |
 | Reference movie (a QuickTime file under 1 MB that states a minute or more) | note | "A reference movie: its media is in another file" | 49 |
 | Protected (DRM) | note | "Protected: cannot be read without its licence" | 13 |

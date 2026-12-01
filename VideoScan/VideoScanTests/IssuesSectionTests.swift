@@ -168,8 +168,14 @@ struct IssueRunStoreTests {
         store.set([Self.run("sound", .looked, ["hum"])], for: F.digest(1))
         #expect(store.runs(for: F.digest(1)) == [Self.run("sound", .looked, ["hum"]), Self.run("structure", .looked, ["cut short"])])
         #expect(store.list(for: F.digest(1)).issues.map(\.issue.sentence) == ["cut short", "hum"])
+        // Codex #420-2: at the same version a "not applicable" never erases a MEASURED sound answer about the
+        // same bytes (sound is a function of the bytes alone) …
         store.set([Self.run("sound", .notApplicable(reason: "too little sound to judge"))], for: F.digest(1))
-        #expect(store.list(for: F.digest(1)).issues.map(\.issue.sentence) == ["cut short"], "a not-applicable answer replaces")
+        #expect(store.list(for: F.digest(1)).issues.map(\.issue.sentence) == ["cut short", "hum"], "a measurement stays")
+        // … while Verify, which reads the record's report card, is replaced by a newer "not applicable".
+        store.set([Self.run("checkMedia", .looked, ["frozen"])], for: F.digest(1))
+        store.set([Self.run("checkMedia", .notApplicable(reason: "the stored report card is for a file of another size"))], for: F.digest(1))
+        #expect(store.list(for: F.digest(1)).issues.map(\.issue.sentence) == ["cut short", "hum"], "a not-applicable card replaces")
     }
 
     @Test("a check that FAILED never erases an answer about the same bytes; it does replace an earlier failure, and is kept when it is all there is")
@@ -293,7 +299,7 @@ struct IssuesSectionModelTests {
         #expect(model.headline == "4 issues" && model.header == "4 issues \u{00B7} preliminary")
         #expect(model.worst == .broken && IssuesSectionModel.colorName(model.worst) == "red")
         #expect(model.isPreliminary && model.isChecked)
-        #expect(model.checkedLine == "Checked: sound (v2), structure (v2), Verify (v1). Not checked: picture.")
+        #expect(model.checkedLine == "Checked: sound (v2), structure (v3), Verify (v1). Not checked: picture.")
         #expect(model.notesTitle == "Notes (1)")
     }
 

@@ -88,8 +88,28 @@ struct IssueRunNeedTests {
     @Test("replacement: a failed run is kept out only by a good answer of the SAME version; an older detector never replaces a newer row; everything else is stored")
     func replacement() {
         for (stored, version, failed, expected, why) in Self.replacementTable {
-            #expect(IssueRunNeed.replacement(storedVersion: stored?.0, storedFailed: stored?.1 ?? false, newVersion: version, newFailed: failed) == expected, "\(why)")
+            // The failed / good table, as standings (a good answer here is `.measured`).
+            let held: IssueRunNeed.Standing = stored?.1 == true ? .failed : .measured
+            #expect(IssueRunNeed.replacement(storedVersion: stored?.0, stored: held, newVersion: version,
+                                             new: failed ? .failed : .measured) == expected, "\(why)")
         }
+    }
+
+    @Test("Codex #420-2: at the same version a run never replaces one that says MORE about the bytes; a newer version always may", arguments: [
+        (IssueRunNeed.Standing.measured, IssueRunNeed.Standing.notMeasured, IssueRunNeed.Replacement.keepEarlier),
+        (.measured, .failed, .keepEarlier), (.notMeasured, .failed, .keepEarlier),
+        (.notMeasured, .measured, .store), (.failed, .notMeasured, .store), (.failed, .failed, .store),
+        (.measured, .measured, .store), (.notMeasured, .notMeasured, .store),
+    ])
+    func standing(held: IssueRunNeed.Standing, new: IssueRunNeed.Standing, expected: IssueRunNeed.Replacement) {
+        #expect(IssueRunNeed.replacement(storedVersion: 2, stored: held, newVersion: 2, new: new) == expected)
+        #expect(IssueRunNeed.replacement(storedVersion: 1, stored: held, newVersion: 2, new: new) == .store, "a newer version")
+        #expect(IssueRunNeed.Standing(outcomeState: "looked", detector: "sound") == .measured
+                && IssueRunNeed.Standing(outcomeState: "looked", detector: "structure") == .notMeasured   // path-dependent (#423-1)
+                && IssueRunNeed.Standing(outcomeState: "failed", detector: "sound") == .failed
+                && IssueRunNeed.Standing(outcomeState: "notApplicable", detector: "sound") == .notMeasured)
+        // Verify reads the record's report card, which can change for the same bytes: a look is no stronger than a non-look.
+        #expect(IssueRunNeed.Standing(outcomeState: "looked", detector: "checkMedia") == .notMeasured)
     }
 
     @Test("the rule and the count agree: three failures at one version, and the fourth look is not asked for")
@@ -290,19 +310,25 @@ struct IssueRunUnreadableWordsReviewTests {
 
     private static func promisesAnotherLook(_ read: CatalogRow.IssueRunDecoded) -> Bool {
         guard case .failed(let reason) = read.run.outcome else { return false }
-        return reason.contains("will be analyzed again")
+        return reason.contains("eligible to be checked again") || reason.contains("will be analyzed again")
     }
 
     @Test("the words promise a new look exactly where the rule asks for one: unreadableWords follows IssueRunNeed.need")
     func theWordsFollowTheRule() {
         let again = Self.poisoned(version: 2, outcome: "looked", attempts: 3)
         #expect(CatalogRow.IssueRunReading.unreadableReason == "the stored result could not be read")
-        #expect(CatalogRow.IssueRunReading.unreadableWords(stored: again.stored, currentVersion: 2)
-                == "the stored result could not be read; it will be analyzed again")
+        // Codex #417-10: "eligible" and how — never a promise that anything will run.
+        let eligible = "the stored result could not be read; eligible to be checked again "
+            + "(Analyze \u{25B8} Issues \u{25B8} Run now, or Check for Issues)"
+        #expect(CatalogRow.IssueRunReading.unreadableWords(stored: again.stored, currentVersion: 2) == eligible)
+        #expect(CatalogRow.IssueRunReading.unreadableWords(stored: again.stored, currentVersion: 2, cannotStore: "a viewer session")
+                == "the stored result could not be read; a new check cannot be stored in this session (a viewer session)")
         let givenUp = Self.poisoned(version: 2, outcome: "failed", attempts: 3)
         #expect(CatalogRow.IssueRunReading.unreadableWords(stored: givenUp.stored, currentVersion: 2) == "the stored result could not be read")
-        #expect(CatalogRow.IssueRunReading.unreadableWords(stored: givenUp.stored, currentVersion: 3)
-                == "the stored result could not be read; it will be analyzed again", "a new detector version starts again")
+        #expect(CatalogRow.IssueRunReading.unreadableWords(stored: givenUp.stored, currentVersion: 3) == eligible,
+                "a new detector version starts again")
+        #expect(CatalogRow.IssueRunReading.unreadableWords(stored: givenUp.stored, currentVersion: 2, cannotStore: "held")
+                == "the stored result could not be read", "not due: nothing to say about storing")
         let newer = Self.poisoned(version: 9, outcome: "looked", attempts: 1)
         #expect(CatalogRow.IssueRunReading.unreadableWords(stored: newer.stored, currentVersion: 2) == "the stored result could not be read")
     }

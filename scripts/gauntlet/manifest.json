@@ -40827,6 +40827,7 @@
         "endApartNeedsBothStated",
         "endApartPictureFirst",
         "endApartSoundFirst",
+        "endsComparedOnOneTimeline",
         "everyFieldIsListed",
         "identity",
         "impossibleBitRate",
@@ -40835,8 +40836,10 @@
         "impossibleFrameRate",
         "impossibleFrameRateBoundary",
         "impossibleNeverFromRateText",
+        "lateStartEndingTogetherIsNotApart",
         "livePhoto",
         "longVariableRateClip",
+        "matroskaTagWithLateStartMakesNoClaim",
         "noMovieHeader",
         "noMovieHeaderWithFork",
         "noPictureOrSoundIsNotApplicable",
@@ -40859,10 +40862,12 @@
         "soundStreamBitRate",
         "soundTracks",
         "thumbnailStreamBitRate",
+        "transportStreamOffset",
         "unfinishedBoundary",
         "unfinishedHeader",
         "unfinishedIsNotAlsoApart",
         "unfinishedRateFallback",
+        "unknownStartMakesNoClaim",
         "unnamedCodecIsNotMedia",
         "zeroStatusIsNotARefusal"
       ]
@@ -41039,6 +41044,21 @@
       ]
     },
     {
+      "blocked_reason": "package adapter needs separate component build/count extraction and confinement audit",
+      "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/IssuesStructureEndsMatrixTests.swift",
+      "stage": "integration",
+      "suites": [
+        "IssuesStructureEndsMatrixTests"
+      ],
+      "tests": [
+        "aviLateSoundIsWrittenFromZero",
+        "earlyEndIsApart",
+        "lateStartIsNotApart",
+        "mxfNeverFalselyApart"
+      ]
+    },
+    {
       "blocked_reason": "survey driver: runs only when VS_ISSUES_SURVEY_LIST is set; reads real media (read-only: ffprobe and stat)",
       "kind": "package",
       "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/IssuesStructureSurveyDriver.swift",
@@ -41070,6 +41090,7 @@
         "need",
         "replacement",
         "roundTrip",
+        "standing",
         "theWordsFollowTheRule",
         "threeFailuresThenGiveUp",
         "unreadableReports",
@@ -41170,6 +41191,35 @@
     },
     {
       "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/IssuesWholeReviewTests.swift",
+      "stage": "unit",
+      "suites": [
+        "IssuesSessionOverlayReconcileTests",
+        "IssuesPreliminaryWordsTests",
+        "IssuesUnreadableWordsTests",
+        "IssuesNoStampTests",
+        "IssuesSilentPreliminaryTests",
+        "IssuesRound2ClosingTests"
+      ],
+      "tests": [
+        "aKeptRunKeepsTheOtherUnsavedDetector",
+        "aNewerStoredAnswerSupersedes",
+        "aNonCheckNeverSupersedesAMeasurement",
+        "aStoredFailureDoesNotSupersede",
+        "aStructureCommitKeepsTheUnsavedSound",
+        "anOlderVersionDoesNotSupersede",
+        "jobWordsSayPreliminary",
+        "keptEarlierWords",
+        "noStampStoresNothing",
+        "silentIsPreliminary",
+        "soundLineSaysPreliminary",
+        "structureCorrectionReplaces",
+        "viewerSessionSaysItCannotStore",
+        "writableSessionSaysEligible"
+      ]
+    },
+    {
+      "kind": "xcode",
       "path": "VideoScan/VideoScanTests/IssuesBackgroundTests.swift",
       "stage": "unit",
       "suites": [
@@ -41178,16 +41228,20 @@
         "IssuesBackgroundWriterTests",
         "IssuesBackgroundScaleTests",
         "IssuesBackgroundSensorTests",
-        "IssuesBackgroundReviewTests"
+        "IssuesBackgroundReviewTests",
+        "IssuesBackgroundCodex417Tests"
       ],
       "tests": [
         "aByHandGradeIsNotReplaced",
         "aByHandGradeStoredMidPassStays",
         "aContentReadAtAnotherCopyIsNotCountedUnread",
+        "aFreedSlotGoesToTheWaitingLane",
+        "aPassThenNothingIsDue",
+        "aReleasedFallbackIsReadOnce",
+        "aReleasedTimeoutTriesTheByteCopy",
+        "aToolFailureOnOneCopyTriesTheByteCopy",
         "acrossAViewerMasterFlip",
         "anotherCopyIsReadWhenTheFirstCannotBe",
-        "aPassThenNothingIsDue",
-        "aToolFailureOnOneCopyTriesTheByteCopy",
         "audioOnlyIsNotDecoded",
         "batches",
         "disappearsMidPass",
@@ -41202,12 +41256,16 @@
         "pauseBetweenFiles",
         "planningAHundredThousand",
         "poisonedRowIsRepaired",
+        "quitSettlesThePassAndItsChild",
+        "quitWaitsForTheIssuesPass",
         "refusals",
         "registryAndWiring",
         "replacedDuringTheRead",
         "silentVolumeStoresNothing",
         "stopMidSoundRoundStoresWhatIsComplete",
         "stopWhileWaitingForAVolume",
+        "theDoorKeepsAMeasurement",
+        "theQuitRouteSettlesThePass",
         "twoSilencesThenAnAnswer",
         "unreachableIsNotAnAttempt",
         "writesOnlyThroughTheStore"
@@ -44258,9 +44316,9 @@
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         }
       ],
-      "expected_floor": 4480,
+      "expected_floor": 4501,
       "name": "unit",
-      "package_expected_floor": 1411,
+      "package_expected_floor": 1417,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",
@@ -45167,7 +45225,14 @@
         "VideoScanTests/ArchiveAngelPromoteIssuesTests",
         "VideoScanTests/AngelPolicyIssuesSafetyTests",
         "VideoScanTests/CopyFamilyIssuesTests",
-        "VideoScanTests/ArchiveIssuesGapsSensorTests"
+        "VideoScanTests/ArchiveIssuesGapsSensorTests",
+        "VideoScanTests/IssuesSessionOverlayReconcileTests",
+        "VideoScanTests/IssuesBackgroundCodex417Tests",
+        "VideoScanTests/IssuesPreliminaryWordsTests",
+        "VideoScanTests/IssuesUnreadableWordsTests",
+        "VideoScanTests/IssuesNoStampTests",
+        "VideoScanTests/IssuesSilentPreliminaryTests",
+        "VideoScanTests/IssuesRound2ClosingTests"
       ]
     },
     {
@@ -46150,6 +46215,10 @@
         },
         {
           "name": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/AVSyncMediaMatrixTests.swift",
+          "reason": "package adapter needs separate component build/count extraction and confinement audit"
+        },
+        {
+          "name": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/IssuesStructureEndsMatrixTests.swift",
           "reason": "package adapter needs separate component build/count extraction and confinement audit"
         },
         {

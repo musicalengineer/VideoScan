@@ -149,11 +149,20 @@ extension CatalogRow {
         /// three times at this version, nor for a newer version's row.
         public static let unreadableReason = "the stored result could not be read"
 
+        /// How to have such a row checked again. Nothing runs by itself: the
+        /// background pass is started by hand (Codex #417-10).
+        public static let eligibleWords = "eligible to be checked again (Analyze \u{25B8} Issues \u{25B8} Run now, or Check for Issues)"
+
         /// The sentence for an unreadable row where the detector's current
-        /// version is known: the reason, plus "it will be analyzed again"
-        /// ONLY when `IssueRunNeed.need` says so for this row.
-        public static func unreadableWords(stored: IssueRunNeed.Stored, currentVersion: Int) -> String {
-            IssueRunNeed.need(stored: stored, currentVersion: currentVersion) ? unreadableReason + "; it will be analyzed again" : unreadableReason
+        /// version is known: the reason, plus — ONLY when `IssueRunNeed.need`
+        /// says this row is due — that it is eligible to be checked again and
+        /// how; or, in a session that cannot store a run (`cannotStore`: the
+        /// session's words), that a new check cannot be stored here. Never a
+        /// promise that anything will run (Codex #417-10).
+        public static func unreadableWords(stored: IssueRunNeed.Stored, currentVersion: Int, cannotStore: String? = nil) -> String {
+            guard IssueRunNeed.need(stored: stored, currentVersion: currentVersion) else { return unreadableReason }
+            if let cannotStore { return unreadableReason + "; a new check cannot be stored in this session (\(cannotStore))" }
+            return unreadableReason + "; " + eligibleWords
         }
 
         /// The run this row holds. Never throws: an unreadable report is a

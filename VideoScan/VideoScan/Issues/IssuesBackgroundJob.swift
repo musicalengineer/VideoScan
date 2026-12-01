@@ -53,11 +53,12 @@
 // counted "drive not connected" — not an attempt, not a failure.
 //
 // WHAT TIES A RUN TO ITS DIGEST: the stamp the digest was taken under must
-// vouch for the file before the read and again after it. A row whose digest
-// has NO stamp (it came from an archive fixity) is vouched for as it is by
-// the verb (`AVSyncJob.realVouch`): for such rows the size check — the file
-// is still the catalogued size, before and after the read — is what ties
-// the run to the digest.
+// vouch for the file before the read and again after it
+// (`IssuesCheckJob.realVouch`). A row whose digest has NO stamp (it came
+// from an archive fixity) is vouched for by nothing: a size check cannot
+// tell a same-size replacement, so no run is stored for it — it is counted
+// with the files never fully hashed ("Full Hashes first"), not an attempt,
+// and another copy with a stamp is tried (Codex #417-1).
 //
 // A FILE THAT CANNOT BE READ NOW IS NOT A FAILED ATTEMPT: not reachable,
 // missing at its path, another size than the catalog's, a stamp that no
@@ -131,7 +132,7 @@ final class IssuesBackgroundJob: @MainActor MediaFileOperationJob, MediaFileOper
     private enum Round: String { case header = "headers", sound = "sound" }
 
     /// What became of one planned content.
-    private enum Fate: UInt8 { case waiting, read, driveNotConnected, missing, changed, volumeSilent, notStored }
+    private enum Fate: UInt8 { case waiting, read, driveNotConnected, missing, changed, volumeSilent, notStored, noStamp }
 
     /// One file's answer waiting for the next batch.
     private struct Pending {
@@ -155,7 +156,7 @@ final class IssuesBackgroundJob: @MainActor MediaFileOperationJob, MediaFileOper
     // Seams (tests replace them; production defaults).
     var checker: IssuesCheckJob.Checker = IssuesCheckJob.realChecker
     var stat: AVSyncJob.Stat = AVSyncJob.realStat
-    var vouch: AVSyncJob.Vouch = AVSyncJob.realVouch
+    var vouch: AVSyncJob.Vouch = IssuesCheckJob.realVouch
     var gatesFor: @MainActor (String) -> [MediaVolumeGate] = { _ in [] }
     var volumeOnline: @Sendable (String) -> Bool = { VolumeReachability.isVolumeReachable(path: $0) }
     /// Why the tools cannot run (nil = they can). A missing ffprobe must
@@ -227,7 +228,9 @@ final class IssuesBackgroundJob: @MainActor MediaFileOperationJob, MediaFileOper
     private var storeGaveUp: String?
     private var notStoredReason: String?
     private var stopRequested = false
-    private var decoding = 0
+    /// The sound decodes across all volumes: Core's FIFO, cancellation-aware
+    /// semaphore (made at the start of a pass, `maxDecodes` permits).
+    private var decodeSlots = AsyncSemaphore(limit: AudioDecodeBudget.maxConcurrent)
     private var reading: [String: String] = [:]
     private var inFlight: [String: Task<IssuesProbe.Answer, any Error>] = [:]
     private var laneIndex: [String: Int] = [:]
@@ -300,6 +303,13 @@ final class IssuesBackgroundJob: @MainActor MediaFileOperationJob, MediaFileOper
 
     private var stopped: Bool { stopRequested || Task.isCancelled || !state.isActive || state == .cancelling }
 
+    /// What a quit that did not wait for this pass would leave behind, in
+    /// words: the answers not yet stored and the reads still running.
+    var quitLeftoverWords: String {
+        "\(pending.count.formatted()) answered file(s) not stored (a later pass checks them again); "
+            + "\(inFlight.count.formatted()) read(s) still running"
+    }
+
     private var progressWords: String { "\(totals.done.formatted()) of \(totals.planned.formatted())" }
 
     // MARK: Run
@@ -312,6 +322,7 @@ final class IssuesBackgroundJob: @MainActor MediaFileOperationJob, MediaFileOper
             subtitleText = "Refused \u{2014} \(why)"
             return
         }
+        decodeSlots = AsyncSemaphore(limit: maxDecodes)
         let plan = IssuesBackgroundPlanner.plan(records: records(), store: store, versions: versions)
         items = plan.items
         fates = Array(repeating: .waiting, count: items.count)
@@ -469,7 +480,7 @@ final class IssuesBackgroundJob: @MainActor MediaFileOperationJob, MediaFileOper
                     group.addTask { await self.runLane(root: root, work: laneWork, round: round) }
                 }
             }
-            work = requeue
+            work = Self.eachOnce(requeue)
         }
         requeue = []
     }
@@ -498,6 +509,10 @@ final class IssuesBackgroundJob: @MainActor MediaFileOperationJob, MediaFileOper
     /// (the volume was left, or the job stopped).
     private func readOne(_ index: Int, root: String, round: Round, rest: ArraySlice<Int>) async -> Bool {
         guard let file = chosen[index] else { return true }
+        // Moved to another copy since this group's list was made (a held answer released and sent through the
+        // copy fallback): the follow-up group reads it there — reading it here too would decode it twice
+        // (Codex #420-7).
+        if requeue.contains(index) { return true }
         // Settled since the round's list was made (a held header answer released meanwhile).
         if round == .sound, soundSettled.contains(index) {
             markDone(index)
@@ -525,7 +540,8 @@ final class IssuesBackgroundJob: @MainActor MediaFileOperationJob, MediaFileOper
     private func refusedBeforeRead(_ index: Int, root: String, gate: IssuesCheckJob.Gate, words: String?,
                                    rest: ArraySlice<Int>) async -> Bool {
         guard gate == .notReachable else {
-            await giveUpOnCopy(index, .changed, words ?? "")
+            // No stamp to vouch with is "no fingerprint yet" (Full Hashes first), not a changed file.
+            await giveUpOnCopy(index, gate == .noStamp ? .noStamp : .changed, words ?? "")
             return true
         }
         return await unreadable(index, root: root, fate: .missing, words: words ?? "", rest: rest)
@@ -545,8 +561,12 @@ final class IssuesBackgroundJob: @MainActor MediaFileOperationJob, MediaFileOper
     /// The one call into the engine for this file, holding the volume's
     /// gate and (sound round) a decode slot. nil when the job stopped.
     private func readUnderGate(_ index: Int, file: AVSyncSide, root: String, round: Round) async -> IssuesProbe.Answer? {
-        // The volume's gate FIRST, then a decode slot: a lane queued behind another job's drive must not
-        // sit on one of the few decode slots while it waits (review 2026-11-30).
+        // THE RULE (review 2026-11-30, Codex #417-8): the volume's gate FIRST, then a decode slot from a FIFO
+        // queue. Gate first: a lane queued behind another job's drive must not sit on one of the few decode
+        // slots. FIFO: a freed slot goes to the lane that waited longest — no lane can take it back between
+        // polls — so the wait while holding the gate is bounded by the decodes queued ahead (at most one
+        // decode per slot when lanes ≤ 2 × slots). Letting the gate go while queued would need either taking
+        // the gate while holding a slot (the stage-4 finding) or leaving the queue (reordering): not done.
         guard let permits = await acquireGates(for: file.path) else { return nil }
         if round == .sound {
             guard await waitForDecodeSlot() else {
@@ -554,13 +574,13 @@ final class IssuesBackgroundJob: @MainActor MediaFileOperationJob, MediaFileOper
                 return nil
             }
         }
-        defer { if round == .sound { decoding -= 1 } }
         reading[root] = file.filename
         let request = IssuesProbe.Request(path: file.path, fileSizeBytes: file.sizeBytes, card: items[index].card, policy: policy,
                                           asked: .inBackground, listens: round == .sound)
         if round == .header { headerReads += 1 } else { soundReads += 1 }
         let read = await self.read(request, root: root, filename: file.filename)
         reading[root] = nil
+        if round == .sound { await decodeSlots.signal() }
         await releaseGates(permits)
         if case .answer(let answer) = read { return answer }
         return nil
@@ -584,8 +604,13 @@ final class IssuesBackgroundJob: @MainActor MediaFileOperationJob, MediaFileOper
             return false
         case .store(let releaseHeld):
             // The volume is alive: what was held was a real failure of THOSE files (this one has its own answer now).
+            // Each goes through the SAME copy fallback as any tool failure (Codex #417-7): a byte copy that can be
+            // read is tried before a failed attempt is stored.
             if releaseHeld {
-                for earlier in held.removeValue(forKey: root) ?? [] where earlier.index != index { keep(earlier, answer: nil, file: nil) }
+                for earlier in held.removeValue(forKey: root) ?? [] where earlier.index != index {
+                    if Self.headerToolFailed(earlier.runs), await moveToAnotherCopy(earlier.index) { continue }
+                    keep(earlier, answer: nil, file: nil)
+                }
             }
         }
         // Every detector failed and the drive is gone: the drive's trouble, not an attempt.
@@ -596,15 +621,15 @@ final class IssuesBackgroundJob: @MainActor MediaFileOperationJob, MediaFileOper
         // The TOOL could not read this copy's header (the structure run failed — never a verdict about the
         // file): any copy's bytes are the content's, so the next readable copy is tried first. The failure
         // is stored — one attempt — only when the last copy that can be reached fails too.
-        if Self.headerToolFailed(answer), await moveToAnotherCopy(index) { return true }
+        if Self.headerToolFailed(answer.runs), await moveToAnotherCopy(index) { return true }
         keep(entry, answer: answer, file: file)
         return true
     }
 
     /// True when the header probe itself failed as a tool (the structure
     /// detector's run is `failed` only then: IssuesProbe.answer).
-    nonisolated static func headerToolFailed(_ answer: IssuesProbe.Answer) -> Bool {
-        guard let structure = answer.runs.first(where: { $0.detector == IssueDetectors.structure }) else { return false }
+    nonisolated static func headerToolFailed(_ runs: [DetectorRun]) -> Bool {
+        guard let structure = runs.first(where: { $0.detector == IssueDetectors.structure }) else { return false }
         if case .failed = structure.outcome { return true }
         return false
     }
@@ -644,6 +669,7 @@ final class IssuesBackgroundJob: @MainActor MediaFileOperationJob, MediaFileOper
             case .missing: totals.missing += 1
             case .changed: totals.changed += 1
             case .volumeSilent: totals.volumeSilent += 1
+            case .noStamp: totals.noDigest += 1
             case .waiting, .read, .notStored: break
             }
         }
@@ -750,15 +776,17 @@ final class IssuesBackgroundJob: @MainActor MediaFileOperationJob, MediaFileOper
         return false
     }
 
-    /// At most `maxDecodes` sound decodes at once, across all volumes. The
-    /// slot is taken with no await in between (main-actor atomic).
+    /// At most `maxDecodes` sound decodes at once, across all volumes, handed
+    /// out first come, first served (Codex #417-8: the 200 ms poll let a busy
+    /// lane retake a freed slot before a waiting lane woke). Stop cancels the
+    /// pass's task, which takes a waiting lane out of the queue. False = no
+    /// slot is held.
     private func waitForDecodeSlot() async -> Bool {
-        while decoding >= max(1, maxDecodes) {
-            if stopped { return false }
-            try? await Task.sleep(for: .milliseconds(200))
+        guard !stopped, (try? await decodeSlots.wait()) != nil else { return false }
+        if stopped {
+            await decodeSlots.signal()
+            return false
         }
-        guard !stopped else { return false }
-        decoding += 1
         return true
     }
 
@@ -969,7 +997,7 @@ final class IssuesBackgroundJob: @MainActor MediaFileOperationJob, MediaFileOper
                 }
             case .waiting:
                 totals.stopped += 1
-            case .driveNotConnected, .missing, .changed, .volumeSilent, .notStored:
+            case .driveNotConnected, .missing, .changed, .volumeSilent, .notStored, .noStamp:
                 break
             }
         }
@@ -979,6 +1007,32 @@ final class IssuesBackgroundJob: @MainActor MediaFileOperationJob, MediaFileOper
 // MARK: - Start
 
 extension MediaFileOperationsCenter {
+    /// True while a background Issues pass is live (working or stopping).
+    var hasActiveIssuesBackground: Bool {
+        jobs.contains { $0.state.isActive && $0 is IssuesBackgroundJob }
+    }
+
+    /// How long the quit path waits for a stopped pass: the reads it cut get
+    /// SIGTERM, then SIGKILL after the process runner's kill grace (5 s; a
+    /// child that ignores SIGTERM), then the last batch is stored: 5 s + 3 s.
+    /// (IssuesBackgroundCodex417Tests holds it above the runner's grace.)
+    static let issuesBackgroundQuitDeadline: TimeInterval = 8
+
+    /// The quit path (Codex #417-6): stop a live background Issues pass (a
+    /// no-op after `stopAllForQuit()`), then wait, bounded, for it to unwind —
+    /// its cut reads reaped (the runner's SIGTERM → SIGKILL), its pending
+    /// answers stored (`conclude`). Returns nil when it settled, else what
+    /// was left, in words, to log.
+    func waitForIssuesBackgroundToSettle(deadline: TimeInterval) async -> String? {
+        for job in jobs where job.state.isActive && job is IssuesBackgroundJob { job.stopForQuit() }
+        let started = Date()
+        while hasActiveIssuesBackground, Date().timeIntervalSince(started) < deadline {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        let live = jobs.compactMap { $0.state.isActive ? $0 as? IssuesBackgroundJob : nil }
+        return live.isEmpty ? nil : live.map(\.quitLeftoverWords).joined(separator: "; ")
+    }
+
     /// Start the background Issues pass (the Analyze panel's "Issues" row,
     /// `AnalyzeCycler.issues`): every content without a current answer, over
     /// the whole catalog. One at a time — a second request is refused

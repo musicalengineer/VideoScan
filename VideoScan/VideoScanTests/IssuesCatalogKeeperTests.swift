@@ -281,7 +281,7 @@ struct IssuesCatalogKeeperTests {
         func structure(_ digest: String) -> DetectorRun.Outcome? {
             session.center.issueRuns.runs(for: digest).first { $0.detector == "structure" }?.outcome
         }
-        #expect(structure(d) == .failed(reason: "the stored result could not be read; it will be analyzed again"))
+        #expect(structure(d) == .failed(reason: "the stored result could not be read; eligible to be checked again (Analyze \u{25B8} Issues \u{25B8} Run now, or Check for Issues)"))
         #expect(scene.model.issueStore.needs("structure", currentVersion: StructureDetector.version, for: d))
         #expect(structure(other) == .failed(reason: "the stored result could not be read"), "failed three times at this version: no promise")
         #expect(!scene.model.issueStore.needs("structure", currentVersion: StructureDetector.version, for: other))

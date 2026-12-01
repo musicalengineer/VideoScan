@@ -98,7 +98,18 @@ final class SoundGradeResultStore: ObservableObject {
     /// "not graded — no sound track" — each ending " · track 1 of N" when
     /// the file holds several sound tracks (only the first is heard).
     nonisolated static func line(for report: SoundGradeReport) -> String {
-        report.quality.withTrackNote(gradeLine(report.quality))
+        report.quality.withTrackNote(gradeLine(report.quality) + preliminaryMark(report))
+    }
+
+    /// " (preliminary)" while the sound detector at this report's version has
+    /// not been declared checked — the Issues list's one predicate
+    /// (IssueDetectors.isPreliminary; Codex #417-9) — whenever the detector
+    /// MEASURED an answer: a grade, or "silent throughout" (Codex #420-8), as
+    /// the sound adapter decides. Nothing when nothing was measured.
+    nonisolated static func preliminaryMark(_ report: SoundGradeReport) -> String {
+        guard SoundIssueAdapter.run(report).outcome == .looked,
+              IssueDetectors.isPreliminary(detector: IssueDetectors.sound, version: report.analyzerVersion) else { return "" }
+        return " (preliminary)"
     }
 
     private nonisolated static func gradeLine(_ quality: SoundQualityReport) -> String {

@@ -67,8 +67,15 @@ public enum IssueDetectors {
     /// A run is checked when its version is at or under the declared one.
     public static func isPreliminary(_ run: DetectorRun,
                                      checkedThrough: [String: Int] = IssueDetectors.checkedThrough) -> Bool {
-        guard let declared = checkedThrough[run.detector] else { return true }
-        return run.version > declared
+        isPreliminary(detector: run.detector, version: run.version, checkedThrough: checkedThrough)
+    }
+
+    /// The same rule for a presentation that holds a detector's result but
+    /// not its run (the Sound Quality line holds the grade report).
+    public static func isPreliminary(detector: String, version: Int,
+                                     checkedThrough: [String: Int] = IssueDetectors.checkedThrough) -> Bool {
+        guard let declared = checkedThrough[detector] else { return true }
+        return version > declared
     }
 }
 

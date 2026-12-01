@@ -145,7 +145,7 @@ struct SoundGradeReview2TruthTests {
             || report.quality.facts.contains { $0.sentence.localizedCaseInsensitiveContains("track") }
         #expect(saysSo, "shown: \"\(line)\" — the clipped second track was never read and nothing says so")
         // The exact words, in all three places (the fix): the line, the tooltip, the log.
-        #expect(line == "A \u{2014} nothing found \u{00B7} track 1 of 2")
+        #expect(line == "A \u{2014} nothing found (preliminary) \u{00B7} track 1 of 2")
         #expect(help.contains("Also noted: Sound track 1 of 2 graded; the others were not listened to"))
         #expect(log.hasPrefix("check for issues: two.mov \u{2014} No issues found"
                               + " (noted: Sound track 1 of 2 graded; the others were not listened to) \u{00B7} sound A"))
@@ -440,7 +440,9 @@ struct SoundGradeReview2RealStopTests {
         let gate = MediaVolumeGate(root: "/Volumes/Test", label: "Test", semaphore: AsyncSemaphore(limit: 1))
         let store = SoundGradeResultStore(), runs = IssueRunStore()
         let second = J.file("never.mov", digest: SoundGradeFixture.digest(2))
-        let job = IssuesCheckJob(files: [file, second], store: runs, soundGrades: store, gatesFor: { _ in [gate] })
+        // The fixture's files carry no fingerprint stamp: the verb's own vouch would refuse them (Codex #417-1).
+        let job = IssuesCheckJob(files: [file, second], store: runs, soundGrades: store, gatesFor: { _ in [gate] },
+                                 vouch: J.vouched)
         job.start()
         await J.until("real progress arrives") { job.fraction > 0.01 }
         let children = Self.pids(matching: name)
