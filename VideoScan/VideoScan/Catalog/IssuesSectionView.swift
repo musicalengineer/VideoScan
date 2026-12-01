@@ -99,18 +99,18 @@ struct IssuesSectionModel: Equatable {
 
     /// What a record proven changed shows: that, and nothing of the old digest's list.
     static let fingerprintChanged = IssuesSectionModel(
-        headline: fingerprintChangedHeadline, worst: nil, isPreliminary: false, isChecked: false, rows: [], notes: [],
+        headline: fingerprintChangedHeadline,
         checkedLine: "Nothing is shown from the earlier fingerprint: these bytes have not been checked.")
 
-    private init(headline: String, worst: IssueSeverity?, isPreliminary: Bool, isChecked: Bool, rows: [Row],
-                 notes: [Row], checkedLine: String) {
+    /// A model with no list: only a headline and a last line.
+    private init(headline: String, checkedLine: String) {
         self.headline = headline
-        self.worst = worst
-        self.isPreliminary = isPreliminary
-        self.isChecked = isChecked
-        self.rows = rows
-        self.notes = notes
         self.checkedLine = checkedLine
+        worst = nil
+        isPreliminary = false
+        isChecked = false
+        rows = []
+        notes = []
     }
 
     /// The model for one record's display: the proven-changed words, else the
