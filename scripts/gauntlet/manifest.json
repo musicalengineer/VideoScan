@@ -41275,6 +41275,7 @@
       ],
       "tests": [
         "clean",
+        "cleanerButNotRecommended",
         "copyChoice",
         "currentCard",
         "flawedNoCleaner",
@@ -41285,6 +41286,7 @@
         "hundredThousand",
         "lookalikeIsNotACopy",
         "minorListed",
+        "noClaimWithoutThePass",
         "offlineCleaner",
         "orderAndCleaner",
         "policySwitch",
@@ -44146,7 +44148,7 @@
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         }
       ],
-      "expected_floor": 4443,
+      "expected_floor": 4445,
       "name": "unit",
       "package_expected_floor": 1405,
       "package_selectors": [
