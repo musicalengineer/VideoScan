@@ -639,3 +639,37 @@ struct ArchiveAngelIssuesCodex414Tests {
         #expect(result.picks.map(\.id) == [candidates[0].id], "never recommended through neither copy")
     }
 }
+
+// MARK: - Codex #415 (closing pass 4, 2026-11-30): the pin, red first
+
+@Suite("Issues standard — Codex #415 pin: 'a cleaner copy exists' is said only of a complete, cleaner witness")
+@MainActor
+struct ArchiveAngelIssuesCodex415Tests {
+
+    @Test("F1: an export whose sound check failed may win the copy order, but it is never called 'cleaner' nor counted so")
+    func incompleteWinnerIsNotCalledCleaner() {
+        let policy = AngelRecommendationPolicy.builtIn
+        let incomplete = F.standing([F.run([F.issue(.minor, F.minorA)]),
+                                     F.run(IssueDetectors.sound, outcome: .failed(reason: "the drive did not answer"))])
+        let fg = UUID()
+        var original = F.candidate("orig.mov", issues: F.flawedSignificant, footage: fg, rank: 0)
+        var export = F.candidate("export.mp4", issues: incomplete, footage: fg, rank: 1)
+        original.contentDigest = String(repeating: "a", count: 64)
+        export.contentDigest = String(repeating: "b", count: 64)
+        var cs = [original, export]
+        S.applySetPasses(&cs, policy: policy, archivedGroups: [], now: F.when)
+        var evidence: [UUID: ArchiveAngelEvidenceRecord] = [:]
+        for c in cs { evidence[c.id] = ArchiveAngelIssuesCodex412Tests.evidence(c, policy: policy) }
+        let verdicts = ArchiveAngelRecommendations.classify(cs, evidence: evidence, rules: policy.recommend, now: F.when).verdicts
+        #expect(!verdicts[0].lostToCleanerCopy, "\(verdicts[0].reasons)")
+        #expect(verdicts[0].reasons.allSatisfy { !$0.hasPrefix(ArchiveAngelRejection.cleanerCopyExists.rawValue) })
+        let batch = S.select(cs, count: 2, policy: policy, now: F.when, byClass: true)
+        #expect(batch.rejected[.cleanerCopyExists, default: 0] == 0, "\(batch.rejected)")
+        // A not-checked copy may win the order too (the brief's order) — never "cleaner" either.
+        var unchecked = export
+        unchecked.issues = .notChecked
+        var cs2 = [original, unchecked]
+        S.applySetPasses(&cs2, policy: policy, archivedGroups: [], now: F.when)
+        #expect(S.select(cs2, count: 2, policy: policy, now: F.when, byClass: true).rejected[.cleanerCopyExists, default: 0] == 0)
+    }
+}

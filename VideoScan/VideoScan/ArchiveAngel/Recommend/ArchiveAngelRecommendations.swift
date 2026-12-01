@@ -500,10 +500,13 @@ enum ArchiveAngelCopyChooser {
     /// Why `member` is "Another copy" of `kept`, in words. Rules v17: a
     /// significant or broken member that lost on issues (`lostOnIssues`: the
     /// kept copy sorts cleaner within one recording) reads "A cleaner copy of
-    /// this recording exists — <its filename>" (never a path). Pure.
+    /// this recording exists — <its filename>" (never a path) — but only when
+    /// the kept copy IS a cleaner witness: complete and strictly milder
+    /// (IssuesStanding.isCleaner; Codex #415 — a copy not checked, or whose
+    /// sound check failed, may win the order, never the word "cleaner"). Pure.
     static func anotherCopyReason(kept: ArchiveAngelCandidate, member: ArchiveAngelCandidate, footage: Bool,
                                   lostOnIssues: Bool) -> (reason: String, toCleanerCopy: Bool) {
-        if lostOnIssues, member.issues.isFlawed {
+        if lostOnIssues, kept.issues.isCleaner(than: member.issues) {
             return ("\(ArchiveAngelRejection.cleanerCopyExists.rawValue) — \(kept.filename)", true)
         }
         return (footage ? "Same footage as \(kept.filename) — that one is recommended"
