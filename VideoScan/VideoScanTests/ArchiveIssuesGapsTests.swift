@@ -124,10 +124,14 @@ struct ArchiveAngelPromoteIssuesTests {
         let opened = ArchiveAngelReviewRequest.fromDisk(cached).plan
         #expect(opened.entries[0].archiveAnyway == false)
         #expect(ArchiveAngelPromoter.acknowledgedFlawed(opened).isEmpty)
-        // Unreadable plan.json → the cached batch, never nothing.
+        // Codex #421 F1: plan.json unreadable → the cached batch, but with NO acknowledgement carried
+        // over (the tick may have been revoked since): Promote waits for a fresh one.
         var elsewhere = cached
         elsewhere.batchDir = sb.root.appendingPathComponent("missing").path
-        #expect(ArchiveAngelReviewRequest.fromDisk(elsewhere).plan.entries[0].archiveAnyway == true)
+        let fallback = ArchiveAngelReviewRequest.fromDisk(elsewhere).plan
+        #expect(fallback.entries.count == 1)
+        #expect(fallback.entries[0].archiveAnyway != true)
+        #expect(ArchiveAngelPromoter.acknowledgedFlawed(fallback).isEmpty)
     }
 
     @Test("ISOLATION: a batch written before the tick existed decodes 'not acknowledged'; the tick survives a save")
@@ -359,6 +363,7 @@ struct CopyFamilyIssuesTests {
                                 contentHash: "v1:c", derivedFrom: bID, audioVerifyStatus: "ok")
         c.issues = F.clean
         var d = Self.prores("d.mov", from: cID, issues: F.clean); d.contentHash = "v1:d"
+        d.volumeScore = 10   // Codex #421 F2: the descendant sits on the better drive
         let all = [a, b, c, d]
         func permutations(_ xs: [CopyFamilyInput]) -> [[CopyFamilyInput]] {
             xs.count <= 1 ? [xs] : xs.indices.flatMap { i -> [[CopyFamilyInput]] in
@@ -369,8 +374,7 @@ struct CopyFamilyIssuesTests {
         for order in permutations(all) {
             let r = CopyFamilyAssessor.assess(order)
             // Codex #420 F2: the earliest clean generation (B's encoding), never its H.264 descendant.
-            #expect(r.recommendedRepresentation?.instances.contains { $0.id == bID } == true,
-                    "\(order.map(\.filename)): \(r.summary)")
+            #expect(r.recommendedInstanceID == bID, "\(order.map(\.filename)): \(r.summary)")
         }
     }
 

@@ -346,6 +346,8 @@ enum CopyFamilyAssessor {
             Self.isRepairDerivative(m) ? m.derivedFrom : nil
         })
 
+        let byID = Dictionary(inputs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let generationOf: (CopyFamilyInput) -> Int = { generation(of: $0, in: byID) }
         var drafts = makeDrafts(inputs, referenceDuration: referenceDuration, anchors: repairAnchors)
         setAsideOnIssues(&drafts)
 
@@ -364,7 +366,7 @@ enum CopyFamilyAssessor {
                                       referenceDuration: referenceDuration)
             if let caution = assigned.caution { out.cautions.append(caution) }
             reps.append(makeRepresentation(d.sig, members: d.members, role: assigned.role, reason: assigned.reason,
-                                           anchors: repairAnchors))
+                                           anchors: repairAnchors, generation: generationOf))
         }
         reps.sort { a, b in
             if a.role.rank != b.role.rank { return a.role.rank < b.role.rank }
@@ -432,7 +434,8 @@ enum CopyFamilyAssessor {
     }
 
     static func makeRepresentation(_ sig: String, members: [CopyFamilyInput], role: CopyRole,
-                                   reason: String, anchors: Set<UUID> = []) -> CopyRepresentation {
+                                   reason: String, anchors: Set<UUID> = [],
+                                   generation: (CopyFamilyInput) -> Int = { _ in 0 }) -> CopyRepresentation {
         // Byte clusters by contentHash; rule 6 picks the instance.
         let instances = members.map { m in
             CopyInstance(id: m.id, fullPath: m.fullPath, filename: m.filename, sizeBytes: m.sizeBytes,
@@ -443,7 +446,7 @@ enum CopyFamilyAssessor {
         let rep = members[0]
         return CopyRepresentation(
             signature: sig, role: role, instances: instances,
-            recommendedInstanceID: recommendedInstance(members, anchors: anchors)?.id,
+            recommendedInstanceID: recommendedInstance(members, anchors: anchors, generation: generation)?.id,
             reason: reason,
             videoCodec: rep.videoCodec, audioCodec: rep.audioCodec, container: rep.container,
             resolution: rep.resolution, frameRate: rep.frameRate,
@@ -454,12 +457,14 @@ enum CopyFamilyAssessor {
     /// Rule 6 — among instances of ONE representation: online › not
     /// retired › not already an archive copy › the REPAIR ANCHOR (the copy
     /// the user's repairs were made from) › fewest and mildest issues (the
-    /// one standing, in the Angel's copy order) › verified audio › then, ONLY
+    /// one standing, in the Angel's copy order) › the earlier generation
+    /// (Show Copies only; the Angel's seam passes none) › verified audio › then, ONLY
     /// when every instance is proven byte-identical, drive reliability
     /// before human metadata — otherwise the copies may differ in content
     /// (left-channel-only twin, 2026-08-19), so EVIDENCE outranks the
     /// drive: human metadata › audio state › volume.
-    static func recommendedInstance(_ members: [CopyFamilyInput], anchors: Set<UUID> = []) -> CopyFamilyInput? {
+    static func recommendedInstance(_ members: [CopyFamilyInput], anchors: Set<UUID> = [],
+                                    generation: (CopyFamilyInput) -> Int = { _ in 0 }) -> CopyFamilyInput? {
         let provenIdentical = provenByteIdentical(members)
         return members.max { a, b in
             if a.isReachable != b.isReachable { return !a.isReachable }
@@ -472,6 +477,10 @@ enum CopyFamilyAssessor {
             // A total order on one key, so the answer never depends on the
             // order the copies arrive in (Codex #418 F4).
             if a.issues.sortKey != b.issues.sortKey { return a.issues.sortKey > b.issues.sortKey }
+            // An earlier generation over a copy made from it (rule 2, per
+            // record — Codex #421 F2: two generations can share an encoding).
+            let ga = generation(a), gb = generation(b)
+            if ga != gb { return ga > gb }
             // Only a stored "ok" counts ("unverified" — withdrawn, #518 — and
             // anything unreadable are never verified; StoredAudioStatus).
             let aAudio = StoredAudioStatus(a.audioVerifyStatus).isVerifiedOK
@@ -598,7 +607,8 @@ extension CopyFamilyAssessor {
             let everyMemberDerived = members.allSatisfy { $0.derivedFrom != nil }
             // The standing of the copy this representation would OFFER
             // (Codex #418 F7) — never a better twin's that is not offered.
-            let offered = recommendedInstance(members, anchors: anchors)?.issues ?? .unknown
+            let offered = recommendedInstance(members, anchors: anchors,
+                                              generation: { generation(of: $0, in: byID) })?.issues ?? .unknown
             var draft = Draft(sig: sig, members: members, cls: cls, unreadable: unreadable,
                               durationOff: durationOff, issues: offered, derivedFromSig: lineage.derivedSig,
                               hasExternalLineage: lineage.external && everyMemberDerived)

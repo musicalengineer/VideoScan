@@ -16,10 +16,17 @@ struct ArchiveAngelReviewRequest: Identifiable {
     let plan: ArchiveAngelPlan
 
     /// THE way to open Review: on the batch's plan.json, the one truth every
-    /// view saves its edits to (Codex #420 F1) — `cached` only when it
-    /// cannot be read. One small JSON file, read on the click.
+    /// view saves its edits to (Codex #420 F1). When it cannot be read, the
+    /// cached batch — WITHOUT any "Archive anyway" tick, which may have been
+    /// revoked since (Codex #421 F1): a flawed row asks again. One small
+    /// JSON file, read on the click.
     static func fromDisk(_ cached: ArchiveAngelPlan) -> ArchiveAngelReviewRequest {
-        ArchiveAngelReviewRequest(plan: (try? ArchiveAngelPlanStore.load(batchDir: cached.batchDir)) ?? cached)
+        if let onDisk = try? ArchiveAngelPlanStore.load(batchDir: cached.batchDir) {
+            return ArchiveAngelReviewRequest(plan: onDisk)
+        }
+        var fallback = cached
+        for i in fallback.entries.indices { fallback.entries[i].archiveAnyway = nil }
+        return ArchiveAngelReviewRequest(plan: fallback)
     }
 }
 
