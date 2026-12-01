@@ -503,3 +503,78 @@ struct ArchiveAngelIssuesCodex411Tests {
         #expect(classify(clean) == [.notNow], "issues never promote a clean file")
     }
 }
+
+// MARK: - Codex #412 (closing pass, 2026-11-30): the pins, red first
+
+@Suite("Issues standard — Codex #412 pins: the cleaner copy as it is really scored; Prepare's live group; mixed components")
+@MainActor
+struct ArchiveAngelIssuesCodex412Tests {
+
+    let policy = AngelRecommendationPolicy.builtIn
+
+    private func classify(_ cs: [ArchiveAngelCandidate]) -> [ArchiveAngelRecommendationClass] {
+        var evidence: [UUID: ArchiveAngelEvidenceRecord] = [:]
+        for c in cs { evidence[c.id] = Self.evidence(c, policy: policy) }
+        return ArchiveAngelRecommendations.classify(cs, evidence: evidence, rules: policy.recommend, now: F.when).verdicts.map(\.kind)
+    }
+
+    static func evidence(_ c: ArchiveAngelCandidate, policy: AngelRecommendationPolicy) -> ArchiveAngelEvidenceRecord {
+        switch S.verdict(c, policy: policy, now: F.when) {
+        case .eligible(let score, let lines):
+            return .init(score: score, lines: lines, rejection: nil, useCount: 0, lastUsed: nil, computedAt: F.when,
+                         bands: policy.grades)
+        case .rejected(let r):
+            return .init(score: 0, lines: [], rejection: r, useCount: 0, lastUsed: nil, computedAt: F.when)
+        }
+    }
+
+    @Test("F1: the cleaner copy is judged as it is really scored — a skip that makes it Not now never lets it displace the flawed original")
+    func attentionCounts() {
+        let fg = UUID()
+        var skipped = ArchiveAngelAttention.none
+        skipped.note(.angelProposed, at: F.when.addingTimeInterval(-2 * 86_400))
+        skipped.note(.angelSkipped, at: F.when.addingTimeInterval(-86_400))
+        var export = F.candidate("export.mp4", issues: .none, footage: fg, rank: 1, stars: 0)
+        export.durationSeconds = 3_600
+        export.attention = skipped
+        var cs = [F.candidate("orig.mov", issues: F.flawedSignificant, footage: fg, rank: 0), export]
+        S.markCleanerCopies(&cs, policy: policy, now: F.when)
+        #expect(cs[0].cleanerCopy?.recommended != true, "\(String(describing: cs[0].cleanerCopy))")
+        #expect(classify(cs) == [.worthALook, .notNow])
+    }
+
+    @Test("F2: Prepare's live group re-decision keeps one standing per content — a clean-looking byte twin marked Keep is never Ready for flawed bytes")
+    func liveGroupKeepsTheContentStanding() throws {
+        let g = UUID(), digest = String(repeating: "c", count: 64)
+        var flawed = F.candidate("a.mov", issues: F.flawedSignificant, group: g)
+        var twin = F.candidate("b.mov", issues: .none, group: g)
+        flawed.contentDigest = digest
+        twin.contentDigest = digest
+        twin.duplicateDisposition = .keep
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("angel-issues-412-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = ArchiveAngelEvidenceStore(directory: dir)
+        var records: [UUID: ArchiveAngelEvidenceRecord] = [:]
+        for c in [flawed, twin] { records[c.id] = Self.evidence(c, policy: policy) }
+        store.replace(with: ArchiveAngelEvidenceFile(computedAt: F.when, complete: true, considered: 2, eligible: 2, records: records))
+        let byID = [flawed.id: flawed, twin.id: twin]
+        let group = ArchiveAngelJob.liveGroupChoice(members: [flawed.id, twin.id], anchor: twin.id, store: store, policy: policy,
+                                                    now: F.when, excluding: [], project: { byID[$0] })
+        let choice = try #require(group.choice)
+        #expect(choice.candidate.issues.isFlawed, "the chosen copy carries its content's standing")
+        #expect(choice.kind == .worthALook)
+    }
+
+    @Test("F3: a footage pair joined to an unrelated lookalike by name never yields to it on issues")
+    func mixedComponentDoesNotCompeteOnIssues() {
+        let fg = UUID()
+        var a = F.candidate("00000.MTS", issues: F.flawedSignificant, footage: fg, rank: 0)
+        a.starRating = 3
+        let b = F.candidate("export.mp4", issues: F.flawedSignificant, footage: fg, rank: 1)
+        let c = F.candidate("00000.MTS", issues: .none, stars: 2)
+        var cs = [a, b, c]
+        S.markCleanerCopies(&cs, policy: policy, now: F.when)
+        #expect(cs[0].cleanerCopy == nil, "C is no relative of A")
+        #expect(classify(cs)[0] == .worthALook)
+    }
+}

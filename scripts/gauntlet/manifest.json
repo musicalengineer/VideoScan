@@ -41272,9 +41272,11 @@
         "ArchiveReadinessIssuesStandingTests",
         "ArchiveAngelIssuesRulingTests",
         "ArchiveAngelIssuesScaleTests",
-        "ArchiveAngelIssuesCodex411Tests"
+        "ArchiveAngelIssuesCodex411Tests",
+        "ArchiveAngelIssuesCodex412Tests"
       ],
       "tests": [
+        "attentionCounts",
         "clean",
         "cleanerButNotRecommended",
         "copyChoice",
@@ -41286,9 +41288,11 @@
         "footageCopyChoice",
         "hundredThousand",
         "incompleteAnswerIsNoWitness",
+        "liveGroupKeepsTheContentStanding",
         "lookalikeIsNotACopy",
         "lookalikesDoNotCompeteOnIssues",
         "minorListed",
+        "mixedComponentDoesNotCompeteOnIssues",
         "noClaimWithoutThePass",
         "offlineCleaner",
         "orderAndCleaner",
@@ -44153,7 +44157,7 @@
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         }
       ],
-      "expected_floor": 4449,
+      "expected_floor": 4452,
       "name": "unit",
       "package_expected_floor": 1405,
       "package_selectors": [
@@ -45052,7 +45056,8 @@
         "VideoScanTests/ArchiveAngelIssuesScaleTests",
         "VideoScanTests/ArchiveIssuesStandardSensorTests",
         "VideoScanTests/PromoteIssuesTests",
-        "VideoScanTests/ArchiveAngelIssuesCodex411Tests"
+        "VideoScanTests/ArchiveAngelIssuesCodex411Tests",
+        "VideoScanTests/ArchiveAngelIssuesCodex412Tests"
       ]
     },
     {

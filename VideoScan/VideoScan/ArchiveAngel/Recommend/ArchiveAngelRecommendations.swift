@@ -361,8 +361,6 @@ enum ArchiveAngelCopyChooser {
     /// The recording key for `c` under `collapseBy`, or nil (never collapses).
     /// Recording keys from a footage group start with this.
     static let footagePrefix = "footage:"
-    /// Recording keys from a name and a length (a guess, not a grouping) start with this.
-    static let nameKeyPrefix = "name:"
 
     static func key(_ c: ArchiveAngelCandidate, collapseBy: [String]) -> String? {
         keys(c, collapseBy: collapseBy).first
@@ -477,13 +475,25 @@ enum ArchiveAngelCopyChooser {
         return first
     }
 
-    /// Rules v17: the issue order of one component's members. Codex #411
-    /// F4: issues order only copies of ONE recording (a footage or
-    /// duplicate group) — a component of name-and-length lookalikes alone is
-    /// left in its old order (every member 0). A component's key is its
-    /// smallest: "footage:" < "group:" < "name:". Pure.
-    static func issueOrder(componentKey k: String, _ candidates: [ArchiveAngelCandidate]) -> (Int) -> Int {
-        guard !k.hasPrefix(nameKeyPrefix) else { return { _ in 0 } }
+    /// Rules v17: which RECORDING each candidate index belongs to — its
+    /// component under the footage (Likely+) and duplicate groups ONLY, the
+    /// groupings that say "the same recording" (never name and length). Pure.
+    static func recordings(_ indices: [Int], _ candidates: [ArchiveAngelCandidate]) -> [Int: String] {
+        let comps = components(indices.map { keys(candidates[$0], collapseBy: ArchiveAngelScorer.cleanerCopyGroupings) })
+        var out: [Int: String] = [:]
+        for (n, i) in indices.enumerated() { if let key = comps[n]?.key { out[i] = key } }
+        return out
+    }
+
+    /// Rules v17: the issue order of one collapsed component's members.
+    /// Issues order only copies of ONE recording: every member in the same
+    /// footage / duplicate component (Codex #411 F4, #412 F3 — a name and a
+    /// length can join unrelated files to a footage pair). Otherwise every
+    /// member is 0: the old order stands. Pure.
+    static func issueOrder(members: [Int], recordings: [Int: String],
+                           _ candidates: [ArchiveAngelCandidate]) -> (Int) -> Int {
+        let first = members.first.flatMap { recordings[$0] }
+        guard first != nil, members.allSatisfy({ recordings[$0] == first }) else { return { _ in 0 } }
         return { ArchiveAngelScorer.issueKey(candidates[$0]) }
     }
 
@@ -586,6 +596,7 @@ enum ArchiveAngelRecommendations {
         let eligible = verdicts.indices.filter { collapsing.contains(verdicts[$0].kind) }
         let comps = ArchiveAngelCopyChooser.components(
             eligible.map { ArchiveAngelCopyChooser.keys(candidates[$0], collapseBy: rules.copies.collapseBy) })
+        let recordings = ArchiveAngelCopyChooser.recordings(eligible, candidates)
         var groups: [String: [Int]] = [:]
         var groupOrder: [String] = []
         var footageGroups: Set<String> = []
@@ -602,7 +613,7 @@ enum ArchiveAngelRecommendations {
                     members, prefer: rules.copies.prefer,
                     isKeeper: { candidates[$0].duplicateDisposition == .keep },
                     footageRank: { footage ? candidates[$0].footageRank : nil },
-                    issueKey: ArchiveAngelCopyChooser.issueOrder(componentKey: k, candidates),
+                    issueKey: ArchiveAngelCopyChooser.issueOrder(members: members, recordings: recordings, candidates),
                     isBetter: byOrder) else { continue }
             for m in members {
                 verdicts[m].copyKey = k

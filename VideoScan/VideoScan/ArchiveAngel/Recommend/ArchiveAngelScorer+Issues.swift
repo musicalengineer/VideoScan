@@ -131,13 +131,13 @@ extension ArchiveAngelScorer {
     /// `volumeOffline` excludes it (junk, an extra copy, archived, too
     /// short…). `recommended`: the ONE classifier (ArchiveAngelRecommendations
     /// .verdict, steps 1–4) puts it in a recommended class, judged as if its
-    /// drive were connected. Its own issues floor and the attention memory
-    /// are left out: a file the person passed on is still the cleaner copy.
-    /// Pure.
+    /// drive were connected and otherwise exactly as it is scored — the
+    /// person's skips included (Codex #412 F1: a skip that makes it Not now,
+    /// or Resting, means the recording would be recommended through neither
+    /// copy). Pure.
     static func asCleanerCopy(_ c: ArchiveAngelCandidate, policy p: AngelRecommendationPolicy,
                               now: Date) -> ArchiveAngelCleanerCopy? {
         var probe = c
-        probe.attention = .none
         probe.cleanerCopy = nil
         let online = probe.volumeOnline
         probe.volumeOnline = true
