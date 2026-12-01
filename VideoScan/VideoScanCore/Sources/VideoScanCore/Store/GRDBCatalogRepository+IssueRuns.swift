@@ -86,16 +86,17 @@ extension GRDBTransaction: CatalogIssueRunWriting {
             IssueRunNeed.Stored(version: $0[0], outcome: $0[1], attempts: $0[2])
         }
         // The one replacement rule (IssueRunNeed.replacement). Whether the
-        // stored row can be READ is asked only when it decides — a failed
-        // run over a same-version row whose column says it did not fail.
-        var storedFailed = stored?.failed ?? false
-        let newFailed = columns.outcome == "failed"
-        if let stored, newFailed, !storedFailed, stored.version == columns.detectorVersion {
+        // stored row can be READ is asked only when it decides — a run that
+        // says less than a same-version row's outcome column (an unreadable
+        // row says nothing: `.failed`).
+        var storedStanding = stored.map { IssueRunNeed.Standing(outcomeState: $0.outcome, detector: columns.detector) } ?? .failed
+        let newStanding = IssueRunNeed.Standing(outcomeState: columns.outcome, detector: columns.detector)
+        if let stored, newStanding < storedStanding, stored.version == columns.detectorVersion {
             let held = try issueRuns(digest: columns.digest).first { $0.detector == columns.detector }
-            storedFailed = held?.decoded(using: JSONDecoder()).readable != true
+            if held?.decoded(using: JSONDecoder()).readable != true { storedStanding = .failed }
         }
-        switch IssueRunNeed.replacement(storedVersion: stored?.version, storedFailed: storedFailed,
-                                        newVersion: columns.detectorVersion, newFailed: newFailed) {
+        switch IssueRunNeed.replacement(storedVersion: stored?.version, stored: storedStanding,
+                                        newVersion: columns.detectorVersion, new: newStanding) {
         case .olderVersion: return .olderVersion(stored: stored?.version ?? columns.detectorVersion)
         case .keepEarlier: return .keptEarlier
         case .store: break

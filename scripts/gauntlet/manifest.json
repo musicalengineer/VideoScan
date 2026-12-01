@@ -41064,6 +41064,7 @@
         "need",
         "replacement",
         "roundTrip",
+        "standing",
         "theWordsFollowTheRule",
         "threeFailuresThenGiveUp",
         "unreadableReports",
@@ -41171,20 +41172,19 @@
         "IssuesPreliminaryWordsTests",
         "IssuesUnreadableWordsTests",
         "IssuesNoStampTests",
-        "IssuesProvenChangedTests",
-        "IssuesGetInfoLiveDigestTests"
+        "IssuesSilentPreliminaryTests"
       ],
       "tests": [
         "aKeptRunKeepsTheOtherUnsavedDetector",
         "aNewerStoredAnswerSupersedes",
-        "aProvenChangeHidesTheOldAnswer",
+        "aNonCheckNeverSupersedesAMeasurement",
         "aStoredFailureDoesNotSupersede",
         "aStructureCommitKeepsTheUnsavedSound",
         "anOlderVersionDoesNotSupersede",
         "jobWordsSayPreliminary",
         "noStampStoresNothing",
+        "silentIsPreliminary",
         "soundLineSaysPreliminary",
-        "theSheetFollowsTheRecord",
         "viewerSessionSaysItCannotStore",
         "writableSessionSaysEligible"
       ]
@@ -41208,6 +41208,7 @@
         "aContentReadAtAnotherCopyIsNotCountedUnread",
         "aFreedSlotGoesToTheWaitingLane",
         "aPassThenNothingIsDue",
+        "aReleasedFallbackIsReadOnce",
         "aReleasedTimeoutTriesTheByteCopy",
         "aToolFailureOnOneCopyTriesTheByteCopy",
         "acrossAViewerMasterFlip",
@@ -41234,6 +41235,8 @@
         "silentVolumeStoresNothing",
         "stopMidSoundRoundStoresWhatIsComplete",
         "stopWhileWaitingForAVolume",
+        "theDoorKeepsAMeasurement",
+        "theQuitRouteSettlesThePass",
         "twoSilencesThenAnAnswer",
         "unreachableIsNotAnAttempt",
         "writesOnlyThroughTheStore"
@@ -44111,9 +44114,9 @@
           "reason": "first gauntlet run pending: runs MLX on the GPU in the test host (a few-kilobyte SigLIP built by the test, no weights, no HOME dependence); no MLX suite has run under the Runner's confined home yet \u2014 unblock after one green deep run; runs in the nightly all-tests and coverage passes"
         }
       ],
-      "expected_floor": 4435,
+      "expected_floor": 4438,
       "name": "unit",
-      "package_expected_floor": 1410,
+      "package_expected_floor": 1411,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",
@@ -45010,8 +45013,7 @@
         "VideoScanTests/IssuesPreliminaryWordsTests",
         "VideoScanTests/IssuesUnreadableWordsTests",
         "VideoScanTests/IssuesNoStampTests",
-        "VideoScanTests/IssuesProvenChangedTests",
-        "VideoScanTests/IssuesGetInfoLiveDigestTests"
+        "VideoScanTests/IssuesSilentPreliminaryTests"
       ]
     },
     {

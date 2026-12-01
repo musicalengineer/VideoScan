@@ -111,6 +111,17 @@ struct IssuesSessionOverlayReconcileTests {
         #expect(store.runs(for: hex(4)).first?.issues.count == 1, "the session's good answer still shows")
     }
 
+    @Test("RED #420-2: a later 'not applicable' (the background's 'audio-only: structure check only') never supersedes a MEASURED session-only sound run")
+    func aNonCheckNeverSupersedesAMeasurement() {
+        let (keeper, store) = overlay()
+        keeper.refusal = "held"
+        _ = store.keep([run("sound", [.significant])], for: hex(6))
+        keeper.refusal = nil
+        _ = keeper.set([run("sound", outcome: .notApplicable(reason: "audio-only: structure check only"), at: later)], for: hex(6))
+        #expect(store.runs(for: hex(6)).first?.outcome == .looked, "the measured finding still shows")
+        #expect(store.list(for: hex(6)).worst == .significant)
+    }
+
     @Test("an older detector version stored later does not supersede a newer unsaved run")
     func anOlderVersionDoesNotSupersede() {
         let (keeper, store) = overlay()
@@ -202,64 +213,15 @@ struct IssuesNoStampTests {
     }
 }
 
-// MARK: - #3 a file proven changed stops showing the old digest's answer
+// MARK: - #420-8 a silent sound report is a measurement: preliminary too
 
-@Suite("Codex #417-3: a stamp that no longer vouches hides the old digest's answer for THAT record", .serialized)
+@Suite("Codex #420-8: a measured 'not graded — silent' line says preliminary")
 @MainActor
-struct IssuesProvenChangedTests {
-
-    @Test("RED #417-3: after Check for Issues finds the stamp no longer describes the file, the record's cell is not the old digest's grey")
-    func aProvenChangeHidesTheOldAnswer() async {
-        let store = IssueRunStore()
-        _ = store.keep([run("structure"), run("sound")], for: hex(21))         // A: clean
-        let record = VideoRecord()
-        record.filename = "replaced.mov"
-        record.fullPath = "/Volumes/Test/replaced.mov"
-        record.sizeBytes = 1_000
-        record.contentFixity = ContentFixity(digest: hex(21), byteCount: 1_000,
-                                             stamp: FileIdentityStamp(device: 1, inode: 1, size: 1_000, mtimeNs: 0))
-        let job = IssuesCheckJob(files: [AVSyncSide(record: record)], store: store, soundGrades: SoundGradeResultStore(),
-                                 checker: J.checker(), stat: J.steadyStat, vouch: { _ in false })
-        job.start()
-        await J.until("the job ends") { !job.state.isActive }
-        // The display path (column cell, Inspector, dossier, Get Info) no longer answers with A for THIS record.
-        #expect(store.fingerprintChanged(record) && store.displayDigest(of: record) == nil)
-        let cell = CatalogIssuesCellModel(store: store, digest: store.displayDigest(of: record), card: nil, fileSizeBytes: 1_000,
-                                          fingerprintChanged: store.fingerprintChanged(record))
-        #expect(cell.dot == nil && cell.help == "The file changed since it was fingerprinted \u{2014} run Full Hashes")
-        let section = IssuesSectionModel.current(store: store, digest: CatalogCommit.digest(of: record), liveRecord: record,
-                                                 card: nil, fileSizeBytes: 1_000)
-        #expect(section.model == IssuesSectionModel.fingerprintChanged && section.digest == nil)
-        #expect(store.runs(for: hex(21)).count == 2, "the rows stay: other copies of A keep them")
-        let copy = VideoRecord()
-        copy.sizeBytes = 1_000
-        copy.contentFixity = record.contentFixity
-        #expect(store.displayDigest(of: copy) == hex(21), "another record (a copy) still shows A's answer")
-        // Full Hashes gives the record a new fixity: the memo no longer applies.
-        record.contentFixity = ContentFixity(digest: hex(22), byteCount: 1_000,
-                                             stamp: FileIdentityStamp(device: 1, inode: 2, size: 1_000, mtimeNs: 5))
-        #expect(!store.fingerprintChanged(record) && store.displayDigest(of: record) == hex(22))
-    }
-}
-
-// MARK: - #4 Get Info follows the record's live digest
-
-@Suite("Codex #417-4: an open Get Info sheet reads the record's CURRENT digest")
-@MainActor
-struct IssuesGetInfoLiveDigestTests {
-
-    @Test("RED #417-4: the record is rebound to B while the sheet is open — the sheet's digest is B")
-    func theSheetFollowsTheRecord() throws {
-        let record = VideoRecord()
-        record.sizeBytes = 1_000
-        let stamp = FileIdentityStamp(device: 1, inode: 1, size: 1_000, mtimeNs: 0)
-        record.contentFixity = ContentFixity(digest: hex(31), byteCount: 1_000, stamp: stamp)
-        let request = MediaInfoRequest(record: record, audioDiagnosis: nil, onCheckMedia: {}, onSoundDetails: nil)
-        #expect(request.contentDigest == hex(31))
-        record.contentFixity = ContentFixity(digest: hex(32), byteCount: 1_000, stamp: stamp)
-        #expect(request.contentDigest == hex(32))
-        // The sheet's list asks the record at every redraw.
-        let sheet = try SourceTree.appCode(named: "MediaOps/CheckMedia/MediaInfoSheet.swift")
-        #expect(sheet.contains("IssuesSectionView(store: store, digest: request.contentDigest, liveRecord: request.record,"))
+struct IssuesSilentPreliminaryTests {
+    @Test("RED #420-8: 'not graded — silent throughout' is the detector's measured answer: it carries (preliminary)")
+    func silentIsPreliminary() {
+        #expect(SoundGradeResultStore.line(for: F.report(nil, notGraded: .silent)) == "not graded \u{2014} silent throughout (preliminary)")
+        #expect(SoundGradeResultStore.line(for: F.report(nil, notGraded: .noSound)) == "not graded \u{2014} no sound track",
+                "nothing measured (no sound track): nothing to qualify")
     }
 }

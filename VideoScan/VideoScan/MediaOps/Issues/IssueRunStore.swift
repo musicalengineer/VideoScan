@@ -68,24 +68,6 @@
 // MEMORY: one entry per checked content (a 64-character key and an Int,
 // ≈ 150 bytes) ⇒ ≈ 15 MB at 100,000 contents.
 //
-// A FILE PROVEN CHANGED (Codex #417-3): the app has ONE rule for whether a
-// record's whole-file digest still names its file — the persistent digest
-// policy, `ContentFixity.describesFileNow`, asked against a fresh stamp — and
-// it keeps no stored "stale" flag (a rescan drops a fixity that fails it;
-// Full Hashes replaces it). When the Issues verb or pass asks that rule and
-// it says NO for a record, the store remembers that answer for THAT record
-// and THAT fixity (`fingerprintChanged`), for the session only; nothing is
-// written and no row is touched (other copies of the old digest keep their
-// answers). The Issues displays then treat the record as having no digest —
-// the existing "no whole-file fingerprint" path — with words saying the file
-// changed since it was fingerprinted. A new fixity (Full Hashes) is another
-// key, so the memo no longer applies. MEMORY: one entry a record proven
-// changed (a UUID and a ContentFixity, ≈ 250 bytes), FIFO-capped at
-// `changedCap` (10,000) ⇒ ≤ 2.5 MB. The Catalog column's SORT still reads the
-// shared board by digest (a per-comparison record lookup would cost the
-// 100k-row sort budget); its cell, the Inspector, the dossier and Get Info
-// do not show the old answer.
-//
 // (For Rick: `IssueRunStore` ≈ a thin model object holding a pointer to the
 // abstract keeper plus a small std::map of "could not be saved" results and
 // a change signal SwiftUI subscribes to.)
@@ -110,9 +92,14 @@ final class SessionIssueRuns: IssueRunStoring {
 
     var count: Int { byDigest.count }
 
-    private static func failed(_ run: DetectorRun) -> Bool {
-        if case .failed = run.outcome { return true }
-        return false
+    private static func standing(_ run: DetectorRun) -> IssueRunNeed.Standing {
+        IssueRunNeed.Standing(outcomeState: run.outcome.state, detector: run.detector)
+    }
+
+    /// The one replacement rule (Core), for a run held here (`earlier`) and a new one.
+    static func replaces(_ new: DetectorRun, _ earlier: DetectorRun?) -> Bool {
+        IssueRunNeed.replacement(storedVersion: earlier?.version, stored: earlier.map(standing) ?? .failed,
+                                 newVersion: new.version, new: standing(new)) == .store
     }
 
     func runs(for digest: String) -> [DetectorRun] {
@@ -130,9 +117,7 @@ final class SessionIssueRuns: IssueRunStoring {
         for run in runs {
             // The one replacement rule (Core): a check that could not finish does not erase a good answer
             // of the same version about the same bytes; an older detector's run does not replace a newer one.
-            let earlier = held[run.detector]
-            guard IssueRunNeed.replacement(storedVersion: earlier?.version, storedFailed: earlier.map(Self.failed) ?? false,
-                                           newVersion: run.version, newFailed: Self.failed(run)) == .store else { continue }
+            guard Self.replaces(run, held[run.detector]) else { continue }
             held[run.detector] = run
         }
         byDigest[digest] = held
@@ -157,9 +142,7 @@ final class SessionIssueRuns: IssueRunStoring {
         var held: [String: DetectorRun] = [:]
         for run in stored { held[run.detector] = run }
         for run in own {
-            let earlier = held[run.detector]
-            guard IssueRunNeed.replacement(storedVersion: earlier?.version, storedFailed: earlier.map(failed) ?? false,
-                                           newVersion: run.version, newFailed: failed(run)) == .store else { continue }
+            guard replaces(run, held[run.detector]) else { continue }
             held[run.detector] = run
         }
         return held.values.sorted { $0.detector < $1.detector }
@@ -169,18 +152,17 @@ final class SessionIssueRuns: IssueRunStoring {
     var digests: [String] { order }
 
     /// Whether a STORED run makes this session's own run of the same
-    /// detector unnecessary (Codex #417-2): the one replacement rule would
-    /// not let the own run replace it (a newer detector version is stored,
-    /// or the own run failed and a good answer of that version is stored),
-    /// or the stored run is an answer at least as good — not a failure
-    /// unless the own run failed too — of the same version, measured at the
-    /// same moment or later. A stored FAILURE never supersedes a good answer
-    /// this session holds. Pure.
+    /// detector unnecessary (Codex #417-2, #420-2) — the SAME rule the merge
+    /// and the catalog door use: the own run is kept exactly when it would
+    /// replace the stored one (`replaces`), and between two runs of equal
+    /// standing and version, when it is the newer. So a stored failure or a
+    /// "not applicable / not checked" never erases a measurement this
+    /// session made, and a newer stored answer as good as the own one does.
+    /// Pure.
     static func supersedes(stored: DetectorRun, own: DetectorRun) -> Bool {
-        let rule = IssueRunNeed.replacement(storedVersion: stored.version, storedFailed: failed(stored),
-                                            newVersion: own.version, newFailed: failed(own))
-        if rule != .store { return true }
-        return stored.version == own.version && stored.analyzedAt >= own.analyzedAt && (!failed(stored) || failed(own))
+        guard replaces(own, stored) else { return true }
+        let equal = stored.version == own.version && standing(stored) == standing(own)
+        return equal && stored.analyzedAt >= own.analyzedAt
     }
 
     /// Drop, detector by detector, only the runs held for `digest` that a
@@ -219,10 +201,6 @@ final class IssueRunStore: ObservableObject {
 
     /// Bumped on every write, and when the keeper's rows change, so observers re-render.
     @Published private(set) var revision = 0
-    /// Record → the fixity the persistent digest policy said NO to, this session (Codex #417-3).
-    private var fingerprintChangedFor: [UUID: ContentFixity] = [:]
-    private var fingerprintChangedOrder: [UUID] = []
-    static let changedCap = 10_000
     private var keeper: any IssueRunStoring
     /// Runs the keeper refused, this session only (FIFO-capped like any session keeper).
     private let unsaved = SessionIssueRuns()
@@ -361,37 +339,6 @@ final class IssueRunStore: ObservableObject {
             refreshSortKey(key)
         }
         return .kept
-    }
-
-    // MARK: A file proven changed (Codex #417-3)
-
-    /// The Issues verb or pass asked `ContentFixity.describesFileNow` for this
-    /// record and it said no: from now on this record's Issues displays do
-    /// not show the answer kept for `fixity`'s digest. Writes nothing.
-    func noteFingerprintNoLongerDescribes(recordID: UUID, fixity: ContentFixity) {
-        if fingerprintChangedFor.updateValue(fixity, forKey: recordID) == nil {
-            fingerprintChangedOrder.append(recordID)
-            if fingerprintChangedOrder.count > Self.changedCap {
-                let excess = fingerprintChangedOrder.count - Self.changedCap
-                for evicted in fingerprintChangedOrder.prefix(excess) { fingerprintChangedFor[evicted] = nil }
-                fingerprintChangedOrder.removeFirst(excess)
-            }
-        }
-        revision &+= 1
-    }
-
-    /// True when this record's CURRENT fixity is one the digest policy was
-    /// seen to refuse. O(1). A record rehashed since has another fixity: false.
-    func fingerprintChanged(_ record: VideoRecord) -> Bool {
-        guard let judged = fingerprintChangedFor[record.id] else { return false }
-        return judged == record.contentFixity
-    }
-
-    /// The digest the Issues displays look a record up by: the one rule
-    /// (`CatalogCommit.digest`), or nil when that digest was proven not to
-    /// name the file any more. O(1).
-    func displayDigest(of record: VideoRecord) -> String? {
-        fingerprintChanged(record) ? nil : CatalogCommit.digest(of: record)
     }
 
     /// `keep`, for callers that only ask whether the check now shows.

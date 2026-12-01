@@ -178,9 +178,6 @@ final class IssuesBackgroundJob: @MainActor MediaFileOperationJob, MediaFileOper
     var progressLogSeconds: TimeInterval = 60
     /// The one sink: console + catalog.log, videoscan.log.
     var note: @MainActor (String) -> Void = { _ in }
-    /// The digest policy said a copy's stamp no longer describes its file
-    /// (Codex #417-3): the views' store is told, for that record (wired at start).
-    var fingerprintChanged: @MainActor (UUID, ContentFixity) -> Void = { _, _ in }
 
     @Published private(set) var totals = IssuesBackgroundTotals()
     @Published private(set) var lanes: [Lane] = []
@@ -483,7 +480,7 @@ final class IssuesBackgroundJob: @MainActor MediaFileOperationJob, MediaFileOper
                     group.addTask { await self.runLane(root: root, work: laneWork, round: round) }
                 }
             }
-            work = requeue
+            work = Self.eachOnce(requeue)
         }
         requeue = []
     }
@@ -512,6 +509,10 @@ final class IssuesBackgroundJob: @MainActor MediaFileOperationJob, MediaFileOper
     /// (the volume was left, or the job stopped).
     private func readOne(_ index: Int, root: String, round: Round, rest: ArraySlice<Int>) async -> Bool {
         guard let file = chosen[index] else { return true }
+        // Moved to another copy since this group's list was made (a held answer released and sent through the
+        // copy fallback): the follow-up group reads it there — reading it here too would decode it twice
+        // (Codex #420-7).
+        if requeue.contains(index) { return true }
         // Settled since the round's list was made (a held header answer released meanwhile).
         if round == .sound, soundSettled.contains(index) {
             markDone(index)
@@ -538,9 +539,6 @@ final class IssuesBackgroundJob: @MainActor MediaFileOperationJob, MediaFileOper
     /// copy's (another copy, or counted and skipped). Never an attempt.
     private func refusedBeforeRead(_ index: Int, root: String, gate: IssuesCheckJob.Gate, words: String?,
                                    rest: ArraySlice<Int>) async -> Bool {
-        if gate == .stampChanged, let file = chosen[index], let fixity = file.fixity {
-            fingerprintChanged(file.recordID, fixity)
-        }
         guard gate == .notReachable else {
             // No stamp to vouch with is "no fingerprint yet" (Full Hashes first), not a changed file.
             await giveUpOnCopy(index, gate == .noStamp ? .noStamp : .changed, words ?? "")
@@ -1044,9 +1042,6 @@ extension MediaFileOperationsCenter {
     func startIssuesBackground(model: VideoScanModel) -> IssuesBackgroundJob {
         let job = IssuesBackgroundJob(store: model.issueStore, records: { [weak model] in model?.records ?? [] })
         job.gatesFor = { [weak self] path in self?.gatePlan(forPaths: [path]) ?? [] }
-        job.fingerprintChanged = { [weak self] recordID, fixity in
-            self?.issueRuns.noteFingerprintNoLongerDescribes(recordID: recordID, fixity: fixity)
-        }
         job.note = { [weak model] line in
             model?.log("Issues (background): " + line)
             appLog.write("[issues-background] " + line)

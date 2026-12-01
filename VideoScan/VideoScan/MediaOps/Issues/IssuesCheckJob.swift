@@ -325,14 +325,7 @@ final class IssuesCheckJob: @MainActor MediaFileOperationJob, MediaFileOperation
     /// refuse if it changed meanwhile; keep the runs.
     private func check(_ file: AVSyncSide, index: Int) async -> Outcome {
         let before = await Self.preflight(file, stat: stat, vouch: vouch)
-        if let why = before.refusal {
-            // The digest policy said its stamp no longer describes the file: the displays stop showing the
-            // old digest's answer for THIS record (Codex #417-3); nothing is written.
-            if before.gate == .stampChanged, let fixity = file.fixity {
-                store.noteFingerprintNoLongerDescribes(recordID: file.recordID, fixity: fixity)
-            }
-            return .refused(why)
-        }
+        if let why = before.refusal { return .refused(why) }
         if Task.isCancelled || wasCancelled { return .cancelled }
         status = Self.readingStatus(file, index: index, of: items.count, fraction: 0)
         let monitor = StallMonitor(label: "check for issues \(file.filename)") { [weak self] silent in

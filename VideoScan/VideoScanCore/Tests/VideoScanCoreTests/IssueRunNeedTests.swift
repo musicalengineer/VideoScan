@@ -88,8 +88,28 @@ struct IssueRunNeedTests {
     @Test("replacement: a failed run is kept out only by a good answer of the SAME version; an older detector never replaces a newer row; everything else is stored")
     func replacement() {
         for (stored, version, failed, expected, why) in Self.replacementTable {
-            #expect(IssueRunNeed.replacement(storedVersion: stored?.0, storedFailed: stored?.1 ?? false, newVersion: version, newFailed: failed) == expected, "\(why)")
+            // The failed / good table, as standings (a good answer here is `.measured`).
+            let held: IssueRunNeed.Standing = stored?.1 == true ? .failed : .measured
+            #expect(IssueRunNeed.replacement(storedVersion: stored?.0, stored: held, newVersion: version,
+                                             new: failed ? .failed : .measured) == expected, "\(why)")
         }
+    }
+
+    @Test("Codex #420-2: at the same version a run never replaces one that says MORE about the bytes; a newer version always may", arguments: [
+        (IssueRunNeed.Standing.measured, IssueRunNeed.Standing.notMeasured, IssueRunNeed.Replacement.keepEarlier),
+        (.measured, .failed, .keepEarlier), (.notMeasured, .failed, .keepEarlier),
+        (.notMeasured, .measured, .store), (.failed, .notMeasured, .store), (.failed, .failed, .store),
+        (.measured, .measured, .store), (.notMeasured, .notMeasured, .store),
+    ])
+    func standing(held: IssueRunNeed.Standing, new: IssueRunNeed.Standing, expected: IssueRunNeed.Replacement) {
+        #expect(IssueRunNeed.replacement(storedVersion: 2, stored: held, newVersion: 2, new: new) == expected)
+        #expect(IssueRunNeed.replacement(storedVersion: 1, stored: held, newVersion: 2, new: new) == .store, "a newer version")
+        #expect(IssueRunNeed.Standing(outcomeState: "looked", detector: "sound") == .measured
+                && IssueRunNeed.Standing(outcomeState: "looked", detector: "structure") == .measured
+                && IssueRunNeed.Standing(outcomeState: "failed", detector: "sound") == .failed
+                && IssueRunNeed.Standing(outcomeState: "notApplicable", detector: "sound") == .notMeasured)
+        // Verify reads the record's report card, which can change for the same bytes: a look is no stronger than a non-look.
+        #expect(IssueRunNeed.Standing(outcomeState: "looked", detector: "checkMedia") == .notMeasured)
     }
 
     @Test("the rule and the count agree: three failures at one version, and the fourth look is not asked for")

@@ -103,9 +103,11 @@ final class SoundGradeResultStore: ObservableObject {
 
     /// " (preliminary)" while the sound detector at this report's version has
     /// not been declared checked — the Issues list's one predicate
-    /// (IssueDetectors.isPreliminary; Codex #417-9). Nothing when nothing was graded.
+    /// (IssueDetectors.isPreliminary; Codex #417-9) — whenever the detector
+    /// MEASURED an answer: a grade, or "silent throughout" (Codex #420-8), as
+    /// the sound adapter decides. Nothing when nothing was measured.
     nonisolated static func preliminaryMark(_ report: SoundGradeReport) -> String {
-        guard report.quality.grade != nil,
+        guard SoundIssueAdapter.run(report).outcome == .looked,
               IssueDetectors.isPreliminary(detector: IssueDetectors.sound, version: report.analyzerVersion) else { return "" }
         return " (preliminary)"
     }

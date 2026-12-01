@@ -119,7 +119,7 @@ struct SoundGradeLineWordsTests {
 
     @Test("not graded: each reason in words", arguments: [
         (SoundNotGraded.noSound, "not graded \u{2014} no sound track"),
-        (.silent, "not graded \u{2014} silent throughout"),
+        (.silent, "not graded \u{2014} silent throughout (preliminary)"),   // a measured answer (Codex #420-8)
         (.decodeStoppedEarly, "not graded \u{2014} the sound could not be read to the end"),
         (.tooShort, "not graded \u{2014} too little sound to judge"),
         (.unknown("wowAndFlutter"), "not graded \u{2014} a reason this version does not know (wowAndFlutter)")])
@@ -164,7 +164,7 @@ struct SoundGradeLineWordsTests {
         #expect(SoundGradeResultStore.line(for: F.report(.b, [F.hiss, F.hum], facts: [fact]))
                 == "B \u{2014} machine estimate \u{00B7} \(F.hiss) (and 1 more) (preliminary) \u{00B7} track 1 of 2")
         #expect(SoundGradeResultStore.line(for: F.report(nil, notGraded: .silent, facts: [SoundFact.firstTrack(of: 3)]))
-                == "not graded \u{2014} silent throughout \u{00B7} track 1 of 3")
+                == "not graded \u{2014} silent throughout (preliminary) \u{00B7} track 1 of 3")
         // The verb's log line (Check for Issues): the fact is a note of the sound run, on every kind of answer.
         typealias J = IssuesCheckJobFixture
         let said = "Sound track 1 of 2 graded; the others were not listened to"

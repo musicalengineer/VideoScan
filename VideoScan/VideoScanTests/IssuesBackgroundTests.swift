@@ -1139,6 +1139,92 @@ struct IssuesBackgroundCodex417Tests {
         await session.close()
     }
 
+    @Test("RED #420-2: the catalog door keeps a MEASURED sound answer when a later run of the same version only says 'not applicable' (or failed)")
+    func theDoorKeepsAMeasurement() async throws {
+        let session = try await launch("issues_420_door"); defer { session.scene.cleanup() }
+        let d = try digest(session, .healthy)
+        let measured = DetectorRun(detector: "sound", version: SoundGradeReport.currentAnalyzerVersion, policy: "v3", outcome: .looked,
+                                   summary: "C", issues: [MediaIssue(kind: "sound.synthetic", severity: .significant, sentence: "Synthetic")],
+                                   analyzedAt: F.when)
+        #expect(session.store.record(measured, for: d) == .recorded(attempts: 1))
+        let skipped = DetectorRun(detector: "sound", version: measured.version, policy: "v3",
+                                  outcome: .notApplicable(reason: "audio-only: structure check only"), analyzedAt: F.when.addingTimeInterval(60))
+        #expect(session.store.record(skipped, for: d) == .keptEarlier)
+        #expect(session.store.runs(for: d).first { $0.detector == "sound" } == measured)
+        await session.close()
+    }
+
+    @Test("RED #420-7: a timeout held through the header round and released in the sound round moves to its byte copy ONCE — that copy is decoded once")
+    func aReleasedFallbackIsReadOnce() async throws {
+        let session = try await launch("issues_420_requeue"); defer { session.scene.cleanup() }
+        let shared = try digest(session, .curatedConflictA)
+        // The shared content's two copies become the largest files (in memory: size and fixity together, so the
+        // digest rule still names them), so another content is decoded first and its answer releases the hold.
+        let largest = session.model.records.map(\.sizeBytes).max() ?? 0
+        for record in session.model.records where CatalogCommit.digest(of: record) == shared {
+            record.sizeBytes = largest + 1_000
+            record.contentFixity = ContentFixity(digest: shared, byteCount: largest + 1_000,
+                                                 stamp: FileIdentityStamp(device: 1, inode: 1, size: largest + 1_000, mtimeNs: 0))
+        }
+        let plan = session.plan()
+        let copies = try #require(plan.items.first { $0.digest == shared }?.copies)
+        try #require(copies.count == 2)
+        let smaller = plan.items.filter { $0.digest != shared }.compactMap(\.copies.first).filter { $0.sizeBytes < copies[0].sizeBytes }
+        try #require(!smaller.isEmpty, "a smaller file is decoded first")
+        // Every HEADER probe times out (held, none released in round 1); every sound read answers.
+        let log = RequestLog()
+        let canned = engine(log)
+        let job = session.job()
+        job.silenceLimit = plan.items.count + 2
+        job.checker = { request, control, progress in
+            if !request.listens {
+                log.add(request)
+                return IssuesProbe.answer(header: silent, sound: nil, request: request, now: F.when)
+            }
+            return try await canned(request, control, progress)
+        }
+        await session.run(job)
+        let decodes = log.names(listens: true).filter { $0 == copies[1].filename }.count
+        #expect(decodes == 1, "the byte copy is decoded once, not in the current group AND the follow-up: \(log.names(listens: true))")
+        #expect(session.store.stored(for: shared, detector: "sound")?.outcome == "looked")
+        await session.close()
+    }
+
+    @Test("RED #420-9: the Quit Anyway route's settle step (the helper the delegate awaits before replying) stops the pass, waits for the batch and the child")
+    func theQuitRouteSettlesThePass() async throws {
+        let session = try await launch("issues_420_quit_route"); defer { session.scene.cleanup() }
+        let plan = session.plan()
+        let center = MediaFileOperationsCenter()
+        let job = session.job()
+        job.maxDecodes = 1
+        let canned = engine(RequestLog())
+        let started = RequestCounter()
+        job.checker = { request, control, progress in
+            if request.listens {
+                started.bump()
+                _ = await ProcessRunner.runProcess(executable: "/bin/sh", arguments: ["-c", "trap '' TERM; exec sleep 120"])
+                try Task.checkCancellation()
+            }
+            return try await canned(request, control, progress)
+        }
+        #expect(center.add(job))
+        job.start()
+        try await waitUntil { started.count >= 1 }
+        try await Task.sleep(for: .milliseconds(200))
+        center.stopAllForQuit()
+        #expect(AppDelegate.quitWaitsAfterStop(center, suspending: false), "the route waits while the pass is live")
+        await AppDelegate.settleStoppedJobsForQuit(center, suspending: false)
+        #expect(!center.hasActiveIssuesBackground && job.state == .cancelled, "settled before the delegate replies")
+        for item in plan.items { #expect(session.store.runs(for: item.digest).contains { $0.detector == "structure" }) }
+        // The "Finish this file, then quit" route awaits the same Issues settle in the delegate's own body.
+        let app = try SourceTree.appCode(named: "App/VideoScanApp.swift")
+        let body = try #require(app.components(separatedBy: "func applicationShouldTerminate").dropFirst().first?
+            .components(separatedBy: "\n    }\n").first)
+        #expect(body.contains("await Self.settleIssuesPassForQuit(center)"), "the finish-this-file route")
+        #expect(body.contains("await Self.settleStoppedJobsForQuit(center, suspending: suspending)"), "the Quit Anyway route")
+        await session.close()
+    }
+
     @Test("RED #417-6: Quit waits (bounded) for the background Issues pass to settle — its last batch stored, its children escalated")
     func quitWaitsForTheIssuesPass() throws {
         let app = try SourceTree.appCode(named: "App/VideoScanApp.swift")

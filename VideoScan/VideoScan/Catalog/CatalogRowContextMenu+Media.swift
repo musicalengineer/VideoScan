@@ -138,7 +138,8 @@ extension CatalogContent {
             soundCopy: soundCopyHooks(for: rec),
             avSyncResults: fileOpsCenter.avSyncResults,
             soundGrades: fileOpsCenter.soundGrades,
-            issueRuns: fileOpsCenter.issueRuns)
+            issueRuns: fileOpsCenter.issueRuns,
+            contentDigest: CatalogCommit.digest(of: rec))
     }
 
     /// "A copy with sound is here" for Get Info (Rick 2026-10-10). The

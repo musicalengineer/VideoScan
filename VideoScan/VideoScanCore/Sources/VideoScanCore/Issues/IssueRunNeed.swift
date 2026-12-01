@@ -65,22 +65,52 @@ public enum IssueRunNeed {
         case olderVersion
     }
 
+    /// How much a run says about the bytes: a FAILED run says nothing; a
+    /// run that did NOT APPLY (or was deliberately not made — the
+    /// background's "audio-only: structure check only") says only that; a
+    /// run that LOOKED is a measurement. (For Rick: an ordered enum ≈ a C++
+    /// enum class with operator<.)
+    public enum Standing: Int, Sendable, Comparable {
+        case failed = 0, notMeasured = 1, measured = 2
+        public static func < (a: Standing, b: Standing) -> Bool { a.rawValue < b.rawValue }
+
+        /// From an outcome's stored word ("looked", "notApplicable", "failed")
+        /// and the detector. A look counts as a MEASUREMENT only for a
+        /// detector whose answer is a function of the bytes alone
+        /// (`bytesOnly`: structure, sound) — for those, a later "not
+        /// applicable" at the same version can only be a deliberate skip.
+        /// Verify (checkMedia) reads the record's report card, which can
+        /// change for the same bytes (a card for another size is "not
+        /// applicable"): its looks and non-looks rank alike.
+        public init(outcomeState: String, detector: String) {
+            switch outcomeState {
+            case "looked": self = Self.bytesOnly.contains(detector) ? .measured : .notMeasured
+            case "failed": self = .failed
+            default: self = .notMeasured
+            }
+        }
+
+        public static let bytesOnly: Set<String> = [IssueDetectors.structure, IssueDetectors.sound]
+    }
+
     /// THE ONE REPLACEMENT RULE — the catalog door and the session keeper
-    /// both ask it (Rick's coordinator, 2026-11-30):
+    /// (its writes AND its reconciliation against stored runs) all ask it
+    /// (Rick's coordinator, 2026-11-30; Codex #420-2):
     ///   - nothing held → store;
     ///   - held by a HIGHER version → `olderVersion`;
-    ///   - the new run FAILED, and what is held is a good (not failed,
-    ///     readable) answer of the SAME version → `keepEarlier`: "could not
-    ///     check" never erases an answer about the same bytes;
+    ///   - the SAME version, and the new run says LESS about the bytes than
+    ///     what is held (`Standing`) → `keepEarlier`: "could not check"
+    ///     never erases an answer, and "not applicable / not checked" never
+    ///     erases a measurement, about the same bytes;
     ///   - otherwise → store. That includes a newer version's failure over
     ///     an older good answer: it must be recorded, or `need` (stored
     ///     version lower) would ask for it for ever and the three-attempt
     ///     limit would never be reached.
-    /// `storedFailed`: true also for a held row that cannot be read.
-    public static func replacement(storedVersion: Int?, storedFailed: Bool, newVersion: Int, newFailed: Bool) -> Replacement {
+    /// `stored`: `.failed` also for a held row that cannot be read.
+    public static func replacement(storedVersion: Int?, stored: Standing, newVersion: Int, new: Standing) -> Replacement {
         guard let storedVersion else { return .store }
         if storedVersion > newVersion { return .olderVersion }
-        if newFailed, !storedFailed, storedVersion == newVersion { return .keepEarlier }
+        if storedVersion == newVersion, new < stored { return .keepEarlier }
         return .store
     }
 

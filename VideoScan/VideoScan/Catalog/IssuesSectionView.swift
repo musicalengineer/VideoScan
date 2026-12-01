@@ -93,38 +93,6 @@ struct IssuesSectionModel: Equatable {
     /// what is stored: nothing is known, so nothing is claimed.
     static let unknownHeadline = "Issues: stored results could not be read"
 
-    /// Shown when the digest policy said the record's fingerprint no longer
-    /// describes the file (Codex #417-3): the old digest's answer is not this file's.
-    static let fingerprintChangedHeadline = "The file changed since it was fingerprinted \u{2014} run Full Hashes"
-
-    /// What a record proven changed shows: that, and nothing of the old digest's list.
-    static let fingerprintChanged = IssuesSectionModel(
-        headline: fingerprintChangedHeadline,
-        checkedLine: "Nothing is shown from the earlier fingerprint: these bytes have not been checked.")
-
-    /// A model with no list: only a headline and a last line.
-    private init(headline: String, checkedLine: String) {
-        self.headline = headline
-        self.checkedLine = checkedLine
-        worst = nil
-        isPreliminary = false
-        isChecked = false
-        rows = []
-        notes = []
-    }
-
-    /// The model for one record's display: the proven-changed words, else the
-    /// list for `digest` with the record's card as it is now. One rule for the
-    /// Inspector, the dossier and Get Info.
-    @MainActor
-    static func current(store: IssueRunStore, digest: String?, liveRecord: VideoRecord?, card: MediaReportCard?,
-                        fileSizeBytes: Int64) -> (model: IssuesSectionModel, digest: String?) {
-        if let liveRecord, store.fingerprintChanged(liveRecord) { return (fingerprintChanged, nil) }
-        let digest = liveRecord.map { store.displayDigest(of: $0) } ?? digest
-        let runs = currentRuns(stored: store.runs(for: digest), card: card, fileSizeBytes: fileSizeBytes)
-        return (IssuesSectionModel(list: IssueList(runs: runs), storedKnown: store.knows(digest)), digest)
-    }
-
     /// `storedKnown`: false when the keeper could not read its table
     /// (`IssueRunStore.isKnown`). A list with runs shows as it is.
     init(list: IssueList, storedKnown: Bool = true, fixVerbs: Set<String> = Set(IssueFixVerbs.inApp.keys)) {
@@ -201,11 +169,6 @@ struct IssuesSectionView: View {
     @ObservedObject var store: IssueRunStore
     /// The selected file's whole-file digest (CatalogCommit.digest), nil = none.
     let digest: String?
-    /// When given, the digest is asked of THIS record at every redraw (the
-    /// store's changes redraw the view): a rehash while the view is open is
-    /// followed (Codex #417-4), and a record the digest policy refused shows
-    /// that, not the old digest's answer (Codex #417-3).
-    var liveRecord: VideoRecord?
     /// The record's report card as it is now, and the file's size: the
     /// card's rows are read from it at display time (never an older run's).
     var card: MediaReportCard?
@@ -218,10 +181,10 @@ struct IssuesSectionView: View {
     var showsHeader = true
 
     var body: some View {
-        // O(1) by digest; the list is this one file's few runs. The column's own predicate
-        // (IssueRunStore.knows): one rule for what is shown as known.
-        let model = IssuesSectionModel.current(store: store, digest: digest, liveRecord: liveRecord, card: card,
-                                               fileSizeBytes: fileSizeBytes).model
+        // O(1) by digest; the list is this one file's few runs.
+        let runs = IssuesSectionModel.currentRuns(stored: store.runs(for: digest), card: card, fileSizeBytes: fileSizeBytes)
+        // The column's own predicate (IssueRunStore.knows): one rule for what is shown as known.
+        let model = IssuesSectionModel(list: IssueList(runs: runs), storedKnown: store.knows(digest))
         VStack(alignment: .leading, spacing: 5) {
             if showsHeader { header(model) }
             ForEach(model.rows) { row in
@@ -309,15 +272,13 @@ struct IssuesSectionView: View {
 struct IssuesDossierInput: Equatable {
     let store: IssueRunStore
     let digest: String?
-    /// The record the digest belongs to: asked again at every redraw (IssuesSectionView.liveRecord).
-    var record: VideoRecord?
     let card: MediaReportCard?
     let fileSizeBytes: Int64
     var onFix: ((String) -> Void)?
 
     static func == (a: IssuesDossierInput, b: IssuesDossierInput) -> Bool {
-        a.store === b.store && a.digest == b.digest && a.record === b.record && a.card == b.card
-            && a.fileSizeBytes == b.fileSizeBytes && (a.onFix == nil) == (b.onFix == nil)
+        a.store === b.store && a.digest == b.digest && a.card == b.card && a.fileSizeBytes == b.fileSizeBytes
+            && (a.onFix == nil) == (b.onFix == nil)
     }
 }
 
@@ -337,10 +298,11 @@ struct IssuesDossierGroup: View {
 
     var body: some View {
         // O(1) by digest, as the list itself.
-        let model = IssuesSectionModel.current(store: store, digest: input.digest, liveRecord: input.record,
-                                               card: input.card, fileSizeBytes: input.fileSizeBytes).model
+        let runs = IssuesSectionModel.currentRuns(stored: store.runs(for: input.digest), card: input.card,
+                                                  fileSizeBytes: input.fileSizeBytes)
+        let model = IssuesSectionModel(list: IssueList(runs: runs), storedKnown: store.knows(input.digest))
         DisclosureGroup(isExpanded: $isExpanded) {
-            IssuesSectionView(store: store, digest: input.digest, liveRecord: input.record, card: input.card,
+            IssuesSectionView(store: store, digest: input.digest, card: input.card,
                               fileSizeBytes: input.fileSizeBytes, onFix: input.onFix, showsHeader: false)
                 .padding(.leading, 4)
                 .padding(.top, 4)
