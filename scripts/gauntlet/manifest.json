@@ -41351,6 +41351,7 @@
         "noteOnlyEditIsTheRule",
         "offeredBrokenInstanceIsSaid",
         "reorderedIsKept",
+        "reviewOpensOnDisk",
         "sharedEncodingGenerationsKeepARecommendation",
         "threeGenerationsKeepARecommendation"
       ]
@@ -44231,7 +44232,7 @@
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         }
       ],
-      "expected_floor": 4479,
+      "expected_floor": 4480,
       "name": "unit",
       "package_expected_floor": 1405,
       "package_selectors": [

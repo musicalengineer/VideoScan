@@ -14,6 +14,13 @@ import VideoScanCore
 struct ArchiveAngelReviewRequest: Identifiable {
     var id: UUID { plan.id }
     let plan: ArchiveAngelPlan
+
+    /// THE way to open Review: on the batch's plan.json, the one truth every
+    /// view saves its edits to (Codex #420 F1) — `cached` only when it
+    /// cannot be read. One small JSON file, read on the click.
+    static func fromDisk(_ cached: ArchiveAngelPlan) -> ArchiveAngelReviewRequest {
+        ArchiveAngelReviewRequest(plan: (try? ArchiveAngelPlanStore.load(batchDir: cached.batchDir)) ?? cached)
+    }
 }
 
 struct ArchiveAngelReviewSheet: View {

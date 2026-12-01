@@ -57,7 +57,7 @@ struct ArchiveAngelStrip: View {
             if !angel.batches.hygiene.isEmpty {
                 ArchiveAngelBufferHygieneCard(
                     report: angel.batches.hygiene,
-                    openReview: { reviewRequest = ArchiveAngelReviewRequest(plan: $0) },
+                    openReview: { reviewRequest = ArchiveAngelReviewRequest.fromDisk($0) },
                     batchesChanged: { angel.refreshBatches(reason: "buffer changed (hygiene card)") })
             }
             // Archive Angel's PREPARED batch sits above the loose nudge
@@ -66,7 +66,7 @@ struct ArchiveAngelStrip: View {
             if let batch = angel.batches.ready.first {
                 ArchiveAngelReadyDisclosure(
                     plan: batch,
-                    openReview: { reviewRequest = ArchiveAngelReviewRequest(plan: $0) },
+                    openReview: { reviewRequest = ArchiveAngelReviewRequest.fromDisk($0) },
                     batchesChanged: { angel.refreshBatches(reason: "batch changed (ready disclosure)") })
                     // Re-seed the row's @State when the sheet edited the same
                     // batch (same id, different content) — cheap fingerprint.
@@ -90,6 +90,6 @@ struct ArchiveAngelStrip: View {
 
     private func openNewestBatch() {
         guard let newest = angel.batches.ready.first else { return }
-        reviewRequest = ArchiveAngelReviewRequest(plan: newest)
+        reviewRequest = ArchiveAngelReviewRequest.fromDisk(newest)
     }
 }

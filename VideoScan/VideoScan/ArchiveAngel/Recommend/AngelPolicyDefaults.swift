@@ -522,8 +522,9 @@ enum AngelPolicyDefaults {
     static let fewestIssues = "fewestIssues"
 
     /// Two condition lists say the same thing: the same conditions in any
-    /// order, each list of names in any order, names in any case (Codex
-    /// #419 F2: ["broken", "significant"] is the Issues rule too). Pure.
+    /// order, each list of names in any order, names in any case, trimmed,
+    /// each once (Codex #419 F2, #420 F3: ["broken", " significant "] is the
+    /// Issues rule too). Pure.
     static func sameMeaning(_ a: [AngelCondition], _ b: [AngelCondition]) -> Bool {
         a.map(conditionKey).sorted() == b.map(conditionKey).sorted()
     }
@@ -531,7 +532,9 @@ enum AngelPolicyDefaults {
     static func conditionKey(_ c: AngelCondition) -> String {
         let value: String
         switch c.value {
-        case .strings(let names)?: value = names.map { $0.lowercased() }.sorted().joined(separator: ",")
+        // As the condition compiler reads a list: trimmed, any case, each once (Codex #420 F3).
+        case .strings(let names)?:
+            value = Set(names.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }).sorted().joined(separator: ",")
         case let other?: value = String(describing: other)
         case nil: value = ""
         }

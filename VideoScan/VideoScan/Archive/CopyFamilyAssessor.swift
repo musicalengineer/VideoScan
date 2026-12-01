@@ -535,6 +535,9 @@ extension CopyFamilyAssessor {
         /// Set aside on issues: the signature of a complete, cleaner
         /// representation of the same recording (nil = not set aside).
         var cleanerSig: String? = nil
+        /// Its earliest member's generation: copies between it and a copy
+        /// derived from nothing in the family (0 = such a copy).
+        var generation: Int = 0
         var derivedFromSig: String?       // provenance INSIDE the family
         /// Every member says it was derived from something, and at least
         /// one names a record that is NOT in this family (purged from the
@@ -579,6 +582,7 @@ extension CopyFamilyAssessor {
 
         // Lineage: a representation whose members are derived FROM a member
         // of another representation is a derivative of it.
+        let byID = Dictionary(inputs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let idToSig: [UUID: String] = Dictionary(uniqueKeysWithValues: inputs.map {
             ($0.id, groupSignature($0, referenceDuration: referenceDuration))
         })
@@ -595,10 +599,27 @@ extension CopyFamilyAssessor {
             // The standing of the copy this representation would OFFER
             // (Codex #418 F7) — never a better twin's that is not offered.
             let offered = recommendedInstance(members, anchors: anchors)?.issues ?? .unknown
-            return Draft(sig: sig, members: members, cls: cls, unreadable: unreadable,
-                         durationOff: durationOff, issues: offered, derivedFromSig: lineage.derivedSig,
-                         hasExternalLineage: lineage.external && everyMemberDerived)
+            var draft = Draft(sig: sig, members: members, cls: cls, unreadable: unreadable,
+                              durationOff: durationOff, issues: offered, derivedFromSig: lineage.derivedSig,
+                              hasExternalLineage: lineage.external && everyMemberDerived)
+            draft.generation = members.map { generation(of: $0, in: byID) }.min() ?? 0
+            return draft
         }
+    }
+
+    /// How many copies lie between `m` and a copy derived from nothing in
+    /// the family, following each record's own `derivedFrom` (not its
+    /// representation's, which several generations can share). Bounded by
+    /// the family's size; a loop stops. Pure.
+    fileprivate static func generation(of m: CopyFamilyInput, in byID: [UUID: CopyFamilyInput]) -> Int {
+        var hops = 0
+        var seen: Set<UUID> = [m.id]
+        var parent = m.derivedFrom
+        while let p = parent, let next = byID[p], seen.insert(p).inserted {
+            hops += 1
+            parent = next.derivedFrom
+        }
+        return hops
     }
 
     /// Rule 3 on issues: a significant or broken representation is set
@@ -647,9 +668,14 @@ extension CopyFamilyAssessor {
         // Setting a flawed original aside must never leave the recording
         // without a recommendation (Codex #419 F3: generations that share an
         // encoding collapse into one representation, so their links can form
-        // a loop that no longer reaches the set-aside original). Then every
-        // healthy representation is a candidate, ranked as presumed originals.
-        if lineageRoots.isEmpty, drafts.contains(where: { $0.cleanerSig != nil }) { lineageRoots = healthy }
+        // a loop that no longer reaches the set-aside original). Then the
+        // healthy representations of the EARLIEST generation are the
+        // candidates (Codex #420 F2: never a descendant over its clean
+        // parent), ranked as presumed originals.
+        if lineageRoots.isEmpty, drafts.contains(where: { $0.cleanerSig != nil }) {
+            let earliest = healthy.map { drafts[$0].generation }.min()
+            lineageRoots = healthy.filter { drafts[$0].generation == earliest }
+        }
         // A native copy derived from a record that is no longer in the
         // catalog is NOT "not derived from any other copy" — it cannot be
         // proven original (stage-0 triage R3, 2026-09-29), so it drops to

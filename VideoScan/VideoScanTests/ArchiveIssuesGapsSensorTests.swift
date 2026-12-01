@@ -77,11 +77,18 @@ struct ArchiveIssuesGapsSensorTests {
     @Test("Codex #419 F1: Review opens with the Archive-tab rows' CURRENT batch (their ticks), never a cached copy")
     func reviewOpensWithTheRowsBatch() throws {
         let strip = try SourceTree.appCode(named: "ArchiveAngel/UI/ArchiveAngelStrip.swift")
-        #expect(strip.contains("openReview: { reviewRequest = ArchiveAngelReviewRequest(plan: $0) }"),
+        #expect(strip.contains("openReview: { reviewRequest = ArchiveAngelReviewRequest.fromDisk($0) }"),
                 "the strip opens Review with the batch the disclosure hands over")
         let disclosure = try SourceTree.appCode(named: "ArchiveAngel/UI/ArchiveAngelReadyDisclosure.swift")
         #expect(disclosure.contains("let openReview: (ArchiveAngelPlan) -> Void"))
         #expect(disclosure.contains("openReview(plan)"), "the disclosure hands over its own, current plan")
+        // Codex #420 F1: and EVERY way into Review reads plan.json.
+        var direct: [String] = []
+        for source in SourceTree.appSources where source.relative != "ArchiveAngel/UI/ArchiveAngelReviewSheet.swift" {
+            let code = SourceTree.strippingComments(try String(contentsOf: source.url, encoding: .utf8))
+            if code.contains("ArchiveAngelReviewRequest(plan:") { direct.append(source.relative) }
+        }
+        #expect(direct.isEmpty, "open Review through ArchiveAngelReviewRequest.fromDisk: \(direct)")
     }
 }
 

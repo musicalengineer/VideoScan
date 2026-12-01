@@ -111,6 +111,25 @@ struct ArchiveAngelPromoteIssuesTests {
         #expect(ArchiveAngelReadyDisclosure.identity(of: off) != ArchiveAngelReadyDisclosure.identity(of: on))
     }
 
+    @Test("Codex #420 F1: Review opens on plan.json — a tick revoked on the Archive-tab rows is not restored from a cached batch")
+    func reviewOpensOnDisk() throws {
+        let sb = try MasterArchiveTestSupport.makeSandbox("angel_review_disk"); defer { sb.cleanup() }
+        let dir = sb.root.appendingPathComponent("batch-test").path
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        var cached = ArchiveAngelPlan(batchDir: dir, requestedCount: 1, makeLossless: false)
+        cached.entries = [Self.entry(UUID(), anyway: true)]
+        var onDisk = cached
+        onDisk.entries[0].archiveAnyway = false
+        try ArchiveAngelPlanStore.save(onDisk)
+        let opened = ArchiveAngelReviewRequest.fromDisk(cached).plan
+        #expect(opened.entries[0].archiveAnyway == false)
+        #expect(ArchiveAngelPromoter.acknowledgedFlawed(opened).isEmpty)
+        // Unreadable plan.json → the cached batch, never nothing.
+        var elsewhere = cached
+        elsewhere.batchDir = sb.root.appendingPathComponent("missing").path
+        #expect(ArchiveAngelReviewRequest.fromDisk(elsewhere).plan.entries[0].archiveAnyway == true)
+    }
+
     @Test("ISOLATION: a batch written before the tick existed decodes 'not acknowledged'; the tick survives a save")
     func entryDecodesOld() throws {
         let e = Self.entry(UUID(), anyway: true)
@@ -197,7 +216,15 @@ struct AngelPolicyIssuesSafetyTests {
             reversed["when"] = when
         }
         #expect((reversed["when"] as? [[String: Any]])?.first?["value"] as? [String] == ["broken", "significant"])
-        for rule in [noted, bare, reversed] {
+        // Codex #420 F3: spaces and a repeated name compile to the same rule.
+        var spaced = edited, doubled = edited
+        if var when = spaced["when"] as? [[String: Any]] {
+            when[0]["value"] = [" significant ", "broken"]; spaced["when"] = when
+        }
+        if var when = doubled["when"] as? [[String: Any]] {
+            when[0]["value"] = ["significant", "broken", "broken"]; doubled["when"] = when
+        }
+        for rule in [noted, bare, reversed, spaced, doubled] {
             let loaded = Self.load(try Self.userFile { r in r["classes"] = Self.classesWithoutFlawed(r) + [rule] })
             #expect(loaded.source == .userOverride, "\(loaded.notices)")
             #expect(loaded.policy.recommend.classes.filter {
@@ -207,7 +234,7 @@ struct AngelPolicyIssuesSafetyTests {
         }
         let filler = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(
             AngelClassRule(.worthALook, when: [.init(field: .grade, op: .eq, value: .string("B"))]))) as? [String: Any])
-        for rule in [noted, reversed] {
+        for rule in [noted, reversed, spaced, doubled] {
             let atCap = Self.load(try Self.userFile { r in
                 r["classes"] = [rule] + Array(repeating: filler, count: AngelRule.maxRulesPerSection - 1)
             })
@@ -341,7 +368,8 @@ struct CopyFamilyIssuesTests {
         }
         for order in permutations(all) {
             let r = CopyFamilyAssessor.assess(order)
-            #expect(r.recommendedInstanceID != nil && r.recommendedInstanceID != aID,
+            // Codex #420 F2: the earliest clean generation (B's encoding), never its H.264 descendant.
+            #expect(r.recommendedRepresentation?.instances.contains { $0.id == bID } == true,
                     "\(order.map(\.filename)): \(r.summary)")
         }
     }
