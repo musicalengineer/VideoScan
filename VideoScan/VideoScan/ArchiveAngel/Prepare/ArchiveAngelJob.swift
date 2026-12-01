@@ -562,18 +562,11 @@ final class ArchiveAngelJob: @MainActor MediaFileOperationJob {
                 }
             }
             if stopRequested { return nil }
-            ArchiveAngelScorer.markDerivatives(&candidates, policy: self.policy)   // T10 H3: same rule as the sweep
-            // Rules v12 pass the walk never ran (codex C1 / QA MAJOR-3,
-            // 2026-09-26): a Likely footage sibling of an archived original
-            // is covered here exactly as in the sweep — and the coverage
-            // pre-pass below counts it as archived backlog, so the
-            // "Fills a gap" line agrees between the two paths.
-            ArchiveAngelScorer.markArchivedFootage(&candidates, archivedGroups: model.archivedFootageGroupIDs(active))
-            ArchiveAngelScorer.markCleanerCopies(&candidates, policy: self.policy)   // rules v17: same pass as the sweep
-            ArchiveAngelScorer.applyFamilyAttention(&candidates, weights: weights)   // Phase 1: same rule as the sweep
-            if self.policy.coverage.isActive {   // rules v13: the same pre-pass as the sweep; off = rules v12, no cost
-                let backlog = ArchiveAngelEvent.applyCoverage(&candidates, policy: self.policy,
-                                                              birthdays: model.archiveAngel.familyBirthdays)
+            // The sweep's whole-set passes, in their ONE order (codex C1 / QA
+            // MAJOR-3: the walk once skipped one) — ArchiveAngelScorer.applySetPasses.
+            if let backlog = ArchiveAngelScorer.applySetPasses(&candidates, policy: self.policy,
+                                                               archivedGroups: model.archivedFootageGroupIDs(active),
+                                                               birthdays: model.archiveAngel.familyBirthdays) {
                 note("Archive Angel: " + ArchiveAngelEvent.summaryLine(backlog))
             }
 

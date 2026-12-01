@@ -578,3 +578,34 @@ struct ArchiveAngelIssuesCodex412Tests {
         #expect(classify(cs)[0] == .worthALook)
     }
 }
+
+// MARK: - Codex #413 (closing pass 2, 2026-11-30): the pin, red first
+
+@Suite("Issues standard — Codex #413 pin: the cleaner copy is judged on the score it ends with (the family's skips)")
+@MainActor
+struct ArchiveAngelIssuesCodex413Tests {
+
+    @Test("F1: the family's shared skips make the clean copy Not now — so it never excludes the flawed original (both producers' one pass order)")
+    func familySkipsComeFirst() {
+        let policy = AngelRecommendationPolicy.builtIn
+        let fg = UUID()
+        var skipped = ArchiveAngelAttention.none
+        skipped.note(.angelProposed, at: F.when.addingTimeInterval(-3 * 86_400))
+        skipped.note(.angelSkipped, at: F.when.addingTimeInterval(-2 * 86_400))
+        skipped.note(.angelSkipped, at: F.when.addingTimeInterval(-86_400))
+        // Two contents of one recording, side by side in one folder (one event family).
+        var original = F.candidate("Tape.mov", issues: F.flawedSignificant, footage: fg, rank: 0)
+        original.durationSeconds = 3_600
+        original.attention = skipped
+        var copy = F.candidate("Tape.mp4", issues: .none, footage: fg, rank: 1, stars: 0)
+        copy.durationSeconds = 3_600
+        var cs = [original, copy]
+        S.applySetPasses(&cs, policy: policy, archivedGroups: [], now: F.when)
+        #expect(cs[1].familySkips > 0, "fixture: the copy carries the family's skips")
+        #expect(cs[0].cleanerCopy?.recommended != true, "judged before the family's skips: \(String(describing: cs[0].cleanerCopy))")
+        var evidence: [UUID: ArchiveAngelEvidenceRecord] = [:]
+        for c in cs { evidence[c.id] = ArchiveAngelIssuesCodex412Tests.evidence(c, policy: policy) }
+        let kinds = ArchiveAngelRecommendations.classify(cs, evidence: evidence, rules: policy.recommend, now: F.when).verdicts.map(\.kind)
+        #expect(kinds == [.worthALook, .notNow], "never recommended through neither copy: \(kinds)")
+    }
+}

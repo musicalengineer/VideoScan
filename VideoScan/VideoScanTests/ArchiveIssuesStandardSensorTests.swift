@@ -61,6 +61,17 @@ struct ArchiveIssuesStandardSensorTests {
         #expect(job.contains("policy: policy, asked: asked)"), "the job hands its `asked` to the engine's request")
     }
 
+    @Test("ONE ORDER: both producers of a candidate set (the sweep, Prepare's walk) run the whole-set passes through applySetPasses, never by hand")
+    func oneSetPassOrder() throws {
+        for name in ["ArchiveAngel/Facade/VideoScanModel+ArchiveAngelSweep.swift", "ArchiveAngel/Prepare/ArchiveAngelJob.swift"] {
+            let code = try SourceTree.appCode(named: name)
+            #expect(code.contains("ArchiveAngelScorer.applySetPasses("), "\(name) runs the one ordered set pass")
+            for token in ["markCleanerCopies(", "applyFamilyAttention(", "markArchivedFootage(", "applyCoverage("] {
+                #expect(!code.contains(token), "\(name) calls \(token) by hand: the order is applySetPasses's")
+            }
+        }
+    }
+
     @Test("the Angel's scorer reads the candidate's standing — never a store, never a file (no I/O in the scorer)")
     func scorerIsPure() throws {
         let scorer = try SourceTree.appCode(named: "ArchiveAngel/Recommend/ArchiveAngelScorer+Issues.swift")

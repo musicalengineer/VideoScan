@@ -9,6 +9,31 @@ import VideoScanCore
 
 extension ArchiveAngelScorer {
 
+    /// The whole-set passes, in their ONE order, for both producers of a
+    /// candidate set — the sweep (VideoScanModel+ArchiveAngelSweep) and
+    /// Prepare's walk (ArchiveAngelJob.pick): derivatives, archived footage,
+    /// the family's skips, the coverage table (when on), then — rules v17 —
+    /// the cleaner copies, LAST of all, so a cleaner copy is judged on the
+    /// score it ends with (Codex #413: the family's skips can make it Not
+    /// now). Returns the coverage table when coverage is on. O(n) passes.
+    @discardableResult
+    static func applySetPasses(_ candidates: inout [ArchiveAngelCandidate], policy p: AngelRecommendationPolicy,
+                               archivedGroups: Set<UUID>, birthdays: [FamilyBirthday] = [],
+                               now: Date = Date()) -> ArchiveAngelEvent.CoverageTable? {
+        markDerivatives(&candidates, policy: p)   // T10 H3: needs the whole set
+        markArchivedFootage(&candidates, archivedGroups: archivedGroups)   // rules v12
+        applyFamilyAttention(&candidates, weights: p.weights, now: now)   // Phase 1: a variant of a skipped file is not new
+        // Rules v13 coverage: after markArchivedFootage so an archived footage
+        // group's members count as archived backlog. All keys off = rules v12, no cost.
+        let table = p.coverage.isActive
+            ? ArchiveAngelEvent.applyCoverage(&candidates, policy: p, now: now, birthdays: birthdays) : nil
+        // Rules v17, LAST: every score input above is in place (Codex #413).
+        // Play history, read later by the walk, only ADDS points — a copy
+        // judged not recommended here can only become more recommendable.
+        markCleanerCopies(&candidates, policy: p, now: now)
+        return table
+    }
+
     /// Rules v12 (docs/design/archive_angel_wise_design.md §3.6): a footage group
     /// (Find Similar Footage, Likely or stronger — a Possible group is
     /// shown to the person, never decided for them) whose likely original
