@@ -103,7 +103,9 @@ struct IssuesStructureSensorTests {
                                              "CheckMediaIssueAdapter.swift", "IssueList.swift",
                                              "IssueRunNeed.swift", "IssueRunStoring.swift",
                                              // Stage 4: the Catalog column's cell and the background pass's rules — both pure.
-                                             "IssueCell.swift", "IssueBackfillRules.swift"])
+                                             "IssueCell.swift", "IssueBackfillRules.swift",
+                                             // 2026-11-30: how a finished header probe is read — one rule for the app and the survey; pure.
+                                             "IssuesHeaderReading.swift"])
         for (name, code) in sources {
             for word in forbidden { #expect(!code.contains(word), "\(name) mentions \(word)") }
         }

@@ -11,7 +11,8 @@
 // (`SoundGradeProbe.grade`), the card is the one Check Media stored.
 //
 // A TOOL FAILURE IS NOT A VERDICT (hard rule 1). ffprobe's answer is read
-// by `classify`, and only one ending is evidence about the FILE: it ran,
+// by `classify` — Core's `IssuesHeaderReading`, the one rule the corpus
+// survey uses too — and only one ending is evidence about the FILE: it ran,
 // exited non-zero, its words blame the file's contents (an allowlist), and
 // the file can still be read. A probe that could not start, timed out, answered
 // something unreadable, or failed because the drive went away is
@@ -39,13 +40,8 @@ import VideoScanCore
 
 enum IssuesProbe {
 
-    /// What one header probe came to. Only `refused` is evidence about the file.
-    enum Header: Sendable, Equatable {
-        case facts(MediaFacts)
-        /// ffprobe ran to its end and exited non-zero: its status and its words.
-        case refused(exitStatus: Int32, stderr: String)
-        case toolFailed(reason: String)
-    }
+    /// What one header probe came to (Core's type). Only `refused` is evidence about the file.
+    typealias Header = IssuesHeader
 
     /// One file to check.
     struct Request: Sendable {
@@ -80,8 +76,10 @@ enum IssuesProbe {
 
     static let headerDeadlineSeconds = 30.0
 
-    /// How a finished ffprobe is read. Pure. `refused` here still needs the
-    /// caller's "the file can be read" check (`header` makes it).
+    /// How a finished ffprobe is read: Core's one rule
+    /// (`IssuesHeaderReading.classify`; the survey driver reads with it too).
+    /// `refused` here still needs the caller's "the file can be read" check
+    /// (`header` makes it).
     ///
     /// AN ALLOWLIST: a non-zero exit is the file's refusal only when
     /// ffprobe's words blame the file's CONTENTS — the one classifier Verify
@@ -90,29 +88,13 @@ enum IssuesProbe {
     /// is the tool's trouble. The path is removed before the words are read:
     /// a folder can be named like a complaint.
     static func classify(_ r: ProcessRunner.Result, deadlineSeconds: Double = headerDeadlineSeconds) -> Header {
-        if !r.launched { return .toolFailed(reason: "could not start ffprobe") }
-        if r.exitCode == 0 {
-            guard let data = r.stdout?.data(using: .utf8), let facts = try? MediaFacts.parse(probeJSON: data) else {
-                return .toolFailed(reason: "ffprobe exited 0 but its answer could not be read")
-            }
-            return .facts(facts)
-        }
-        if r.timedOut { return .toolFailed(reason: driveSilentReason(deadlineSeconds: deadlineSeconds)) }
-        if r.stderr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return .toolFailed(reason: "ffprobe exited \(r.exitCode) and gave no reason")
-        }
-        guard VerifyVideoRules.stderrBlamesContent(StructureDetector.wordsWithoutPaths(r.stderr)) else {
-            // Its first words, when they can be quoted without a path ("Input/output error" cannot: a slash).
-            let said = StructureDetector.firstWords(r.stderr).map { ": \($0)" } ?? ""
-            return .toolFailed(reason: "ffprobe exited \(r.exitCode) and did not blame the file\(said)")
-        }
-        return .refused(exitStatus: r.exitCode, stderr: r.stderr)
+        IssuesHeaderReading.classify(r, deadlineSeconds: deadlineSeconds)
     }
 
     /// The words of a header probe that ran to its deadline. ONE place makes
-    /// them and one predicate reads them (`driveDidNotAnswer`).
+    /// them (Core) and one predicate reads them (`driveDidNotAnswer`).
     static func driveSilentReason(deadlineSeconds: Double = headerDeadlineSeconds) -> String {
-        "the drive did not answer in \(Int(deadlineSeconds)) s"
+        IssuesHeaderReading.driveSilentReason(deadlineSeconds: deadlineSeconds)
     }
 
     /// True for the header a probe that timed out came to.

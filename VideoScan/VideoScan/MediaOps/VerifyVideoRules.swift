@@ -1,4 +1,5 @@
 import Foundation
+import VideoScanCore
 
 // MARK: - Verify Video — pure rules (Rick 2026-09-23)
 //
@@ -848,16 +849,10 @@ enum VerifyVideoRules {
     }
 
     /// Does ffprobe's failure point at the FILE (a verdict) rather than the
-    /// I/O path (no verdict)? Only content complaints count.
+    /// I/O path (no verdict)? Only content complaints count. The allowlist
+    /// lives in Core (`IssuesHeaderReading`) so Verify, Check for Issues and
+    /// the Issues survey read ffprobe's words with one list.
     static func stderrBlamesContent(_ stderr: String) -> Bool {
-        let s = stderr.lowercased()
-        if s.contains("input/output error") || s.contains("no such file")
-            || s.contains("operation timed out") || s.contains("permission denied") {
-            return false
-        }
-        return s.contains("moov atom not found")
-            || s.contains("invalid data found")
-            || s.contains("could not find codec parameters")
-            || s.contains("end of file")
+        IssuesHeaderReading.stderrBlamesContent(stderr)
     }
 }
