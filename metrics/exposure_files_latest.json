@@ -1,7 +1,7 @@
 {
  "schemaVersion": 1,
- "ts": "2026-12-01T23:20:53Z",
- "sha": "5eb9a83b",
+ "ts": "2026-12-03T04:28:38Z",
+ "sha": "94dc5921",
  "files": {
   "VideoScan/VideoScan/Analyze/AnalysisResultsSheet.swift": {
    "lines": 288,
@@ -2357,7 +2357,7 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/Catalog/CatalogRowContextMenu+Observations.swift": {
-   "lines": 19,
+   "lines": 20,
    "decls": 1,
    "could_be_private": [],
    "widened_for_split": []
@@ -3064,8 +3064,8 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/Catalog/IssuesSectionView.swift": {
-   "lines": 325,
-   "decls": 41,
+   "lines": 330,
+   "decls": 43,
    "could_be_private": [
     "IssuesSectionModel.maxPlaces",
     "IssuesSectionView.showsHeader"
@@ -9259,15 +9259,15 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/Observations/ObservationsStore.swift": {
-   "lines": 336,
-   "decls": 31,
+   "lines": 400,
+   "decls": 36,
    "could_be_private": [
     "ObservationsStore.SearchRequest"
    ],
    "widened_for_split": []
   },
   "VideoScan/VideoScan/Observations/ObservationsWindow.swift": {
-   "lines": 439,
+   "lines": 477,
    "decls": 11,
    "could_be_private": [
     "ObservationsContent.framesPrompt",
