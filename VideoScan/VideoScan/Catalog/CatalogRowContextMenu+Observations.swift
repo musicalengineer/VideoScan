@@ -11,7 +11,8 @@ extension CatalogContent {
     @ViewBuilder
     func observationsItem(selectedRecs: [VideoRecord]) -> some View {
         Button(selectedRecs.count > 1 ? "Observations for \(selectedRecs.count) Files…" : "Observations…") {
-            ObservationsWindowController.shared.show(model: model, scope: .files(selectedRecs.map { $0.id.uuidString }), source: "catalog-row")
+            ObservationsWindowController.shared.show(model: model, scope: .files(selectedRecs.map { $0.id.uuidString }), source: "catalog-row",
+                                                       issueRuns: fileOpsCenter.issueRuns)
         }
         .help("What the machine observed in these files — technical readings, eras, scenes, speech, on-screen text, people — searchable, read-only")
         .disabled(selectedRecs.isEmpty)

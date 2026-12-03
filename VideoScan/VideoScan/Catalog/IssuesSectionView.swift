@@ -289,11 +289,16 @@ struct IssuesDossierGroup: View {
     @ObservedObject var store: IssueRunStore
     let input: IssuesDossierInput
     @Binding var isExpanded: Bool
+    /// The label's sizes: the dossier's (12/11) by default; the Observations window's chevrons are 13/12.
+    var titleSize: CGFloat = 12
+    var summarySize: CGFloat = 11
 
-    init(input: IssuesDossierInput, isExpanded: Binding<Bool>) {
+    init(input: IssuesDossierInput, isExpanded: Binding<Bool>, titleSize: CGFloat = 12, summarySize: CGFloat = 11) {
         self.input = input
         self._store = ObservedObject(wrappedValue: input.store)
         self._isExpanded = isExpanded
+        self.titleSize = titleSize
+        self.summarySize = summarySize
     }
 
     var body: some View {
@@ -312,9 +317,9 @@ struct IssuesDossierGroup: View {
                     .fill(IssuesSectionModel.color(model.worst) ?? Color.secondary.opacity(0.4))
                     .frame(width: 8, height: 8)
                     .accessibilityLabel("Worst: \(IssuesSectionModel.colorName(model.worst))")
-                Text("Issues").font(.system(size: 12, weight: .semibold))
+                Text("Issues").font(.system(size: titleSize, weight: .semibold))
                 Text("\u{2014} " + model.header)
-                    .font(.system(size: 11))
+                    .font(.system(size: summarySize))
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
                     .help(model.isPreliminary ? IssuesSectionModel.preliminaryHelp : model.headline)
