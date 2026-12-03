@@ -130,7 +130,7 @@ struct ObservationsLoader {
                 appLog.write("[observations] " + line)
             },
             record: { [weak model] id in model?.record(forID: id) },
-            recordsChanged: model.objectWillChange.map { _ in () }.eraseToAnyPublisher())
+            recordsChanged: model.$catalogMutationRevision.dropFirst().map { _ in () }.eraseToAnyPublisher())
     }
 }
 
@@ -362,7 +362,9 @@ final class ObservationsIssuesStore: ObservableObject {
 
     init(loader: ObservationsLoader) {
         lookup = loader.record
-        // `objectWillChange` fires BEFORE the change: deliver on the next main-queue turn, after it.
+        // `@Published` sends in willSet, BEFORE the change lands: `receive(on:)` delivers on a later main-queue
+        // turn, after it (pinned: aWillChangeSignalIsReadAfterTheWrite). The model's signal is
+        // `catalogMutationRevision` — every array-level mutation and every saved in-place field write.
         recordsChanged = loader.recordsChanged
             .throttle(for: .milliseconds(250), scheduler: DispatchQueue.main, latest: true)
             .receive(on: DispatchQueue.main)

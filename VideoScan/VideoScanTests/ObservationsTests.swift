@@ -389,18 +389,41 @@ struct ObservationsIssuesTests {
         await store.load()
         let issues = ObservationsIssuesStore(loader: l)
         issues.set(scope: store.scope, runs: runs)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 980, height: 720), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        let host = NSHostingView(rootView: ObservationsContent(store: store, issues: issues))
-        window.contentView = host
-        host.layoutSubtreeIfNeeded()
-        try #require(issues.input != nil && issues.input?.digest == nil, "drawn once, before the hash")
+        try #require(issues.input != nil && issues.input?.digest == nil, "read once, before the hash")
         rec.contentFixity = fixity                                // the check hashed it…
         #expect(runs.set([IssuesStandardFixture.run()], for: CatalogCommit.digest(of: rec)))   // …and the issue store published
         try await Task.sleep(for: .milliseconds(300))
-        host.layoutSubtreeIfNeeded()
         #expect(issues.input?.digest == CatalogCommit.digest(of: rec), "the chevron still holds the digest from before the check")
-        window.close()
+    }
+
+    @Test("ORDER: a will-change signal sent BEFORE the write still reads the value after it")
+    func aWillChangeSignalIsReadAfterTheWrite() async throws {
+        let rec = record("tape.mov")
+        let fixity = rec.contentFixity
+        rec.contentFixity = nil
+        let changed = PassthroughSubject<Void, Never>()
+        let issues = ObservationsIssuesStore(loader: loader(rec, changed: changed))
+        issues.set(scope: .files([rec.id.uuidString]), runs: IssueRunStore())
+        changed.send()                      // @Published's willSet: before…
+        rec.contentFixity = fixity          // …the write, in the same main-queue turn
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(issues.input?.digest == CatalogCommit.digest(of: rec))
+    }
+
+    @Test("PRODUCTION: the real loader's signal is the model's catalog mutation (a saved in-place write reaches the chevron)")
+    func theProductionSignalIsTheCatalogMutation() async throws {
+        let model = VideoScanModel()
+        let rec = record("tape.mov")
+        let fixity = rec.contentFixity
+        rec.contentFixity = nil
+        model.records = [rec]
+        let issues = ObservationsIssuesStore(loader: ObservationsLoader.production(model: model))
+        issues.set(scope: .files([rec.id.uuidString]), runs: IssueRunStore())
+        try #require(issues.input != nil && issues.input?.digest == nil)
+        rec.contentFixity = fixity          // an in-place write (a hash, a Verify's card)…
+        model.noteCatalogMutated()          // …saved: what saveCatalogDebounced() signals
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(issues.input?.digest == CatalogCommit.digest(of: rec))
     }
 
     @Test("TRUTH: a records change (a hash, a Verify's new card) re-reads the file; a scope change drops the chevron")

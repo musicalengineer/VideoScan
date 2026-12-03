@@ -25504,6 +25504,7 @@
         "aRecordsChangeReReadsTheRecord",
         "aScopeChangeThenASearchShowsTheNewScopesHits",
         "aSupersededSearchNeverPublishes",
+        "aWillChangeSignalIsReadAfterTheWrite",
         "everythingIsReadOnly",
         "hitsDark",
         "hitsReadForTheOldScopeAreNeverPublishedUnderTheNewOne",
@@ -25512,6 +25513,7 @@
         "placement",
         "resolver",
         "theModuleReadsTheCatalogThroughOneDoor",
+        "theProductionSignalIsTheCatalogMutation",
         "theSearchButtonObservesTheFramesStore",
         "theSearchMatchesObservationColumnsOnlyNeverACatalogField",
         "theThreeEntryPointsUseTheOneDoorAndTheDossierIsTheOneLoader",
@@ -44322,7 +44324,7 @@
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         }
       ],
-      "expected_floor": 4506,
+      "expected_floor": 4508,
       "name": "unit",
       "package_expected_floor": 1417,
       "package_selectors": [
