@@ -255,16 +255,22 @@ unload_model() {
     curl -s -o /dev/null --max-time 30 -H 'Content-Type: application/json' -d "$body" "$HOST/api/generate" 2>/dev/null || true
     is_loopback "$HOST" || return 0
     if [ ! -s "$ORPHAN_SNAPSHOT" ]; then
-        echo "hallie replay: WARNING — orphaned runners NOT CHECKED: no snapshot from before the unload"; return 0
+        echo "hallie replay: WARNING — orphaned runners NOT CHECKED: no snapshot from before the unload"
+        LEFTOVER_RUNNERS='[{"note":"not checked: no snapshot from before the unload"}]'; return 0
     fi
     local nokill=""
     [ "${VIDEOSCAN_HALLIE_REPLAY_KILL_ORPHANS:-1}" = 1 ] || nokill="--no-kill"
     # shellcheck disable=SC2086
     python3 "$HERE/ollama_orphans.py" reap --host "$HOST" --model "$MODEL" --snapshot "$ORPHAN_SNAPSHOT" --out "$ORPHAN_RESULT" $nokill \
         || echo "hallie replay: WARNING — orphaned runners NOT CHECKED: the check did not run"
+    # The row says what the log says: a check that refused or failed is never "[]" (review 12/03).
     LEFTOVER_RUNNERS=$(python3 -c 'import json,sys
-try: print(json.dumps(json.load(open(sys.argv[1]))["rows"], separators=(",", ":")))
-except Exception as e: print(json.dumps([{"note": "no result from the check: %s" % e}]))' "$ORPHAN_RESULT")
+try:
+    r = json.load(open(sys.argv[1]))
+    rows = r["rows"] if r["status"] not in ("not-checked", "error") else [{"note": "not checked: %s" % r["reason"]}]
+except Exception as e:
+    rows = [{"note": "not checked: no result from the check: %s" % e}]
+print(json.dumps(rows, separators=(",", ":")))' "$ORPHAN_RESULT")
     rm -f "$ORPHAN_SNAPSHOT" "$ORPHAN_RESULT"
 }
 

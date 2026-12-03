@@ -286,7 +286,7 @@ leftover=$(field_of "$T/r19.json" hallie_replay_leftover_runners)
 echo "Test 19: ollama still lists a model: the child under serve is reported, NOT killed (refuse rather than guess; its own stub)"
 BPORT=$(( PORT + 3 )); BPID=$(stub "$BPORT" "busy:1b"); STUB_PIDS="$STUB_PIDS $BPID"; BSTUB="http://127.0.0.1:$BPORT"
 for _ in $(seq 1 150); do curl -s -m 1 -o /dev/null "$BSTUB/api/tags" 2>/dev/null && break; sleep 0.1; done
-out=$(run PY=/usr/bin/true VIDEOSCAN_HALLIE_REPLAY_UNLOAD_WAIT_TENTHS=5 VIDEOSCAN_HALLIE_REPLAY_APP_DEFAULTS="$UNSET" VIDEOSCAN_HALLIE_REPLAY_SERVE_COMM="$SERVE_COMM" "$REPO/scripts/nightly_hallie_replay.sh" --out "$T/r18.json" --host "$STUB" --model busy:1b --strict-only 2>&1); rc=$?
+out=$(run PY=/usr/bin/true VIDEOSCAN_HALLIE_REPLAY_UNLOAD_WAIT_TENTHS=5 VIDEOSCAN_HALLIE_REPLAY_APP_DEFAULTS="$UNSET" VIDEOSCAN_HALLIE_REPLAY_SERVE_COMM="$SERVE_COMM" "$REPO/scripts/nightly_hallie_replay.sh" --out "$T/r18.json" --host "$BSTUB" --model busy:1b --strict-only 2>&1); rc=$?
 BUSY=$(cat "$T/posts.jsonl.busy.pid" 2>/dev/null)
 leftover=$(field_of "$T/r18.json" hallie_replay_leftover_runners)
 if [ -n "$BUSY" ] && alive "$BUSY" && echo "$leftover" | grep -q "'killed': False" && echo "$leftover" | grep -q "1 loaded model(s): may be in use" \
@@ -296,6 +296,12 @@ else
     fail "rc=$rc busy=$BUSY alive=$(alive "$BUSY" && echo yes || echo no) leftover=$leftover out=$out"
 fi
 [ -n "$BUSY" ] && kill "$BUSY" 2>/dev/null
+
+echo "Test 20: the listener is not ollama: NOT CHECKED in the log AND in the row, never []"
+out=$(run PY=/usr/bin/true VIDEOSCAN_HALLIE_REPLAY_UNLOAD_WAIT_TENTHS=5 VIDEOSCAN_HALLIE_REPLAY_APP_DEFAULTS="$UNSET" "$REPO/scripts/nightly_hallie_replay.sh" --out "$T/r20.json" --host "$STUB" --model devstral:24b --strict-only 2>&1); rc=$?
+leftover=$(field_of "$T/r20.json" hallie_replay_leftover_runners)
+echo "$out" | grep -q "orphaned runners NOT CHECKED: the listener on port $PORT is" && echo "$leftover" | grep -q "not checked: the listener on port $PORT is" \
+    && ok "row: $leftover" || fail "rc=$rc leftover=$leftover out=$out"
 
 echo "passed $PASS, failed $FAIL"
 [ "$FAIL" = 0 ]

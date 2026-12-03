@@ -69,6 +69,16 @@ class Proc:
         return self.stat.startswith("Z")
 
 
+def parse_ps(pid: int, f: list[str]) -> Optional[Proc]:
+    """None unless every field is there: an empty start time or name is never an identity (review 12/03)."""
+    if len(f) < 9 or not (f[0].isdigit() and f[2].isdigit()):
+        return None
+    start, comm = " ".join(f[-5:]), " ".join(f[3:-5])
+    if not start.strip() or not comm.strip():
+        return None
+    return Proc(pid, int(f[0]), f[1], start, comm, int(f[2]))
+
+
 class System:
     """The real machine. Tests replace it with a fake."""
 
@@ -79,13 +89,10 @@ class System:
         return sorted({int(x) for x in r.stdout.split() if x.isdigit()})
 
     def proc(self, pid: int) -> Optional[Proc]:
-        def one(fields: str) -> str:    # every field gets "=": an empty header (ps prints one per unsuffixed field)
-            spec = ",".join(f + "=" for f in fields.split(","))
-            return subprocess.run(["ps", "-o", spec, "-p", str(pid)], capture_output=True, text=True, timeout=30).stdout.strip()
-        head = one("ppid,stat,rss").split()
-        if len(head) < 3:
-            return None
-        return Proc(pid, int(head[0]), head[1], one("lstart"), one("ucomm"), int(head[2]))
+        """One ps read (atomic): ppid stat rss ucomm, then lstart's five words. Every field gets "=" (no header)."""
+        out = subprocess.run(["ps", "-o", "ppid=,stat=,rss=,ucomm=,lstart=", "-p", str(pid)],
+                             capture_output=True, text=True, timeout=30).stdout.split()
+        return parse_ps(pid, out)
 
     def children(self, ppid: int) -> list[int]:
         r = subprocess.run(["ps", "-axo", "pid=,ppid="], capture_output=True, text=True, timeout=30)
@@ -131,8 +138,8 @@ def find_serve(host: str, sys_: System) -> tuple[Optional[Proc], str]:
     if len(pids) != 1:
         return None, f"{len(pids)} processes listen on port {port} (want exactly one ollama serve)"
     p = sys_.proc(pids[0])
-    if p is None:
-        return None, f"the listener on port {port} (pid {pids[0]}) went away"
+    if p is None or not p.start or not p.comm:
+        return None, f"the listener on port {port} (pid {pids[0]}) went away or could not be read"
     if p.comm != SERVE_NAME:
         return None, f"the listener on port {port} is {p.comm!r} (pid {p.pid}), not {SERVE_NAME}"
     return p, ""
@@ -141,8 +148,8 @@ def find_serve(host: str, sys_: System) -> tuple[Optional[Proc], str]:
 def alive(sys_: System, pid: int, start: str) -> Optional[Proc]:
     """The same process (pid AND start time), not a zombie; else None."""
     p = sys_.proc(pid)
-    if p is None or p.zombie or p.start != start:
-        return None
+    if p is None or p.zombie or not start or not p.start or p.start != start:
+        return None             # an unreadable start time is never an identity
     return p
 
 
@@ -153,13 +160,22 @@ def snapshot(host: str, sys_: System) -> dict:
     kids = []
     for pid in sys_.children(serve.pid):
         p = sys_.proc(pid)
-        if p is not None and not p.zombie:
+        if p is not None and not p.zombie and p.start:
             kids.append({"pid": p.pid, "start": p.start, "comm": p.comm, "stat": p.stat, "rss_kb": p.rss_kb})
     return {"host": host, "serve": {"pid": serve.pid, "start": serve.start}, "refusal": "", "children": kids}
 
 
 def orphan_refusal(host: str, snap: dict, child: dict, sys_: System) -> str:
-    """"" when every precondition of Rick's permission holds right now; else why not."""
+    """"" when every precondition of Rick's permission holds right now; else why not.
+
+    /api/ps (a network call, up to 10 s) is asked FIRST, so the identity checks
+    are the last thing before the signal: the window is a few ms of ps, the
+    floor on macOS (no pidfd)."""
+    n = sys_.loaded(host)
+    if n is None:
+        return "ollama did not answer /api/ps with a model list"
+    if n != 0:
+        return f"ollama still lists {n} loaded model(s): may be in use"
     serve, why = find_serve(host, sys_)
     if serve is None:
         return why
@@ -172,11 +188,6 @@ def orphan_refusal(host: str, snap: dict, child: dict, sys_: System) -> str:
         return f"no longer a child of ollama serve (parent {p.ppid})"
     if p.comm != RUNNER_NAME:
         return f"its executable is {p.comm!r}, not {RUNNER_NAME}"
-    n = sys_.loaded(host)
-    if n is None:
-        return "ollama did not answer /api/ps with a model list"
-    if n != 0:
-        return f"ollama still lists {n} loaded model(s): may be in use"
     return ""
 
 
@@ -194,40 +205,53 @@ def reap(host: str, snap: dict, sys_: System, *, wait_tenths: int = 150, grace_t
         return {"status": "clean", "reason": "", "rows": []}
     rows = []
     for c in left:
-        if orphan_refusal(host, snap, c, sys_) == "gone":
-            continue                                    # exited on its own since the poll
-        p = sys_.proc(c["pid"])
-        row = {"pid": c["pid"], "comm": c["comm"], "rss_gb": round((p.rss_kb if p else c["rss_kb"]) / 1048576, 1),
-               "stat": p.stat if p else c["stat"], "killed": False}
-        if not kill:
-            row["note"] = "the kill is switched off (VIDEOSCAN_HALLIE_REPLAY_KILL_ORPHANS=0)"
+        try:
+            row = reap_one(host, snap, c, sys_, grace_tenths=grace_tenths, kill=kill)
+        except Exception as e:      # a kill already made stays on the record (review 12/03)
+            row = {"pid": c["pid"], "comm": c["comm"], "rss_gb": round(c["rss_kb"] / 1048576, 1), "stat": c["stat"],
+                   "killed": False, "note": f"the check failed: {str(e)[:120]}"}
+        if row is not None:
             rows.append(row)
-            continue
-        for sig, name in ((signal.SIGTERM, "TERM"), (signal.SIGKILL, "KILL")):
-            why = orphan_refusal(host, snap, c, sys_)
-            if why == "gone":
-                row["killed"] = row.get("signal") is not None
-                break
-            if why:
-                row["note"] = why + ": not killed" if "signal" not in row else f"after {row['signal']}: {why}; not killed further"
-                break
-            try:
-                sys_.signal(c["pid"], sig)
-            except ProcessLookupError:
-                pass
-            row["signal"] = name
-            for _ in range(max(1, grace_tenths)):
-                if alive(sys_, c["pid"], c["start"]) is None:
-                    break
-                sys_.sleep(0.1)
-            if alive(sys_, c["pid"], c["start"]) is None:
-                row["killed"] = True
-                break
-        if not row["killed"] and "note" not in row:
-            row["note"] = "survived TERM and KILL (stuck exiting?)"
-        rows.append(row)
-    status = "left" if any(not r["killed"] for r in rows) else "killed"
+    status = "left" if any(not r["killed"] for r in rows) else ("killed" if rows else "clean")
     return {"status": status, "reason": "", "rows": rows}
+
+
+def reap_one(host: str, snap: dict, c: dict, sys_: System, *, grace_tenths: int, kill: bool) -> Optional[dict]:
+    """One leftover: its row, or None if it exited on its own since the poll."""
+    if alive(sys_, c["pid"], c["start"]) is None:
+        return None                                 # exited on its own since the poll
+    p = sys_.proc(c["pid"])
+    row = {"pid": c["pid"], "comm": c["comm"], "rss_gb": round((p.rss_kb if p else c["rss_kb"]) / 1048576, 1),
+           "stat": p.stat if p else c["stat"], "killed": False}
+    if not kill:
+        row["note"] = "the kill is switched off (VIDEOSCAN_HALLIE_REPLAY_KILL_ORPHANS=0)"
+        return row
+    for sig, name in ((signal.SIGTERM, "TERM"), (signal.SIGKILL, "KILL")):
+        why = orphan_refusal(host, snap, c, sys_)
+        if why == "gone":
+            row["killed"] = row.get("signal") is not None
+            break
+        if why:
+            row["note"] = why + ": not killed" if "signal" not in row else f"after {row['signal']}: {why}; not killed further"
+            break
+        try:
+            sys_.signal(c["pid"], sig)
+        except ProcessLookupError:
+            pass
+        except PermissionError as e:
+            row["note"] = f"{name} refused: {e.strerror or e}; not killed"
+            break
+        row["signal"] = name
+        for _ in range(max(1, grace_tenths)):
+            if alive(sys_, c["pid"], c["start"]) is None:
+                break
+            sys_.sleep(0.1)
+        if alive(sys_, c["pid"], c["start"]) is None:
+            row["killed"] = True
+            break
+    if not row["killed"] and "note" not in row:
+        row["note"] = "survived TERM and KILL (stuck exiting?)"
+    return row
 
 
 def describe(rows: list[dict]) -> str:

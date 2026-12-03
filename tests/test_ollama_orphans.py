@@ -251,3 +251,85 @@ def test_a_crash_in_the_check_is_said_never_an_empty_row(tmp_path):
     snap.write_text("{not json")
     assert oo.main(["reap", "--host", HOST, "--snapshot", str(snap), "--out", str(out)], Fake()) == 0
     assert json.loads(out.read_text())["status"] == "error"
+
+
+# ── second review (12/03) ────────────────────────────────────────────────
+
+def test_a_kill_already_made_is_recorded_when_the_check_then_fails(tmp_path):
+    f = Fake(); f.runner(501); f.runner(502)
+    real = f.signal
+    def sig(pid, s):
+        if pid == 502: raise PermissionError(1, "Operation not permitted")
+        real(pid, s)
+    f.signal = sig
+    snap = tmp_path / "s.json"; out = tmp_path / "r.json"
+    oo.main(["snapshot", "--host", HOST, "--out", str(snap)], f)
+    oo.main(["reap", "--host", HOST, "--snapshot", str(snap), "--out", str(out)], f)
+    r = json.loads(out.read_text())
+    assert 501 not in f.procs
+    assert any(row["pid"] == 501 and row["killed"] for row in r["rows"]), r
+    assert any(row["pid"] == 502 and not row["killed"] and "TERM refused" in row["note"] for row in r["rows"]), r
+
+
+def test_a_crash_on_one_runner_keeps_the_others_rows():
+    class Flaky(Fake):
+        def proc(self, pid):
+            if pid == 502 and self.signals: raise RuntimeError("ps timed out")
+            return super().proc(pid)
+    f = Flaky(); f.runner(501); f.runner(502)
+    r = run(f)
+    assert [x["pid"] for x in r["rows"]] == [501, 502] and r["rows"][0]["killed"] and "ps timed out" in r["rows"][1]["note"]
+
+
+def test_the_process_is_identified_after_api_ps_not_before():
+    """Every signal reaches the process seen before the unload: a pid reused while /api/ps was slow is never hit.
+
+    The pid is reused during the SECOND /api/ps call. Identity checked before /api/ps (the old order) sends TERM
+    to the newcomer; identity checked after it (the fix) TERMs the runner, then finds the newcomer and stops."""
+    f = Fake(); f.runner(501); f.on_signal[501] = "ignore"
+    snap = oo.snapshot(HOST, f)
+    calls, hit = [], []
+    def loaded(host):
+        calls.append(1)
+        if len(calls) == 2:
+            f.procs[501] = oo.Proc(501, 100, "S", "t-someone-else", "ollama", 1)   # exits; pid reused meanwhile
+        return 0
+    real = f.signal
+    def signal_(pid, sig):
+        hit.append(f.procs[pid].start); real(pid, sig)
+    f.loaded, f.signal = loaded, signal_
+    oo.reap(HOST, snap, f, wait_tenths=1, grace_tenths=1)
+    assert hit and all(start == "t-run" for start in hit), hit
+
+
+def test_an_unreadable_start_time_is_not_an_identity():
+    f = Fake(); f.runner(501, start="")
+    snap = oo.snapshot(HOST, f)
+    r = oo.reap(HOST, snap, f, wait_tenths=1, grace_tenths=1)
+    assert f.signals == [] and r["status"] == "clean", (f.signals, r)
+    f2 = Fake(); f2.procs[100] = oo.Proc(100, 1, "Ss", "", "ollama", 1); f2.runner(501)
+    assert run(f2)["status"] == "not-checked" and f2.signals == []
+
+
+def test_parse_ps_needs_every_field():
+    words = "100 S 15682704 ollama Thu Dec 3 17:55:38 2026".split()
+    p = oo.parse_ps(29310, words)
+    assert p == oo.Proc(29310, 100, "S", "Thu Dec 3 17:55:38 2026", "ollama", 15682704)
+    assert oo.parse_ps(1, words[:8]) is None                        # no name
+    assert oo.parse_ps(1, []) is None and oo.parse_ps(1, ["PPID"] + words[1:]) is None
+
+
+def test_the_real_system_reads_a_process_a_missing_pid_and_a_zombie():
+    import os, subprocess, time
+    s = oo.System()
+    me = s.proc(os.getpid())
+    assert me is not None and me.start and me.comm and me.ppid == os.getppid()
+    assert s.proc(999_999) is None
+    child = subprocess.Popen(["/usr/bin/true"])
+    for _ in range(50):
+        z = s.proc(child.pid)
+        if z is not None and z.zombie:
+            break
+        time.sleep(0.05)
+    child.wait()
+    assert z is not None and z.zombie, z
