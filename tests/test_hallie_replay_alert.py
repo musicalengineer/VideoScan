@@ -76,3 +76,31 @@ def test_the_command_exits_zero_and_the_banner_calls_it(tmp_path):
     assert missing.returncode == 0 and missing.stdout == ""
     hook = (REPO / ".claude/scripts/session_start.sh").read_text()
     assert 'scripts/hallie_replay_alert.py' in hook
+
+
+# 2026-12-03: the runner ollama "stopped" at 02:41 never exited and held 145 GB until 07:13.
+KILLED_LINE = ("hallie replay: KILLED orphaned ollama runner(s) 89679(145.6 GB,TERM) — ollama listed no model loaded, "
+               "so nothing was using them (Rick 2026-12-03)")
+ALIVE_LINE = "hallie replay: WARNING — a runner is still alive after the unload and was not killed: [{\"pid\":89679}]"
+
+
+def test_a_killed_orphan_is_yellow_and_names_it_even_under_an_ok_verdict(tmp_path):
+    night(tmp_path, "20261203_020006", KILLED_LINE + "\n" + OK + "\n")
+    assert alert.alert(tmp_path) == ""
+    assert alert.runner_alert(tmp_path) == ("🟡 Hallie replay, nightly of 2026-12-03: killed an orphaned ollama runner "
+                                            "89679(145.6 GB,TERM) — ollama leaked it again")
+
+
+def test_a_runner_left_alive_is_red_and_outranks_a_kill(tmp_path):
+    night(tmp_path, "20261203_020006", KILLED_LINE + "\n" + ALIVE_LINE + "\n" + OK + "\n")
+    assert alert.runner_alert(tmp_path).startswith("🔴 Hallie replay, nightly of 2026-12-03: an ollama runner is still alive")
+
+
+def test_no_runner_line_is_silent_and_the_command_prints_both(tmp_path):
+    night(tmp_path, "20261202_020006", OK + "\n")
+    assert alert.runner_alert(tmp_path) == ""
+    night(tmp_path, "20261203_020006", KILLED_LINE + "\n" + DOWN + "\n")
+    proc = subprocess.run([sys.executable, str(REPO / "scripts/hallie_replay_alert.py"), "--logs", str(tmp_path)],
+                          capture_output=True, text=True, timeout=30)
+    out = proc.stdout.splitlines()
+    assert proc.returncode == 0 and len(out) == 2 and out[0].startswith("🔴") and out[1].startswith("🟡")
