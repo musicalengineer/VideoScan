@@ -1,6 +1,7 @@
 // ObservationsWindow.swift — Content Analysis ▸ Observations…: what the
-// machine found across many files, in the dossier's three chevrons
-// (Technical · Patterns & events · Across the collection), one search across
+// machine found across many files, in the dossier's chevrons (Issues, for a
+// one-file scope, first — Rick 2026-12-02 · Technical · Patterns & events ·
+// Across the collection), one search across
 // every observation, a filter in each chevron, and a hit list that opens the
 // file or its dossier (docs/design/file_dossier_view.md Part II).
 //
@@ -44,6 +45,10 @@ struct ObservationsContent: View {
     @State private var filters: [FileDossier.Layer: String] = [:]
     @State private var selection: ObservationsSearch.Hit.ID?
     @State private var dossierHit: ObservationsSearch.Hit?
+    /// The Issues chevron, collapsed like the dossier's (Rick 11/05).
+    @State private var issuesExpanded = false
+    /// The Issues chevron's input for a scope (nil = no Issues chevron: more than one file, or no issue store).
+    private let issues: @MainActor (ObservationsScope) -> IssuesDossierInput?
 
     /// Mockup rendering (ImageRenderer draws AppKit-backed controls — TextField,
     /// Button, Table — as "unsupported" blocks): static stand-ins take their place.
@@ -52,9 +57,11 @@ struct ObservationsContent: View {
     /// Rick's call for the dossier (11/05): chevrons start collapsed; here the
     /// statistics open first so the window says something at once.
     init(store: ObservationsStore, frames: FrameSearchStore? = nil, mode: Mode = .words,
-         expanded: Set<FileDossier.Layer> = [.collection], mockup: Bool = false) {
+         expanded: Set<FileDossier.Layer> = [.collection], mockup: Bool = false,
+         issues: @escaping @MainActor (ObservationsScope) -> IssuesDossierInput? = { _ in nil }) {
         self.store = store
         self.frames = frames
+        self.issues = issues
         self.mockup = mockup
         _mode = State(initialValue: frames == nil ? .words : mode)
         _expanded = State(initialValue: expanded)
@@ -65,6 +72,7 @@ struct ObservationsContent: View {
         VStack(alignment: .leading, spacing: 8) {
             header
             searchField
+            issuesChevron
             if let report = store.report { ForEach(report.tiers) { tier in chevron(tier) } }
             footer
         }
@@ -114,6 +122,7 @@ struct ObservationsContent: View {
             } else if let report = store.report {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
+                        issuesChevron
                         ForEach(report.tiers) { tier in chevron(tier) }
                     }
                     .padding(.trailing, 6)
@@ -226,6 +235,15 @@ struct ObservationsContent: View {
     }
 
     // MARK: The tiers (chevrons)
+
+    /// Issues first, above Technical (Rick 2026-12-02, as the file dossier 11/30): the dossier's own group, for a
+    /// one-file scope only. No fix verbs here — this window is read-only.
+    @ViewBuilder
+    private var issuesChevron: some View {
+        if let input = issues(store.scope) {
+            IssuesDossierGroup(input: input, isExpanded: $issuesExpanded, titleSize: 13, summarySize: 12)
+        }
+    }
 
     private func chevron(_ tier: ObservationsReport.Tier) -> some View {
         DisclosureGroup(isExpanded: Binding(
@@ -377,13 +395,19 @@ final class ObservationsWindowController {
     private var window: NSWindow?
     private var store: ObservationsStore?
     private var frames: FrameSearchStore?
+    /// What the Issues chevron reads (the catalog's one issue store) and the model that resolves a record by id.
+    private var issueRuns: IssueRunStore?
+    private weak var model: VideoScanModel?
     private var closeObserver: NSObjectProtocol?
 
     /// The one door: the Content Analysis panel's Observations…, the Realtime
     /// window's "See what we learned", the catalog row menu. A second call
-    /// re-scopes the open window. `source` is logged once.
-    func show(model: VideoScanModel, scope: ObservationsScope, source: String) {
+    /// re-scopes the open window. `source` is logged once. `issueRuns` (the row menu) gives a one-file scope its
+    /// Issues chevron; a caller without one keeps the store an earlier caller gave.
+    func show(model: VideoScanModel, scope: ObservationsScope, source: String, issueRuns: IssueRunStore? = nil) {
         let loader = ObservationsLoader.production(model: model)
+        self.model = model
+        if let issueRuns { self.issueRuns = issueRuns }
         if let w = window, w.isVisible, let store {
             loader.note("shown from \(source) for \(scope.words)")
             Task { await store.set(scope: scope) }
@@ -396,7 +420,10 @@ final class ObservationsWindowController {
         self.store = store
         let frames = FrameSearchStore(scope: scope, loader: FrameSearchLoader.production(model: model))
         self.frames = frames
-        let hosting = NSHostingView(rootView: ObservationsContent(store: store, frames: frames))
+        let hosting = NSHostingView(rootView: ObservationsContent(store: store, frames: frames, issues: { [weak self] scope in
+            guard let self else { return nil }
+            return ObservationsIssues.input(scope: scope, store: self.issueRuns, record: { [weak self] id in self?.model?.record(forID: id) })
+        }))
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 980, height: 720),
                          styleMask: [.titled, .closable, .resizable, .miniaturizable],
                          backing: .buffered, defer: false)
@@ -435,5 +462,17 @@ final class ObservationsWindowController {
         frames = nil
         window?.close()
         window = nil
+    }
+}
+
+/// The Issues chevron's input for a scope: only a one-file scope (the row menu's Observations… on one file) has one
+/// file's issues to show; a selection, a folder, everything or a pass has none (nil). O(1): one indexed record lookup.
+enum ObservationsIssues {
+    @MainActor
+    static func input(scope: ObservationsScope, store: IssueRunStore?, record: (UUID) -> VideoRecord?) -> IssuesDossierInput? {
+        guard let store, case .files(let ids) = scope, ids.count == 1,
+              let id = UUID(uuidString: ids[0]), let rec = record(id) else { return nil }
+        return IssuesDossierInput(store: store, digest: CatalogCommit.digest(of: rec), card: rec.mediaReportCard,
+                                  fileSizeBytes: rec.sizeBytes)
     }
 }

@@ -297,7 +297,7 @@ struct ObservationsSensorTests {
     @Test func theThreeEntryPointsUseTheOneDoorAndTheDossierIsTheOneLoader() throws {
         let door = "ObservationsWindowController.shared.show(model: model, scope:"
         #expect(try code("AnalyzePanelView.swift").contains(door + " .everything, source: \"panel\")"), "Content Analysis ▸ Observations…")
-        #expect(try code("CatalogRowContextMenu+Observations.swift").contains("source: \"catalog-row\")"), "the catalog row menu")
+        #expect(try code("CatalogRowContextMenu+Observations.swift").contains("source: \"catalog-row\","), "the catalog row menu")
         #expect(try code("CatalogRowContextMenu.swift").contains("observationsItem(selectedRecs: selection.selected)"), "in the row menu's find group")
         #expect(try code("RealtimeAnalysisStore.swift").contains("source: \"realtime-pass\")"), "the Realtime window's See what we learned")
         #expect(try code("RealtimeContentAnalysisWindow.swift").contains("store.seeWhatWeLearned()"), "the view asks the store, not the controller")
@@ -324,6 +324,59 @@ struct ObservationsSensorTests {
         #expect(try code("ObservationsStore.swift").components(separatedBy: "SessionCatalogRead(model: model)").count == 2, "the Words loader's door")
         #expect(try code("FrameSearchStore.swift").components(separatedBy: "SessionCatalogRead(model: model)").count == 2, "the Frames loader's door")
         #expect(try code("ObservationsStore.swift").contains("try Task.checkCancellation()"), "a cancelled read never reaches the catalog")
+    }
+}
+
+// MARK: - ISSUES (Rick 2026-12-02: the Issues twistie, above Technical, for one media file)
+
+@Suite("Observations — the Issues chevron (one file, first, read-only)")
+@MainActor
+struct ObservationsIssuesTests {
+
+    private func record(_ name: String) -> VideoRecord {
+        let r = VideoRecord()
+        r.filename = name
+        r.fullPath = "/Volumes/Test/\(name)"
+        r.sizeBytes = 1_000
+        let stamp = FileIdentityStamp(device: 1, inode: 1, size: 1_000, mtimeNs: 1)
+        r.contentFixity = ContentFixity(digest: String(repeating: "a", count: 64), byteCount: 1_000, stamp: stamp)
+        return r
+    }
+
+    @Test("LOGIC: one file in scope → that file's Issues input; anything else → none")
+    func resolver() {
+        let store = IssueRunStore()
+        let rec = record("tape.mov"), other = record("other.mov")
+        let find: (UUID) -> VideoRecord? = { id in id == rec.id ? rec : nil }
+        let one = ObservationsIssues.input(scope: .files([rec.id.uuidString]), store: store, record: find)
+        #expect(one?.digest == CatalogCommit.digest(of: rec))
+        #expect(one?.fileSizeBytes == 1_000)
+        #expect(one?.store === store)
+        #expect(one?.onFix == nil, "the Observations window is read-only: no fix verbs")
+        #expect(ObservationsIssues.input(scope: .files([rec.id.uuidString, other.id.uuidString]), store: store, record: find) == nil)
+        #expect(ObservationsIssues.input(scope: .everything, store: store, record: find) == nil)
+        #expect(ObservationsIssues.input(scope: .folder("/Volumes/Test"), store: store, record: find) == nil)
+        #expect(ObservationsIssues.input(scope: .since(1), store: store, record: find) == nil)
+    }
+
+    @Test("ISOLATION: no store, an unknown id, a malformed id → no chevron, never a crash")
+    func isolation() {
+        let rec = record("tape.mov")
+        let find: (UUID) -> VideoRecord? = { id in id == rec.id ? rec : nil }
+        #expect(ObservationsIssues.input(scope: .files([rec.id.uuidString]), store: nil, record: find) == nil)
+        #expect(ObservationsIssues.input(scope: .files([UUID().uuidString]), store: IssueRunStore(), record: find) == nil)
+        #expect(ObservationsIssues.input(scope: .files(["not-a-uuid"]), store: IssueRunStore(), record: find) == nil)
+        #expect(ObservationsIssues.input(scope: .files([]), store: IssueRunStore(), record: find) == nil)
+    }
+
+    @Test("SENSOR: Issues is drawn before the tiers in the window and the mockup; the row menu hands over the issue store")
+    func placement() throws {
+        let window = try SourceTree.appCode(named: "ObservationsWindow.swift")
+        let live = try #require(window.range(of: "issuesChevron\n                        ForEach(report.tiers)"))
+        #expect(!live.isEmpty, "the window: Issues above Technical")
+        #expect(window.contains("issuesChevron\n            if let report = store.report { ForEach(report.tiers)"), "the mockup: the same order")
+        #expect(window.contains("IssuesDossierGroup(input: input"), "the dossier's own group, not a copy")
+        #expect(try SourceTree.appCode(named: "CatalogRowContextMenu+Observations.swift").contains("issueRuns: fileOpsCenter.issueRuns"))
     }
 }
 

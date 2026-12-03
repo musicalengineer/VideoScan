@@ -25493,7 +25493,8 @@
       "suites": [
         "ObservationsStoreTests",
         "ObservationsSensorTests",
-        "ObservationsMockupTests"
+        "ObservationsMockupTests",
+        "ObservationsIssuesTests"
       ],
       "tests": [
         "aFailedLoadShowsTheFailureAndARetryClearsIt",
@@ -25504,7 +25505,10 @@
         "everythingIsReadOnly",
         "hitsDark",
         "hitsReadForTheOldScopeAreNeverPublishedUnderTheNewOne",
+        "isolation",
         "noModelExtensionAndNoRecordsWorkAndTheViewReadsOneStore",
+        "placement",
+        "resolver",
         "theModuleReadsTheCatalogThroughOneDoor",
         "theSearchButtonObservesTheFramesStore",
         "theSearchMatchesObservationColumnsOnlyNeverACatalogField",
@@ -44316,7 +44320,7 @@
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         }
       ],
-      "expected_floor": 4501,
+      "expected_floor": 4504,
       "name": "unit",
       "package_expected_floor": 1417,
       "package_selectors": [
@@ -44890,6 +44894,7 @@
         "VideoScanTests/ObservationsMockupTests",
         "VideoScanTests/ObservationsSensorTests",
         "VideoScanTests/ObservationsStoreTests",
+        "VideoScanTests/ObservationsIssuesTests",
         "VideoScanTests/OllamaDecodeFailureDetailTests",
         "VideoScanTests/OllamaLocalServerBootstrapTests",
         "VideoScanTests/OllamaRequestOptionsTests",
