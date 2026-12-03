@@ -16,6 +16,7 @@
 // Synthetic names only.
 
 import AppKit
+import Combine
 import Foundation
 import os
 import SwiftUI
@@ -369,6 +370,81 @@ struct ObservationsIssuesTests {
         #expect(ObservationsIssues.input(scope: .files([]), store: IssueRunStore(), record: find) == nil)
     }
 
+    /// A loader whose record lookup is `rec` and whose records-changed signal the test sends.
+    private func loader(_ rec: VideoRecord, changed: PassthroughSubject<Void, Never>) -> ObservationsLoader {
+        var l = Fixture.loader()
+        l.record = { id in id == rec.id ? rec : nil }
+        l.recordsChanged = changed.eraseToAnyPublisher()
+        return l
+    }
+
+    @Test("TRUTH: a check that finishes while the window is open reaches the Issues chevron (review 12/02, finding 1)")
+    func aFinishedCheckReReadsTheRecord() async throws {
+        let rec = record("tape.mov")
+        let fixity = rec.contentFixity
+        rec.contentFixity = nil                                   // not hashed yet
+        let runs = IssueRunStore()
+        let l = loader(rec, changed: PassthroughSubject())
+        let store = ObservationsStore(scope: .files([rec.id.uuidString]), loader: l)
+        await store.load()
+        let issues = ObservationsIssuesStore(loader: l)
+        issues.set(scope: store.scope, runs: runs)
+        try #require(issues.input != nil && issues.input?.digest == nil, "read once, before the hash")
+        rec.contentFixity = fixity                                // the check hashed it…
+        #expect(runs.set([IssuesStandardFixture.run()], for: CatalogCommit.digest(of: rec)))   // …and the issue store published
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(issues.input?.digest == CatalogCommit.digest(of: rec), "the chevron still holds the digest from before the check")
+    }
+
+    @Test("ORDER: a will-change signal sent BEFORE the write still reads the value after it")
+    func aWillChangeSignalIsReadAfterTheWrite() async throws {
+        let rec = record("tape.mov")
+        let fixity = rec.contentFixity
+        rec.contentFixity = nil
+        let changed = PassthroughSubject<Void, Never>()
+        let issues = ObservationsIssuesStore(loader: loader(rec, changed: changed))
+        issues.set(scope: .files([rec.id.uuidString]), runs: IssueRunStore())
+        changed.send()                      // @Published's willSet: before…
+        rec.contentFixity = fixity          // …the write, in the same main-queue turn
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(issues.input?.digest == CatalogCommit.digest(of: rec))
+    }
+
+    @Test("PRODUCTION: the real loader's signal is the model's catalog mutation (a saved in-place write reaches the chevron)")
+    func theProductionSignalIsTheCatalogMutation() async throws {
+        let model = VideoScanModel()
+        let rec = record("tape.mov")
+        let fixity = rec.contentFixity
+        rec.contentFixity = nil
+        model.records = [rec]
+        let issues = ObservationsIssuesStore(loader: ObservationsLoader.production(model: model))
+        issues.set(scope: .files([rec.id.uuidString]), runs: IssueRunStore())
+        try #require(issues.input != nil && issues.input?.digest == nil)
+        rec.contentFixity = fixity          // an in-place write (a hash, a Verify's card)…
+        model.noteCatalogMutated()          // …saved: what saveCatalogDebounced() signals
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(issues.input?.digest == CatalogCommit.digest(of: rec))
+    }
+
+    @Test("TRUTH: a records change (a hash, a Verify's new card) re-reads the file; a scope change drops the chevron")
+    func aRecordsChangeReReadsTheRecord() async throws {
+        let rec = record("tape.mov")
+        let fixity = rec.contentFixity
+        rec.contentFixity = nil
+        let changed = PassthroughSubject<Void, Never>()
+        let issues = ObservationsIssuesStore(loader: loader(rec, changed: changed))
+        issues.set(scope: .files([rec.id.uuidString]), runs: IssueRunStore())
+        #expect(issues.input?.digest == nil)
+        rec.contentFixity = fixity
+        changed.send()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(issues.input?.digest == CatalogCommit.digest(of: rec))
+        issues.set(scope: .everything, runs: IssueRunStore())
+        #expect(issues.input == nil, "a scope that is not one file has no Issues chevron")
+        issues.set(scope: .files([rec.id.uuidString]), runs: nil)
+        #expect(issues.input == nil, "no issue store: no chevron")
+    }
+
     @Test("SENSOR: Issues is drawn before the tiers in the window and the mockup; the row menu hands over the issue store")
     func placement() throws {
         let window = try SourceTree.appCode(named: "ObservationsWindow.swift")
@@ -376,6 +452,10 @@ struct ObservationsIssuesTests {
         #expect(!live.isEmpty, "the window: Issues above Technical")
         #expect(window.contains("issuesChevron\n            if let report = store.report { ForEach(report.tiers)"), "the mockup: the same order")
         #expect(window.contains("IssuesDossierGroup(input: input"), "the dossier's own group, not a copy")
+        // Structural (review 12/02, finding 3): the view observes stores; it takes no closure and never reads the model.
+        #expect(!window.contains("model?.") && !window.contains("model!."), "the view never reaches the model")
+        #expect(window.contains("@ObservedObject var issues: ObservationsIssuesStore"), "the chevron observes the store it draws from")
+        #expect(!window.contains("ObservationsIssues.input("), "the input is resolved in the store, never in a body")
         #expect(try SourceTree.appCode(named: "CatalogRowContextMenu+Observations.swift").contains("issueRuns: fileOpsCenter.issueRuns"))
     }
 }

@@ -84,6 +84,10 @@ struct ObservationsLoader {
     let dossiers: FileDossierLoader?
     /// The one log sink.
     let note: @MainActor (String) -> Void
+    /// A catalog record by id — the Issues chevron's one file (nil: not in this session; tests: none).
+    var record: @MainActor (UUID) -> VideoRecord? = { _ in nil }
+    /// Fires when the session's records may have changed (a hash, a Verify): the Issues chevron re-reads its file.
+    var recordsChanged: AnyPublisher<Void, Never> = Empty().eraseToAnyPublisher()
 
     @MainActor private static var built: [ObjectIdentifier: (model: WeakModel, loader: ObservationsLoader)] = [:]
 
@@ -124,7 +128,9 @@ struct ObservationsLoader {
             note: { [weak model] line in
                 model?.log("Observations: " + line)
                 appLog.write("[observations] " + line)
-            })
+            },
+            record: { [weak model] id in model?.record(forID: id) },
+            recordsChanged: model.$catalogMutationRevision.dropFirst().map { _ in () }.eraseToAnyPublisher())
     }
 }
 
@@ -332,5 +338,63 @@ final class ObservationsStore: ObservableObject {
     func cancel() {
         reportRun.reset()
         searchRun.reset()
+    }
+}
+
+/// The Issues chevron's state (Rick 2026-12-02: Issues first, above Technical, for one file): which file, and its
+/// Issues input, re-read when the issue store publishes (a check finished) or the session's records change (the
+/// file was hashed, a Verify wrote a new card) — never in a view body (review 12/02: the body read a record it did
+/// not observe and kept the digest from before the check).
+///
+/// Cost: a re-read is one `ObservationsIssues.input` — nil at once for any scope but one file, else one indexed
+/// record lookup. Record changes are throttled to 4 a second.
+///
+/// (For Rick: an observer that subscribes to the two subjects it reads from and caches one derived value, like a
+/// C++ class holding two signal connections and recomputing its member in the slot.)
+@MainActor
+final class ObservationsIssuesStore: ObservableObject {
+    @Published private(set) var input: IssuesDossierInput?
+    private let lookup: @MainActor (UUID) -> VideoRecord?
+    private var scope: ObservationsScope = .everything
+    private var runs: IssueRunStore?
+    private var runsChanged: AnyCancellable?
+    private var recordsChanged: AnyCancellable?
+
+    init(loader: ObservationsLoader) {
+        lookup = loader.record
+        // `@Published` sends in willSet, BEFORE the change lands: `receive(on:)` delivers on a later main-queue
+        // turn, after it (pinned: aWillChangeSignalIsReadAfterTheWrite). The model's signal is
+        // `catalogMutationRevision` — every array-level mutation and every saved in-place field write.
+        recordsChanged = loader.recordsChanged
+            .throttle(for: .milliseconds(250), scheduler: DispatchQueue.main, latest: true)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in self?.refresh() }
+    }
+
+    /// The window's scope and the catalog's issue store (nil: no Issues chevron).
+    func set(scope: ObservationsScope, runs: IssueRunStore?) {
+        self.scope = scope
+        if runs !== self.runs {
+            self.runs = runs
+            runsChanged = runs?.$revision.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.refresh() }
+        }
+        refresh()
+    }
+
+    func refresh() {
+        let next = ObservationsIssues.input(scope: scope, store: runs, record: lookup)
+        if next != input { input = next }
+    }
+}
+
+/// The Issues input for a scope: only a one-file scope (the row menu's Observations… on one file) has one file's
+/// issues to show; a selection, a folder, everything or a pass has none (nil). One indexed record lookup.
+enum ObservationsIssues {
+    @MainActor
+    static func input(scope: ObservationsScope, store: IssueRunStore?, record: (UUID) -> VideoRecord?) -> IssuesDossierInput? {
+        guard let store, case .files(let ids) = scope, ids.count == 1,
+              let id = UUID(uuidString: ids[0]), let rec = record(id) else { return nil }
+        return IssuesDossierInput(store: store, digest: CatalogCommit.digest(of: rec), card: rec.mediaReportCard,
+                                  fileSizeBytes: rec.sizeBytes)
     }
 }
