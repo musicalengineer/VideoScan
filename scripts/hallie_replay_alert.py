@@ -13,6 +13,13 @@ The nightly keeps the replay runner's output beside its log
   🔴 Hallie replay left no verdict …                 no file, or cut off
   (nothing)                                          ok, or no nightly here
 
+and, separately (2026-12-03: ollama's stopped-but-never-exited runner ran the
+Ultra out of memory on 12/01 and 12/03), one line about its runners:
+
+  🔴 Hallie replay, nightly of <day>: an ollama runner is still alive …   not killed
+  🟡 Hallie replay, nightly of <day>: killed an orphaned ollama runner …  killed (memory back)
+  🟡 Hallie replay, nightly of <day>: could not check for orphaned …       the check refused or failed
+
 Read-only. Never fails the banner (exit 0 always).
 """
 from __future__ import annotations
@@ -54,16 +61,48 @@ def alert(logs: Path) -> str:
     return f"🔴 Hallie replay, nightly of {day}: {verdict[len(PREFIX):][:MAX_WORDS]}"
 
 
+KILLED = "hallie replay: KILLED orphaned ollama runner(s) "
+ALIVE = "hallie replay: WARNING — a runner is still alive after the unload"
+NOT_CHECKED = "hallie replay: WARNING — orphaned runners NOT CHECKED: "
+
+
+def runner_alert(logs: Path) -> str:
+    """The newest nightly's orphaned-runner line, or "" (a WARNING outranks a KILLED)."""
+    nightlies = sorted(logs.glob("nightly_test_*.log"))
+    if not nightlies:
+        return ""
+    newest = nightlies[-1]
+    stamp = newest.name[len("nightly_test_"):-len(".log")]
+    day = f"{stamp[0:4]}-{stamp[4:6]}-{stamp[6:8]}" if len(stamp) >= 8 and stamp[:8].isdigit() else stamp
+    try:
+        lines = [l.strip() for l in Path(str(newest) + ".hallie-replay").read_text(encoding="utf-8", errors="replace").splitlines()]
+    except OSError:
+        return ""
+    if any(l.startswith(ALIVE) for l in lines):
+        return (f"🔴 Hallie replay, nightly of {day}: an ollama runner is still alive after the unload and was not "
+                f"killed — it holds memory until it goes (see the .hallie-replay log)")
+    killed = next((l for l in lines if l.startswith(KILLED)), "")
+    if killed:
+        pids = killed[len(KILLED):].split(" — ")[0]
+        return f"🟡 Hallie replay, nightly of {day}: killed an orphaned ollama runner {pids[:120]} — ollama leaked it again"
+    unchecked = next((l for l in lines if l.startswith(NOT_CHECKED)), "")
+    if unchecked:
+        return f"🟡 Hallie replay, nightly of {day}: could not check for orphaned ollama runners — {unchecked[len(NOT_CHECKED):][:160]}"
+    return ""
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--logs", default=str(LOGS))
     args = ap.parse_args(argv)
-    try:
-        line = alert(Path(args.logs))
-        if line:
-            print(line)
-    except Exception as e:  # never fail the banner, but say so
-        print(f"🟡 Hallie replay verdict unavailable: {e}")
+    # Each line on its own: a failure in one never hides the other (review 12/03).
+    for what, fn in (("verdict", alert), ("runner check", runner_alert)):
+        try:
+            line = fn(Path(args.logs))
+            if line:
+                print(line)
+        except Exception as e:  # never fail the banner, but say so
+            print(f"🟡 Hallie replay {what} unavailable: {e}")
     return 0
 
 

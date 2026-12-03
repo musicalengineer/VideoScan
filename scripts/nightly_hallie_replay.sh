@@ -223,44 +223,55 @@ print(next((str(d["error"])[:200] for d in lines if isinstance(d, dict) and d.ge
     echo $(( $(date +%s) - started ))
 }
 
-# THE MODEL GOES WHEN THE REPLAY DOES (2026-12-01). The night of 11/30->12/01
-# the Ultra ran out of memory at 07:15: at 02:39 a failed /api/chat made the
-# app restart the model (unload, reload); ollama logged "stopping mlx runner
-# subprocess" for the old runner but the process never exited, and it held
-# ~99 GB until the kernel's low-swap kill four and a half hours later. The
-# MLX engine sizes every load for 262k tokens (~45 GB of KV on top of 18 GB
-# of weights) whatever num_ctx asks. So when the lanes are done:
-#   1. unload the model now (keep_alive 0, ollama's documented unload) rather
-#      than leave it resident for its 60-minute keep_alive;
-#   2. look for a runner process for this model that is STILL alive after the
-#      unload. That is the leak above. It is reported (stdout and the row,
-#      hallie_replay_leftover_runners), never killed: no script kills a
-#      process on Rick's machines without his say-so (CLAUDE.md).
-# Loopback hosts only: a remote host's processes are not ours to look at.
+# THE MODEL GOES WHEN THE REPLAY DOES (2026-12-01, 2026-12-03). Twice (11/30->12/01
+# at 02:39, 12/02->12/03 at 02:41) a failed /api/chat made ollama's own scheduler
+# swap the runner: it logged "stopping mlx runner subprocess pid=N", started a
+# new one, and pid N never exited (ollama/ollama#20130). It held 99 GB, then
+# 145 GB, until the kernel's out-of-memory kill at 07:15 / 07:13. So when the
+# lanes are done:
+#   1. note ollama serve and its children BEFORE the unload (scripts/ollama_orphans.py
+#      snapshot: pid, start time, executable, state, size — printed to this log);
+#   2. unload the model (keep_alive 0, ollama's documented unload) rather than
+#      leave it resident for its 60-minute keep_alive;
+#   3. any of THOSE children still alive afterwards is a leftover. It is KILLED
+#      only in the one case Rick allowed (DECISIONS 2026-12-03: "yes, kill
+#      orphaned runners"), re-checked before every signal — see the preconditions
+#      in ollama_orphans.py; anything else is reported, never killed.
+# The 12/01 version matched `pgrep -f "ollama runner --model <tag>"` and said
+# "unloaded" while 89679 lived on (review 12/03: it also could not tell an error
+# from "no model loaded", a later runner from an orphan, or ollama from another
+# listener on the port). Loopback hosts only.
 LEFTOVER_RUNNERS="[]"
+ORPHAN_SNAPSHOT="$LOGDIR/.ollama-orphans-$$.snapshot.json"
+ORPHAN_RESULT="$LOGDIR/.ollama-orphans-$$.result.json"
+note_runners_before_unload() {
+    is_loopback "$HOST" || return 0
+    python3 "$HERE/ollama_orphans.py" snapshot --host "$HOST" --out "$ORPHAN_SNAPSHOT" \
+        || echo "hallie replay: WARNING — orphaned runners NOT CHECKED: the snapshot did not run"
+}
 unload_model() {
     local body
     body=$(MODEL="$MODEL" python3 -c 'import json,os; print(json.dumps({"model": os.environ["MODEL"], "keep_alive": 0}))')
     curl -s -o /dev/null --max-time 30 -H 'Content-Type: application/json' -d "$body" "$HOST/api/generate" 2>/dev/null || true
     is_loopback "$HOST" || return 0
-    local tenths=${VIDEOSCAN_HALLIE_REPLAY_UNLOAD_WAIT_TENTHS:-150} pids=""
-    for _ in $(seq 1 "$tenths"); do
-        pids=$(pgrep -f "ollama runner --model $MODEL( |\$)" 2>/dev/null | tr '\n' ' ')
-        [ -z "${pids// /}" ] && break
-        sleep 0.1
-    done
-    [ -z "${pids// /}" ] && { echo "hallie replay: $MODEL unloaded from $HOST"; return 0; }
-    LEFTOVER_RUNNERS=$(python3 - $pids <<'PYEOF'
-import json, subprocess, sys
-out = []
-for pid in sys.argv[1:]:
-    r = subprocess.run(["ps", "-o", "rss=", "-p", pid], capture_output=True, text=True)
-    kb = int(r.stdout.strip() or 0)
-    out.append({"pid": int(pid), "rss_gb": round(kb / 1048576, 1)})
-print(json.dumps(out, separators=(",", ":")))
-PYEOF
-)
-    echo "hallie replay: WARNING — a runner for $MODEL is still alive after the unload (ollama leak; not killed): $LEFTOVER_RUNNERS"
+    if [ ! -s "$ORPHAN_SNAPSHOT" ]; then
+        echo "hallie replay: WARNING — orphaned runners NOT CHECKED: no snapshot from before the unload"
+        LEFTOVER_RUNNERS='[{"note":"not checked: no snapshot from before the unload"}]'; return 0
+    fi
+    local nokill=""
+    [ "${VIDEOSCAN_HALLIE_REPLAY_KILL_ORPHANS:-1}" = 1 ] || nokill="--no-kill"
+    # shellcheck disable=SC2086
+    python3 "$HERE/ollama_orphans.py" reap --host "$HOST" --model "$MODEL" --snapshot "$ORPHAN_SNAPSHOT" --out "$ORPHAN_RESULT" $nokill \
+        || echo "hallie replay: WARNING — orphaned runners NOT CHECKED: the check did not run"
+    # The row says what the log says: a check that refused or failed is never "[]" (review 12/03).
+    LEFTOVER_RUNNERS=$(python3 -c 'import json,sys
+try:
+    r = json.load(open(sys.argv[1]))
+    rows = r["rows"] if r["status"] not in ("not-checked", "error") else [{"note": "not checked: %s" % r["reason"]}]
+except Exception as e:
+    rows = [{"note": "not checked: no result from the check: %s" % e}]
+print(json.dumps(rows, separators=(",", ":")))' "$ORPHAN_RESULT")
+    rm -f "$ORPHAN_SNAPSHOT" "$ORPHAN_RESULT"
 }
 
 if [ "$DRY_RUN" != 1 ] && [ "${VIDEOSCAN_HALLIE_REPLAY_START_OLLAMA:-1}" = 1 ] && is_loopback "$HOST" && ! host_alive; then
@@ -409,6 +420,7 @@ for lane in $LANES; do
     [ "${ADVISORY_RC:-0}" -lt 128 ] || exit "$ADVISORY_RC"
 done
 ELAPSED=$(( $(date +%s) - STARTED ))
+note_runners_before_unload
 unload_model
 
 # One verdict for the lane that gates: ok only when the strict lane completed
