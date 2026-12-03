@@ -104,3 +104,18 @@ def test_no_runner_line_is_silent_and_the_command_prints_both(tmp_path):
                           capture_output=True, text=True, timeout=30)
     out = proc.stdout.splitlines()
     assert proc.returncode == 0 and len(out) == 2 and out[0].startswith("🔴") and out[1].startswith("🟡")
+
+
+def test_a_check_that_could_not_run_is_yellow_with_its_reason(tmp_path):
+    night(tmp_path, "20261204_020006", "hallie replay: WARNING — orphaned runners NOT CHECKED: 2 processes listen on port 11434 "
+                                       "(want exactly one ollama serve)\n" + OK + "\n")
+    assert alert.runner_alert(tmp_path) == ("🟡 Hallie replay, nightly of 2026-12-04: could not check for orphaned ollama runners — "
+                                            "2 processes listen on port 11434 (want exactly one ollama serve)")
+
+
+def test_a_failing_runner_check_does_not_hide_the_verdict(tmp_path, monkeypatch, capsys):
+    night(tmp_path, "20261115_020005", DOWN + "\n")
+    monkeypatch.setattr(alert, "runner_alert", lambda logs: (_ for _ in ()).throw(RuntimeError("boom")))
+    assert alert.main(["--logs", str(tmp_path)]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith("🔴 Hallie replay, nightly of 2026-11-15") and out[1] == "🟡 Hallie replay runner check unavailable: boom"

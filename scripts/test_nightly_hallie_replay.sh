@@ -12,6 +12,22 @@ set -u
 REPO=${REPO:-$(cd "$(dirname "$0")/.." && pwd)}
 T=$(mktemp -d /tmp/hallie-replay-test.XXXXXX)
 PASS=0; FAIL=0
+# Free what the run allocated, however it ends (review 12/03: an abort leaked
+# the stubs and their 600 s children): every stub, every child it started.
+STUB_PIDS=""
+cleanup() {
+    for f in "$T"/*.pid; do [ -e "$f" ] && kill "$(cat "$f")" 2>/dev/null; done
+    for p in $STUB_PIDS; do kill "$p" 2>/dev/null; done
+    rm -rf "$T"
+}
+trap cleanup EXIT
+# The leaked runner's executable is named ollama, as a real runner's is (the
+# check reads the kernel's name, ps ucomm, and refuses any other). A copied
+# /bin/sleep is killed by code signing and a symlink reads as "sleep", so a
+# four-line program is built (the linker signs it ad hoc).
+mkdir -p "$T/bin"
+printf '#include <unistd.h>\nint main(void) { for (;;) pause(); }\n' | cc -x c -o "$T/bin/ollama" - 2>"$T/cc.log" \
+    || { echo "  FAIL could not build the stand-in runner: $(cat "$T/cc.log")"; exit 1; }
 ok()   { PASS=$((PASS+1)); echo "  ok   $1"; }
 fail() { FAIL=$((FAIL+1)); echo "  FAIL $1"; }
 
@@ -43,7 +59,7 @@ class H(http.server.BaseHTTPRequestHandler):
         with open(sys.argv[3], "a") as f: f.write(json.dumps(req) + "\n")   # every load/unload call, for Tests 16-17
         want = req.get("model")
         if want in ("leak:1b", "busy:1b") and req.get("keep_alive") != 0:
-            child = subprocess.Popen(["stuck-runner", "600"], executable="/bin/sleep")
+            child = subprocess.Popen([sys.argv[3].rsplit("/", 1)[0] + "/bin/ollama"])
             threading.Thread(target=child.wait, daemon=True).start()
             open(sys.argv[3] + "." + want.split(":")[0] + ".pid", "w").write(str(child.pid))
             if want == "busy:1b": loaded.append(want)
@@ -54,6 +70,7 @@ PYEOF
 }
 PORT=$(( 20000 + RANDOM % 10000 ))
 PID=$(stub "$PORT" "qwen3.8:27b-mlx,devstral:24b,broken:1b,leak:1b,busy:1b")
+STUB_PIDS="$PID"
 STUB="http://127.0.0.1:$PORT"
 # Wait until the stub answers, up to 15 s. A fixed half second was not enough on
 # a busy M4 (2026-11-10: the first four cases ran before python had bound the
@@ -227,8 +244,10 @@ for l in open(sys.argv[1]):
     d = json.loads(l)
     if d.get("model") == sys.argv[2]: print(json.dumps(d, sort_keys=True))' "$T/posts.jsonl" "$1" 2>/dev/null; }
 
+# The stub stands in for ollama serve: the check is told its executable's name.
+SERVE_COMM=$(ps -o ucomm= -p "$PID" | tr -d ' ')
 echo "Test 16: after the lanes the model is unloaded (keep_alive 0); the load asked for the app's 32k window; no leftover runner"
-out=$(run PY=/usr/bin/true VIDEOSCAN_HALLIE_REPLAY_UNLOAD_WAIT_TENTHS=5 VIDEOSCAN_HALLIE_REPLAY_APP_DEFAULTS="$UNSET" "$REPO/scripts/nightly_hallie_replay.sh" --out "$T/r16.json" --host "$STUB" --model devstral:24b --strict-only 2>&1); rc=$?
+out=$(run PY=/usr/bin/true VIDEOSCAN_HALLIE_REPLAY_UNLOAD_WAIT_TENTHS=5 VIDEOSCAN_HALLIE_REPLAY_APP_DEFAULTS="$UNSET" VIDEOSCAN_HALLIE_REPLAY_SERVE_COMM="$SERVE_COMM" "$REPO/scripts/nightly_hallie_replay.sh" --out "$T/r16.json" --host "$STUB" --model devstral:24b --strict-only 2>&1); rc=$?
 posts=$(posts_for devstral:24b)
 if echo "$posts" | grep -q '"keep_alive": "60m", "model": "devstral:24b", "options": {"num_ctx": 32768}' \
    && echo "$posts" | tail -1 | grep -q '"keep_alive": 0, "model": "devstral:24b"}' \
@@ -245,11 +264,11 @@ alive() { kill -0 "$1" 2>/dev/null; }
 # runners"), reported and left alone when ollama still lists one.
 
 echo "Test 17: a runner ollama no longer lists, still alive under serve after the unload, is KILLED and the row says so"
-out=$(run PY=/usr/bin/true VIDEOSCAN_HALLIE_REPLAY_UNLOAD_WAIT_TENTHS=5 VIDEOSCAN_HALLIE_REPLAY_KILL_GRACE_TENTHS=20 VIDEOSCAN_HALLIE_REPLAY_APP_DEFAULTS="$UNSET" "$REPO/scripts/nightly_hallie_replay.sh" --out "$T/r17.json" --host "$STUB" --model leak:1b --strict-only 2>&1); rc=$?
+out=$(run PY=/usr/bin/true VIDEOSCAN_HALLIE_REPLAY_UNLOAD_WAIT_TENTHS=5 VIDEOSCAN_HALLIE_REPLAY_KILL_GRACE_TENTHS=20 VIDEOSCAN_HALLIE_REPLAY_APP_DEFAULTS="$UNSET" VIDEOSCAN_HALLIE_REPLAY_SERVE_COMM="$SERVE_COMM" "$REPO/scripts/nightly_hallie_replay.sh" --out "$T/r17.json" --host "$STUB" --model leak:1b --strict-only 2>&1); rc=$?
 LEAK=$(cat "$T/posts.jsonl.leak.pid" 2>/dev/null)
 leftover=$(field_of "$T/r17.json" hallie_replay_leftover_runners)
 if [ -n "$LEAK" ] && ! alive "$LEAK" && echo "$leftover" | grep -q "'pid': $LEAK" && echo "$leftover" | grep -q "'killed': True" \
-   && echo "$out" | grep -q "KILLED orphaned ollama runner(s) $LEAK(" && echo "$out" | grep -q "stuck-runner 600"; then
+   && echo "$out" | grep -q "KILLED orphaned ollama runner(s) $LEAK(" && echo "$out" | grep -q "children before the unload: $LEAK ollama"; then
     ok "killed: $leftover"
 else
     fail "rc=$rc leak=$LEAK alive=$(alive "$LEAK" && echo yes || echo no) leftover=$leftover out=$out"
@@ -258,14 +277,16 @@ fi
 
 echo "Test 18: KILL_ORPHANS=0 switches the kill off: reported, alive"
 rm -f "$T/posts.jsonl.leak.pid"
-out=$(run PY=/usr/bin/true VIDEOSCAN_HALLIE_REPLAY_KILL_ORPHANS=0 VIDEOSCAN_HALLIE_REPLAY_UNLOAD_WAIT_TENTHS=5 VIDEOSCAN_HALLIE_REPLAY_APP_DEFAULTS="$UNSET" "$REPO/scripts/nightly_hallie_replay.sh" --out "$T/r19.json" --host "$STUB" --model leak:1b --strict-only 2>&1); rc=$?
+out=$(run PY=/usr/bin/true VIDEOSCAN_HALLIE_REPLAY_KILL_ORPHANS=0 VIDEOSCAN_HALLIE_REPLAY_UNLOAD_WAIT_TENTHS=5 VIDEOSCAN_HALLIE_REPLAY_APP_DEFAULTS="$UNSET" VIDEOSCAN_HALLIE_REPLAY_SERVE_COMM="$SERVE_COMM" "$REPO/scripts/nightly_hallie_replay.sh" --out "$T/r19.json" --host "$STUB" --model leak:1b --strict-only 2>&1); rc=$?
 LEAK=$(cat "$T/posts.jsonl.leak.pid" 2>/dev/null)
 leftover=$(field_of "$T/r19.json" hallie_replay_leftover_runners)
 [ -n "$LEAK" ] && alive "$LEAK" && echo "$leftover" | grep -q "'killed': False" && echo "$leftover" | grep -q "the kill is switched off" && ok "switched off: $leftover" || fail "rc=$rc leak=$LEAK leftover=$leftover out=$out"
 [ -n "$LEAK" ] && kill "$LEAK" 2>/dev/null
 
-echo "Test 19: ollama still lists a model: the child under serve is reported, NOT killed (refuse rather than guess; runs last: busy:1b stays listed)"
-out=$(run PY=/usr/bin/true VIDEOSCAN_HALLIE_REPLAY_UNLOAD_WAIT_TENTHS=5 VIDEOSCAN_HALLIE_REPLAY_APP_DEFAULTS="$UNSET" "$REPO/scripts/nightly_hallie_replay.sh" --out "$T/r18.json" --host "$STUB" --model busy:1b --strict-only 2>&1); rc=$?
+echo "Test 19: ollama still lists a model: the child under serve is reported, NOT killed (refuse rather than guess; its own stub)"
+BPORT=$(( PORT + 3 )); BPID=$(stub "$BPORT" "busy:1b"); STUB_PIDS="$STUB_PIDS $BPID"; BSTUB="http://127.0.0.1:$BPORT"
+for _ in $(seq 1 150); do curl -s -m 1 -o /dev/null "$BSTUB/api/tags" 2>/dev/null && break; sleep 0.1; done
+out=$(run PY=/usr/bin/true VIDEOSCAN_HALLIE_REPLAY_UNLOAD_WAIT_TENTHS=5 VIDEOSCAN_HALLIE_REPLAY_APP_DEFAULTS="$UNSET" VIDEOSCAN_HALLIE_REPLAY_SERVE_COMM="$SERVE_COMM" "$REPO/scripts/nightly_hallie_replay.sh" --out "$T/r18.json" --host "$STUB" --model busy:1b --strict-only 2>&1); rc=$?
 BUSY=$(cat "$T/posts.jsonl.busy.pid" 2>/dev/null)
 leftover=$(field_of "$T/r18.json" hallie_replay_leftover_runners)
 if [ -n "$BUSY" ] && alive "$BUSY" && echo "$leftover" | grep -q "'killed': False" && echo "$leftover" | grep -q "1 loaded model(s): may be in use" \
@@ -276,7 +297,5 @@ else
 fi
 [ -n "$BUSY" ] && kill "$BUSY" 2>/dev/null
 
-kill "$PID" 2>/dev/null; wait "$PID" 2>/dev/null
-rm -rf "$T"
 echo "passed $PASS, failed $FAIL"
 [ "$FAIL" = 0 ]

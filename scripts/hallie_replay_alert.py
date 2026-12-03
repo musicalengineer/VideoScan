@@ -18,6 +18,7 @@ Ultra out of memory on 12/01 and 12/03), one line about its runners:
 
   🔴 Hallie replay, nightly of <day>: an ollama runner is still alive …   not killed
   🟡 Hallie replay, nightly of <day>: killed an orphaned ollama runner …  killed (memory back)
+  🟡 Hallie replay, nightly of <day>: could not check for orphaned …       the check refused or failed
 
 Read-only. Never fails the banner (exit 0 always).
 """
@@ -62,6 +63,7 @@ def alert(logs: Path) -> str:
 
 KILLED = "hallie replay: KILLED orphaned ollama runner(s) "
 ALIVE = "hallie replay: WARNING — a runner is still alive after the unload"
+NOT_CHECKED = "hallie replay: WARNING — orphaned runners NOT CHECKED: "
 
 
 def runner_alert(logs: Path) -> str:
@@ -83,6 +85,9 @@ def runner_alert(logs: Path) -> str:
     if killed:
         pids = killed[len(KILLED):].split(" — ")[0]
         return f"🟡 Hallie replay, nightly of {day}: killed an orphaned ollama runner {pids[:120]} — ollama leaked it again"
+    unchecked = next((l for l in lines if l.startswith(NOT_CHECKED)), "")
+    if unchecked:
+        return f"🟡 Hallie replay, nightly of {day}: could not check for orphaned ollama runners — {unchecked[len(NOT_CHECKED):][:160]}"
     return ""
 
 
@@ -90,12 +95,14 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--logs", default=str(LOGS))
     args = ap.parse_args(argv)
-    try:
-        for line in (alert(Path(args.logs)), runner_alert(Path(args.logs))):
+    # Each line on its own: a failure in one never hides the other (review 12/03).
+    for what, fn in (("verdict", alert), ("runner check", runner_alert)):
+        try:
+            line = fn(Path(args.logs))
             if line:
                 print(line)
-    except Exception as e:  # never fail the banner, but say so
-        print(f"🟡 Hallie replay verdict unavailable: {e}")
+        except Exception as e:  # never fail the banner, but say so
+            print(f"🟡 Hallie replay {what} unavailable: {e}")
     return 0
 
 

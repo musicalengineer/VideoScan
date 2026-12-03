@@ -34896,13 +34896,50 @@
         "test_hallie_replay_alert.py"
       ],
       "tests": [
+        "test_a_check_that_could_not_run_is_yellow_with_its_reason",
+        "test_a_failing_runner_check_does_not_hide_the_verdict",
+        "test_a_killed_orphan_is_yellow_and_names_it_even_under_an_ok_verdict",
         "test_a_nightly_with_no_replay_file_or_no_verdict_is_red",
+        "test_a_runner_left_alive_is_red_and_outranks_a_kill",
         "test_an_ok_replay_is_silent_even_after_a_bad_night",
+        "test_no_runner_line_is_silent_and_the_command_prints_both",
         "test_nonsense_never_raises_and_a_long_line_is_cut",
         "test_progress_lines_before_an_ok_verdict_do_not_hide_it",
         "test_strict_failures_and_incomplete_runs_are_red",
         "test_the_command_exits_zero_and_the_banner_calls_it",
         "test_the_real_line_of_2026_11_15_is_red"
+      ]
+    },
+    {
+      "blocked_reason": "python adapter needs separate component build/count extraction and confinement audit",
+      "kind": "python",
+      "path": "tests/test_ollama_orphans.py",
+      "stage": "unit",
+      "suites": [
+        "test_ollama_orphans.py"
+      ],
+      "tests": [
+        "test_a_child_that_is_not_an_ollama_executable_is_not_killed",
+        "test_a_clean_unload_says_so_and_kills_nothing",
+        "test_a_crash_in_the_check_is_said_never_an_empty_row",
+        "test_a_host_without_an_explicit_port_or_with_userinfo_refuses",
+        "test_a_killed_but_unreaped_runner_counts_as_killed",
+        "test_a_listener_that_is_not_ollama_refuses",
+        "test_a_model_still_listed_means_in_use_not_killed",
+        "test_a_reused_pid_is_not_the_runner_we_saw",
+        "test_a_runner_born_after_the_unload_is_never_touched",
+        "test_a_runner_reparented_away_from_serve_is_reported_not_killed",
+        "test_a_runner_that_ignores_term_gets_kill",
+        "test_a_runner_that_survives_term_and_kill_is_reported",
+        "test_a_zombie_left_from_an_earlier_night_is_not_a_candidate",
+        "test_an_api_ps_error_is_not_zero_models",
+        "test_no_serve_found_is_never_an_all_clear",
+        "test_serve_restarted_between_snapshot_and_reap_refuses",
+        "test_system_loaded_reads_only_a_dict_with_a_models_list",
+        "test_the_12_03_orphan_is_killed_with_term_and_the_row_names_it_without_argv",
+        "test_the_pid_is_rechecked_before_kill_after_term",
+        "test_the_switch_reports_and_kills_nothing",
+        "test_two_listeners_on_the_port_refuse_everything"
       ]
     },
     {
@@ -44285,6 +44322,10 @@
         },
         {
           "name": "tests/test_hallie_replay_alert.py",
+          "reason": "python adapter needs separate component build/count extraction and confinement audit"
+        },
+        {
+          "name": "tests/test_ollama_orphans.py",
           "reason": "python adapter needs separate component build/count extraction and confinement audit"
         },
         {

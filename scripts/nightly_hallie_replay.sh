@@ -226,122 +226,46 @@ print(next((str(d["error"])[:200] for d in lines if isinstance(d, dict) and d.ge
 # THE MODEL GOES WHEN THE REPLAY DOES (2026-12-01, 2026-12-03). Twice (11/30->12/01
 # at 02:39, 12/02->12/03 at 02:41) a failed /api/chat made ollama's own scheduler
 # swap the runner: it logged "stopping mlx runner subprocess pid=N", started a
-# new one, and pid N never exited. It held 99 GB, then 145 GB, until the
-# kernel's out-of-memory kill at 07:15 / 07:13. `ollama ps` no longer lists it.
-# The MLX engine sizes every load for 262k tokens (~45 GB of KV on top of 18 GB
-# of weights) whatever num_ctx asks. So when the lanes are done:
-#   1. unload the model now (keep_alive 0, ollama's documented unload) rather
-#      than leave it resident for its 60-minute keep_alive;
-#   2. find every runner still alive: a CHILD OF THE `ollama serve` process that
-#      listens on the host's port, whatever its state or command line. (The
-#      12/01 check matched `pgrep -f "ollama runner --model <tag>"`: a live
-#      runner matches it — verified 12/03 — but the 02:41 orphan did not, most
-#      likely because a process stuck exiting has no readable argv. `ps` still
-#      lists it, with its parent.)
-#   3. if ollama lists NO model loaded (/api/ps empty), every child left is an
-#      orphan: KILL it (TERM, then KILL after 5 s) and say so. Rick, 2026-12-03:
-#      "yes, kill orphaned runners" (DECISIONS). If ollama still lists a model,
-#      a child may be a real runner someone is using: report, never kill
-#      (refuse rather than guess).
-# Every child's pid/ppid/state/rss/command is printed before and after the
-# unload, so the log says what an orphan was. Loopback hosts only: a remote
-# host's processes are not ours to look at.
+# new one, and pid N never exited (ollama/ollama#20130). It held 99 GB, then
+# 145 GB, until the kernel's out-of-memory kill at 07:15 / 07:13. So when the
+# lanes are done:
+#   1. note ollama serve and its children BEFORE the unload (scripts/ollama_orphans.py
+#      snapshot: pid, start time, executable, state, size — printed to this log);
+#   2. unload the model (keep_alive 0, ollama's documented unload) rather than
+#      leave it resident for its 60-minute keep_alive;
+#   3. any of THOSE children still alive afterwards is a leftover. It is KILLED
+#      only in the one case Rick allowed (DECISIONS 2026-12-03: "yes, kill
+#      orphaned runners"), re-checked before every signal — see the preconditions
+#      in ollama_orphans.py; anything else is reported, never killed.
+# The 12/01 version matched `pgrep -f "ollama runner --model <tag>"` and said
+# "unloaded" while 89679 lived on (review 12/03: it also could not tell an error
+# from "no model loaded", a later runner from an orphan, or ollama from another
+# listener on the port). Loopback hosts only.
 LEFTOVER_RUNNERS="[]"
-host_port() { local port=${HOST##*:}; port=${port%%/*}; case "$port" in ''|*[!0-9]*) port=11434 ;; esac; echo "$port"; }
-# The pid(s) listening on the host's port (ollama serve).
-serve_pids() { lsof -nP -ti "tcp:$(host_port)" -sTCP:LISTEN 2>/dev/null | sort -u | tr '\n' ' '; }
-# Children of the serve process(es), from ps (sees a process that is exiting).
-serve_children() {
-    local serve="$1"
-    [ -n "${serve// /}" ] || return 0
-    ps -axo pid=,ppid= 2>/dev/null | SERVE="$serve" python3 -c 'import os,sys
-serve = set(os.environ["SERVE"].split())
-for line in sys.stdin:
-    f = line.split()
-    if len(f) == 2 and f[1] in serve: print(f[0])' | tr '\n' ' '
-}
-describe_pids() {
-    [ -n "${1// /}" ] || { echo "none"; return; }
-    # shellcheck disable=SC2086
-    ps -o pid=,ppid=,stat=,rss=,etime=,command= -p "$(echo $1 | tr ' ' ',')" 2>/dev/null | cut -c1-240 | sed 's/^ */    /'
-}
-# How many models ollama says are loaded; -1 when it does not answer.
-loaded_models() {
-    curl -s --max-time 10 "$HOST/api/ps" 2>/dev/null | python3 -c 'import json,sys
-try: print(len(json.load(sys.stdin).get("models") or []))
-except Exception: print(-1)' 2>/dev/null || echo -1
-}
-SERVE_PIDS=""
+ORPHAN_SNAPSHOT="$LOGDIR/.ollama-orphans-$$.snapshot.json"
+ORPHAN_RESULT="$LOGDIR/.ollama-orphans-$$.result.json"
 note_runners_before_unload() {
     is_loopback "$HOST" || return 0
-    SERVE_PIDS=$(serve_pids)
-    echo "hallie replay: ollama serve on $HOST: ${SERVE_PIDS:-not found}; its children before the unload:"
-    describe_pids "$(serve_children "$SERVE_PIDS")"
+    python3 "$HERE/ollama_orphans.py" snapshot --host "$HOST" --out "$ORPHAN_SNAPSHOT" \
+        || echo "hallie replay: WARNING — orphaned runners NOT CHECKED: the snapshot did not run"
 }
 unload_model() {
     local body
     body=$(MODEL="$MODEL" python3 -c 'import json,os; print(json.dumps({"model": os.environ["MODEL"], "keep_alive": 0}))')
     curl -s -o /dev/null --max-time 30 -H 'Content-Type: application/json' -d "$body" "$HOST/api/generate" 2>/dev/null || true
     is_loopback "$HOST" || return 0
-    [ -n "${SERVE_PIDS// /}" ] || SERVE_PIDS=$(serve_pids)
-    local tenths=${VIDEOSCAN_HALLIE_REPLAY_UNLOAD_WAIT_TENTHS:-150} pids=""
-    for _ in $(seq 1 "$tenths"); do
-        pids=$(serve_children "$SERVE_PIDS")
-        [ -z "${pids// /}" ] && break
-        sleep 0.1
-    done
-    [ -z "${pids// /}" ] && { echo "hallie replay: $MODEL unloaded from $HOST (no runner left under ollama serve)"; return 0; }
-    echo "hallie replay: runners still alive under ollama serve after the unload:"
-    describe_pids "$pids"
-    local loaded kill=0 why=""
-    loaded=$(loaded_models)
-    if [ "${VIDEOSCAN_HALLIE_REPLAY_KILL_ORPHANS:-1}" != 1 ]; then why="the kill is switched off (VIDEOSCAN_HALLIE_REPLAY_KILL_ORPHANS=0): not killed"
-    elif [ "$loaded" = -1 ]; then why="ollama did not answer /api/ps: not killed"
-    elif [ "$loaded" != 0 ]; then why="ollama still lists $loaded loaded model(s): may be in use, not killed"
-    else kill=1; fi
+    if [ ! -s "$ORPHAN_SNAPSHOT" ]; then
+        echo "hallie replay: WARNING — orphaned runners NOT CHECKED: no snapshot from before the unload"; return 0
+    fi
+    local nokill=""
+    [ "${VIDEOSCAN_HALLIE_REPLAY_KILL_ORPHANS:-1}" = 1 ] || nokill="--no-kill"
     # shellcheck disable=SC2086
-    LEFTOVER_RUNNERS=$(KILL=$kill WHY="$why" SERVE="$SERVE_PIDS" GRACE="${VIDEOSCAN_HALLIE_REPLAY_KILL_GRACE_TENTHS:-50}" python3 - $pids <<'PYEOF'
-import json, os, signal, subprocess, sys, time
-serve = set(os.environ["SERVE"].split()); kill = os.environ["KILL"] == "1"
-def row(pid):
-    r = subprocess.run(["ps", "-o", "ppid=,stat=,rss=,command=", "-p", str(pid)], capture_output=True, text=True)
-    f = r.stdout.strip().split(None, 3)
-    return None if len(f) < 3 else {"ppid": f[0], "stat": f[1], "rss_kb": int(f[2]), "command": (f[3] if len(f) > 3 else "")[:200]}
-out = []
-for p in sys.argv[1:]:
-    pid = int(p); r = row(pid)
-    if r is None:
-        continue                                   # gone on its own since the listing
-    item = {"pid": pid, "rss_gb": round(r["rss_kb"] / 1048576, 1), "stat": r["stat"], "command": r["command"], "killed": False}
-    if kill and r["ppid"] in serve:                # still ollama serve's child: not a reused pid
-        for sig, name in ((signal.SIGTERM, "TERM"), (signal.SIGKILL, "KILL")):
-            try: os.kill(pid, sig)
-            except ProcessLookupError: break
-            for _ in range(int(os.environ["GRACE"])):
-                if row(pid) is None: break
-                time.sleep(0.1)
-            if row(pid) is None:
-                item["killed"] = True; item["signal"] = name; break
-        if not item["killed"]:
-            item["note"] = "survived TERM and KILL (stuck exiting?)"
-    elif not kill:
-        item["note"] = os.environ["WHY"]
-    else:
-        item["note"] = "no longer a child of ollama serve (pid reused?): not killed"
-    out.append(item)
-print(json.dumps(out, separators=(",", ":")))
-PYEOF
-)
-    local killed
-    killed=$(printf '%s' "$LEFTOVER_RUNNERS" | python3 -c 'import json,sys
-rows = json.load(sys.stdin)
-print(" ".join("%d(%s GB,%s)" % (r["pid"], r["rss_gb"], r.get("signal", "-")) for r in rows if r["killed"]))')
-    if [ -n "$killed" ]; then
-        echo "hallie replay: KILLED orphaned ollama runner(s) $killed — ollama listed no model loaded, so nothing was using them (Rick 2026-12-03)"
-    fi
-    if printf '%s' "$LEFTOVER_RUNNERS" | python3 -c 'import json,sys; sys.exit(0 if any(not r["killed"] for r in json.load(sys.stdin)) else 1)'; then
-        echo "hallie replay: WARNING — a runner is still alive after the unload and was not killed: $LEFTOVER_RUNNERS"
-    fi
+    python3 "$HERE/ollama_orphans.py" reap --host "$HOST" --model "$MODEL" --snapshot "$ORPHAN_SNAPSHOT" --out "$ORPHAN_RESULT" $nokill \
+        || echo "hallie replay: WARNING — orphaned runners NOT CHECKED: the check did not run"
+    LEFTOVER_RUNNERS=$(python3 -c 'import json,sys
+try: print(json.dumps(json.load(open(sys.argv[1]))["rows"], separators=(",", ":")))
+except Exception as e: print(json.dumps([{"note": "no result from the check: %s" % e}]))' "$ORPHAN_RESULT")
+    rm -f "$ORPHAN_SNAPSHOT" "$ORPHAN_RESULT"
 }
 
 if [ "$DRY_RUN" != 1 ] && [ "${VIDEOSCAN_HALLIE_REPLAY_START_OLLAMA:-1}" = 1 ] && is_loopback "$HOST" && ! host_alive; then
