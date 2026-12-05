@@ -187,8 +187,10 @@ struct MediaInfoSheet: View {
 
     // MARK: Sound (Rick 2026-10-10)
 
-    /// The "No sound" banner: the live assessment (or a card that says so),
-    /// with where the sound is once the lookup has answered. O(card rows).
+    /// The "No sound" banner: the LIVE assessment decides (GH #370) — a card
+    /// row written under an older date or pairing is evidence, not the
+    /// verdict — with where the sound is once the lookup has answered.
+    /// O(card rows).
     private var noSoundBanner: DiagnosticBanner? {
         let r = request.record
         let card = r.mediaReportCard.flatMap { $0.isCurrent(forSizeBytes: r.sizeBytes) ? $0 : nil }

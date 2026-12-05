@@ -99,9 +99,9 @@ extension CheckMediaRules {
         return MediaCheck(kind: .sound, verdict: verdict, sentence: sentence, evidence: evidence, fix: presence.fix)
     }
 
-    /// True for the policy's no-sound Warning row.
+    /// True for the policy's no-sound Warning row (the policy's own test).
     static func isNoSoundRow(_ c: MediaCheck) -> Bool {
-        c.kind == .sound && c.verdict == .warning && c.sentence.hasPrefix(SoundPresencePolicy.noSoundTitle)
+        SoundPresencePolicy.isNoSoundRow(c)
     }
 
     /// The card carries the policy's no-sound Warning row. O(rows).

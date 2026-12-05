@@ -181,7 +181,12 @@ public enum SoundPresencePolicy {
     /// no sound; the live assessment wins over a stale all-clear, so Get
     /// Info never calls a post-1980 video without sound fine. A card whose
     /// silent track was judged with an older date (before or after 1980)
-    /// is judged again with today's date (Codex P0 2026-10-24).
+    /// is judged again with today's date (Codex P0 2026-10-24). So is a card
+    /// whose "no sound track" Warning the live assessment no longer stands
+    /// behind — re-dated before 1980, paired, or a sound track found (GH
+    /// #370, Rick 2026-11-25: the live assessment decides; the card row
+    /// stays evidence): the stored headline's sound claim is replaced by
+    /// today's words, and whatever else it names is kept.
     public static func displayHeadline(card: MediaReportCard, presence: SoundPresence) -> String {
         if presence.isWarning, card.verdict.rank < MediaCheckVerdict.warning.rank {
             return (presence.headline ?? noSoundTitle) + "."
@@ -189,6 +194,12 @@ public enum SoundPresencePolicy {
         if let relaxed = relaxedSilentTrackVerdict(card: card, presence: presence),
            relaxed.rank < card.verdict.rank, let headline = presence.headline {
             return headline + "."
+        }
+        // The stored headline names the missing track first whenever that
+        // row is the worst news on the card ("<title>." or "<title>. Also to
+        // look at: …"); under a Problem headline there is nothing to replace.
+        if staleNoTrackVerdict(card: card, presence: presence) != nil, card.headline.hasPrefix(noSoundTitle) {
+            return liveWords(insteadOfNoTrack: presence) + String(card.headline.dropFirst(noSoundTitle.count))
         }
         return card.displayHeadline
     }
@@ -199,7 +210,43 @@ public enum SoundPresencePolicy {
     /// (a Problem row) is never softened.
     public static func displayVerdict(card: MediaReportCard, presence: SoundPresence) -> MediaCheckVerdict {
         if presence.isWarning, card.verdict.rank < MediaCheckVerdict.warning.rank { return .warning }
-        return relaxedSilentTrackVerdict(card: card, presence: presence) ?? card.verdict
+        return relaxedSilentTrackVerdict(card: card, presence: presence)
+            ?? staleNoTrackVerdict(card: card, presence: presence)
+            ?? card.verdict
+    }
+
+    /// True for the policy's own "no sound track" Warning row on a card (the
+    /// row `SoundPresence.noSound` writes). The one test of it: Verify's
+    /// rules, the banner and the display guards all ask here.
+    public static func isNoSoundRow(_ check: MediaCheck) -> Bool {
+        check.kind == .sound && check.verdict == .warning && check.sentence.hasPrefix(noSoundTitle)
+    }
+
+    /// Why a stored "no sound track" row has no answer once the live
+    /// assessment says the file is not a picture without sound.
+    public static let staleNoTrackReason = "the last Verify found no sound track, which no longer matches this file"
+
+    /// The card's verdict with a stale "no sound track" Warning re-judged by
+    /// `presence` (GH #370). nil when the card has no such row or the live
+    /// answer is still a warning. Pair half / silent film: the row is OK.
+    /// A file the live assessment finds sound on: the row is "not run" —
+    /// that sound was never checked — and, as for any full check with no
+    /// answer about the sound (GH #470), the card is never shown as OK.
+    /// Another row's Warning or Problem always stands.
+    static func staleNoTrackVerdict(card: MediaReportCard, presence: SoundPresence) -> MediaCheckVerdict? {
+        guard !presence.isWarning, let row = card.check(.sound), isNoSoundRow(row) else { return nil }
+        let live = presence.verdict ?? .notRun(reason: staleNoTrackReason)
+        let others = card.checks.filter { $0.kind != .sound }.map(\.verdict)
+        let worst = (others + [live]).max { $0.rank < $1.rank } ?? live
+        if presence.verdict == nil, worst.rank <= MediaCheckVerdict.ok.rank { return live }
+        return worst
+    }
+
+    /// What replaces "No sound — this copy has no audio track" in a stored
+    /// headline: the live headline, or the sound-not-checked lead when the
+    /// live assessment has nothing to say about a missing track.
+    private static func liveWords(insteadOfNoTrack presence: SoundPresence) -> String {
+        presence.headline ?? (MediaReportCard.soundNotCheckedLead + staleNoTrackReason)
     }
 
     /// The card's verdict with its Sound row re-judged by `presence`, when

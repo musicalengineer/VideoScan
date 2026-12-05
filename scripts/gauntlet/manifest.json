@@ -15423,20 +15423,28 @@
       "suites": [
         "DiagnosticBannerNoSoundTests",
         "NoSoundSummaryTests",
-        "MediaRepairAddSoundPlanTests"
+        "MediaRepairAddSoundPlanTests",
+        "GetInfoLiveSoundVerdictTests"
       ],
       "tests": [
         "aCopyWithSoundIsNamedAndRepairStillLooks",
         "aFileWithSoundGetsNoBanner",
+        "aLiveNoSoundOverridesAStoredAllClear",
+        "aLiveSoundTrackOverridesAStoredNoSound",
         "aMaybeAsksForAFullVerifyFirst",
         "aMaybeIsShownUntickedWithRunAFullVerifyFirst",
         "aMeasuredCandidateIsTickedAndBecomesTheRecipe",
         "aMeasuredMatchNamesTheFileAndCarriesIt",
         "aPairedPictureSaysItsSoundComesFromItsPair",
         "aPairedPictureWhoseCardNeverSaidNoSoundKeepsTheQuietNote",
+        "aProblemAndAnAgreementAreLeftAlone",
+        "aRedatedRecordFollowsItsCurrentDate",
+        "aRedatedSilentFilmFollowsTheLiveAssessment",
         "addSoundIsItsOwnPass",
         "anUnreachableSoundFileIsRefusedBeforeAnyWrite",
+        "anotherWarningSurvivesTheRedate",
         "countsOnlyCheckedFilesWithTheNoSoundRow",
+        "getInfoPassesTheLiveAssessment",
         "moreRepairsNeverAddsSoundToAFileThatHasIt",
         "noSoundIsAYellowWarningWithTheSymbolHeadlineAndRepair",
         "nothingFoundOrNotLookedForCannotRun",
@@ -44559,7 +44567,7 @@
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         }
       ],
-      "expected_floor": 4524,
+      "expected_floor": 4531,
       "name": "unit",
       "package_expected_floor": 1437,
       "package_selectors": [
@@ -44954,6 +44962,7 @@
         "VideoScanTests/DerivedFileNamingTests",
         "VideoScanTests/DetectResumableTargetTests",
         "VideoScanTests/DiagnosticBannerNoSoundTests",
+        "VideoScanTests/GetInfoLiveSoundVerdictTests",
         "VideoScanTests/DispositionTests",
         "VideoScanTests/DispositionThresholdTests",
         "VideoScanTests/DossierBackfillEquivalenceTests",

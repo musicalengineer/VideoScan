@@ -69,13 +69,24 @@ extension DiagnosticBanner {
     /// `pairedSound` banner instead (GH #370).
     ///
     /// `card` = the file's Verify card (its Sound track row is the policy's
-    /// row); `presence` = a live assessment (Get Info's probe), which wins
-    /// over a card written before the rule existed. Either flags it.
+    /// row); `presence` = a LIVE assessment (Get Info's probe and the
+    /// record's current date and pairing). When there is one, it decides —
+    /// over a card written before the rule existed, and over a card whose
+    /// no-sound row was true when Verify wrote it and is not any more: a file
+    /// re-dated before 1980, or one that has sound (GH #370, Rick 2026-11-25:
+    /// "the live assessment decides; the card row stays evidence"). With no
+    /// live assessment (the Verify job's own row, whose card was written a
+    /// moment ago) the card's row decides.
     /// `advice` = where the sound is (SoundCopyFinder); nil = not looked up.
     static func noSound(recordID: UUID, card: MediaReportCard?, presence: SoundPresence? = nil,
                         advice: SoundCopyAdvice?) -> DiagnosticBanner? {
-        let flagged = (presence?.isWarning ?? false)
-            || (card.map(CheckMediaRules.hasNoSoundRow) ?? false)
+        let cardSaysNoSound = card.map(CheckMediaRules.hasNoSoundRow) ?? false
+        let flagged: Bool
+        switch presence {
+        case .videoHalfOfPair?: flagged = cardSaysNoSound      // the quiet pair banner, below
+        case let live?: flagged = live.isWarning
+        case nil: flagged = cardSaysNoSound
+        }
         // A Problem on the card is the worse news; the banner never hides
         // it (Codex round 2, 2026-10-24).
         guard flagged, (card?.verdict.rank ?? 0) < MediaCheckVerdict.problem.rank else { return nil }
