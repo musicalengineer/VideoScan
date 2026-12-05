@@ -407,6 +407,7 @@ final class FullHashBackfillJob: @MainActor MediaFileOperationJob, MediaFileOper
         saving = true
         defer { saving = false }
         let n = unsaved
+        tellTheStatusBand(model: model)
         let ok: Bool
         if let saveCatalogForTesting { ok = await saveCatalogForTesting() } else { ok = await model.saveCatalogAcknowledged() }
         guard ok else {
@@ -426,10 +427,29 @@ final class FullHashBackfillJob: @MainActor MediaFileOperationJob, MediaFileOper
         return true
     }
 
+    /// The hashes are IN-PLACE field writes: the records array does not
+    /// change, so its didSet cannot see them, and a save is not the coverage
+    /// trigger — without this the Catalog Status band's Full Hashes row keeps
+    /// the count from the last unrelated catalog change (GH #444 item 1; the
+    /// same fault as Fingerprint Sound's, GH #442). Called where the other
+    /// in-place writers call it: on the main actor, after the field writes,
+    /// just before their save. Per CHECKPOINT, not per file: the pass it
+    /// schedules is O(records) on the main actor, and this job can store many
+    /// small files a second all night — so during a run the band is at most
+    /// one checkpoint (`checkpointFiles` hashes or `checkpointSeconds`) behind
+    /// the records; the job's own row shows the live count.
+    private func tellTheStatusBand(model: VideoScanModel) {
+        model.noteCatalogChangedForDossierCounts()
+    }
+
     // MARK: Finish
 
     private func conclude(model: VideoScanModel) async {
         await persist(model: model)
+        // Hashes stored after a save failed are still on the records (they go
+        // out with the next successful save); `persist` no longer runs, so say
+        // it here — the band counts what the records hold.
+        if unsaved > 0 { tellTheStatusBand(model: model) }
         // New media (DECISIONS 2026-11-27): with the hashes saved, the files
         // waiting since a scan or a manual add are decided; content the
         // catalog never saw is offered for provenance review, once. Also when

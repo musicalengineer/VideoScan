@@ -18827,9 +18827,11 @@
         "FullHashBackfillScaleTests",
         "FullHashBackfillIsolationTests",
         "FullHashBackfillSensorTests",
-        "FullHashBackfillMediaMatrixTests"
+        "FullHashBackfillMediaMatrixTests",
+        "FullHashBackfillBandTests"
       ],
       "tests": [
+        "aFailedSaveStillTellsTheBand",
         "archivedRowsWithoutFixityAreHashed",
         "driveLeavingMidRunStopsItsLane",
         "failedSaveStopsAndOffersResume",
@@ -18839,13 +18841,16 @@
         "hashesSurviveAReload",
         "leavesArchivedRemovedAndSupersededAlone",
         "missingFileNamedAndSkipped",
+        "nothingHashedNothingAnnounced",
         "offlineDriveSkippedNeverStalls",
         "onlyMissingHashesAreRead",
         "planningAt100k",
         "poisonedMarkerIgnored",
         "savesEveryNFiles",
         "savesOnTheClock",
-        "sourceIsReadOnly"
+        "sourceIsReadOnly",
+        "theBandFollowsEachCheckpoint",
+        "theJobsHashesRefreshTheBand"
       ]
     },
     {
