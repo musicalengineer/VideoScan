@@ -102,8 +102,24 @@ struct VolumeDetailPane: View {
         }
         .onChange(of: model.volumeAggregatesRevision) { _, _ in recompute() }
         .onChange(of: target.isReachable) { _, _ in recompute() }
-        .onChange(of: model.duplicateKeeperSettings.alsoCleanUpWorkingCopies) { _, _ in recompute() }
+        // Everything the count of working copies reads besides the records
+        // (GH #263 item 2): the toggle, the drive order, and EVERY drive's
+        // connected / retired / role / Master Archive facts — the keeper's
+        // drive going away changes this card's number.
+        .onChange(of: Self.workingCopyRuleKey(model)) { _, _ in recompute() }
         .onDisappear { computeTask?.cancel() }
+    }
+
+    /// One value that moves whenever the Delete planner's cross-drive rule
+    /// could answer differently for ANY drive: off while the toggle is off,
+    /// else the policy's own `electionDescriptor` (the drive order, and each
+    /// scan target's role, connected, retired and Master Archive facts — the
+    /// whole input of `crossVolumeVerdict`). Read in `body`: O(scan targets),
+    /// tens of short strings, never the records.
+    /// (For Rick: a cache key — recompute when the key changes.)
+    static func workingCopyRuleKey(_ model: VideoScanModel) -> String {
+        guard model.duplicateKeeperSettings.alsoCleanUpWorkingCopies else { return "off" }
+        return "on;" + model.duplicateKeeperPolicy().electionDescriptor
     }
 
     /// Live statfs capacity when mounted, else the editor's TB figure.
@@ -129,6 +145,10 @@ struct VolumeDetailPane: View {
         let hold = model.duplicateDeletionHoldRule()
         let reclaimInputs = ReclaimableCalculator.project(model.records, leftAlone: { hold($0) != nil })
         let crossMode = model.duplicateKeeperSettings.alsoCleanUpWorkingCopies
+        // GH #263 item 2: the Delete planner's own policy (a Sendable value,
+        // built here on the main actor), so a working copy is counted only
+        // when the planner's cross-drive rule would take it.
+        let workingCopyPolicy = crossMode ? model.duplicateKeeperPolicy() : .unconfigured
         let probeFree = target.isReachable && !target.isRetired
         computeTask = Task {
             let (result, reclaim, free, cap) = await Task.detached(priority: .userInitiated) {
@@ -137,7 +157,8 @@ struct VolumeDetailPane: View {
                 let r = ReclaimableCalculator.compute(inputs: reclaimInputs,
                                                       volumeRoot: root,
                                                       mountedRoots: VolumeReachability.currentMountedRoots(),
-                                                      alsoCleanUpWorkingCopies: crossMode)
+                                                      alsoCleanUpWorkingCopies: crossMode,
+                                                      workingCopyPolicy: workingCopyPolicy)
                 var f: Int64? = nil
                 var c: Int64? = nil
                 if probeFree {
