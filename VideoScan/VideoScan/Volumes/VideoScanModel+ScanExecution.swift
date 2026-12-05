@@ -455,11 +455,11 @@ extension VideoScanModel {
 
         log(Self.discoveryAuditLines(audit, volName: volName, sidecarPath: sidecarPath).joined(separator: "\n"))
 
-        discoveryAuditLog.info("Discovery audit \(volName, privacy: .public): enumerated=\(audit.filesEnumerated) admitted=\(audit.filesAdmitted) cataloged=\(audit.filesCataloged) sniffRejected=\(audit.sniffRejected) probeRejected=\(audit.probeRejected) goneBeforeProbe=\(audit.goneBeforeProbe) enumErrors=\(audit.directoryEnumerationErrors)")
+        discoveryAuditLog.info("Discovery audit \(volName, privacy: .public): enumerated=\(audit.filesEnumerated) admitted=\(audit.filesAdmitted) cataloged=\(audit.filesCataloged) sniffRejected=\(audit.sniffRejected) probeRejected=\(audit.probeRejected) goneBeforeProbeNoKnownExt=\(audit.goneBeforeProbeNoKnownExtension) notProbedNoKnownExt=\(audit.notProbedNoKnownExtension) enumErrors=\(audit.directoryEnumerationErrors)")
         if audit.directoryEnumerationErrors > 0 {
             discoveryAuditLog.warning("Discovery INCOMPLETE for \(volName, privacy: .public): \(audit.directoryEnumerationErrors) unreadable directories — scan finalized as not-complete (upsert, no prune)")
         }
-        appLog.write("Discovery audit (\(volName)): enumerated \(audit.filesEnumerated), admitted \(audit.filesAdmitted), cataloged \(audit.filesCataloged), sniff-rejected \(audit.sniffRejected), probe-rejected \(audit.probeRejected), gone before probe \(audit.goneBeforeProbe), editor cache dirs \(audit.skippedEditorCacheDirs), unreadable dirs \(audit.directoryEnumerationErrors), unreadable files \(audit.unreadableFiles)\(sidecarPath.map { "; sidecar: \($0)" } ?? "")")
+        appLog.write("Discovery audit (\(volName)): enumerated \(audit.filesEnumerated), admitted \(audit.filesAdmitted), cataloged \(audit.filesCataloged), sniff-rejected \(audit.sniffRejected), probe-rejected \(audit.probeRejected), gone before probe (no known extension) \(audit.goneBeforeProbeNoKnownExtension), not probed (no known extension) \(audit.notProbedNoKnownExtension), editor cache dirs \(audit.skippedEditorCacheDirs), unreadable dirs \(audit.directoryEnumerationErrors), unreadable files \(audit.unreadableFiles)\(sidecarPath.map { "; sidecar: \($0)" } ?? "")")
     }
 
     /// The discovery audit's console block, one line per class that has
@@ -475,8 +475,11 @@ extension VideoScanModel {
         if audit.sniffRejected > 0 || audit.probeRejected > 0 {
             lines.append("  Not cataloged: \(audit.sniffRejected) no media signature (sniff) · \(audit.probeRejected) unidentified by ffprobe")
         }
-        if audit.goneBeforeProbe > 0 {
-            lines.append("  \(audit.goneBeforeProbe) file(s) found by the walk were gone before they could be probed — not cataloged; the next scan looks again")
+        if audit.goneBeforeProbeNoKnownExtension > 0 {
+            lines.append("  \(audit.goneBeforeProbeNoKnownExtension) file(s) with no or an unrecognized extension were gone before they could be probed — not cataloged; the next scan looks again")
+        }
+        if audit.notProbedNoKnownExtension > 0 {
+            lines.append("  ⚠ \(audit.notProbedNoKnownExtension) file(s) with no or an unrecognized extension could not be probed (unreadable, or timed out before ffprobe ran) — not cataloged; the next scan looks again")
         }
         if audit.stillBeingWritten > 0 {
             lines.append("  ⏳ \(audit.stillBeingWritten) file(s) \(ScanWriteInProgress.skipWords) — not cataloged; the next scan looks again")

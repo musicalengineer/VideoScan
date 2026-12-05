@@ -12,8 +12,14 @@
 //     below, green both sides; the audit line was its only false fact.)
 // (2) An extensionless file that vanished between the walk and its probe was
 //     audited as probeRejected ("unidentified by ffprobe"); ffprobe never
-//     opened it. It is "gone before the probe" — the same fact the Gone tile
-//     already shows.
+//     opened it. It is "gone before the probe" — for files with no known
+//     extension only; the Gone tile counts every vanished file (GH #548).
+// Review 12/04: R1 — an unreadable extensionless file ffprobe never opened was
+//     still "ffprobe could not identify" (notAccessibleExtensionlessIsNot…,
+//     RED before the guard on ffprobeRan). R3 — the gone class is named and
+//     worded for its scope (no known extension), and the general "audit ==
+//     Gone tile" claim is a known issue until #548
+//     (goneAuditEqualsGoneTileWithAKnownExtension).
 //
 // Red/green (each red seen against the pre-fix code):
 //   aProbeTheStopInterruptedIsNeverAFailure — RED: scanErrors 1, Failed tile
@@ -24,7 +30,7 @@
 //     equal to the Gone tile.
 //   aProbeCancelledBeforeItsPermitCountsOnNoTile — green both sides (pin).
 // (Seen red with the assertions that compile against the old code; the
-// assertions on the new `probeCancelled` flag and `goneBeforeProbe` audit
+// assertions on the new `probeCancelled` flag and `goneBeforeProbeNoKnownExtension` audit
 // class were added with the fix, as were the rule, drain-row and scale tests.)
 
 import Testing
@@ -175,7 +181,7 @@ struct ScanCancelledProbeTruthTests {
         #expect(lines.count == 1, "every gated outcome still leaves its one quiet line (got \(lines))")
         #expect(lines.allSatisfy { !$0.contains("ffprobe could not identify") }, "got \(lines)")
         #expect(lines.first == "NOT CATALOGED — the scan was stopped before this file was probed: /Volumes/X/Avid MediaFiles/A001C003")
-        #expect(audit.goneBeforeProbe == 0, "stopped is not gone either")
+        #expect(audit.goneBeforeProbeNoKnownExtension == 0, "stopped is not gone either")
     }
 
     /// The drain: a cancelled probe of a KNOWN extension used to pass the junk
@@ -224,6 +230,60 @@ struct ScanCancelledProbeTruthTests {
         #expect(!unjudged(cancelled: true, type: failed, writing: true), "the size or mtime moved")
     }
 
+    // MARK: (1b) a file ffprobe was never asked about (review R1)
+
+    /// Review 12/04 R1: an extensionless file stat(2) refused (EACCES/EIO)
+    /// BEFORE ffprobe — ffprobeRan false, "ffprobe skipped" — still fell into
+    /// recordGatedOutcome's final else and was audited "ffprobe could not
+    /// identify". Said only of a file ffprobe was asked.
+    @Test("an unreadable extensionless file ffprobe never opened is not 'unidentified by ffprobe'")
+    func notAccessibleExtensionlessIsNotAnFFprobeRejection() async throws {
+        let model = Self.model()
+        let collector = DiscoveryAuditCollector(scanRoot: "/Volumes/X", volumeName: "X")
+        let log = try Self.makeLog()
+        let batcher = GatedOutcomeLogBatcher(sink: log)
+        let outcome = VideoScanModel.notAccessibleOutcome(
+            url: URL(fileURLWithPath: "/Volumes/X/Avid MediaFiles/A001C003"),
+            errno: EACCES, ffprobeRan: false, when: "ffprobe skipped")
+        try #require(!outcome.ffprobeRan)
+        model.recordGatedOutcome(outcome, audit: collector, gatedLog: batcher)
+        await batcher.finish()
+
+        let audit = collector.finish(cataloged: 0)
+        #expect(audit.probeRejected == 0,
+                "ffprobe never ran on this file — the audit says ffprobe could not identify \(audit.probeRejected): \(audit.probeRejectedPaths)")
+        let lines = try Self.bodyLines(log)
+        #expect(lines.count == 1 && lines.allSatisfy { !$0.contains("ffprobe could not identify") }, "log said: \(lines)")
+        #expect(lines.first == "NOT CATALOGED — extension can't vouch for it and it could not be probed (Not accessible; ffprobe never ran): /Volumes/X/Avid MediaFiles/A001C003")
+        #expect(audit.notProbedNoKnownExtension == 1
+                && audit.notProbedNoKnownExtensionPaths == ["/Volumes/X/Avid MediaFiles/A001C003 — Not accessible"])
+        #expect(audit.goneBeforeProbeNoKnownExtension == 0, "unreadable is not gone")
+        let block = VideoScanModel.discoveryAuditLines(audit, volName: "X", sidecarPath: nil)
+        #expect(block.contains { $0.contains("1 file(s) with no or an unrecognized extension could not be probed") }, "got \(block)")
+        #expect(block.allSatisfy { !$0.contains("unidentified by ffprobe") }, "got \(block)")
+    }
+
+    /// The other side of the guard: a file ffprobe WAS asked about and could
+    /// not identify is still exactly that (unchanged).
+    @Test("a file ffprobe ran on and could not identify is still an ffprobe rejection")
+    func aFileFFprobeRanOnIsStillAnFFprobeRejection() async throws {
+        let model = Self.model()
+        let collector = DiscoveryAuditCollector(scanRoot: "/Volumes/X", volumeName: "X")
+        let log = try Self.makeLog()
+        let batcher = GatedOutcomeLogBatcher(sink: log)
+        var outcome = ProbeOutcome()
+        outcome.fullPath = "/Volumes/X/t1-v"
+        outcome.probe.streamTypeRaw = failed
+        outcome.probe.isPlayable = "No"
+        outcome.ffprobeRan = true
+        model.recordGatedOutcome(outcome, audit: collector, gatedLog: batcher)
+        await batcher.finish()
+        let audit = collector.finish(cataloged: 0)
+        #expect(audit.probeRejected == 1 && audit.probeRejectedPaths == ["/Volumes/X/t1-v"])
+        #expect(audit.notProbedNoKnownExtension == 0)
+        #expect(try Self.bodyLines(log) == ["NOT CATALOGED — extension can't vouch for it and ffprobe could not identify as media: /Volumes/X/t1-v"])
+    }
+
     // MARK: (2) a vanished extensionless file
 
     /// Through the real pipeline: a checkpoint of three extensionless paths
@@ -250,34 +310,82 @@ struct ScanCancelledProbeTruthTests {
         #expect(audit.probeRejected == 0 && audit.probeRejectedPaths.isEmpty,
                 "ffprobe never opened a file that was gone — the audit says it could not identify \(audit.probeRejected): \(audit.probeRejectedPaths)")
         #expect(model.records.isEmpty, "a vanished extensionless file is never a row")
-        #expect(audit.goneBeforeProbe == 3 && Set(audit.goneBeforeProbePaths) == Set(paths),
-                "gone \(audit.goneBeforeProbe): \(audit.goneBeforeProbePaths)")
-        // Truth: the audit and the window say the same thing about the same files.
+        #expect(audit.goneBeforeProbeNoKnownExtension == 3 && Set(audit.goneBeforeProbeNoKnownExtensionPaths) == Set(paths),
+                "gone \(audit.goneBeforeProbeNoKnownExtension): \(audit.goneBeforeProbeNoKnownExtensionPaths)")
+        // Truth, WITHIN THIS FIXTURE'S LIMIT: every vanished file here has no
+        // extension, so the audit class and the Gone tile count the same three
+        // files. That is not true in general — the audit class counts only
+        // files with no known extension, the tile counts every vanished file
+        // (see goneAuditEqualsGoneTileWithAKnownExtension, GH #548).
         let ds = model.dashboard
         ds.flushScanProgress()
-        #expect(ds.liveStreamCounts[ScanTileTally.goneKey] == audit.goneBeforeProbe, "tiles \(ds.liveStreamCounts)")
+        #expect(ds.liveStreamCounts[ScanTileTally.goneKey] == audit.goneBeforeProbeNoKnownExtension, "tiles \(ds.liveStreamCounts)")
         #expect(ds.scanErrors == 0 && ds.scanCacheMisses == 0)
         let lines = try Self.bodyLines(log)
-        #expect(lines.filter { $0.hasPrefix("NOT CATALOGED — found by the walk, gone before it could be probed (ffprobe never ran): ") }.count == 3,
+        #expect(lines.filter { $0.hasPrefix("NOT CATALOGED — extension can't vouch for it and it was gone before it could be probed (ffprobe never ran): ") }.count == 3,
                 "got \(lines)")
         let block = VideoScanModel.discoveryAuditLines(audit, volName: "X", sidecarPath: nil)
-        #expect(block.contains("  3 file(s) found by the walk were gone before they could be probed — not cataloged; the next scan looks again"),
+        #expect(block.contains("  3 file(s) with no or an unrecognized extension were gone before they could be probed — not cataloged; the next scan looks again"),
                 "got \(block)")
         #expect(block.allSatisfy { !$0.contains("unidentified by ffprobe") }, "nothing was rejected by ffprobe: \(block)")
         #expect(target.status == .complete)
     }
 
+    /// KNOWN ISSUE GH #548 (review 12/04 R3; not fixed on this branch — it is
+    /// data-risk work with its own Codex-reviewed branch). A vanished file
+    /// with a KNOWN extension passes the junk gate: it becomes a "File not
+    /// found" row and is not in the audit's gone class, so the Gone tile says
+    /// 3 and the audit says 2. Recorded as a known issue so this test turns
+    /// red ("known issue was not recorded") the day #548 lands — promote the
+    /// two expectations to plain assertions then.
+    @Test("KNOWN ISSUE #548: the audit's gone count vs the Gone tile when a known-extension file vanished too")
+    func goneAuditEqualsGoneTileWithAKnownExtension() async throws {
+        var dir = try TestScratch.unique("vs_gonemixed_")
+        if let canonical = try dir.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath {
+            dir = URL(fileURLWithPath: canonical, isDirectory: true)
+        }
+        let paths = [dir.appendingPathComponent("A001C001").path,
+                     dir.appendingPathComponent("A001C002").path,
+                     dir.appendingPathComponent("clip.mov").path]          // none on disk
+        ScanCheckpointStorage.save(ScanCheckpoint(
+            volumePath: dir.path, startedAt: Date(), discoveredPaths: paths,
+            totalDiscovered: paths.count, skipChecksums: true))
+        defer { ScanCheckpointStorage.delete(for: dir.path) }
+
+        let model = Self.model()
+        model.probeGroupGatedLogSink = try Self.makeLog()
+        let target = CatalogScanTarget(searchPath: dir.path)
+        model.scanTargets = [target]
+        model.resumeTarget(target)
+        await ScanTaskAwait.value(of: target)
+
+        let audit = try #require(model.lastDiscoveryAudit)
+        let ds = model.dashboard
+        ds.flushScanProgress()
+        let goneTile = ds.liveStreamCounts[ScanTileTally.goneKey] ?? 0
+        try #require(goneTile == 3, "fixture: three files vanished (tile says \(goneTile))")
+        // What the audit class does promise today: its own scope, exactly.
+        #expect(audit.goneBeforeProbeNoKnownExtension == 2, "the two extensionless files")
+        #expect(audit.probeRejected == 0)
+        withKnownIssue("GH #548: a vanished known-extension file becomes a row and is outside the audit's gone class") {
+            #expect(audit.goneBeforeProbeNoKnownExtension == goneTile,
+                    "Gone tile \(goneTile) vs audit gone-before-probe \(audit.goneBeforeProbeNoKnownExtension)")
+            #expect(model.records.isEmpty,
+                    "a file that was gone before its probe became a row: \(model.records.map { "\($0.filename) [\($0.isPlayable)]" })")
+        }
+    }
+
     /// Scale + bounded memory: the new class counts exactly and its path list
-    /// is capped like the other seven (5,000 paths; the count stays exact).
+    /// is capped like the other eight (5,000 paths; the count stays exact).
     @Test("100k vanished files: exact count, capped path list, inside the budget")
     func goneBeforeProbeAtScale() {
         let collector = DiscoveryAuditCollector(scanRoot: "/Volumes/X", volumeName: "X")
         let start = SuspendingClock.now
-        for i in 0..<100_000 { collector.goneBeforeProbe(path: "/Volumes/X/Avid MediaFiles/blob\(i)") }
+        for i in 0..<100_000 { collector.goneBeforeProbeNoKnownExtension(path: "/Volumes/X/Avid MediaFiles/blob\(i)") }
         let elapsed = start.duration(to: .now)
         let audit = collector.finish(cataloged: 0)
-        #expect(audit.goneBeforeProbe == 100_000)
-        #expect(audit.goneBeforeProbePaths.count == DiscoveryAuditCollector.maxRecordedPaths)
+        #expect(audit.goneBeforeProbeNoKnownExtension == 100_000)
+        #expect(audit.goneBeforeProbeNoKnownExtensionPaths.count == DiscoveryAuditCollector.maxRecordedPaths)
         #expect(audit.pathListsTruncated)
         #expect(audit.probeRejected == 0)
         #expect(elapsed < .seconds(5), "100k audit entries took \(elapsed) (budget 5 s)")

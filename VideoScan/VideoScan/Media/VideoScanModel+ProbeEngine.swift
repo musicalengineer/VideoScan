@@ -482,9 +482,13 @@ extension VideoScanModel {
     /// outcome: the quiet appLog line (fa24921 etiquette — file log, not
     /// console) plus the discovery-audit entry, classified by whether the
     /// content sniff or ffprobe did the rejecting — or by neither (GH #435):
-    /// a file that was gone before its probe is audited as gone, and a probe
-    /// the scan was stopped before judging is audited as nothing at all.
-    /// "ffprobe could not identify" is said only of a file ffprobe was asked.
+    /// a file that was gone before its probe is audited as gone, a file that
+    /// could not be read (or timed out) before ffprobe launched as not probed,
+    /// and a probe the scan was stopped before judging as nothing at all.
+    /// "ffprobe could not identify" is said only of a file ffprobe was asked
+    /// (`outcome.ffprobeRan`, the process runner's evidence).
+    /// Every class here is for files whose extension can't vouch for them —
+    /// that is what "gated" means; a known-extension file never arrives.
     ///
     /// - Parameter gatedLog: when the caller runs inside a probe group, the
     ///   line goes through the run's GatedOutcomeLogBatcher (GH #163: same
@@ -500,14 +504,20 @@ extension VideoScanModel {
             line = "SKIPPED — \(ScanWriteInProgress.skipWords): \(outcome.fullPath)"
             audit?.stillBeingWritten(path: outcome.fullPath)
         } else if outcome.fileNotFound {
-            line = "NOT CATALOGED — found by the walk, gone before it could be probed (ffprobe never ran): \(outcome.fullPath)"
-            audit?.goneBeforeProbe(path: outcome.fullPath)
+            line = "NOT CATALOGED — extension can't vouch for it and it was gone before it could be probed (ffprobe never ran): \(outcome.fullPath)"
+            audit?.goneBeforeProbeNoKnownExtension(path: outcome.fullPath)
         } else if outcome.sniffRejected {
             line = "NOT CATALOGED — no media signature in file header (ffprobe skipped): \(outcome.fullPath)"
             audit?.sniffRejected(path: outcome.fullPath)
-        } else {
+        } else if outcome.ffprobeRan {
             line = "NOT CATALOGED — extension can't vouch for it and ffprobe could not identify as media: \(outcome.fullPath)"
             audit?.probeRejected(path: outcome.fullPath)
+        } else {
+            // Review 12/04 R1: unreadable, or timed out before ffprobe was
+            // launched. ffprobe was never asked, so it rejected nothing.
+            let why = outcome.probe.isPlayable.isEmpty ? "no verdict" : outcome.probe.isPlayable
+            line = "NOT CATALOGED — extension can't vouch for it and it could not be probed (\(why); ffprobe never ran): \(outcome.fullPath)"
+            audit?.notProbedNoKnownExtension(path: outcome.fullPath, why: why)
         }
         if let gatedLog {
             gatedLog.append(line)
