@@ -33,7 +33,7 @@ REAL_FORCE = getattr(sl, "force_recompile", None)
 @pytest.fixture(autouse=True)
 def _a_unit_test_never_touches_this_checkouts_sources(monkeypatch):
     monkeypatch.setattr(sl, "changed_swift_files", lambda *a, **k: ([], "0" * 40, None), raising=False)
-    monkeypatch.setattr(sl, "force_recompile", lambda *a, **k: None, raising=False)
+    monkeypatch.setattr(sl, "force_recompile", lambda *a, **k: [], raising=False)
 
 
 APP = sl.discover(sl.APP_TESTS, "VideoScanTests")
@@ -632,7 +632,7 @@ def test_touching_is_what_forces_the_recompile_and_a_missing_file_is_not_fatal(t
     f = tmp_path / "A.swift"
     f.write_text("let a = 1\n")
     os.utime(f, (1_000_000, 1_000_000))
-    REAL_FORCE(tmp_path, ["A.swift", "Gone.swift"])
+    assert REAL_FORCE(tmp_path, ["A.swift", "Gone.swift"]) == ["Gone.swift"], "what could not be touched is returned"
     assert f.stat().st_mtime > 1_700_000_000 and f.read_text() == "let a = 1\n"
 
 
@@ -654,7 +654,7 @@ def _lane_with_logs(monkeypatch, changed, app_log: str, core_log: str, error=Non
     events = []
     monkeypatch.setattr(sl, "manifest_check", lambda *a, **k: ([], 0.0))
     monkeypatch.setattr(sl, "changed_swift_files", lambda *a, **k: (list(changed), "abcdef0123456789", error))
-    monkeypatch.setattr(sl, "force_recompile", lambda repo, rels: events.append(("touch", sorted(rels))))
+    monkeypatch.setattr(sl, "force_recompile", lambda repo, rels: events.append(("touch", sorted(rels))) or [])
 
     def app(sensors, log_dir, dd):
         events.append(("app",))
@@ -748,3 +748,169 @@ def test_the_core_build_names_the_files_it_compiles(monkeypatch, tmp_path):
     calls = _capture_runs(monkeypatch)
     sl.run_core(CORE[:1], tmp_path)
     assert "-v" in calls[0] and calls[0][:3] == ["swift", "build", "--build-tests"]
+
+
+# ---- GH #553 review (2026-12-04): the reviewer's four tests, adopted; --base; same-named Core files ----
+
+INGEST_MAIN = "VideoScan/VideoScanCore/Sources/videoscan-tree-ingest/main.swift"
+FIXTURES = ROOT / "tests" / "fixtures" / "sensor_lane"
+
+
+def test_a_touch_that_failed_is_red_not_vouched_for_by_another_file_of_the_same_name(monkeypatch, tmp_path, capsys):
+    """Reviewer, RED on 67667a509: the changed main.swift could not be touched (so it is NOT recompiled:
+    the warm-build hole), and the build compiled a DIFFERENT, unchanged main.swift. `swift build -v`
+    prints only "Compile main.swift": the lane counted it as evidence for the changed file and was GREEN."""
+    _lane_with_logs(monkeypatch, [INGEST_MAIN], app_log="",
+                    core_log="Compile main.swift\n    builtin-SwiftPerFileCompile main.swift\nCompiling main.swift\n")
+    monkeypatch.setattr(sl, "force_recompile", REAL_FORCE)
+
+    def refuse(path, times=None, **k):
+        raise PermissionError(1, "Operation not permitted", str(path))
+    monkeypatch.setattr(sl.os, "utime", refuse)
+    rc = sl.main(["run", "--log-dir", str(tmp_path)])
+    io = capsys.readouterr()
+    assert "sensor lane GREEN" not in io.out, "GREEN though the changed file was never touched, so never proven recompiled"
+    assert rc == 1
+    assert f"could not force a recompile of: {INGEST_MAIN}" in io.err
+    assert "0 changed file(s) judged, RED" in io.out
+
+
+def test_the_ratchet_line_is_not_green_when_the_lane_could_not_tell_what_changed(monkeypatch, tmp_path, capsys):
+    """Reviewer, RED on 67667a509: "0 changed file(s) judged, green against the baseline" under a RED lane."""
+    _lane_with_logs(monkeypatch, [], app_log="", core_log="",
+                    error="cannot tell which Swift files this branch changed: x")
+    monkeypatch.setattr(sl, "changed_swift_files", lambda *a, **k: ([], "", "cannot tell which Swift files this branch changed: x"))
+    assert sl.main(["run", "--log-dir", str(tmp_path)]) == 1
+    out = capsys.readouterr().out
+    line = next(l for l in out.splitlines() if "warning ratchet:" in l)
+    assert "green against the baseline" not in line, line
+    assert "changed files UNKNOWN, RED" in line
+    assert "+ uncommitted): UNKNOWN" in out
+
+
+def test_touching_leaves_git_status_clean_and_the_tree_hash_alone(tmp_path):
+    """Reviewer's pin: touching does not dirty git, move the tree hash, or re-enter the changed set."""
+    import os
+    r = tmp_path / "repo"
+    r.mkdir()
+    _git(r, "init", "-q", "-b", "main")
+    _git(r, "config", "user.email", "t@t"); _git(r, "config", "user.name", "t")
+    (r / "a.swift").write_text("let a = 1\n")
+    _git(r, "add", "-A"); _git(r, "commit", "-qm", "base")
+    _git(r, "update-ref", "refs/remotes/origin/main", "HEAD")
+    os.utime(r / "a.swift", (1_000_000, 1_000_000))
+    _git(r, "status", "--porcelain")
+    assert REAL_FORCE(r, ["a.swift"]) == []
+    assert (r / "a.swift").stat().st_mtime > 1_700_000_000
+    assert REAL_CHANGED(r) == ([], _git(r, "rev-parse", "HEAD"), None)
+    assert _git(r, "status", "--porcelain", "--untracked-files=no") == ""
+    assert _git(r, "diff", "--name-only", "HEAD", "--") == ""
+
+
+def _m4_shaped_repo(tmp_path: Path):
+    """The M4 testbed's shape: origin/main is what that repo last fetched; only <sha> was pushed
+    (refs/m4run/<sha>); the work tree is a detached worktree at <sha>."""
+    r = tmp_path / "m4repo"
+    r.mkdir()
+    _git(r, "init", "-q", "-b", "main")
+    _git(r, "config", "user.email", "t@t"); _git(r, "config", "user.name", "t")
+    (r / "old.swift").write_text("let o = 1\n")
+    _git(r, "add", "-A"); _git(r, "commit", "-qm", "what origin/main was at the last fetch")
+    _git(r, "update-ref", "refs/remotes/origin/main", "HEAD")
+    for i in range(5):                                   # main moved on elsewhere; only the sha was pushed here
+        (r / f"merged{i}.swift").write_text("let m = 1\n")
+    _git(r, "add", "-A"); _git(r, "commit", "-qm", "five features already on the real origin/main")
+    main_tip = _git(r, "rev-parse", "HEAD")
+    (r / "branch.swift").write_text("let b = 1\n")
+    _git(r, "add", "-A"); _git(r, "commit", "-qm", "the branch under test")
+    sha = _git(r, "rev-parse", "HEAD")
+    _git(r, "update-ref", f"refs/m4run/{sha}", sha)
+    _git(r, "checkout", "-q", "--detach", "refs/remotes/origin/main")
+    wt = tmp_path / "work"
+    _git(r, "worktree", "add", "-q", "--detach", str(wt), sha)
+    return r, wt, main_tip, sha
+
+
+def test_a_detached_worktree_of_a_pushed_sha(tmp_path):
+    """Reviewer's pin, and what --base is for. Default base on such a host: stale -> everything since
+    the stale ref; absent -> an error (RED). With the sender's base, neither matters."""
+    r, wt, main_tip, sha = _m4_shaped_repo(tmp_path)
+    files, base, err = REAL_CHANGED(wt)
+    assert err is None and len(files) == 6               # every file since the stale ref, each run
+    # (b) a branch: the sender passes merge-base(sha, its current origin/main) — an ancestor of sha, so it is here
+    assert REAL_CHANGED(wt, main_tip) == (["branch.swift"], main_tip, None)
+    # (a) main's tip itself: the base IS the sha, the changed set is empty
+    assert REAL_CHANGED(wt, sha) == ([], sha, None)
+    _git(r, "update-ref", "-d", "refs/remotes/origin/main")
+    files, base, err = REAL_CHANGED(wt)
+    assert files == [] and err                           # no base: RED, never "nothing changed"
+    assert REAL_CHANGED(wt, main_tip) == (["branch.swift"], main_tip, None), "no ref on the host is needed"
+    files, base, err = REAL_CHANGED(wt, "0123456789abcdef0123456789abcdef01234567")
+    assert files == [] and err and "0123456789abcdef" in err, "a base that is not in the repo is RED too"
+
+
+def test_the_base_option_reaches_the_changed_set_and_the_line_names_it(monkeypatch, tmp_path, capsys):
+    asked = []
+    _lane_with_logs(monkeypatch, [], app_log="", core_log="")
+    monkeypatch.setattr(sl, "changed_swift_files", lambda repo, base: asked.append(base) or ([], "f" * 40, None))
+    assert sl.main(["run", "--base", "c" * 40, "--log-dir", str(tmp_path)]) == 0
+    assert "merge-base fffffffff with " + "c" * 40 in capsys.readouterr().out
+    assert sl.main(["run", "--log-dir", str(tmp_path)]) == 0
+    assert asked == ["c" * 40, "origin/main"]
+
+
+def test_a_changed_core_file_with_namesakes_touches_them_all_and_needs_a_line_for_each(monkeypatch, tmp_path, capsys):
+    """The package has four main.swift (plus none in Tests). One changed: all are touched, and the
+    Core log must hold as many `Compile main.swift` lines — fewer, and nobody can tell whose they are."""
+    mains = sl.core_files_by_name(ROOT)["main.swift"]
+    assert INGEST_MAIN in mains and len(mains) >= 4 and all(m.startswith(sl.CORE_REL + "Sources/") for m in mains)
+    assert not any(".build" in Path(p).parts for rels in sl.core_files_by_name(ROOT).values() for p in rels)
+    events = _lane_with_logs(monkeypatch, [INGEST_MAIN], app_log="",
+                             core_log="Compile main.swift\n" * (len(mains) - 1))
+    assert sl.main(["run", "--log-dir", str(tmp_path)]) == 1
+    io = capsys.readouterr()
+    assert events[0] == ("touch", sorted(mains))
+    assert (f"changed but not compiled: {INGEST_MAIN} (core half: cannot tell which main.swift was compiled — "
+            f"{len(mains) - 1} `Compile main.swift` line(s) for {len(mains)} file(s) of that name)") in io.err
+    _lane_with_logs(monkeypatch, [INGEST_MAIN], app_log="", core_log="Compile main.swift\n" * len(mains))
+    assert sl.main(["run", "--log-dir", str(tmp_path)]) == 0
+    assert "1 changed file(s) judged, green" in capsys.readouterr().out
+
+
+def _fixture(tmp_path: Path, name: str) -> Path:
+    """A trimmed REAL build log (tests/fixtures/sensor_lane), its @REPO@ placeholder set to this checkout."""
+    p = tmp_path / name
+    p.write_text((FIXTURES / name).read_text().replace("@REPO@", str(ROOT)))
+    return p
+
+
+def test_real_xcodebuild_logs_give_compile_evidence_by_full_path(tmp_path):
+    preview = "VideoScan/VideoScanTests/PreviewStreamStartTests.swift"
+    one = _fixture(tmp_path, "xcodebuild_incremental_one_file.log")
+    assert sl.warning_ratchet.compiled_files([one])[0] == {preview}
+    assert sl.not_compiled({preview: {"app"}}, one, None) == []
+    assert [r for r, _ in sl.not_compiled({X_TESTS: {"app"}}, one, None)] == [X_TESTS]
+    assert sl.warning_ratchet.per_file(sl.warning_ratchet.parse_logs([one])) == {preview: 1}
+    # a cold build: many files on one SwiftCompile line, in every target the scheme builds
+    cold = _fixture(tmp_path, "xcodebuild_cold_batches.log")
+    rels, _ = sl.warning_ratchet.compiled_files([cold])
+    for rel in (preview, "VideoScan/VideoScan/Media/PreviewStreamStart.swift", "VideoScan/VideoScanBackground/XPCServer.swift",
+                "VideoScan/VideoScanCore/Sources/VideoScanCore/Background/XPCConnectionLog.swift"):
+        assert rel in rels, rel
+    assert any(r.startswith("VideoScan/VideoScanUITests/") for r in rels)
+    assert len(rels) > 20 and not any("GRDB" in r or ".dd/" in r for r in rels), "package checkouts are not ours"
+
+
+def test_real_swift_build_v_logs_give_one_compile_line_per_file(tmp_path):
+    roll = "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/RollCallTests.swift"
+    one = _fixture(tmp_path, "swiftbuild_v_incremental_one_file.log")
+    assert sl.warning_ratchet.swiftpm_compile_counts([one]) == {"RollCallTests.swift": 1}
+    assert sl.not_compiled({roll: {"core"}}, None, one) == []
+    assert sl.warning_ratchet.per_file(sl.warning_ratchet.parse_logs([one])) == {roll: 1}, "the warning, ANSI and all"
+    # a cold module build: still one `Compile X.swift` per file; the batched "Compiling a.swift, b.swift, …"
+    # progress lines are not evidence and are not read as file names
+    cold = _fixture(tmp_path, "swiftbuild_v_cold_module.log")
+    assert "Compiling PreviewSweepEngineTests.swift, PreviewSweepExecutorFactoryTests.swift," in cold.read_text()
+    counts = sl.warning_ratchet.swiftpm_compile_counts([cold])
+    assert counts and set(counts.values()) == {1} and "test_entry_point.swift" in counts
+    assert all(n.endswith(".swift") and "," not in n for n in counts)

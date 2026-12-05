@@ -1,0 +1,22 @@
+[12 / 16] VideoScanCoreTests-product
+Compile PreviewSweepEngineTests.swift
+    cd @REPO@/VideoScan
+    builtin-SwiftPerFileCompile PreviewSweepEngineTests.swift
+
+Compile PreviewSweepExecutorFactoryTests.swift
+    cd @REPO@/VideoScan
+    builtin-SwiftPerFileCompile PreviewSweepExecutorFactoryTests.swift
+
+Compile ProbeFixtureDriftTests.swift
+    cd @REPO@/VideoScan
+    builtin-SwiftPerFileCompile ProbeFixtureDriftTests.swift
+
+…
+Compiling PreviewSweepEngineTests.swift, PreviewSweepExecutorFactoryTests.swift, ProbeFixtureDriftTests.swift, ProbeFixtureTests.swift, ProbeFixtures.swift, ProcessControlKillRaceTests.swift, ProcessRunnerLineStreamTests.swift, PropertyTestingSupport.swift, PrunePlanTests.swift, QARedSilenceFloorTests.swift, QuietMachine.swift
+[43 / 47] VideoScanCoreTests-product
+…
+Compile test_entry_point.swift
+    cd @REPO@/VideoScan
+    builtin-SwiftPerFileCompile test_entry_point.swift
+…
+Build complete! (15.40 sec)

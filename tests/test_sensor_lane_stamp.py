@@ -82,6 +82,22 @@ class Stamp(unittest.TestCase):
             self.assertEqual(len(lines), 50)
             self.assertTrue(lines[-1].startswith(git(r, "rev-parse", "HEAD^{tree}")))
 
+    def test_tree_mode_prints_the_hash_and_records_nothing_and_a_moved_tree_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = make_repo(Path(d))
+            out = subprocess.run(["bash", str(SCRIPT), "--tree", str(r)], capture_output=True, text=True)
+            self.assertEqual(out.stdout.strip(), git(r, "rev-parse", "HEAD^{tree}"))
+            self.assertFalse((r / ".git" / "sensor-lane-green").exists())
+            before = out.stdout.strip()
+            (r / "f.txt").write_text("edited\n")
+            out = subprocess.run(["bash", str(SCRIPT), str(r), before], capture_output=True, text=True)
+            self.assertEqual(out.returncode, 1)
+            self.assertIn("NOT recorded", out.stderr)
+            self.assertFalse((r / ".git" / "sensor-lane-green").exists())
+            git(r, "checkout", "--", "f.txt")
+            out = subprocess.run(["bash", str(SCRIPT), str(r), before], capture_output=True, text=True)
+            self.assertEqual(out.returncode, 0, out.stderr)
+
     def test_not_a_repo_is_loud_and_nonzero(self):
         with tempfile.TemporaryDirectory() as d:
             out = subprocess.run(["bash", str(SCRIPT), d], capture_output=True, text=True)
@@ -102,6 +118,9 @@ if mode == "green":
     print("sensor lane: 2 app + 1 core sensors (Debug)"); print("sensor lane GREEN (3 tests)"); sys.exit(0)
 if mode == "partial":
     print("sensor lane PARTIAL (3 tests; --app-only: the Core half did not run) — not the pre-merge gate, no stamp"); sys.exit(0)
+if mode == "edits":
+    open(__file__.replace("scripts/sensor_lane.py", "edited_mid_lane.txt"), "w").write("written while the lane ran\\n")
+    print("sensor lane GREEN (3 tests)"); sys.exit(0)
 if mode == "zero":
     print("sensor lane GREEN (0 tests)"); sys.exit(0)
 if mode == "silent":
@@ -174,6 +193,15 @@ class RunSensorsStamp(unittest.TestCase):
                 self.assertFalse(stamp.exists(), flag)
                 self.assertNotEqual(out.returncode, 0, f"{flag}: GREEN from a narrowed run is a contradiction, so red")
                 self.assertIn("NOT recorded", out.stderr, flag)
+
+    def test_a_tree_edited_while_the_lane_ran_is_not_stamped(self):
+        """GH #553 review: the hash was taken after the run only, so an edit made mid-lane — judged by
+        no sensor and no build — was stamped GREEN. Now the tree at the start must be the tree at the end."""
+        with tempfile.TemporaryDirectory() as d:
+            out, stamp = self.lane(Path(d), "edits")
+            self.assertNotEqual(out.returncode, 0, out.stdout)
+            self.assertFalse(stamp.exists())
+            self.assertIn("the working tree changed while the lane ran", out.stderr)
 
     def test_a_partial_line_without_a_narrowing_flag_never_stamps(self):
         with tempfile.TemporaryDirectory() as d:

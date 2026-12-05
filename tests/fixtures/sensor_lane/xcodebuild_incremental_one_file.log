@@ -1,0 +1,12 @@
+Command line invocation:
+SwiftDriver VideoScanTests normal arm64 com.apple.xcode.tools.swift.compiler (in target 'VideoScanTests' from project 'VideoScan')
+SwiftEmitModule normal arm64 Emitting\ module\ for\ VideoScanTests (in target 'VideoScanTests' from project 'VideoScan')
+SwiftCompile normal arm64 (in target 'VideoScanTests' from project 'VideoScan')
+SwiftCompile normal arm64 Compiling\ PreviewStreamStartTests.swift @REPO@/VideoScan/VideoScanTests/PreviewStreamStartTests.swift (in target 'VideoScanTests' from project 'VideoScan')
+@REPO@/VideoScan/VideoScanTests/PreviewStreamStartTests.swift:306:18: warning: weak variable 'stillAlive' was never mutated; consider changing to 'let' constant [#VariableNeverMutated::WeakMutability]
+SwiftCompile normal arm64 @REPO@/VideoScan/VideoScanTests/PreviewStreamStartTests.swift (in target 'VideoScanTests' from project 'VideoScan')
+SwiftDriverJobDiscovery normal arm64 Compiling PreviewStreamStartTests.swift (in target 'VideoScanTests' from project 'VideoScan')
+SwiftDriverJobDiscovery normal arm64 Emitting module for VideoScanTests (in target 'VideoScanTests' from project 'VideoScan')
+** TEST SUCCEEDED **
+Test case 'CatalogLockRobustnessTests.testErrorCodesAreStableAndDistinct()' passed on 'My Mac - VideoScan (60994)' (0.002 seconds)
+Test case 'CatalogLockRobustnessTests.testJournalRecordsAndReadsBackRefusals()' passed on 'My Mac - VideoScan (60994)' (0.039 seconds)

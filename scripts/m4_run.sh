@@ -437,6 +437,23 @@ start_run() {
     [ -n "$START_BY" ] && args+=(--start-by "$START_BY")
     [ "$UNLESS_RAN" = 1 ] && args+=(--unless-ran)
     [ "$SMOKE" = 1 ] && args+=(--smoke)
+    # The sensor lane's base (GH #553), computed HERE where origin/main is kept current, for the one
+    # lane that runs the sensor lane (testbed --smoke):
+    #   (a) a run of main's tip: merge-base(<sha>, origin/main) is <sha> itself once main is pushed —
+    #       the changed set is EMPTY, which is right (main was judged when it was merged); while main
+    #       is ahead of origin/main it is origin/main, so the unpushed merges are judged;
+    #   (b) a run of a branch: the commit the branch forked from main at — the branch's own files.
+    # No origin/main here (or no common history): nothing is passed, and the host's lane decides.
+    if [ "$LANE" = testbed ] && [ "$SMOKE" = 1 ]; then
+        SENSOR_BASE="$(git -C "$REPO_ROOT" merge-base "$sha" refs/remotes/origin/main 2>/dev/null)"
+        if [[ "$SENSOR_BASE" =~ ^[0-9a-f]{40}$ ]]; then
+            args+=(--sensor-base "$SENSOR_BASE")
+            [ "$DRY" = 1 ] && echo "+ (the sensor lane judges the Swift files changed since $SENSOR_BASE: run_sensors.sh --base <that>)"
+        else
+            SENSOR_BASE=""
+            echo "m4_run: note — no merge-base of $short with origin/main in $REPO_ROOT; the sensor lane on $H_NAME uses its own origin/main (RED if it has none)"
+        fi
+    fi
     local plist
     plist="$(plist_xml "$label" "${args[@]}")"
     # A per-run label: bootstrapping never boots out a live run's agent. Agents
@@ -775,7 +792,15 @@ host_sensors() {
         echo "sensors: NORUN this ref has no scripts/run_sensors.sh" | out_put "$OUT/summary.txt"
         printf '{}\n' >"$OUT/sensors-row.json"; VERDICT=NORUN; WHY="sensors: no sensor lane in this ref"; return
     fi
-    run_bounded "$SENSORS_BUDGET" "$OUT/sensors.log" "$H_WT" /bin/bash "$H_WT/scripts/run_sensors.sh" --derived-data "$H_DD"
+    # --base (GH #553): the lane recompiles and judges the Swift files changed against a base. On this
+    # host origin/main is whatever was last fetched (the caller pushes only refs/m4run/<sha>), so the
+    # base is the caller's: start_run computed merge-base(<sha>, its origin/main) and sent it. It is an
+    # ancestor of <sha>, so the push brought it; no ref is needed here. Passed only to a ref whose lane
+    # knows the option (an older ref's lane would refuse it), and never invented: with no base from
+    # the caller the lane uses this host's origin/main and is RED if there is none.
+    local base_flag=()
+    [ -n "$SENSOR_BASE" ] && grep -q -- '"--base"' "$H_WT/scripts/sensor_lane.py" 2>/dev/null && base_flag=(--base "$SENSOR_BASE")
+    run_bounded "$SENSORS_BUDGET" "$OUT/sensors.log" "$H_WT" /bin/bash "$H_WT/scripts/run_sensors.sh" --derived-data "$H_DD" ${base_flag[@]+"${base_flag[@]}"}
     rc=$?
     secs=$(( $(date +%s) - t0 ))
     echo "sensors exit=$rc secs=$secs"
@@ -1011,7 +1036,7 @@ host_main() {   # __host <lane> <sha> <stamp>
 # ── Arguments ─────────────────────────────────────────────────────────────
 LANE="${1:-}"; [ $# -gt 0 ] && shift
 HOST=m4; REF=main; DRY=0; FORCE=0; WAIT=0; ONLY=""; PLAN_TIMEOUT=""; JSON=0
-CORPUS_LANE=""; CORPUS_DEADLINE=""; CORPUS_LIMIT=""; COUT=""; START_BY=""; UNLESS_RAN=0; SMOKE=0
+CORPUS_LANE=""; CORPUS_DEADLINE=""; CORPUS_LIMIT=""; COUT=""; START_BY=""; UNLESS_RAN=0; SMOKE=0; SENSOR_BASE=""
 POS=()
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -1029,6 +1054,7 @@ while [ $# -gt 0 ]; do
         --start-by) START_BY="${2:-}"; shift 2 || usage ;;
         --unless-ran) UNLESS_RAN=1; shift ;;
         --smoke) SMOKE=1; shift ;;
+        --sensor-base) SENSOR_BASE="${2:-}"; shift 2 || usage ;;     # host side only: start_run computes it
         -h|--help) usage ;;
         --*) die "unknown option $1" 2 ;;
         *) POS+=("$1"); shift ;;
@@ -1039,6 +1065,8 @@ done
 [ -n "$CORPUS_DEADLINE" ] && ! [[ "$CORPUS_DEADLINE" =~ ^[0-9]+$ ]] && die "--deadline wants seconds" 2
 [ -n "$CORPUS_LIMIT" ] && ! [[ "$CORPUS_LIMIT" =~ ^[0-9]+$ ]] && die "--limit wants a number of files" 2
 [ -n "$START_BY" ] && ! [[ "$START_BY" =~ ^[0-9]+$ ]] && die "--start-by wants epoch seconds" 2
+[ -n "$SENSOR_BASE" ] && ! [[ "$SENSOR_BASE" =~ ^[0-9a-f]{40}$ ]] && die "--sensor-base wants a full commit sha" 2
+[ -n "$SENSOR_BASE" ] && [ "$LANE" != __host ] && die "--sensor-base is the host side's (start_run computes it)" 2
 # The corpus lane: the M4 only (never the Ultra, Rick's machine), and its options belong to it alone.
 corpus_args_ok() {
     [ "$H_MACHINE" = m4 ] || die "the corpus harness runs only on the M4 (--host $HOST refused)" 2

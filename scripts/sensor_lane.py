@@ -56,7 +56,9 @@ changed against `git merge-base HEAD origin/main`, plus uncommitted and untracke
 touched before the build so THIS build recompiles them (a file the touched-suite run compiled
 a minute ago printed its warning there, not here), and afterwards each must appear in the
 build log's compile evidence — "changed but not compiled: <file>" is RED. Still incremental:
-only the branch's own files are forced.
+only the branch's own files are forced. `--base <rev>` names another base than origin/main (for
+a host where nobody fetches it: scripts/m4_run.sh passes the merge-base its sender computed); a
+base git cannot find is RED, never "nothing changed".
 
 Memory: one test file's text at a time; the discovered list is a few thousand
 short strings; the two build logs are read whole (a few MB after a full build).
@@ -809,27 +811,49 @@ def lane_halves(rel: str) -> Set[str]:
     return set()
 
 
-def force_recompile(repo: Path, rels: Iterable[str]) -> None:
-    """Touch each file (mtime = now; content, and so the tree hash the stamp records, unchanged).
+def force_recompile(repo: Path, rels: Iterable[str]) -> List[str]:
+    """Touch each file (mtime = now; content, and so the tree hash the stamp records, unchanged);
+    returns the files that could NOT be touched — the lane is RED on any ("could not force a
+    recompile of"), because an untouched file is not recompiled and the Core half's evidence is
+    only a file NAME, which another file could supply.
     Why a touch: both builds decide per file by modification time — measured 2026-12-04 on Xcode 27 /
-    Swift 6.4.2, a touched file is recompiled alone by xcodebuild (1 SwiftCompile line, 947 sensors
-    in 194 s) and by `swift build` — so the lane stays incremental. Deleting build products instead
-    would reach into DerivedData's layout. A file that cannot be touched is not an error HERE: it
-    will not be recompiled, and not_compiled() then names it RED.
-    (C++: `touch foo.cpp && make` — the same trick, for the same reason.)"""
+    Swift 6.4.2, a touched file is recompiled alone by xcodebuild (1 SwiftCompile line) and by
+    `swift build` — so the lane stays incremental. Deleting build products instead would reach into
+    DerivedData's layout. (C++: `touch foo.cpp && make` — the same trick, for the same reason.)"""
+    failed: List[str] = []
     for rel in rels:
         try:
             os.utime(Path(repo) / rel, None)
         except OSError:
-            pass
+            failed.append(rel)
+    return failed
 
 
-def not_compiled(expected: Dict[str, Set[str]], app_log: Optional[Path],
-                 core_log: Optional[Path]) -> List[Tuple[str, str]]:
+def core_files_by_name(repo: Path = REPO) -> Dict[str, List[str]]:
+    """{bare name: the repo-relative Swift files of that name the Core half compiles} — the package's
+    Sources/ and Tests/ (never .build). `swift build -v` says only "Compile main.swift", and the
+    package has four: when one of them changed, the lane touches ALL of that name and asks for as
+    many Compile lines, so a line can never vouch for the wrong file.
+    Memory: ~700 short paths."""
+    out: Dict[str, List[str]] = {}
+    pkg = Path(repo) / CORE_REL
+    for top in ("Sources", "Tests"):
+        for path in sorted((pkg / top).rglob("*.swift")):
+            rel = path.relative_to(repo).as_posix()
+            if "core" in lane_halves(rel):
+                out.setdefault(path.name, []).append(rel)
+    return out
+
+
+def not_compiled(expected: Dict[str, Set[str]], app_log: Optional[Path], core_log: Optional[Path],
+                 same_named: Optional[Dict[str, List[str]]] = None) -> List[Tuple[str, str]]:
     """One (file, why) per (changed file, half) whose build log does not show the file compiled.
     `expected`: file -> the halves that ran and build it. App half: the file's full path on an
-    xcodebuild SwiftCompile line. Core half: `swift build -v` prints bare names ("Compile X.swift"),
-    so N changed files of one name (the package has four main.swift) need N such lines.
+    xcodebuild SwiftCompile line. Core half: `swift build -v` prints bare names ("Compile X.swift",
+    one line per file also in a cold build; only its "Compiling a.swift, b.swift" progress lines are
+    batched and they are not read). A name needs as many Compile lines as there are files of that
+    name — changed ones, and (`same_named`, core_files_by_name) every other one in the package,
+    which main() touched too: fewer lines and nobody can tell which file they were for.
     A missing log proves nothing: every file expected in that half is listed."""
     app_rels: Set[str] = set()
     core_names: Dict[str, int] = {}
@@ -838,17 +862,26 @@ def not_compiled(expected: Dict[str, Set[str]], app_log: Optional[Path],
     if core_log is not None:
         core_names = warning_ratchet.swiftpm_compile_counts([core_log])
     out: List[Tuple[str, str]] = []
-    need: Dict[str, int] = {}
+    core_changed: Dict[str, List[str]] = {}
     for rel in sorted(expected):
-        halves = expected[rel]
-        if "app" in halves and rel not in app_rels:
+        if "app" in expected[rel] and rel not in app_rels:
             out.append((rel, "app half: no SwiftCompile line names it"))
-        if "core" in halves:
-            name = Path(rel).name
-            need[name] = need.get(name, 0) + 1
-            if core_names.get(name, 0) < need[name]:
-                out.append((rel, f"core half: no `Compile {name}` line for it"))
-    return out
+        if "core" in expected[rel]:
+            core_changed.setdefault(Path(rel).name, []).append(rel)
+    for name, rels in sorted(core_changed.items()):
+        need = len(set(rels) | set((same_named or {}).get(name, [])))
+        got = core_names.get(name, 0)
+        if got >= need:
+            continue
+        if got == 0:
+            out += [(rel, f"core half: no `Compile {name}` line for it") for rel in rels]
+        else:
+            # One line each for the first `got` when ONLY changed files carry the name; with an
+            # unchanged namesake in the package there is no telling whose line it is.
+            unsure = rels if need > len(rels) else rels[got:]
+            out += [(rel, f"core half: cannot tell which {name} was compiled — {got} `Compile {name}` line(s) "
+                          f"for {need} file(s) of that name") for rel in unsure]
+    return sorted(out)
 
 
 # ---------------------------------------------------------------- gauntlet manifest (GH #400)
@@ -905,6 +938,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                       help="skip the VideoScanCore half — the result is PARTIAL: never GREEN, never stamped")
     only.add_argument("--core-only", action="store_true",
                       help="skip the app half — the result is PARTIAL: never GREEN, never stamped")
+    rn.add_argument("--base", default=BASE_REF, metavar="REV",
+                    help="the changed files are those that differ from `git merge-base HEAD REV` (default: "
+                         f"{BASE_REF}). For a host whose {BASE_REF} nobody fetches (scripts/m4_run.sh passes the "
+                         "merge-base the sending checkout computed). A REV git cannot find is RED.")
     rn.add_argument("--derived-data", default=None,
                     help="DerivedData for the app half (default: ~/Library/Caches/videoscan-sensor-dd/<checkout>)")
     rn.add_argument("--log-dir", default=None, help="where the two logs go (default: a temp dir, printed)")
@@ -956,15 +993,23 @@ def main(argv: Optional[List[str]] = None) -> int:
     red += [f"quiet-machine mark: {e}" for e in quiet_errors]
     # GH #553: the branch's own Swift files are recompiled by THIS build, so the ratchet judges them.
     halves_run = {"app", "core"} - ({"app"} if a.core_only else set()) - ({"core"} if a.app_only else set())
-    changed, merge_base, change_error = changed_swift_files(REPO)
+    changed, merge_base, change_error = changed_swift_files(REPO, a.base)
     if change_error:
         red.append(f"changed files: {change_error}")
     expected = {rel: lane_halves(rel) & halves_run for rel in changed}
     expected = {rel: halves for rel, halves in expected.items() if halves}
-    force_recompile(REPO, sorted(expected))
-    print(f"  changed Swift files (vs merge-base {merge_base[:9] or '?'} with {BASE_REF}, + uncommitted): "
-          f"{len(changed)}, {len(expected)} in a target this run builds"
-          + (" — touched, so this build recompiles them" if expected else ""), flush=True)
+    # A changed Core file's namesakes are touched with it (core_files_by_name: the evidence is a bare name).
+    same_named: Dict[str, List[str]] = {}
+    if any("core" in halves for halves in expected.values()):
+        by_name = core_files_by_name(REPO)
+        same_named = {Path(rel).name: by_name.get(Path(rel).name, []) for rel, halves in expected.items() if "core" in halves}
+    untouched = force_recompile(REPO, sorted(set(expected) | {r for rels in same_named.values() for r in rels}))
+    red += [f"could not force a recompile of: {rel} (touch failed — it would not be recompiled, so not judged)"
+            for rel in untouched]
+    print(f"  changed Swift files (vs merge-base {merge_base[:9] or '?'} with {a.base}, + uncommitted): "
+          + ("UNKNOWN" if change_error else
+             f"{len(changed)}, {len(expected)} in a target this run builds"
+             + (" — touched, so this build recompiles them" if expected else "")), flush=True)
     produced: List[Path] = []          # this run's logs, for the warning ratchet
     if not a.core_only:
         p, f, names, rc, el = run_app(app, log_dir, dd)
@@ -991,11 +1036,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     # number "compiled file(s)"; it is, and always was, the number of files WITH warnings.)
     unseen = not_compiled(expected,
                           log_dir / "sensor-lane-app.log" if "app" in halves_run else None,
-                          log_dir / "sensor-lane-core.log" if "core" in halves_run else None)
-    judged = len(expected) - len({rel for rel, _ in unseen})
+                          log_dir / "sensor-lane-core.log" if "core" in halves_run else None, same_named)
+    not_judged = {rel for rel, _ in unseen} | (set(untouched) & set(expected))
+    judged = len(expected) - len(not_judged)
     print(f"  warning ratchet:                 {n_warn} warning(s) in {n_files} file(s); "
-          f"{judged} changed file(s) judged, "
-          f"{'RED' if ratchet_red or unseen else 'green'} against the baseline", flush=True)
+          + ("changed files UNKNOWN, RED" if change_error else
+             f"{judged} changed file(s) judged, {'RED' if ratchet_red or not_judged else 'green'} against the baseline"),
+          flush=True)
     red += [f"warning ratchet: {r}" for r in ratchet_red]
     red += [f"changed but not compiled: {rel} ({why})" for rel, why in unseen]
     if red:

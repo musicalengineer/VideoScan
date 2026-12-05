@@ -463,6 +463,42 @@ class SmokeTestbedTests(TestbedScene):
         self.assertRegex(summary.splitlines()[1], r"^  sensors +RED +\d+s  no result line \(see the lane's own lines\)$")
 
 
+    # ── GH #553: the sensor lane's base comes from the caller, never from a ref on the host ──
+    def lane_that_knows_base(self):
+        (self.work / 'scripts' / 'sensor_lane.py').write_text('rn.add_argument("--base", default=BASE_REF)\n')
+        git = ['/usr/bin/git', '-C', str(self.work)]
+        subprocess.run(git + ['add', '-A'], check=True, env=self.git_env)
+        subprocess.run(git + ['commit', '-q', '-m', 'a lane with --base'], check=True, env=self.git_env)
+        self.sha = subprocess.run(git + ['rev-parse', 'HEAD'], check=True, env=self.git_env, capture_output=True, text=True).stdout.strip()
+
+    def sensor_calls(self):
+        return [c for c in self.calls() if c.startswith('run_sensors.sh ')]
+
+    def test_the_host_passes_the_callers_base_to_the_sensor_lane(self):
+        self.lane_that_knows_base()
+        base = 'ab' * 20
+        p, log, summary, _ = self.host('b1', 'testbed', '--smoke', '--sensor-base', base)
+        self.assertEqual(p.returncode, 0, log + summary)
+        (call,) = self.sensor_calls()
+        self.assertRegex(call, r'^run_sensors\.sh --derived-data \S+ --base ' + base + '$')
+
+    def test_no_base_from_the_caller_means_no_flag_and_an_older_lane_is_never_given_one(self):
+        base = 'ab' * 20
+        p, log, summary, _ = self.host('b2', 'testbed', '--smoke', '--sensor-base', base)   # this ref's lane has no --base
+        self.assertEqual(p.returncode, 0, log + summary)
+        self.assertNotIn('--base', self.sensor_calls()[-1])
+        self.lane_that_knows_base()
+        p, log, summary, _ = self.host('b3', 'testbed', '--smoke')                          # the caller sent none
+        self.assertEqual(p.returncode, 0, log + summary)
+        self.assertNotIn('--base', self.sensor_calls()[-1])
+
+    def test_a_base_that_is_not_a_full_sha_is_refused(self):
+        p = subprocess.run(['/bin/bash', str(self.install / 'm4_run.sh'), '__host', 'testbed', self.sha, 'b4', '--host', 'm4',
+                            '--smoke', '--sensor-base', 'origin/main'], capture_output=True, text=True, env=self.env, timeout=60)
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertEqual(self.sensor_calls(), [])
+
+
 class SmokeArgumentTests(unittest.TestCase):
 
     def run_sh(self, *args, env=None):
@@ -484,6 +520,44 @@ class SmokeArgumentTests(unittest.TestCase):
             p = self.run_sh('corpus', '--corpus-lane', 'verbs', '--ref', 'HEAD', '--smoke', '--dry-run', env=dict(os.environ, HOME=home))
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertIn('SMOKE: corpus_run.py host verbs --smoke', p.stdout)
+
+    def test_the_caller_computes_the_sensor_base_from_its_own_origin_main(self):
+        """GH #553: (a) main's tip -> the base is the sha itself (nothing changed); (b) a branch -> where it
+        forked; no origin/main on the caller -> nothing is sent, and it says so."""
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = pathlib.Path(tmp, 'repo')
+            (repo / 'scripts' / 'lib').mkdir(parents=True)
+            for name in RUNNER_FILES:
+                shutil.copy(SCRIPTS / name, repo / 'scripts' / name)
+            env = dict(os.environ, HOME=tmp, GIT_AUTHOR_NAME='t', GIT_AUTHOR_EMAIL='t@t', GIT_COMMITTER_NAME='t', GIT_COMMITTER_EMAIL='t@t')
+
+            def git(*args):
+                return subprocess.run(['/usr/bin/git', '-C', str(repo), *args], check=True, env=env, capture_output=True, text=True).stdout.strip()
+            git('init', '-q', '-b', 'main'); git('add', '-A'); git('commit', '-q', '-m', 'main')
+            main_tip = git('rev-parse', 'HEAD')
+            git('update-ref', 'refs/remotes/origin/main', main_tip)
+            (repo / 'x.swift').write_text('let x = 1\n')
+            git('add', '-A'); git('commit', '-q', '-m', 'branch')
+            branch = git('rev-parse', 'HEAD')
+
+            def dry(ref, *extra):
+                return subprocess.run(['/bin/bash', str(repo / 'scripts' / 'm4_run.sh'), 'testbed', '--ref', ref, '--dry-run', *extra],
+                                      capture_output=True, text=True, env=env, timeout=120)
+            p = dry(branch, '--smoke')
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertIn(f'<string>--sensor-base</string>\n', p.stdout)
+            self.assertIn(f'<string>{main_tip}</string>', p.stdout, 'a branch: the commit it forked from main at')
+            p = dry(main_tip, '--smoke')
+            self.assertIn(f'run_sensors.sh --base <that>', p.stdout)
+            self.assertEqual(p.stdout.count(f'<string>{main_tip}</string>'), 2, "main's tip: the base is the sha itself")
+            self.assertNotIn('--sensor-base', dry(branch).stdout, 'only the smoke testbed runs the sensor lane')
+            git('update-ref', '-d', 'refs/remotes/origin/main')
+            p = dry(branch, '--smoke')
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertNotIn('--sensor-base', p.stdout)
+            self.assertIn('no merge-base of', p.stdout)
+            # the option is the host side's: a caller cannot hand in a base of its choosing
+            self.assertEqual(dry(branch, '--smoke', '--sensor-base', main_tip).returncode, 2)
 
     def test_the_block_names_the_sensor_line_only_when_it_is_one(self):
         with tempfile.TemporaryDirectory() as tmp:

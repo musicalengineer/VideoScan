@@ -8,6 +8,7 @@
 #
 #   scripts/run_sensors.sh              # both halves
 #   scripts/run_sensors.sh --app-only   # just the app target: PARTIAL, never GREEN, never a stamp
+#   scripts/run_sensors.sh --base <rev> # changed files = against merge-base(HEAD, <rev>); default origin/main
 #   python3 scripts/sensor_lane.py list # what it runs (discovered from source)
 #
 # All the logic lives in scripts/sensor_lane.py; this is the shell entry.
@@ -42,6 +43,8 @@ REPO="$(cd "$HERE/.." && pwd)"
 # streamed (python3 -u, tee) and kept in a temp file only to read that line;
 # the file is one lane's console output (a few KB) and is deleted here.
 lane_out="$(mktemp "${TMPDIR:-/tmp}/run-sensors.XXXXXX")" || { echo "run_sensors.sh: mktemp failed" >&2; exit 1; }
+# The tree the lane starts on (GH #553 review): the stamp is refused if it is another tree at the end.
+tree_before="$(bash "$HERE/sensor_lane_stamp.sh" --tree "$REPO" 2>/dev/null)"
 python3 -u "$HERE/sensor_lane.py" run "$@" | tee "$lane_out"
 rc=${PIPESTATUS[0]}
 ran=$(sed -nE 's/^sensor lane GREEN \(([0-9]+) tests?\)$/\1/p' "$lane_out" | tail -n 1)
@@ -78,6 +81,6 @@ if [ "$rc" -eq 0 ]; then
     # was skipped silently — no push to main passed the hook for two days. A
     # failed stamp is now loud and makes the lane red: green that cannot be
     # proven to the hook is not green.
-    bash "$HERE/sensor_lane_stamp.sh" "$REPO" || rc=1
+    bash "$HERE/sensor_lane_stamp.sh" "$REPO" "$tree_before" || rc=1
 fi
 exit "$rc"

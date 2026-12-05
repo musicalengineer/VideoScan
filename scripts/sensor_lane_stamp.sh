@@ -12,8 +12,16 @@
 # happened from 2026-10-23 to 2026-10-25).
 #
 #   scripts/sensor_lane_stamp.sh /path/to/checkout-or-worktree
+#   scripts/sensor_lane_stamp.sh --tree <repo>          # print the tree hash, record nothing
+#   scripts/sensor_lane_stamp.sh <repo> <tree>          # record only if the tree is still <tree>
+#
+# 2026-12-04 (GH #553 review): the hash was taken only AFTER the lane, so an edit made while
+# the lane ran was stamped though no sensor or build saw it. run_sensors.sh now takes the hash
+# before the lane (--tree) and passes it here: a tree that moved is not stamped, and the lane is red.
 set -u
-REPO="${1:?usage: sensor_lane_stamp.sh <repo>}"
+tree_only=false
+if [ "${1:-}" = "--tree" ]; then tree_only=true; shift; fi
+REPO="${1:?usage: sensor_lane_stamp.sh [--tree] <repo> [<tree the lane started on>]}"
 
 common="$(git -C "$REPO" rev-parse --git-common-dir 2>/dev/null)"
 if [ -z "$common" ]; then
@@ -36,6 +44,11 @@ tree="$(GIT_INDEX_FILE="$tmp_index" git -C "$REPO" read-tree HEAD 2>/dev/null \
 rm -f "$tmp_index"
 if [ -z "$tree" ]; then
     echo "sensor lane stamp NOT recorded: could not hash the working tree of $REPO (scratch index failed)" >&2
+    exit 1
+fi
+if $tree_only; then echo "$tree"; exit 0; fi
+if [ $# -ge 2 ] && [ "$tree" != "$2" ]; then
+    echo "sensor lane stamp NOT recorded: the working tree changed while the lane ran (${2:0:12} at the start, ${tree:0:12} now) — what the lane judged is not this tree; run it again" >&2
     exit 1
 fi
 

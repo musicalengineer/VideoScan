@@ -426,7 +426,7 @@ name it in the report. The laptops (M5 Pro, M1) take overflow and are off the ni
 | What | Where | How to start it |
 |---|---|---|
 | **Run the tests yourself and watch** (smoke: a few suites per module and stage) | any Mac, or `--host m4\|ultra\|m5pro\|m1` | `scripts/run_tests.sh [--verbose]` — see "Run the tests yourself" below |
-| Sensor lane (pre-merge for app code; ~600 tests, ~70 s) | any Mac, your own DerivedData | `scripts/run_sensors.sh --derived-data <abs dd>`; it must print `sensor lane GREEN (N tests)` |
+| Sensor lane (pre-merge for app code; ~1,000 tests; ~90 s when nothing is recompiled, longer with the branch's files — not measured on a quiet Mac) | any Mac, your own DerivedData | `scripts/run_sensors.sh --derived-data <abs dd>`; it must print `sensor lane GREEN (N tests)` — see "The sensor lane's rules" below |
 | Catalog suites (catalog work) | any Mac | `scripts/run_catalog_tests.sh` |
 | Core | any Mac | `swift test --package-path <abs>/VideoScan/VideoScanCore` |
 | Core, the whole package as the nightly runs it (two phases, 2026-11-20) | any Mac | `python3 scripts/core_lane.py run --package-path <abs>/VideoScan/VideoScanCore --scratch-path <abs>`: phase A runs every test not marked quiet-machine in parallel, phase B the marked ones one at a time in K serial strands (`--quiet-jobs K`, default min(4, cores/4); 1 = one serial pass; a test that fails beside the other strands is run again alone before it is judged, and one that then passes is named on a `core-lane: AMBER` line); each phase's count is checked against the bundle's listing. A test that judges a wall-time budget or its process's resident size carries `.tags(.quietMachine)` (XCTest: inherit `QuietMachineXCTestCase`), declared in `Tests/VideoScanCoreTests/QuietMachine.swift`; the sensor lane is red when one does not (`core_lane.py check`) |
@@ -441,6 +441,25 @@ name it in the report. The laptops (M5 Pro, M1) take overflow and are off the ni
 | Nightly (app, Core, Hallie replay, analysis lane) | both Studios at 02:00 on the rota | launchd, installed by `scripts/install_nightly.sh`; the rota is `scripts/nightly_rota.json`; timing budgets are strict only there (`VIDEOSCAN_TIMING_STRICT=1`, DECISIONS 2026-10-31) |
 | Nightly UI smoke on the M4 | ruled 2026-10-28, not yet nightly | five stale flows first (#408; BACKLOG "Nightly UI smoke on the M4") |
 | Nightly adversarial review | built | `tools/adversarial_nightly.py` reads the invariants in `docs/practices/invariants.md` (`tools/invariants.py` parses them; `tests/test_invariants_coverage.py` pins 8 areas); its reviews are in `docs/reviews/codex.md` |
+
+### The sensor lane's rules (`scripts/run_sensors.sh`, GH #553, 2026-12-04)
+
+- **GREEN is the whole lane.** `--app-only` / `--core-only` print `sensor lane PARTIAL (N tests; …)`, exit 0 and
+  record **no stamp**; the pre-push hook only knows stamped trees. The two flags together, or an abbreviation
+  (`--app`), are refused.
+- **The branch's own Swift files are judged.** The warning ratchet reads only the lane's own build log, and a file
+  that build did not recompile is not in it (a suite built a minute earlier printed the warning there). So the lane
+  takes the Swift files that differ from `git merge-base HEAD origin/main`, plus uncommitted and untracked ones,
+  touches those a lane build compiles (and, for a Core file, every other file of the same name in the package), and
+  afterwards wants each in the build log: `changed but not compiled: <file>` and `could not force a recompile of:
+  <file>` are RED. The line reads `N warning(s) in M file(s); K changed file(s) judged` — M is files WITH warnings.
+  Not judged, because no lane build compiles them: `scripts/`, `tools/`, `TestDriver/`, `swift_cli/`, the package
+  manifest. Not covered: a warning the branch causes in a file it did not change.
+- **The base must exist.** A checkout where `origin/main` cannot be found is RED ("cannot tell which Swift files
+  this branch changed") — `git fetch origin main`. `--base <rev>` names another base; `scripts/m4_run.sh testbed
+  --smoke` passes the merge-base its sending checkout computed, so the M4 needs no `origin/main` of its own
+  (a run of main's tip: the base is the tip, nothing is forced).
+- **The stamp is for the tree the lane started on.** An edit made while it runs is not stamped; run it again.
 
 ### Run the tests yourself (`scripts/run_tests.sh`, 2026-11-19)
 
