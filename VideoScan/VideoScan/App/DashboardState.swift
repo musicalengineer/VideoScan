@@ -587,6 +587,33 @@ final class DashboardState: ObservableObject {
     // MARK: - Per-Job Combine Tracking
 
     @Published var combineJobs: [CombineJobStatus] = []
+
+    // MARK: - Clear Finished (GH #373)
+    //
+    // The batch addresses its rows by POSITION (`jobIndex` in
+    // VideoScanModel+Combine: updateJobPhase, the progress callback, the
+    // per-row pause), so a row may leave this array only while no batch
+    // runs — removing one mid-batch would point every later job at its
+    // neighbour's row. While a batch runs nothing is clearable; its
+    // finished rows are cleared once it has ended. One pass over the rows
+    // (a batch is tens to a few thousand), on the click only.
+
+    /// Whether Clear Finished has a Combine row to drop right now.
+    func hasClearableCombineJobs(isCombining: Bool) -> Bool {
+        !isCombining && combineJobs.contains { $0.phase.isTerminal }
+    }
+
+    /// Drop the finished Combine rows (Verified / Failed / Already
+    /// Combined); a row that never finished stays. Returns how many left.
+    /// One assignment, so the window redraws once.
+    @discardableResult
+    func clearFinishedCombineJobs(isCombining: Bool) -> Int {
+        guard hasClearableCombineJobs(isCombining: isCombining) else { return 0 }
+        let kept = combineJobs.filter { !$0.phase.isTerminal }
+        let removed = combineJobs.count - kept.count
+        combineJobs = kept
+        return removed
+    }
 }
 
 // MARK: - CombineJobStatus
@@ -635,5 +662,8 @@ struct CombineJobStatus: Identifiable {
         case done = "Verified"
         case failed = "Failed"
         case skipped = "Already Combined"
+
+        /// The pair has its outcome; nothing more will be written to the row.
+        var isTerminal: Bool { self == .done || self == .failed || self == .skipped }
     }
 }
