@@ -9,10 +9,13 @@
 // as this process. A refusal is logged with the pid and the reason.
 //
 // What is logged about connections (GH #428): the app's status poll is a new
-// connection every minute, so an accept is logged only the FIRST time its
-// client (the pid with its accepted line) is seen, a refusal always, a
-// routine accept or a close never. The decision
-// is `XPCConnectionLog` (Core, tested); this file only supplies the words.
+// connection every minute, so an open is logged only the FIRST time its
+// client (the pid with its line) is seen, a refusal always, and a connection
+// that ends without having served a request always (Codex 12/04: under the
+// code-signing requirement that is the only trace of a rejected peer). The
+// close of a connection that served a request is never logged. The decision
+// is `XPCConnectionLog` (Core, tested); this file reports opened / served /
+// ended and supplies the words.
 //
 // Peer identity, two tiers (review 2026-10-30, fix 4):
 //   • A certificate-signed helper ("VideoScan Local") puts a code-signing
@@ -41,7 +44,7 @@ final class XPCServer: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
     private let listener: NSXPCListener
     private let supervisor: JobSupervisor
     private let log: any BackgroundLogSink
-    /// Which connections reach the log: the first accept per client, every refusal (GH #428). Locks itself.
+    /// Which connections reach the log: the first open per client, every refusal, every end with nothing served (GH #428). Locks itself.
     private let connections: XPCConnectionLog
     private let allowedPeers: Set<String>
     private let startedAt: Date
@@ -84,11 +87,21 @@ final class XPCServer: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
 
     func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
         let pid = connection.processIdentifier
+        let attempt: XPCConnectionLog.Connection
         if let peerRequirement {
             // XPC checks the peer's audit token against this on every message;
-            // a peer that fails it never reaches the exported object.
+            // a peer that fails it never reaches the exported object — XPC
+            // invalidates the connection, and `ended` below is its only trace.
+            // Nothing has been checked yet, so the line says "opened", not
+            // "accepted". The identifier is read by pid for the LOG only (it
+            // names the client; trust is the requirement's); when it cannot
+            // be read, the pid alone is no identity and every open is logged.
             connection.setCodeSigningRequirement(peerRequirement)
-            connections.accepted(pid: pid, words: "XPC connection from pid \(pid) accepted under the code-signing requirement")
+            let identifier = CodeSignatureReader.peer(pid: pid).identifier
+            attempt = connections.opened(pid: pid,
+                                         words: "XPC connection opened from \(identifier ?? "?") pid \(pid), pending the code-signing requirement",
+                                         identityKnown: identifier != nil,
+                                         unservedBecause: "refused by the code-signing requirement, or the client quit")
         } else {
             let peer = CodeSignatureReader.peer(pid: pid)
             let decision = PeerTrustPolicy.decide(selfLeafSHA1: selfLeafSHA1, allowedIdentifiers: allowedPeers,
@@ -98,13 +111,17 @@ final class XPCServer: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
                 connections.refused("XPC refused: \(words)")
                 return false
             case .accept(let note):
-                connections.accepted(pid: pid, words: "XPC connection accepted from \(peer.identifier ?? "?") pid \(pid)",
-                                     note: note.map { "XPC: \($0)" })
+                attempt = connections.opened(pid: pid, words: "XPC connection accepted from \(peer.identifier ?? "?") pid \(pid)",
+                                             note: note.map { "XPC: \($0)" })
             }
         }
         connection.exportedInterface = NSXPCInterface(with: BackgroundServiceXPC.self)
-        connection.exportedObject = Servant(supervisor: supervisor, log: log, startedAt: startedAt, progress: progress)
-        // No line on close (GH #428): a status poll's connection closes a moment after it opens.
+        connection.exportedObject = Servant(supervisor: supervisor, log: log, startedAt: startedAt, progress: progress,
+                                            connections: connections, attempt: attempt)
+        // A close after a served request writes nothing (GH #428: the status
+        // poll); an end with NOTHING served always writes a line.
+        connection.invalidationHandler = { [connections] in connections.ended(attempt) }
+        connection.interruptionHandler = { [connections] in connections.ended(attempt) }
         connection.resume()
         return true
     }
@@ -116,15 +133,22 @@ final class XPCServer: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
         private let log: any BackgroundLogSink
         private let startedAt: Date
         private let progress: ProgressFanOut
+        private let connections: XPCConnectionLog
+        /// This connection's own state; every request marks it served.
+        private let attempt: XPCConnectionLog.Connection
 
-        init(supervisor: JobSupervisor, log: any BackgroundLogSink, startedAt: Date, progress: ProgressFanOut) {
+        init(supervisor: JobSupervisor, log: any BackgroundLogSink, startedAt: Date, progress: ProgressFanOut,
+             connections: XPCConnectionLog, attempt: XPCConnectionLog.Connection) {
             self.supervisor = supervisor
             self.log = log
             self.startedAt = startedAt
             self.progress = progress
+            self.connections = connections
+            self.attempt = attempt
         }
 
         func status(reply: @escaping @Sendable (Data) -> Void) {
+            connections.served(attempt)
             let supervisor = self.supervisor
             let startedAt = self.startedAt
             Task {
@@ -134,6 +158,7 @@ final class XPCServer: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
         }
 
         func enqueue(_ request: Data, reply: @escaping @Sendable (Data) -> Void) {
+            connections.served(attempt)
             let supervisor = self.supervisor
             Task {
                 let outcome: EnqueueReply
@@ -159,12 +184,14 @@ final class XPCServer: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
         }
 
         func subscribe(progress endpoint: NSXPCListenerEndpoint) {
+            connections.served(attempt)
             progress.add(endpoint)
             log.write("XPC: progress subscriber added (\(progress.count) total)")
         }
 
         private func verb(_ id: Data, _ reply: @escaping @Sendable (Bool) -> Void,
                           _ body: @escaping @Sendable (JobSupervisor, JobID) async -> Bool) {
+            connections.served(attempt)
             guard let jobID = try? BackgroundPayloadCodec.decode(JobID.self, from: id) else {
                 log.write("XPC: a verb arrived with an unreadable job id — refused")
                 reply(false)

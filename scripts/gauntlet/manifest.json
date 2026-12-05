@@ -41577,12 +41577,16 @@
       ],
       "tests": [
         "aRecycledPidIsANewClient",
+        "aServedCloseIsSilentAndAnUnservedEndIsReportedOnce",
         "boundedAtScale",
         "eachPidOnce",
+        "endedOnceUnderContention",
+        "everyUnservedEndIsALine",
         "noteOnlyWithTheFirstAccept",
         "oneLineUnderContention",
         "pollsFromOneClientAddOneLine",
-        "refusalsAlwaysLogged"
+        "refusalsAlwaysLogged",
+        "withoutAnIdentityEveryOpenIsAnnounced"
       ]
     }
   ],
@@ -44394,7 +44398,7 @@
       ],
       "expected_floor": 4509,
       "name": "unit",
-      "package_expected_floor": 1424,
+      "package_expected_floor": 1428,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",
