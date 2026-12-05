@@ -189,12 +189,17 @@ struct RepairSoundExpectedTests {
         let apart = MediaCheck(kind: .layout, verdict: .problem, sentence: "Sound and picture are stored apart.")
         var silentTrack = G.verified(nil)
         silentTrack.soundMeasuredSilent = true
+        // Both on one FULL card: with a catalog stream type that says "has sound", dated 1975, the
+        // measured silence alone makes the live answer silent film — and the row still earned Add sound.
+        var rowAndSilent = G.verified(G.noSound1990)
+        rowAndSilent.soundMeasuredSilent = true
         return [("no card", nil), ("sound fine", G.verified(nil)), ("silent film row", G.verified(G.film1975)),
                 ("pair row", G.verified(.videoHalfOfPair(soundFile: "test_reel.wav"))),
                 ("no-sound row", G.verified(G.noSound1990)), ("no-sound row, quick", G.verified(G.noSound1990, tier: .quick)),
                 ("no-sound row + warning", G.verified(G.noSound1990, extra: [timing])),
                 ("no-sound row + problem", G.verified(G.noSound1990, extra: [cut])),
                 ("no-sound row + layout problem", G.verified(G.noSound1990, extra: [apart])),
+                ("no-sound row + measured silent", rowAndSilent),
                 ("measured silent track", silentTrack)]
     }
 
@@ -212,8 +217,9 @@ struct RepairSoundExpectedTests {
             Issue.record("fixture: the menu used to count Add sound — \(said)")
             return
         }
-        // Nothing left = disabled, like any clean card.
-        #expect(n > 1 ? now == .ready(count: n - 1) : !now.isEnabled, Comment(rawValue: said))
+        // Nothing left = disabled — and never with "Verify found nothing": it found the missing sound.
+        #expect(n > 1 ? now == .ready(count: n - 1) : now == .disabled(help: MediaRepairPlan.silentFilmNothingToRepairHelp),
+                Comment(rawValue: said))
     }
 
     /// Caller 2a — the plan's earned offers: only Add sound goes, in a film cell.
@@ -254,7 +260,9 @@ struct RepairSoundExpectedTests {
                 if c.isRedatedFilm, o.fix == .addSound {
                     #expect(old.answers == .sound && o.answers == nil, "sheet: no longer a fix this card earned: \(said)")
                     #expect(!MediaRepairSelection(offers: now).chosen.contains(.addSound), "sheet: not ticked: \(said)")
-                    #expect(o.isAvailable == (source != nil), "a measured match can still be ticked by hand: \(said)")
+                    let hasSound = stream == .videoAndAudio || stream == .audioOnly
+                    #expect(o.isAvailable == (source != nil && !hasSound),
+                            "a measured match can still be ticked by hand (never onto a file with sound): \(said)")
                 } else if o.unavailableReason != old.unavailableReason {
                     // Same offer, new words: the old line said Looking and nothing looked, before or now.
                     #expect(Shape(o) == Shape(old) && o.fix == .addSound
@@ -309,12 +317,15 @@ struct RepairSoundExpectedTests {
                 }
             }
         }
-        #expect(cells == 300)
+        #expect(cells == 330)
         #expect(seen == ["notApplicable", "videoHalfOfPair", "silentFilmEra", "noSound", "silentTrack"],
                 "the table reaches every live answer: \(seen.sorted())")
-        // Picture only x 1975 x alone x the five cards that carry the row.
-        #expect(filmCells.count == 5
-                    && filmCells.allSatisfy { $0.hasPrefix("\(StreamType.videoOnly.rawValue) / 1975 / alone / no-sound row") },
+        // 1975 x alone x a card carrying the row: picture only x the six such cards, plus picture-and-sound
+        // x the one card that ALSO measured the track silent (the only way a file with sound is silent film).
+        let film = "/ 1975 / alone / no-sound row"
+        #expect(filmCells.count == 7 && filmCells.allSatisfy { $0.contains(film) }
+                    && filmCells.filter { $0.hasPrefix(StreamType.videoOnly.rawValue) }.count == 6
+                    && filmCells.contains("\(StreamType.videoAndAudio.rawValue) \(film) + measured silent"),
                 "\(filmCells.sorted())")
         // Only the More-repairs line changed: picture-only files Repair never looked for used to say
         // "Looking". Picture only x (dated 1975, or paired at any date) x the five cards WITHOUT the row
@@ -379,11 +390,15 @@ struct RepairSoundExpectedTests {
         #expect(MediaRepairPlan.soundExpected(for: r) == getInfoFlags(), "\(said) — Repair: looks for sound")
         #expect(repairEarnsSound() == getInfoFlags(), "\(said) — Repair: Add sound is a fix this card earned")
         #expect(Self.menu(r).isEnabled == getInfoFlags(), "\(said) — Repair…: \(Self.menu(r))")
-        // Get Info's own Recommended-action box asks with the same live answer it drew the banner from.
-        let recommended = MediaRepairPlan.offers(for: card, sound: MediaRepairSoundFacts(),
-                                                 soundExpected: SoundPresencePolicy.lacksExpectedSound(card: card, live: live),
-                                                 originalProtected: false)
-        #expect(!recommended.contains { $0.fix == .addSound })
+        // Get Info's Recommended-action box (MediaInfoSheet.repairBanner) passes its live answer because the
+        // plan requires one — but it passes no sound file, so what the box DRAWS does not depend on it:
+        // Add sound is never runnable there, and nothing is recommended for this card either way.
+        for expected in [SoundPresencePolicy.lacksExpectedSound(card: card, live: live), true] {
+            let offers = MediaRepairPlan.offers(for: card, sound: MediaRepairSoundFacts(), soundExpected: expected,
+                                                originalProtected: false)
+            #expect(MediaRepairAdvice.advice(for: card, offers: offers, balance: nil, sourceName: r.filename) == .none,
+                    "soundExpected \(expected)")
+        }
         // A pair half is unchanged: the card's row decides, Repair still offers to combine.
         let partner = VideoRecord()
         partner.filename = "test_reel.wav"
@@ -418,12 +433,69 @@ struct RepairSoundExpectedTests {
         #expect(opened().chosen == [.addSound], "and back: the date decides in both directions")
     }
 
+    // MARK: Review of 9440d3d1f (2026-12-04)
+
+    // The plan stood down on the no-sound row, and the menu's disabled help
+    // then read "The last Verify found nothing to repair — the file plays
+    // properly" over a card whose last Verify DID write the no-sound warning.
+    @Test("REVIEW RED: Repair…'s disabled help never says Verify found nothing over a card that carries the no-sound row")
+    func disabledRepairHelpNeverSaysVerifyFoundNothingOverANoSoundRow() throws {
+        let r = G.pictureOnly(year: "1975")
+        let card = G.verified(G.noSound1990)
+        r.mediaReportCard = card
+        try #require(CheckMediaRules.hasNoSoundRow(card) && card.isCurrent(forSizeBytes: r.sizeBytes))
+        let state = Self.menu(r)
+        try #require(!state.isEnabled, "fixture: the plan stood down, nothing else to fix: \(state)")
+        #expect(!state.help.contains("found nothing to repair"), Comment(rawValue: state.help))
+        #expect(state.help == MediaRepairPlan.silentFilmNothingToRepairHelp)
+        #expect(state.help.contains("noted the missing sound") && !state.help.contains("1980"),
+                "true to the card, and no year that is not read from the policy")
+        // A card that really is clean keeps the old line; so does a silent-film card Verified today (no such row).
+        for clean in [G.verified(nil), G.verified(G.film1975)] {
+            r.mediaReportCard = clean
+            #expect(Self.menu(r).help.contains("found nothing to repair"), "\(Self.menu(r))")
+        }
+        // With a Link / Confirm action the door stays open, as for any card with nothing to fix.
+        r.mediaReportCard = card
+        #expect(MediaRepairPlan.menuState(card: card, fileSizeBytes: r.sizeBytes, sound: MediaRepairSoundFacts(),
+                                          soundExpected: false, reachable: true, selectionCount: 1, lifecycle: true) == .ready(count: 0))
+    }
+
+    // The sheet's lookup ran once: a record re-dated while Repair was open
+    // (the operations window can host the sheet) kept the other date's plan.
+    @Test("REVIEW RED: a record re-dated while the Repair sheet is open gets today's plan — the lookup task is keyed on soundExpected, and the same plan keeps the person's ticks")
+    func aRedateWhileTheSheetIsOpenRebuildsThePlan() throws {
+        let r = G.pictureOnly(year: "1975")
+        r.mediaReportCard = G.verified(G.noSound1990, extra: [MediaCheck(kind: .layout, verdict: .problem, sentence: "Sound and picture are stored apart.")])
+        let request = MediaRepairSheetRequest(record: r, audioDiagnosis: nil, onVerify: {})
+        var open = MediaRepairSelection(offers: MediaRepairSheet.offers(for: request, soundSource: nil))   // init
+        try #require(open.offers.first { $0.fix == .addSound }?.unavailableReason == MediaRepairSoundSource.notExpectedReason)
+        open.set(.remux, on: false)                                                                        // the person's own tick
+        // Nothing changed: the same value back, ticks kept.
+        #expect(MediaRepairSheet.replanned(open, for: request, soundSource: nil) == open)
+        // Re-dated to 1990 with the sheet open: the task's id flips, the lookup runs, the plan is today's.
+        r.userDate = "1990"
+        try #require(MediaRepairPlan.soundExpected(for: r))
+        let p = F.pair(delta: 0.03)
+        let now = MediaRepairSheet.replanned(open, for: request, soundSource: .measured(p))
+        #expect(now.chosen == [.addSound, .remux], "today's recommendation: \(now.chosen)")
+        // …and back to 1975: Add sound is no longer earned, the found file stays available by hand.
+        r.userDate = "1975"
+        let back = MediaRepairSheet.replanned(now, for: request, soundSource: .measured(p))
+        #expect(back.chosen == [.remux] && back.offers.first { $0.fix == .addSound }?.answers == nil, "\(back.chosen)")
+        // SENSOR: the task is keyed on the value, and its lookup always replans.
+        let sheet = try SourceTree.appCode(named: "MediaRepairSheet.swift")
+        #expect(sheet.contains(".task(id: MediaRepairPlan.soundExpected(for: record)) {"))
+        #expect(sheet.contains("selection = Self.replanned(selection, for: request, soundSource: soundSource)"))
+        #expect(!sheet.contains(".task {"), "an un-keyed task is back")
+    }
+
     // MARK: SENSOR
 
     @Test("SENSOR: Repair's three readers call the one function; none of them reads the card's no-sound row itself")
     func theThreeReadersTakeTheOneValue() throws {
         let sheet = try SourceTree.appCode(named: "MediaRepairSheet.swift")
-        #expect(sheet.contains("guard soundSource == nil, MediaRepairPlan.soundExpected(for: record) else { return }"))
+        #expect(sheet.contains("if soundSource == nil, MediaRepairPlan.soundExpected(for: record) {"))
         #expect(sheet.contains("soundExpected: MediaRepairPlan.soundExpected(for: r),"))
         let menu = try SourceTree.appCode(named: "CatalogRowContextMenu+Media.swift")
         #expect(menu.contains("soundExpected: MediaRepairPlan.soundExpected(for: rec),"))

@@ -18845,7 +18845,9 @@
         "RepairSoundExpectedTests"
       ],
       "tests": [
+        "aRedateWhileTheSheetIsOpenRebuildsThePlan",
         "aRedatedFileDoesNotOpenRepairWithAddSoundTicked",
+        "disabledRepairHelpNeverSaysVerifyFoundNothingOverANoSoundRow",
         "getInfoAndRepairAgreeOnARedatedSilentFilm",
         "repairChangesOnlyForARedatedSilentFilm",
         "repairNeverSaysLookingWhenItWillNotLook",
@@ -44668,7 +44670,7 @@
           "reason": "python adapter needs separate component build/count extraction and confinement audit"
         }
       ],
-      "expected_floor": 4545,
+      "expected_floor": 4547,
       "name": "unit",
       "package_expected_floor": 1448,
       "package_selectors": [

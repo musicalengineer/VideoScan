@@ -134,6 +134,14 @@ enum MediaRepairMenuState: Equatable {
 
 enum MediaRepairPlan {
 
+    /// Repair…'s disabled help when the only thing the last Verify noted
+    /// was the missing sound and the plan stood down because that sound is
+    /// not expected (GH #552 review): "found nothing to repair" would be
+    /// false over a card that carries the no-sound warning. Names no year —
+    /// the cutoff is SoundPresencePolicy's. (Wording: Rick's to rule on.)
+    static let silentFilmNothingToRepairHelp =
+        "Nothing to repair \u{2014} the last Verify noted the missing sound, and this file's date makes a silent film normal."
+
     static let protectedSoundReason =
         "This file is on a protected drive, and this fix writes its copy next to the original — copy the file somewhere else first."
 
@@ -263,8 +271,12 @@ enum MediaRepairPlan {
         let fixes = offers(for: card, sound: sound, soundExpected: soundExpected, originalProtected: false)
             .filter { $0.answers != nil }
         if fixes.isEmpty {
-            return lifecycle ? .ready(count: 0)
-                : .disabled(help: "The last Verify found nothing to repair — the file plays properly. Run a full Verify to look deeper.")
+            if lifecycle { return .ready(count: 0) }
+            // The card DID note the missing sound; the plan stood down on it.
+            if !soundExpected, card.checks.contains(where: CheckMediaRules.isNoSoundRow) {
+                return .disabled(help: silentFilmNothingToRepairHelp)
+            }
+            return .disabled(help: "The last Verify found nothing to repair — the file plays properly. Run a full Verify to look deeper.")
         }
         return .ready(count: fixes.count)
     }

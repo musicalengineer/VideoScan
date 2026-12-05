@@ -126,7 +126,11 @@ struct MediaRepairSheet: View {
         }
         .padding(24)
         .frame(width: 640)
-        .task {
+        // Keyed on the value (GH #552 review): a record re-dated while this
+        // sheet is open — the operations window can host it — runs the gate
+        // again and rebuilds the plan, instead of "Not looked for…" for good.
+        // (`.task(id:)` ≈ cancel-and-restart the coroutine when the key changes.)
+        .task(id: MediaRepairPlan.soundExpected(for: record)) {
             await loadSoundSource()
             await loadPicturePlan()
         }
@@ -365,11 +369,23 @@ struct MediaRepairSheet: View {
     /// is rebuilt with the answer — ticked only on a measured length match.
     /// A present card never hides the live answer (Codex round 3,
     /// 2026-10-24): a verified silent track by today's date is looked for too.
+    /// Runs again when the value changes (the task's id): the plan is then
+    /// rebuilt either way, so a file re-dated out of — or into — "missing
+    /// sound it should have" never keeps the other answer's plan.
     private func loadSoundSource() async {
-        guard soundSource == nil, MediaRepairPlan.soundExpected(for: record) else { return }
-        let found = await SoundCopyFinder.loadSoundSource(recordID: record.id, model: model)
-        soundSource = found
-        selection = MediaRepairSelection(offers: Self.offers(for: request, soundSource: found))
+        if soundSource == nil, MediaRepairPlan.soundExpected(for: record) {
+            soundSource = await SoundCopyFinder.loadSoundSource(recordID: record.id, model: model)
+        }
+        selection = Self.replanned(selection, for: request, soundSource: soundSource)
+    }
+
+    /// The selection for today's plan: `current` untouched (the person's
+    /// ticks kept) when the offers are the same, else the new plan at its
+    /// recommendation. Pure; the tests call it.
+    static func replanned(_ current: MediaRepairSelection, for request: MediaRepairSheetRequest,
+                          soundSource: MediaRepairSoundSource?) -> MediaRepairSelection {
+        let offers = Self.offers(for: request, soundSource: soundSource)
+        return offers == current.offers ? current : MediaRepairSelection(offers: offers)
     }
 
     // MARK: The picture plan (header only, off the main actor)

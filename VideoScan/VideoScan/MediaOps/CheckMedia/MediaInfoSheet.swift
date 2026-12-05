@@ -299,8 +299,10 @@ struct MediaInfoSheet: View {
     /// The ORANGE "Recommended action" box with the GREEN button, when the
     /// current card has something Repair can fix (Rick 2026-10-08). The
     /// button opens the Repair sheet, which shows the plan before running.
-    /// `live` = this sheet's one live sound assessment: Add sound is earned
-    /// by the same answer the No sound banner above was drawn from (GH #552).
+    /// `live` = this sheet's one live sound assessment, the answer the No
+    /// sound banner above was drawn from; the plan requires the value (GH
+    /// #552). It changes nothing this box DRAWS: the call passes no sound
+    /// file, so Add sound is never runnable here and never recommended.
     @ViewBuilder
     private func repairBanner(_ live: LiveSoundPresence) -> some View {
         let r = request.record
