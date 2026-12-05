@@ -153,7 +153,7 @@ struct PersonPageCuratedPageTests {
         let b2 = rec("b2.mov", digest: digest("d"), detected: [p.name], from: raw)
         let c = rec("c.mov", digest: digest("e"), detected: [p.name])
         let m = model([a1, a2, a3, raw, b1, b2, c])
-        FeaturedVideos.set([a1], on: true, for: p.uuid)
+        FeaturedVideos.set([a1], on: true, for: p.uuid, in: m)
 
         let curated = try page(p, m).curated
         #expect(curated.count == 3, "\(curated.map(\.lead.title))")
@@ -171,7 +171,7 @@ struct PersonPageCuratedPageTests {
         let t2 = rec("t2.mov", digest: digest("2"), detected: [p.name])
         let pick = rec("pick.mov", digest: digest("3"), confirmed: [p.name])
         let m = model([t1, t2, pick])
-        FeaturedVideos.set([pick], on: true, for: p.uuid)
+        FeaturedVideos.set([pick], on: true, for: p.uuid, in: m)
         #expect(try Set(page(p, m).curated.map(\.id)) == [t1.id, t2.id, pick.id], "precondition")
 
         PersonVideoRemoval.perform(.removeFromPage, recs: [t1], profile: p, model: m)

@@ -121,7 +121,10 @@ struct FeaturedVideosTests {
 
     /// GH #327 (2026-10-23): a pick is found by id, path (+ size when the
     /// pick stored one) or the whole-file SHA-256 — never by the sampled
-    /// content hash, which can match a different video.
+    /// content hash, which can match a different video. GH #371: the path
+    /// leg belongs to `resolveOne` alone (the catalog knows whether the
+    /// pick's id still answers first); `matches`, asked without a catalog,
+    /// goes by id or whole-file SHA-256 and never by the path.
     @Test func aPickIsFoundByIdPathOrFullDigestNeverTheSampledHash() {
         let r = rec("/Volumes/X/a.mov", hash: "abc")
         let byID = FeaturedVideo(recordID: r.id, path: "/old/elsewhere.mov", filename: "", contentHash: nil, addedAt: Date())
@@ -129,13 +132,16 @@ struct FeaturedVideosTests {
         let bySampledHash = FeaturedVideo(recordID: UUID(), path: "/renamed.mov", filename: "", contentHash: "abc", addedAt: Date())
         let none = FeaturedVideo(recordID: UUID(), path: "/nope.mov", filename: "", contentHash: "", addedAt: Date())
         #expect(FeaturedVideos.matches(byID, r))
-        #expect(FeaturedVideos.matches(byPath, r))
+        #expect(!FeaturedVideos.matches(byPath, r), "a path alone does not say whose pick it is (GH #371)")
         #expect(!FeaturedVideos.matches(bySampledHash, r), "the sampled hash is no identity")
         #expect(!FeaturedVideos.matches(none, r), "an empty hash never matches an unhashed record")
+        let m = VideoScanModel()
+        m.records = [r]
+        #expect(FeaturedVideos.resolve([byPath], in: m).videos.map(\.id) == [r.id], "the catalog re-finds it by path")
         r.sizeBytes = 10
         var sized = byPath
         sized.sizeBytes = 11
-        #expect(!FeaturedVideos.matches(sized, r), "path + a different size is another file")
+        #expect(FeaturedVideos.resolve([sized], in: m).videos.isEmpty, "path + a different size is another file")
     }
 
     @Test func olderAndDamagedProfilesStillLoad() throws {

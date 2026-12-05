@@ -68,12 +68,13 @@ enum FeaturedVideos {
     /// Posted after a pick is added or removed (object: the profile uuid).
     static let changed = Notification.Name("VideoScan.featuredVideosChanged")
 
-    /// Does `pick` refer to `rec`? Id; then path + size (a pick saved
-    /// before sizes were stored matches on its path); then the whole-file
-    /// SHA-256. Never the sampled hash (GH #327).
+    /// Is `pick` a pick OF `rec`, asked without a catalog? Its record id, or
+    /// its whole-file SHA-256. Never the path (GH #371: another video can sit
+    /// at a pick's old path) and never the sampled hash (GH #327). Path +
+    /// size is a way to FIND a pick's record again (`resolveOne`, which
+    /// knows whether the id still answers first), not a way to recognise one.
     static func matches(_ pick: FeaturedVideo, _ rec: VideoRecord) -> Bool {
         if pick.recordID == rec.id { return true }
-        if pick.path == rec.fullPath, sameSize(pick, rec) { return true }
         if let digest = pick.fullDigest, !digest.isEmpty, digest == VideoScanModel.storedFullDigest(rec) { return true }
         return false
     }
@@ -83,41 +84,78 @@ enum FeaturedVideos {
         pick.sizeBytes.map { $0 == rec.sizeBytes } ?? true
     }
 
-    static func isFeatured(_ rec: VideoRecord, in profile: POIProfile) -> Bool {
-        isFeatured(rec, in: profile.featuredVideos)
+    /// The row a record is SHOWN as on a page: its proven archive copy when
+    /// it has one, else itself (`resolveOne`'s last step). O(1).
+    @MainActor
+    static func shownRow(of rec: VideoRecord, in model: VideoScanModel) -> VideoRecord {
+        if !model.isArchiveCopy(rec), let copy = model.provenArchivedCopy(of: rec) { return copy }
+        return rec
     }
 
-    static func isFeatured(_ rec: VideoRecord, in picks: [FeaturedVideo]) -> Bool {
-        picks.contains { matches($0, rec) }
+    /// Is each of `recs` on the page these picks make? THE rule of the Show
+    /// in People tab toggle (GH #371) — its checkmark, its add and its
+    /// removal all ask this, so they cannot disagree:
+    ///   * with the catalog (`model`): a pick RESOLVES to the record's row —
+    ///     the inverse of what the page shows (`resolveOne`: id, then path +
+    ///     size, then whole-file SHA-256, then the proven archive copy). A
+    ///     pick of video A, renamed, is never taken for video B that now sits
+    ///     at A's old path, because A's id still answers first;
+    ///   * without one: `matches` (id or whole-file SHA-256).
+    /// Each pick is resolved ONCE for all of `recs`: O(picks + recs) lookups
+    /// (≤ ~10 picks a person), plus resolveOne's rare whole-catalog digest
+    /// scan for a pick found neither by id nor by path.
+    /// (For Rick: ObjectIdentifier ≈ the object's address used as a set key.)
+    @MainActor
+    static func featured(_ recs: [VideoRecord], in picks: [FeaturedVideo], model: VideoScanModel?) -> [Bool] {
+        guard let model else { return recs.map { rec in picks.contains { matches($0, rec) } } }
+        let shown = Set(picks.compactMap { resolveOne($0, in: model) }.map { ObjectIdentifier($0) })
+        return recs.map { shown.contains(ObjectIdentifier(shownRow(of: $0, in: model))) }
     }
 
-    /// Add or remove `recs` in a pick list; returns how many changed.
-    static func apply(_ recs: [VideoRecord], on: Bool, to picks: inout [FeaturedVideo]) -> Int {
-        var count = 0
-        for rec in recs {
-            let present = isFeatured(rec, in: picks)
-            if on, !present {
-                picks.append(FeaturedVideo(
-                    recordID: rec.id, path: rec.fullPath, filename: rec.filename,
-                    contentHash: rec.contentHash.isEmpty ? nil : rec.contentHash, addedAt: Date(),
-                    fullDigest: VideoScanModel.storedFullDigest(rec), sizeBytes: rec.sizeBytes))
-                count += 1
-            } else if !on, present {
-                picks.removeAll { matches($0, rec) }
-                count += 1
+    /// Add or remove `recs` in a pick list; returns how many picks changed.
+    /// Removal with the catalog is `removePicks(resolvingTo:)` on the rows
+    /// the records are shown as — never a path match (GH #371). A record
+    /// whose own id already has a pick is never added twice, even when that
+    /// pick cannot be resolved (a removed row).
+    @MainActor
+    static func apply(_ recs: [VideoRecord], on: Bool, to picks: inout [FeaturedVideo],
+                      in model: VideoScanModel? = nil) -> Int {
+        guard on else {
+            guard let model else {
+                let before = picks.count
+                picks.removeAll { pick in recs.contains { matches(pick, $0) } }
+                return before - picks.count
             }
+            return removePicks(resolvingTo: recs.map { shownRow(of: $0, in: model) }, from: &picks, in: model)
+        }
+        // Each existing pick is resolved once; the two sets follow the adds.
+        var pickedIDs = Set(picks.map(\.recordID))
+        var shown = Set((model.map { m in picks.compactMap { resolveOne($0, in: m) } } ?? []).map { ObjectIdentifier($0) })
+        var count = 0
+        for rec in recs where !pickedIDs.contains(rec.id) {
+            if let model {
+                guard shown.insert(ObjectIdentifier(shownRow(of: rec, in: model))).inserted else { continue }
+            } else if picks.contains(where: { matches($0, rec) }) {
+                continue
+            }
+            pickedIDs.insert(rec.id)
+            picks.append(FeaturedVideo(
+                recordID: rec.id, path: rec.fullPath, filename: rec.filename,
+                contentHash: rec.contentHash.isEmpty ? nil : rec.contentHash, addedAt: Date(),
+                fullDigest: VideoScanModel.storedFullDigest(rec), sizeBytes: rec.sizeBytes))
+            count += 1
         }
         return count
     }
 
     /// The same for a FAMILY's page (FamilyGroup.swift).
     @MainActor @discardableResult
-    static func set(_ recs: [VideoRecord], on: Bool, forFamily familyUUID: UUID) -> Bool {
+    static func set(_ recs: [VideoRecord], on: Bool, forFamily familyUUID: UUID, in model: VideoScanModel?) -> Bool {
         guard var family = FamilyGroupStore.load(familyUUID) else {
             appLog.write("People tab: could not find that family — nothing changed")
             return false
         }
-        let count = apply(recs, on: on, to: &family.featuredVideos)
+        let count = apply(recs, on: on, to: &family.featuredVideos, in: model)
         guard count > 0 else { return true }
         do {
             try FamilyGroupStore.save(family)
@@ -133,14 +171,15 @@ enum FeaturedVideos {
 
     /// Add (`on`) or remove the records from the person's page. Reloads
     /// the profile from disk, mutates, saves; false (and a log line) when
-    /// the profile is gone or the save failed.
+    /// the profile is gone or the save failed. `model` is the catalog the
+    /// picks are resolved against (`featured`); nil only where there is none.
     @MainActor @discardableResult
-    static func set(_ recs: [VideoRecord], on: Bool, for profileUUID: UUID) -> Bool {
+    static func set(_ recs: [VideoRecord], on: Bool, for profileUUID: UUID, in model: VideoScanModel?) -> Bool {
         guard var profile = POIProfile.listAll().first(where: { $0.uuid == profileUUID }) else {
             appLog.write("People tab: could not find that person's profile — nothing changed")
             return false
         }
-        let count = apply(recs, on: on, to: &profile.featuredVideos)
+        let count = apply(recs, on: on, to: &profile.featuredVideos, in: model)
         guard count > 0 else { return true }
         do {
             try profile.save(writingFeaturedVideos: true)
@@ -235,22 +274,25 @@ enum FeaturedVideos {
 /// right-click menu that offers it (Catalog, Archive, People panel).
 struct ShowInPeopleTabMenu: View {
     let records: [VideoRecord]
+    /// The catalog the picks are resolved against (a plain reference, not
+    /// observed). nil = the caller has not handed one over: the toggle then
+    /// goes by record id and whole-file SHA-256 only (`FeaturedVideos.matches`).
+    var model: VideoScanModel?
 
     var body: some View {
         Menu("Show in People tab") {
             let families = FamilyGroupStore.listAll()
             Section("Families") {
                 ForEach(families) { family in
-                    let allIn = !records.isEmpty && records.allSatisfy {
-                        FeaturedVideos.isFeatured($0, in: family.featuredVideos)
-                    }
+                    let allIn = !records.isEmpty
+                        && FeaturedVideos.featured(records, in: family.featuredVideos, model: model).allSatisfy { $0 }
                     Toggle(family.name, isOn: Binding(
                         get: { allIn },
-                        set: { FeaturedVideos.set(records, on: $0, forFamily: family.uuid) }))
+                        set: { FeaturedVideos.set(records, on: $0, forFamily: family.uuid, in: model) }))
                 }
                 // Rick 2026-10-09: "Thanksgiving at the Hudsons' — New Family →
                 // Hudson Family", without a trip to the People tab.
-                Button("New Family\u{2026}") { Self.addToNewFamily(records) }
+                Button("New Family\u{2026}") { Self.addToNewFamily(records, in: model) }
             }
             let profiles = POIProfile.listAll().sorted {
                 $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
@@ -260,10 +302,11 @@ struct ShowInPeopleTabMenu: View {
                 Text("No people in the People tab yet")
             } else {
                 ForEach(profiles, id: \.uuid) { profile in
-                    let allIn = !records.isEmpty && records.allSatisfy { FeaturedVideos.isFeatured($0, in: profile) }
+                    let allIn = !records.isEmpty
+                        && FeaturedVideos.featured(records, in: profile.featuredVideos, model: model).allSatisfy { $0 }
                     Toggle(labels[profile.uuid] ?? profile.displayName, isOn: Binding(
                         get: { allIn },
-                        set: { FeaturedVideos.set(records, on: $0, for: profile.uuid) }))
+                        set: { FeaturedVideos.set(records, on: $0, for: profile.uuid, in: model) }))
                 }
             }
         }
@@ -275,7 +318,7 @@ struct ShowInPeopleTabMenu: View {
     /// a menu item can't host a SwiftUI text field and this menu is shared
     /// by several right-click menus (no host state to wire).
     @MainActor
-    static func addToNewFamily(_ records: [VideoRecord]) {
+    static func addToNewFamily(_ records: [VideoRecord], in model: VideoScanModel?) {
         let alert = NSAlert()
         alert.messageText = "New Family"
         alert.informativeText = "Name the family, for example \u{201C}Hudson Family\u{201D}. "
@@ -292,7 +335,7 @@ struct ShowInPeopleTabMenu: View {
         if let existing = FamilyGroupStore.listAll().first(where: {
             $0.name.compare(name, options: .caseInsensitive) == .orderedSame
         }) {
-            FeaturedVideos.set(records, on: true, forFamily: existing.uuid)
+            FeaturedVideos.set(records, on: true, forFamily: existing.uuid, in: model)
             return
         }
         let group = FamilyGroup(name: name)
@@ -303,6 +346,6 @@ struct ShowInPeopleTabMenu: View {
             appLog.write("People: could not add family \(name) — \(error.localizedDescription)")
             return
         }
-        FeaturedVideos.set(records, on: true, forFamily: group.uuid)
+        FeaturedVideos.set(records, on: true, forFamily: group.uuid, in: model)
     }
 }

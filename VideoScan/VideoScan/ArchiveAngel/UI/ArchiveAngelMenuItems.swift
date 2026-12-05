@@ -83,7 +83,7 @@ struct ArchiveAngelMenuItems: View {
                     .disabled(!reachable)
                     .accessibilityIdentifier("catalog.row.angel.editingCopy")
             }
-            ShowInPeopleTabMenu(records: [rec])
+            ShowInPeopleTabMenu(records: [rec], model: model)
         }
     }
 

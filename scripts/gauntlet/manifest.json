@@ -27068,16 +27068,24 @@
         "PersonVideoRemovalTests"
       ],
       "tests": [
+        "aFamilysPageFollowsTheSameRule",
         "aFoldedSourceAndCopyAreBothUntagged",
         "aReusedPathNeverRemovesAnotherVideosPick",
         "aRowStandsForItsSourceAndItsCopyEachOnce",
+        "aSourceAndItsProvenArchiveCopyAreOneRowForTheToggle",
         "aSourceFoldedByDigestIsReachedToo",
+        "anUnresolvablePickAndNoCatalogAtAll",
         "anotherPersonOnTheSameVideoIsUntouched",
+        "checkingTheVideoAtAReusedPathAddsItsOwnPick",
         "everyNameOnceInOrder",
         "isntInThisVideoClearsConfirmedAndRejectsAFaceMatchUnderEveryName",
         "removeFromPageDropsOnlyThePick",
+        "scale100kCatalogThousandSelectedInBudget",
         "scale10kTaggedVideosInBudget",
-        "theWords"
+        "theCheckmarkIsWhatThePageShows",
+        "theMenusHandTheCatalogOverAndMatchesReadsNoPath",
+        "theWords",
+        "uncheckingAVideoAtAReusedPathLeavesTheOtherVideosPick"
       ]
     },
     {
@@ -44371,7 +44379,7 @@
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         }
       ],
-      "expected_floor": 4508,
+      "expected_floor": 4516,
       "name": "unit",
       "package_expected_floor": 1417,
       "package_selectors": [

@@ -269,7 +269,7 @@ extension CatalogContent {
             otherTagItems(selectedRecs: selectedRecs, poiNames: people.flatMap { $0.uniqueKeys })
             peopleClearItems(selectedRecs: selectedRecs)
             Divider()
-            ShowInPeopleTabMenu(records: selectedRecs)
+            ShowInPeopleTabMenu(records: selectedRecs, model: model)
         }
     }
 

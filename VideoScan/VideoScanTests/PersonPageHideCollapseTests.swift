@@ -119,7 +119,7 @@ struct PersonPageHideCollapseTests {
         let p = try savedPerson()
         let r = rec("pick.mov", digest: digest("c"), confirmed: [p.name])
         let m = model([r])
-        FeaturedVideos.set([r], on: true, for: p.uuid)
+        FeaturedVideos.set([r], on: true, for: p.uuid, in: m)
         #expect(try page(p, m).picks.map(\.id) == [r.id], "precondition: a pick")
 
         PersonVideoRemoval.perform(.removeFromPage, recs: [r], profile: p, model: m)

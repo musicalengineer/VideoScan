@@ -620,7 +620,7 @@ struct PersonVideoRowView: View {
                 }
                 Divider()
             }
-            ShowInPeopleTabMenu(records: catalogModel.record(forPath: row.path).map { [$0] } ?? [])
+            ShowInPeopleTabMenu(records: catalogModel.record(forPath: row.path).map { [$0] } ?? [], model: catalogModel)
         }
         .help("Double-click to play")
         .task(id: row.path) { await loadCachedThumbnail() }
