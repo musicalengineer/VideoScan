@@ -239,6 +239,35 @@ struct ArchivistConversationCommandTests {
         #expect(Command.detect(text) == nil, Comment(rawValue: text))
     }
 
+    // Review of GH #397 (2026-12-04): judging only the words after the lead
+    // let the help card answer a question about the SELECTED video. The
+    // record lane claims each of these (`ArchivistRecordQuestion`: "all |
+    // anything about this"), but the command step runs before it, and every
+    // word after the lead happens to be in the help vocabulary.
+    @Test(arguments: [
+        "How can I find out anything about this?",
+        "how do i find out all about this",
+        "how do we find out all about this",
+    ])
+    func aHowQuestionAboutTheSelectedVideoStaysWithTheRecordLane(text: String) {
+        #expect(ArchivistCapabilityQuestion.detect(text) == nil, Comment(rawValue: text))
+        #expect(ArchivistRecordQuestion.detect(text)?.reference == .currentSelection,
+                Comment(rawValue: "the record lane claims: \(text)"))
+        #expect(Command.detect(text) == nil,
+                Comment(rawValue: "the help card must not answer a record question: \(text)"))
+    }
+
+    // Same review: a first-person question about the LAST ANSWER or a word
+    // on screen is not a how-to about Hallie.
+    @Test(arguments: [
+        "How do we know this?", "how do i know this", "how would i know this",
+        "how do i say this",
+    ])
+    func aFirstPersonFollowUpIsNotTheHelpCard(text: String) {
+        #expect(Command.detect("how do we know that") == nil)
+        #expect(Command.detect(text) == nil, Comment(rawValue: text))
+    }
+
     // Topic-scoped help (Rick 2026-08-29 17:50): "help with pronunciation"
     // reached the social-lane model. Deterministic now: the matching
     // section only; an unknown topic gets the whole card; "help me find

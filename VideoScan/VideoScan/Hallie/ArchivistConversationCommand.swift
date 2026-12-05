@@ -231,12 +231,20 @@ enum ArchivistConversationCommand: Equatable, Sendable {
         // other lanes ("how do you know this" is a provenance follow-up,
         // answered after this step; "how do you say Latta" a pronunciation
         // ask; "how do you do" a greeting).
+        //
+        // The closed vocabulary alone is not enough (review 2026-12-04): its
+        // words also spell questions that later lanes own — "how can i find
+        // out anything about this" is the record lane's (the selected
+        // video), "how do we know this" a follow-up on the last answer. So
+        // the remainder must also carry the positive anchor "ask": a how-to
+        // about Hallie is a question about ASKING her. The same shape as
+        // the what-branch below (vocabulary + an anchor word).
         // (`dropFirst(n)` ≈ a std::span starting n elements in — no copy.)
         for lead in howToLeads where phrase == lead || phrase.hasPrefix(lead + " ") {
             if phrase == lead { return .help() }
             guard !secondPersonHowToLeads.contains(lead) else { continue }
             let rest = words.dropFirst(lead.split(separator: " ").count)
-            if rest.allSatisfy({ helpVocabulary.contains($0) }) { return .help() }
+            if rest.contains(howToAnchor), rest.allSatisfy({ helpVocabulary.contains($0) }) { return .help() }
         }
         // "what can you do", "what can i ask you about", "what do you know
         // how to do", "what kinds of things can i ask" — any what-can/what-do
@@ -533,6 +541,9 @@ enum ArchivistConversationCommand: Equatable, Sendable {
 
     /// Leads that ask about Hallie in the second person; see `howToHelp`.
     private static let secondPersonHowToLeads: Set<String> = ["how do you"]
+
+    /// The word a how-to about Hallie must contain after its lead; see `howToHelp`.
+    private static let howToAnchor = "ask"
 
     private static let helpVocabulary: Set<String> = [
         "what", "can", "could", "do", "does", "should", "you", "i", "we", "ask",
