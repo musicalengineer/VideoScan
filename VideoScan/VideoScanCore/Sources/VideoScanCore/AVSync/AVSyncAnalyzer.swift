@@ -25,7 +25,8 @@
 //      `strays` (GH #540) → in sync; a step
 //      held ≥ 3 windows each side, > 2× the jitter → jump (both levels); a run
 //      of ≥ 2 consecutive set-aside windows beyond the band → a local shift;
-//      a steady change ≥ 20 ms (Theil–Sen) → drift; otherwise → offset. Each
+//      a steady change ≥ 20 ms (Theil–Sen) → drift, quoted only where windows
+//      measured it, see `measuredDrift` (GH #541); otherwise → offset. Each
 //      of jump / drift / offset is said only when the windows agree with it
 //      (robust spread ≤ maxWindowSpreadMs), else "the windows disagree"
 //      (review 2026-11-28, F1/F2/F4).
@@ -269,7 +270,6 @@ public enum AVSyncAnalyzer {
         let to = line.intercept + line.slope * report.overlapEndSeconds
         let local = localEvent(report.windows, measured: measured, setAside: setAside, median: median,
                                drifting: abs(to - from) >= policy.maxDriftMs, policy: policy)
-        let span = report.overlapEndSeconds - report.overlapStartSeconds
         report.medianShiftMs = median
         report.driftMsPerMinute = line.slope * 60
         report.worstAbsShiftMs = values.map(abs).max()
@@ -298,7 +298,7 @@ public enum AVSyncAnalyzer {
             report.verdict = .localShift(shiftMs: local.shiftMs, atSeconds: local.atSeconds, forSeconds: local.forSeconds)
         } else if abs(to - from) >= policy.maxDriftMs {
             report.verdict = lineSpread <= policy.maxWindowSpreadMs
-                ? .drift(fromMs: from, toMs: to, overSeconds: span) : disagree(lineSpread)
+                ? measuredDrift(line, times: times, values: values) : disagree(lineSpread)
         } else if policy.isInSync(shiftMs: median) {
             // The level is in band, yet the windows do not support "in sync"
             // (too many, too far, or in a row beyond it — kept or, GH #540,
@@ -331,6 +331,23 @@ public enum AVSyncAnalyzer {
         guard !adjacent else { return nil }
         guard let worst = shifts.max(by: { abs($0) < abs($1) }) else { return nil }
         return AVSyncScatter(count: beyond.count, worstMs: worst)
+    }
+
+    /// The drift verdict in numbers that were measured (GH #541; hard rule 1).
+    /// The fitted line is read at the FIRST and LAST kept windows' centres —
+    /// never carried on to the ends of the shared stretch, where no window
+    /// sits (−55, −55, −75 once read "drifts from 45 to 85 ms late") — and
+    /// each end is held within the smallest and largest shift a kept window
+    /// read, so a number no window reached is never said. `overSeconds` is
+    /// the time between those two centres. WHETHER it is a drift is still
+    /// `maxDriftMs` against the line over the whole shared stretch (design
+    /// §AV-4: "over the file"); only what is quoted changed.
+    static func measuredDrift(_ line: (slope: Double, intercept: Double), times: [Double],
+                              values: [Double]) -> AVSyncVerdict {
+        let first = times.first ?? 0, last = times.last ?? first
+        let low = values.min() ?? 0, high = values.max() ?? low
+        func read(at t: Double) -> Double { min(max(line.intercept + line.slope * t, low), high) }
+        return .drift(fromMs: read(at: first), toMs: read(at: last), overSeconds: last - first)
     }
 
     /// How many of `count` windows may read beyond the band without changing

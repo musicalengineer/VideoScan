@@ -89,9 +89,9 @@ struct AVSyncAgreedLevelTests {
         #expect(report.sentence == "in sync: sound within 21 ms of the picture across 4 of 4 windows", "\(report.sentence)")
     }
 
-    @Test("a rule change bumps the analyzer version (a stored result judged by an older one is re-measured): 3 = GH #540")
+    @Test("a rule change bumps the analyzer version (a stored result judged by an older one is re-measured): 3 = GH #540, 4 = GH #541")
     func analyzerVersionBumped() {
-        #expect(AVSyncReport.currentAnalyzerVersion == 3)
+        #expect(AVSyncReport.currentAnalyzerVersion == 4)
     }
 
     // MARK: GH #540 — set-aside windows beyond the band, spread through the file
@@ -284,6 +284,51 @@ struct AVSyncAgreedLevelRound2Tests {
     func jumpBeatsLocal() {
         let r = Self.judged([-20, -20, -20, -20, -80, -80, -80, -80, -80, -80])
         guard case .jump = r.verdict else { Issue.record("expected jump: \(r.sentence)"); return }
+    }
+
+    // MARK: GH #541 — a drift quotes only what windows read (hard rule 1)
+
+    /// The kept windows' centres (seconds) and shifts (ms), in order.
+    static func kept(_ r: AVSyncReport) -> (times: [Double], shifts: [Double]) {
+        let kept = r.windows.filter(\.isMeasured)
+        return (kept.map(\.centreSeconds), kept.compactMap(\.shiftMs))
+    }
+
+    @Test("#541 as reported: −55, −55, −75 ms never says 45 or 85 — nobody measured those")
+    func threeWindowDriftQuotesWhatWasRead() {
+        let r = Self.judged([-55, -55, -75])
+        #expect(!r.sentence.contains("45") && !r.sentence.contains("85"), "\(r.sentence)")
+        // Three windows are still enough for a drift verdict today (a minimum
+        // count is an open question on #541); what it says must be measured.
+        #expect(r.sentence == "sound drifts from 55 to 75 ms late over 20 seconds", "\(r.sentence)")
+    }
+
+    @Test("#541: a clean drift says its first and last readings and the time between them — not the line carried on to the ends of the file")
+    func cleanDriftQuotesItsEnds() {
+        let r = Self.judged((0...20).map { -5.0 * Double($0) })   // windows read 0 … 100 ms late, centres 0:10 … 3:30
+        #expect(r.verdict == .drift(fromMs: 0, toMs: -100, overSeconds: 200), "\(r.verdict)")
+        #expect(r.sentence == "sound drifts from 0 to 100 ms late over 3 minutes", "\(r.sentence)")
+    }
+
+    @Test("#541: unmeasured windows at both ends are not spoken for — the drift covers the measured stretch only")
+    func driftStopsAtTheMeasuredWindows() {
+        let middle: [Double?] = (0...10).map { -40.0 - 3.0 * Double($0) }
+        let r = Self.judged(gaps: [nil, nil] + middle + [nil, nil])
+        guard case let .drift(from, to, over) = r.verdict else { Issue.record("expected drift: \(r.sentence)"); return }
+        #expect(abs(from + 40) < 0.001 && abs(to + 70) < 0.001 && abs(over - 100) < 0.001, "\(r.verdict)")
+    }
+
+    @Test("#541: whatever the series, a drift's two numbers lie within what the kept windows read, over the time between the first and last of them",
+          arguments: [[-55, -55, -75], [-55, -55, -75, -75], [-40, -52, -49, -63, -58, -71, -70, -84],
+                      [10, 14, 26, 22, 34, 38, 50, 46], [-60, -63, -66, -220, -72, -75, -78, -81, -84, -87, -90]])
+    func driftNeverQuotesBeyondTheReadings(shifts: [Double]) {
+        let r = Self.judged(shifts)
+        guard case let .drift(from, to, over) = r.verdict else { Issue.record("expected drift: \(r.sentence)"); return }
+        let (times, read) = Self.kept(r)
+        let low = read.min() ?? 0, high = read.max() ?? 0
+        #expect(from >= low - 0.001 && from <= high + 0.001 && to >= low - 0.001 && to <= high + 0.001,
+                "\(r.sentence) — the windows read \(low) … \(high)")
+        #expect(abs(over - ((times.last ?? 0) - (times.first ?? 0))) < 0.001, "\(r.sentence)")
     }
 
     @Test("a tuned scatter policy is judged by its own numbers")
