@@ -385,4 +385,38 @@ struct CatalogStoreOpenVerdictTests {
             await repository.close()
         }
     }
+
+    /// The case the review of 4ed7123db found uncovered: `settle` can
+    /// publish a read-WRITE pool in `.readOnly` MODE — here a high-water
+    /// sidecar above the catalog's generation (restoredBelowHighWater); the
+    /// poisoned-witness and high-water-write-failed endings take the same
+    /// path. The pool still has a real writer connection, armed first thing
+    /// like any other, and the session IS published, so `finishOpen` lifts
+    /// its close protection exactly as for `.readWrite`. Pinned as
+    /// production does it today: 0 / 0 on the writer. (A pool that was
+    /// opened read-only — a sealed file, a folder that is not writable — has
+    /// no verdict, was never armed, and is not this case.)
+    @Test func aSessionPublishedReadOnlyOnAReadWritePoolIsLiftedToo() async throws {
+        let fixture = try await StoreFixture.make(.grdb, generation: 2, durability: .archival)
+        defer { fixture.remove() }
+        try Data("switched\n".utf8).write(to: fixture.directory.appendingPathComponent(SQLiteCatalogReader.latchFileName))
+        try Data("9\n".utf8).write(to: fixture.highWaterURL)            // this Mac "already wrote" generation 9
+        let repository = GRDBCatalogRepository()
+        let outcome = await repository.open(at: fixture.url, requiringLatch: true)
+        guard case .readOnly(let reason) = outcome else {
+            Issue.record("expected .readOnly for a catalog below its high-water, got \(outcome)")
+            await repository.close()
+            return
+        }
+        #expect(reason.contains("restoredBelowHighWater"), Comment(rawValue: reason))
+        let pool = try Self.pool(of: repository)
+        let (writer, canWrite) = try await pool.writeWithoutTransaction { db in
+            (try CloseProtection.read(db), try Bool.fetchOne(db, sql: "PRAGMA query_only") == false && !db.configuration.readonly)
+        }
+        #expect(canWrite, "this is the read-write pool, published in read-only mode")
+        #expect(writer == .off, "the read-only-mode session's writer kept its open-time close protection: \(writer)")
+        #expect(await repository.write(as: .ui) { _ in } != .committed(generation: 3), "the session is read-only")
+        await repository.close()
+        #expect(fixture.highWaterText() == "9", "the planted witness was not touched")
+    }
 }

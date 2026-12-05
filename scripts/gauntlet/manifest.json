@@ -5019,6 +5019,7 @@
         "aMalformedSchemaCrashImageIsRefusedWithItsFramesInTheirWAL",
         "aPublishedSessionsWriterHasItsCloseProtectionLifted",
         "aRefusedOpenLeavesCommittedFramesInTheirWAL",
+        "aSessionPublishedReadOnlyOnAReadWritePoolIsLiftedToo",
         "foreignSidecarsSurviveARefusal",
         "theCloseProtectionSwitchIsReadBackFromTheEngine"
       ]
@@ -45973,7 +45974,7 @@
       ],
       "expected_floor": 1300,
       "name": "regression",
-      "package_expected_floor": 448,
+      "package_expected_floor": 449,
       "package_selectors": [
         "VideoScanCoreTests.GRDBCatalogRepositoryTests",
         "VideoScanCoreTests.GRDBCatalogRepositoryLedgerTests",
