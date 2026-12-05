@@ -378,6 +378,73 @@ struct CatalogShowFilterStoreTests {
         }
     }
 
+    // GH #263 item 3 (filed 2026-10-03): "ContentView's own save of
+    // catalog.viewFilters drops filter tokens it doesn't recognise (the
+    // steward's door now preserves them)". Neither door exists any more: since
+    // 2026-11-17 this store is the only reader and writer of both keys
+    // (ShowFiltersAuditSensorTests), and its rule for a token it does not know
+    // is the opposite of "preserve": drop it, NAME it in the launch line and
+    // rewrite the value clean — so no filter Rick cannot see or untick stays
+    // stored (the 11/17 audit began with a row hidden by a filter he had not
+    // knowingly set). A probe asserting the token SURVIVES was run on main
+    // 2026-12-04: red on all 8 save paths. This pins what the paths do
+    // instead — the token is never dropped SILENTLY, which was the fault.
+    @Test("PIN #263.3: an unknown token is dropped by the first path that meets it — named in the log, the value rewritten clean — and no later save has anything left to lose; ContentView writes nothing")
+    func anUnknownTokenIsNeverDroppedSilently() throws {
+        let token = "fromTheFuture"
+        let named = "not known to this build: \(token)"
+        func stored(_ d: UserDefaults) -> String? { d.string(forKey: CatalogShowFilterStore.key) }
+
+        // 1. Launch restore of the stable key, then every writer the store has.
+        withDefaults { defaults in
+            defaults.set("needsDate,\(token)", forKey: CatalogShowFilterStore.key)
+            let lines = Lines()
+            let s = store(defaults, lines)
+            #expect(lines.all.count == 1 && lines.all[0].contains(named), "launch restore says what it dropped: \(lines.all)")
+            #expect(stored(defaults) == "needsDate", "and rewrites the value in the same step")
+            let writes: [(String, () -> Void)] = [
+                ("the Show menu", { s.set(.notYetArchived, on: true, by: .showMenu) }),
+                ("the Analyze menu", { s.set(.videosMissingSound, on: true, by: .analyzeMenu) }),
+                ("the Steward", { s.set(.onePerFootage, on: true, by: .steward) }),
+                ("the Folders switch", { s.setFolders(true, by: .folderReveal) }),
+                ("Clear All Filters", { s.clearAll(by: .emptyTable) }),
+                ("the first-run seed", { s.seedDefaultIfUntouched(hasMasterArchive: true) }),
+            ]
+            for (who, write) in writes {
+                lines.all.removeAll()
+                write()
+                #expect(stored(defaults) == CatalogShowFilterStore.encode(s.active), "\(who): the stored value is exactly the set on screen")
+                #expect(lines.all.count == 1 && !lines.all[0].contains("dropped"), "\(who): one line, nothing left to drop: \(lines.all)")
+            }
+        }
+        // 2. The old key's one-time migration.
+        withDefaults { defaults in
+            defaults.set("Not Yet Archived|\(token)", forKey: CatalogShowFilterStore.legacyKey)
+            let lines = Lines()
+            let s = store(defaults, lines)
+            #expect(s.active == [.notYetArchived])
+            #expect(lines.all.count == 1 && lines.all[0].contains(named) && lines.all[0].contains("migrated from the old setting"),
+                    "\(lines.all)")
+            #expect(stored(defaults) == "notYetArchived" && defaults.object(forKey: CatalogShowFilterStore.legacyKey) == nil)
+        }
+        // 3. The media-kind migration rewrites the value too: the token is named there as well.
+        withDefaults { defaults in
+            defaults.set("needsDate,\(token)", forKey: CatalogShowFilterStore.key)
+            defaults.set("audioOnly", forKey: CatalogShowFilterStore.legacyKindFacetKey)
+            let lines = Lines()
+            let s = store(defaults, lines)
+            #expect(s.active == [.audioOnly, .needsDate])
+            #expect(lines.all.count == 2 && lines.all[0].contains(named), "\(lines.all)")
+            #expect(stored(defaults) == "audioOnly,needsDate")
+        }
+        // 4. The door the issue named is gone: ContentView reads the store and names neither key.
+        let contentView = try SourceTree.appCode(named: "ContentView.swift")
+        #expect(contentView.contains("showFilters.active"), "ContentView reads the set from the store")
+        for key in [CatalogShowFilterStore.legacyKey, CatalogShowFilterStore.key, "@AppStorage(\"catalog.view"] {
+            #expect(!contentView.contains(key), "ContentView names \(key)")
+        }
+    }
+
     @Test("LOGIC: the first-run default is applied once and logged; after that the user's choice wins")
     func theSeedRunsOnce() {
         withDefaults { defaults in

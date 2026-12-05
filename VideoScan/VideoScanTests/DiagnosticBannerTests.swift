@@ -101,7 +101,7 @@ struct DiagnosticBannerNoSoundTests {
         #expect(DiagnosticBanner.noSound(recordID: F.pictureID, card: pair, advice: nil) == nil)
         #expect(DiagnosticBanner.noSound(recordID: F.pictureID, card: film, advice: nil) == nil)
         #expect(DiagnosticBanner.noSound(recordID: F.pictureID, card: film,
-                                         presence: .silentFilmEra(year: 1972, source: .userDate), advice: nil) == nil)
+                                         live: .probed(.silentFilmEra(year: 1972, source: .userDate)), advice: nil) == nil)
     }
 
     /// GH #370 (Rick 2026-11-25): Verify wrote the no-sound row, THEN the
@@ -112,7 +112,7 @@ struct DiagnosticBannerNoSoundTests {
         let card = F.card(F.noSound2009)
         #expect(CheckMediaRules.hasNoSoundRow(card), "fixture: the card still carries the no-sound row")
         let b = try #require(DiagnosticBanner.noSound(recordID: F.pictureID, card: card,
-                                                      presence: .videoHalfOfPair(soundFile: "test_A01.wav"), advice: nil))
+                                                      live: .probed(.videoHalfOfPair(soundFile: "test_A01.wav")), advice: nil))
         #expect(b.severity == .info, "not the yellow warning")
         #expect(b.id == DiagnosticBanner.pairedSoundID)
         #expect(b.headline == "No sound track of its own")
@@ -124,9 +124,9 @@ struct DiagnosticBannerNoSoundTests {
     @Test func aPairedPictureWhoseCardNeverSaidNoSoundKeepsTheQuietNote() {
         let pairCard = F.card(.videoHalfOfPair(soundFile: "test_A01.wav"))
         #expect(DiagnosticBanner.noSound(recordID: F.pictureID, card: pairCard,
-                                         presence: .videoHalfOfPair(soundFile: "test_A01.wav"), advice: nil) == nil)
+                                         live: .probed(.videoHalfOfPair(soundFile: "test_A01.wav")), advice: nil) == nil)
         #expect(DiagnosticBanner.noSound(recordID: F.pictureID, card: nil,
-                                         presence: .videoHalfOfPair(soundFile: "test_A01.wav"), advice: nil) == nil)
+                                         live: .probed(.videoHalfOfPair(soundFile: "test_A01.wav")), advice: nil) == nil)
     }
 
     /// REVIEW (GH #370, reviewer 2026-11-25) — pins DiagnosticBanner.swift:85.
@@ -142,7 +142,7 @@ struct DiagnosticBannerNoSoundTests {
                                       sentence: "The timing jumps in 3 places."))
         #expect(CheckMediaRules.hasNoSoundRow(card), "fixture: the no-sound row is on the card")
         let b = DiagnosticBanner.noSound(recordID: F.pictureID, card: card,
-                                         presence: .videoHalfOfPair(soundFile: "test_A01.wav"), advice: nil)
+                                         live: .probed(.videoHalfOfPair(soundFile: "test_A01.wav")), advice: nil)
         // Either no banner (the card's own headline, which names the other
         // warning, shows) or a banner no quieter than the card's worst row.
         if let b {
@@ -157,8 +157,8 @@ struct DiagnosticBannerNoSoundTests {
                                     headline: CheckMediaRules.fullPassHeadline,
                                     checks: [.notRun(.sound, because: "this file has no sound track")])
         #expect(DiagnosticBanner.noSound(recordID: F.pictureID, card: stale, advice: nil) == nil)
-        #expect(DiagnosticBanner.noSound(recordID: F.pictureID, card: stale, presence: F.noSound2009, advice: nil) != nil)
-        #expect(DiagnosticBanner.noSound(recordID: F.pictureID, card: nil, presence: F.noSound2009, advice: nil) != nil,
+        #expect(DiagnosticBanner.noSound(recordID: F.pictureID, card: stale, live: .probed(F.noSound2009), advice: nil) != nil)
+        #expect(DiagnosticBanner.noSound(recordID: F.pictureID, card: nil, live: .probed(F.noSound2009), advice: nil) != nil,
                 "never verified: still flagged")
     }
 
@@ -176,6 +176,336 @@ struct DiagnosticBannerNoSoundTests {
         #expect(DiagnosticSeverity(verdict: .warning) == .warning)
         #expect(DiagnosticSeverity(verdict: .ok) == nil)
         #expect(DiagnosticSeverity(verdict: .notRun(reason: "x")) == nil)
+    }
+}
+
+// MARK: - Get Info's verdict box: the live assessment decides (GH #370, remainder)
+
+/// Rick 2026-11-25 on GH #370: "live assessment decides; the card row stays
+/// evidence". The paired case shipped in bc88aa3e7. This is the rest: a
+/// picture-only file Verified while dated 1990 (the card carries the no-sound
+/// Warning row), then RE-DATED to 1975. The banner ORed the stored row with
+/// the live answer, and the verdict line under it read the stored headline
+/// and icon — both kept saying "No sound".
+///
+/// `box` is MediaInfoSheet.verdictBox as values: the banner when there is
+/// one, else the headline and the icon's verdict (the sensor below pins that
+/// the sheet makes exactly these calls). TRUTH in both directions; LOGIC for
+/// another warning and a Problem on the card; ISOLATION: a card and a live
+/// answer that contradict each other. Scale / media matrix: N/A (one card,
+/// no decode — the real-file matrix is SoundPresenceMediaMatrixTests).
+@MainActor
+@Suite("Get Info verdict box — the live sound assessment decides (GH #370)")
+struct GetInfoLiveSoundVerdictTests {
+
+    typealias F = DiagnosticBannerFixtures
+
+    /// A full Verify card as CheckMediaRules writes it for a picture-only
+    /// file: the policy's Sound row for `stored`, the headline from the rows.
+    static func verified(_ stored: SoundPresence?, tier: MediaReportCard.Tier = .full,
+                         extra: [MediaCheck] = []) -> MediaReportCard {
+        var card = F.card(stored)
+        card.checks += extra
+        return MediaReportCard(tier: tier, checkedAt: card.checkedAt, fileSizeBytes: 1,
+                               headline: CheckMediaRules.headline(checks: card.checks, tier: tier,
+                                                                  hasSound: stored == nil, timing: nil),
+                               checks: card.checks)
+    }
+
+    struct Box {
+        let banner: DiagnosticBanner?
+        let headline: String
+        let verdict: MediaCheckVerdict
+        let isQuickPass: Bool
+    }
+
+    /// `basis`: .probe = Get Info's probe answered; .catalog = it has not
+    /// (offline, still loading) and the streams are the catalog's field.
+    static func box(_ card: MediaReportCard, live: SoundPresence, basis: LiveSoundPresence.Basis = .probe) -> Box {
+        box(card, LiveSoundPresence(live, basis: basis))
+    }
+
+    static func box(_ card: MediaReportCard, _ live: LiveSoundPresence) -> Box {
+        let shown = SoundPresencePolicy.display(card: card, live: live)
+        return Box(banner: DiagnosticBanner.noSound(recordID: F.pictureID, card: card, live: live, advice: nil),
+                   headline: shown.headline, verdict: shown.verdict, isQuickPass: shown.isQuickPass)
+    }
+
+    static func pictureOnly(year: String, streamType: StreamType = .videoOnly) -> VideoRecord {
+        let r = VideoRecord()
+        r.filename = "test_reel.m2v"
+        r.fullPath = "/Volumes/test_Archive/test_reel.m2v"
+        r.streamTypeRaw = streamType.rawValue
+        r.sizeBytes = 1
+        r.userDate = year
+        return r
+    }
+
+    static let noSound1990 = SoundPresence.noSound(year: 1990, source: .userDate)
+    static let film1975 = SoundPresence.silentFilmEra(year: 1975, source: .userDate)
+
+    @Test("RED #370 TRUTH: Verified dated 1990, re-dated 1975 — no banner, and the line and icon say what today's date says")
+    func aRedatedSilentFilmFollowsTheLiveAssessment() throws {
+        let card = Self.verified(Self.noSound1990)
+        try #require(card.headline == "No sound — this copy has no audio track." && card.verdict == .warning,
+                      "fixture: the stored card says No sound")
+        let shown = Self.box(card, live: Self.film1975)
+        #expect(shown.banner == nil, "the stored row raised the yellow No sound banner over a live 'silent film, 1975'")
+        #expect(shown.headline == "Silent (normal for film before 1980).", Comment(rawValue: shown.headline))
+        #expect(shown.verdict == .ok, "the icon follows today's date")
+        #expect(CheckMediaRules.hasNoSoundRow(card), "the card row is evidence; nothing rewrote it")
+    }
+
+    @Test("RED #370 TRUTH: the same on a real record — Get Info's own presence call, the date Rick typed")
+    func aRedatedRecordFollowsItsCurrentDate() throws {
+        let r = Self.pictureOnly(year: "1990")
+        let before = CheckMediaRules.getInfoLiveSound(record: r, probed: nil)
+        r.mediaReportCard = Self.verified(before.presence)
+        try #require(before == .fromCatalog(Self.noSound1990)
+                        && Self.box(Self.verified(before.presence), before).banner?.id == DiagnosticBanner.noSoundID,
+                      "fixture: dated 1990 it is flagged")
+        r.userDate = "1975"
+        let live = CheckMediaRules.getInfoLiveSound(record: r, probed: nil)
+        #expect(live == .fromCatalog(Self.film1975), "the date is a catalog fact: a re-date decides without a probe")
+        let card = r.mediaReportCard ?? Self.verified(nil)
+        let shown = Self.box(card, live)
+        #expect(shown.banner == nil && shown.verdict == .ok && shown.headline == "Silent (normal for film before 1980).",
+                "banner \(shown.banner?.headline ?? "none") · \(shown.verdict.word) · \(shown.headline)")
+        // …and back again: the date decides in the other direction too.
+        r.userDate = "1990"
+        let again = Self.box(card, CheckMediaRules.getInfoLiveSound(record: r, probed: nil))
+        #expect(again.banner?.id == DiagnosticBanner.noSoundID && again.verdict == .warning)
+    }
+
+    @Test("RED #370 TRUTH: the card says No sound, a PROBE finds a sound track — no banner, never 'No sound', never OK on a row nobody checked")
+    func aLiveSoundTrackOverridesAStoredNoSound() {
+        let card = Self.verified(Self.noSound1990)
+        let shown = Self.box(card, live: .notApplicable, basis: .probe)
+        #expect(shown.banner == nil, "a file with sound must not carry the No sound banner")
+        #expect(!shown.headline.contains("No sound"), Comment(rawValue: shown.headline))
+        #expect(shown.headline == "Sound not checked — the last Verify found no sound track, which no longer matches this file.",
+                Comment(rawValue: shown.headline))
+        if case .notRun = shown.verdict {} else {
+            Issue.record("the sound that is there was never checked: not \(shown.verdict.word)")
+        }
+    }
+
+    @Test("TRUTH, the reverse: the card says the sound is fine (or silent film), the live assessment says no sound — the loud banner and a warning")
+    func aLiveNoSoundOverridesAStoredAllClear() throws {
+        for (label, card) in [("sound was fine", Self.verified(nil)), ("silent film, 1975", Self.verified(Self.film1975))] {
+            try #require(card.verdict == .ok && !CheckMediaRules.hasNoSoundRow(card), "fixture \(label): the card is an all-clear")
+            let shown = Self.box(card, live: Self.noSound1990)
+            #expect(shown.banner?.id == DiagnosticBanner.noSoundID && shown.banner?.severity == .warning, "\(label)")
+            #expect(shown.verdict == .warning, "\(label)")
+            #expect(shown.headline == "No sound — this copy has no audio track.", "\(label): \(shown.headline)")
+        }
+    }
+
+    @Test("RED #370 LOGIC: another warning on the card stays — the line drops only the sound claim it no longer stands behind")
+    func anotherWarningSurvivesTheRedate() throws {
+        let timing = MediaCheck(kind: .timestamps, verdict: .warning, sentence: "The timing jumps in 3 places.")
+        let card = Self.verified(Self.noSound1990, extra: [timing])
+        try #require(card.headline.hasPrefix("No sound — this copy has no audio track. Also to look at: "),
+                      "fixture: \(card.headline)")
+        let shown = Self.box(card, live: Self.film1975)
+        #expect(shown.banner == nil)
+        #expect(shown.verdict == .warning, "the timing warning is still a warning")
+        #expect(shown.headline == "Silent (normal for film before 1980). Also to look at: "
+                + MediaCheckKind.timestamps.title.lowercased() + ".", Comment(rawValue: shown.headline))
+    }
+
+    @Test("LOGIC: a Problem on the card is never softened by a re-date; agreeing answers change nothing")
+    func aProblemAndAnAgreementAreLeftAlone() {
+        let cut = MediaCheck(kind: .truncation, verdict: .problem, sentence: "The file is cut short.")
+        let broken = Self.verified(Self.noSound1990, extra: [cut])
+        let shown = Self.box(broken, live: Self.film1975)
+        #expect(shown.banner == nil && shown.verdict == .problem && shown.headline == broken.displayHeadline)
+        // Stored and live agree (still 1990): the loud banner, the card's own words.
+        let card = Self.verified(Self.noSound1990)
+        let same = Self.box(card, live: Self.noSound1990)
+        #expect(same.banner?.id == DiagnosticBanner.noSoundID && same.verdict == .warning && same.headline == card.headline)
+        // No live assessment at all (the Verify job's own row): the card just written decides.
+        #expect(DiagnosticBanner.noSound(recordID: F.pictureID, card: card, advice: nil)?.id == DiagnosticBanner.noSoundID)
+    }
+
+    @Test("SENSOR: Get Info hands its live assessment, with its basis, to the banner; the verdict line is ONE value from the policy that the view only draws")
+    func getInfoPassesTheLiveAssessment() throws {
+        let code = try SourceTree.appCode(named: "MediaInfoSheet.swift")
+        #expect(code.contains("DiagnosticBanner.noSound(recordID: r.id, card: card, live: live, advice: soundAdvice)"))
+        #expect(code.contains("let shown = SoundPresencePolicy.display(card: card, live: live)"))
+        // Bound once per body pass, then handed down.
+        #expect(code.contains("let live = liveSound\n        let banner = noSoundBanner(live)\n        VStack"))
+        #expect(code.components(separatedBy: "liveSound").count - 1 == 3, "liveSound: its definition, the body's one binding, the lookup task")
+        #expect(code.contains("Text(AudioTrouble.displaySoundSentence(shown.headline))"))
+        #expect(code.contains("MediaVerdictIcon(verdict: shown.verdict, quickPassOnly: shown.isQuickPass)"))
+        #expect(code.contains("CheckMediaRules.getInfoLiveSound(record: request.record, probed: probed)"))
+        // The three are never recombined in the view (review 2026-12-04).
+        for own in ["displayVerdict(", "displayHeadline(", "isQuickPassOnly", "card.displayHeadline"] {
+            #expect(!code.contains(own), "MediaInfoSheet builds its verdict line itself: \(own)")
+        }
+    }
+
+    // MARK: Review 2026-12-04 (the reviewer's red tests, adopted)
+
+    // A QUICK card is never drawn as the solid green "healthy" tick (Rick
+    // 2026-10-07, MediaReportCard.isQuickPassOnly). On fe3b4cf5a the policy
+    // lifted the stale row to OK and the sheet's own expression
+    // (`shown == card.verdict && card.isQuickPassOnly`) came out false.
+    @Test("REVIEW RED: a QUICK-check card re-dated to silent film is a quick pass — grey tick, quick-pass words — exactly as if Verified today",
+          arguments: [LiveSoundPresence.Basis.probe, .catalog])
+    func aQuickCardRedatedToSilentFilmIsNotASolidGreenTick(basis: LiveSoundPresence.Basis) throws {
+        let stored = Self.verified(Self.noSound1990, tier: .quick)
+        try #require(stored.tier == .quick && stored.verdict == .warning && CheckMediaRules.hasNoSoundRow(stored))
+        let live = LiveSoundPresence(Self.film1975, basis: basis)
+        let shown = SoundPresencePolicy.display(card: stored, live: live)
+        #expect(!(shown.verdict == .ok && !shown.isQuickPass),
+                "a quick check that never decoded the file is drawn with the solid green tick")
+        #expect(shown.verdict == .ok && shown.isQuickPass && shown.headline == MediaReportCard.quickPassHeadline,
+                "\(shown)")
+        // The same file Verified (quick) TODAY, dated 1975: the same value.
+        let fresh = Self.verified(Self.film1975, tier: .quick)
+        try #require(fresh.isQuickPassOnly)
+        #expect(shown == SoundPresencePolicy.display(card: fresh, live: live), "re-dated and re-verified must read the same")
+        #expect(Self.box(stored, live).banner == nil)
+        // A quick card with another warning is not a pass of any kind; a FULL card is never a quick pass.
+        let timing = MediaCheck(kind: .timestamps, verdict: .warning, sentence: "The timing jumps in 3 places.")
+        let mixed = SoundPresencePolicy.display(card: Self.verified(Self.noSound1990, tier: .quick, extra: [timing]), live: live)
+        #expect(mixed.verdict == .warning && !mixed.isQuickPass)
+        let full = SoundPresencePolicy.display(card: Self.verified(Self.noSound1990), live: live)
+        #expect(full.verdict == .ok && !full.isQuickPass)
+    }
+
+    @Test("LOGIC: for every card and every live answer the quick-pass flag is exactly 'a quick card shown as OK' — an untouched quick pass still reads as one",
+          arguments: [MediaReportCard.Tier.quick, .full])
+    func theQuickPassFlagFollowsTheVerdictShown(tier: MediaReportCard.Tier) {
+        let stored: [SoundPresence?] = [nil, Self.film1975, Self.noSound1990, .videoHalfOfPair(soundFile: "test_reel.wav")]
+        let lives: [SoundPresence] = [.notApplicable, Self.film1975, Self.noSound1990, .videoHalfOfPair(soundFile: "test_reel.wav")]
+        for s in stored {
+            let card = Self.verified(s, tier: tier)
+            for p in lives {
+                for basis in [LiveSoundPresence.Basis.probe, .catalog] {
+                    let shown = SoundPresencePolicy.display(card: card, live: LiveSoundPresence(p, basis: basis))
+                    #expect(shown.isQuickPass == (tier == .quick && shown.verdict == .ok), "\(String(describing: s)) / \(p) / \(basis): \(shown)")
+                    if shown.isQuickPass { #expect(shown.headline == MediaReportCard.quickPassHeadline) }
+                    if s == p || (s == nil && p == .notApplicable) {
+                        #expect(shown == SoundVerdictDisplay(verdict: card.verdict, headline: card.displayHeadline,
+                                                             isQuickPass: card.isQuickPassOnly),
+                                "card and live agree: the card's own line (\(p), \(basis))")
+                    }
+                }
+            }
+        }
+    }
+
+    // No probe ran (file offline / still loading): the "live" streams are
+    // the CATALOG's stream_type field. "which no longer matches this file"
+    // is then a statement nothing measured — the card decides.
+    @Test("REVIEW RED: with no probe, a catalog field alone never says the Verify card 'no longer matches this file' — the card decides",
+          arguments: [StreamType.ffprobeFailed, .noStreams, .videoAndAudio])
+    func withNoProbeTheCardIsNotCalledStale(streamType: StreamType) throws {
+        let r = Self.pictureOnly(year: "1990", streamType: streamType)
+        let card = Self.verified(Self.noSound1990)
+        r.mediaReportCard = card
+        try #require(card.isCurrent(forSizeBytes: r.sizeBytes))
+        let live = CheckMediaRules.getInfoLiveSound(record: r, probed: nil)   // what the sheet holds before/without a probe
+        try #require(live == .fromCatalog(.notApplicable), "fixture: the catalog field says there is nothing to flag")
+        let shown = Self.box(card, live)
+        #expect(!shown.headline.contains("no longer matches this file"),
+                "nothing was probed (catalog stream type '\(streamType.rawValue)'), yet the line reads: \(shown.headline)")
+        #expect(shown.headline == card.headline && shown.verdict == .warning && !shown.isQuickPass, "the card's own line")
+        #expect(shown.banner?.id == DiagnosticBanner.noSoundID, "and the card's own banner, as when there is no live answer at all")
+        // The same answer from a real probe DOES overrule the card.
+        let probed = Self.box(card, .probed(.notApplicable))
+        #expect(probed.banner == nil && probed.headline.contains("no longer matches this file"))
+        // And the catalog still decides what it knows first-hand: a card with no such row is untouched.
+        let clean = Self.verified(nil)
+        #expect(Self.box(clean, live).headline == clean.displayHeadline && Self.box(clean, live).banner == nil)
+    }
+
+    @Test("WORDS: the quiet sound note under the verdict line does not repeat its first sentence")
+    func theSoundNoteIsNotPrintedTwice() {
+        let pair = SoundPresence.videoHalfOfPair(soundFile: "test_reel.wav")
+        let timing = MediaCheck(kind: .timestamps, verdict: .warning, sentence: "The timing jumps in 3 places.")
+        func line(_ card: MediaReportCard, _ p: SoundPresence) -> SoundVerdictDisplay {
+            SoundPresencePolicy.display(card: card, live: .probed(p))
+        }
+        // Re-dated: the verdict line says "Silent (normal for film before 1980)." — the note adds only its reason.
+        #expect(SoundPresencePolicy.soundNoteHeadline(Self.film1975, under: line(Self.verified(Self.noSound1990), Self.film1975)) == nil)
+        #expect(SoundPresencePolicy.soundNoteHeadline(Self.film1975,
+                    under: line(Self.verified(Self.noSound1990, extra: [timing]), Self.film1975)) == nil)
+        #expect(SoundPresencePolicy.soundNoteHeadline(pair, under: line(Self.verified(Self.noSound1990, extra: [timing]), pair)) == nil)
+        // Verified today (the line is the full pass's), a quick pass, or no card: the note says it, once.
+        #expect(SoundPresencePolicy.soundNoteHeadline(Self.film1975, under: line(Self.verified(Self.film1975), Self.film1975))
+                    == SoundPresencePolicy.silentFilmTitle)
+        #expect(SoundPresencePolicy.soundNoteHeadline(Self.film1975,
+                    under: line(Self.verified(Self.noSound1990, tier: .quick), Self.film1975)) == SoundPresencePolicy.silentFilmTitle)
+        #expect(SoundPresencePolicy.soundNoteHeadline(Self.film1975, under: nil) == SoundPresencePolicy.silentFilmTitle)
+        #expect(SoundPresencePolicy.soundNoteHeadline(pair, under: nil) == pair.headline)
+        // Nothing to note: a file with sound; a warning (the banner says it).
+        #expect(SoundPresencePolicy.soundNoteHeadline(.notApplicable, under: nil) == nil)
+        #expect(SoundPresencePolicy.soundNoteHeadline(Self.noSound1990, under: nil) == nil)
+    }
+
+    @Test("SENSOR: the sound note asks the policy whether the verdict line already said it")
+    func theSoundNoteAsksThePolicy() throws {
+        let code = try SourceTree.appCode(named: "MediaInfoSheet.swift")
+        #expect(code.contains("SoundPresencePolicy.soundNoteHeadline(presence, under: shownVerdictLine(live, banner: banner))"))
+    }
+
+    // MARK: Review round 2 (2026-12-04)
+
+    // The new cell from c277d809f: the card has the no-sound row, no probe
+    // answered, the catalog says nothing to flag — the card decides and the
+    // loud banner shows. The lookup and its row were still gated on the raw
+    // presence, so the banner said "No matching sound found yet" for good.
+    @Test("REVIEW RED: whenever the loud No sound banner is the one shown, Get Info looks for the sound — also when only the card says so")
+    func theShownBannerHasALookupBehindIt() throws {
+        let r = Self.pictureOnly(year: "1990", streamType: .videoAndAudio)
+        let card = Self.verified(Self.noSound1990)
+        r.mediaReportCard = card
+        let live = CheckMediaRules.getInfoLiveSound(record: r, probed: nil)
+        let banner = DiagnosticBanner.noSound(recordID: r.id, card: card, live: live, advice: nil)
+        try #require(banner?.id == DiagnosticBanner.noSoundID && !live.presence.isWarning && banner?.nextStep == DiagnosticBanner.noSoundUnknownStep,
+                     "fixture: the card's banner over a catalog 'nothing to flag'")
+        #expect(DiagnosticBanner.wantsSoundLookup(shown: banner, presence: live.presence))
+        // Unchanged everywhere else: a live warning looks (banner or not — a Problem card hides the banner);
+        // a pair half, a silent film and a file with sound do not.
+        #expect(DiagnosticBanner.wantsSoundLookup(shown: nil, presence: Self.noSound1990))
+        let pair = SoundPresence.videoHalfOfPair(soundFile: "test_reel.wav")
+        #expect(!DiagnosticBanner.wantsSoundLookup(shown: DiagnosticBanner.noSound(recordID: r.id, card: card, live: .probed(pair), advice: nil),
+                                                   presence: pair))
+        #expect(!DiagnosticBanner.wantsSoundLookup(shown: nil, presence: Self.film1975))
+        #expect(!DiagnosticBanner.wantsSoundLookup(shown: nil, presence: .notApplicable))
+        // SENSOR: both gates in the sheet ask it — the row under the banner and the lookup task.
+        let code = try SourceTree.appCode(named: "MediaInfoSheet.swift")
+        #expect(code.contains("if DiagnosticBanner.wantsSoundLookup(shown: banner, presence: presence) {"))
+        #expect(code.contains("guard DiagnosticBanner.wantsSoundLookup(shown: noSoundBanner(live), presence: live.presence),"))
+        #expect(!code.contains("presence.isWarning") && !code.contains("soundPresence"), "a gate on the raw presence is back")
+    }
+
+    // The reviewer's test, adopted as a KNOWN ISSUE. LiveSoundPresence
+    // .deciding guards one direction only. The mirror cell — the catalog's
+    // stream type says picture-only, the FULL card decoded the sound and
+    // measured it not silent — still lets the catalog field overrule the
+    // card (Warning, "No sound — this copy has no audio track.", the loud
+    // banner), with nothing probed. The behaviour predates the type; whether
+    // the card should decide there awaits Rick's ruling (GH #370 follow-up).
+    // withKnownIssue fails the day the issue stops being recorded.
+    @Test("KNOWN ISSUE (awaits Rick's ruling, #370 follow-up): a catalog stream type alone overrules a FULL card that measured sound on the file")
+    func aCatalogFieldNeverOverrulesACardThatMeasuredSound() {
+        var card = Self.verified(nil)
+        card.soundMeasuredSilent = false          // the levels pass heard programme on a channel
+        let catalog = LiveSoundPresence.fromCatalog(Self.noSound1990)
+        withKnownIssue("awaits Rick's ruling, #370 follow-up: the catalog field overrules a card that measured sound") {
+            let shown = SoundPresencePolicy.display(card: card, live: catalog)
+            #expect(shown == SoundVerdictDisplay(verdict: .ok, headline: card.displayHeadline, isQuickPass: false),
+                    "nothing was probed, yet the line reads: \(shown.verdict.word) — \(shown.headline)")
+            #expect(!SoundPresencePolicy.lacksExpectedSound(card: card, live: catalog),
+                    "the loud No sound banner, from a catalog field against a decoded sound track")
+        }
+        // Control (green): a PROBE that finds no sound track does overrule the card.
+        let probed = SoundPresencePolicy.display(card: card, live: .probed(Self.noSound1990))
+        #expect(probed.verdict == .warning && probed.headline == SoundPresencePolicy.noSoundTitle + ".")
     }
 }
 

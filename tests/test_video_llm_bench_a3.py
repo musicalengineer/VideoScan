@@ -13,7 +13,7 @@ import re
 
 import pytest
 
-from test_video_llm_bench_a2 import PROPER_NOUNS, bench, handmade_run
+from test_video_llm_bench_a2 import PROPER_NOUNS, bench, digest_for, handmade_run
 
 
 def test_a3_is_registered_with_the_32b_model_through_a2s_paths():
@@ -88,3 +88,102 @@ def test_summarize_command_puts_a3_last(tmp_path):
     assert md.index("## Approach `a2-py`") < md.index("## Approach `a3-py`")
     assert md.count("**A3 vs A2**") == 1
     assert set(json.loads(json_path.read_text())) == {"a0", "a1", "a2", "a3"}
+
+
+# ---------------------------------------------------------------------------
+# GH #410 item 3 (Codex docs review F19): a finished run with a selection is a
+# deliberate subset, not a "Partial run"; a family the run never asked about
+# prints "not measured", never 0 %.
+# ---------------------------------------------------------------------------
+def selected_a3_run(tmp_path, state="finished", selection="stratum-rick-dated"):
+    """A3 as it really ran: the Rick-dated stratum only.  The camera clip and the OCR clip were
+    never sent to the model; the Rick-dated clip ALSO sits in the OCR corpus (one digest, two
+    manifest entries), which is how six unasked OCR rows reached the 10/31 report as 0 %."""
+    out, manifest = handmade_run(tmp_path, "a3-py", bench.A3_MODEL_ID)
+    for n in (12, 13):
+        bench.clip_file(out, digest_for(n)).unlink()
+    manifest["clips"].append({**manifest["clips"][0], "corpus": "ocr", "stratum": "ocr/dvvideo",
+                              "truth": {"date": "1991-06-21"}})
+    manifest["counts"]["ocr"] = 2
+    record = json.loads((out / "run.json").read_text())
+    record["selection"] = selection
+    (out / "run.json").write_text(json.dumps(record))
+    (out / "progress.json").write_text(json.dumps({"state": state}))
+    return out, manifest
+
+
+def test_a_finished_selected_run_is_a_deliberate_subset_not_a_partial_run(tmp_path):
+    out, manifest = selected_a3_run(tmp_path)
+    summary = bench.summarize_a1_run(out, manifest)
+    assert summary["clips"]["era_scored"] == 1 and summary["clips"]["era_in_manifest"] == 2
+    md = bench.format_a3_markdown(summary, None)
+    assert "Partial run" not in md
+    assert "**Deliberate subset:**" in md and "`stratum-rick-dated`" in md
+    assert "rerun" not in md.lower(), "nothing is waiting to resume"
+
+
+@pytest.mark.parametrize("state", ["running", "deadline", "unknown"])
+def test_a_selected_run_that_did_not_finish_is_still_partial(tmp_path, state):
+    out, manifest = selected_a3_run(tmp_path, state=state)
+    md = bench.format_a3_markdown(bench.summarize_a1_run(out, manifest), None)
+    assert "**Partial run:**" in md and "Deliberate subset" not in md
+
+
+def test_a_finished_run_with_no_selection_that_is_short_is_still_partial(tmp_path):
+    out, manifest = selected_a3_run(tmp_path, selection=None)
+    md = bench.format_a3_markdown(bench.summarize_a1_run(out, manifest), None)
+    assert "**Partial run:**" in md and "Deliberate subset" not in md
+
+
+def test_limit_zero_is_not_a_deliberate_subset(tmp_path):
+    """Review 2026-12-04: `--limit 0` chose nothing; "narrowed on purpose (limit 0) and finished"
+    is not a subset anyone picked.  A real limit still is one."""
+    assert bench.run_scope_words({"limit": 0}) == ""
+    assert bench.run_scope_words({"limit": 5}) == "limit 5"
+    out, manifest = selected_a3_run(tmp_path, selection=None)
+    record = json.loads((out / "run.json").read_text())
+    record["limit"] = 0
+    (out / "run.json").write_text(json.dumps(record))
+    md = bench.format_a3_markdown(bench.summarize_a1_run(out, manifest), None)
+    assert "**Partial run:**" in md and "Deliberate subset" not in md
+
+
+def test_a_whole_corpus_run_carries_neither_label(tmp_path):
+    out, manifest = handmade_run(tmp_path, "a3-py", bench.A3_MODEL_ID)
+    md = bench.format_a3_markdown(bench.summarize_a1_run(out, manifest), None)
+    assert "Partial run" not in md and "Deliberate subset" not in md
+
+
+def test_an_unasked_ocr_family_prints_not_measured_never_zero_percent(tmp_path):
+    out, manifest = selected_a3_run(tmp_path)
+    summary = bench.summarize_a1_run(out, manifest)
+    assert summary["ocr"]["all"]["n"] == 1 and summary["ocr"]["all"]["date_frames"] == 0
+    md = bench.format_a3_markdown(summary, None)
+    ocr_table = md.split("### OCR", 1)[1].split("###", 1)[0]
+    rows = [line for line in ocr_table.splitlines() if line.startswith("| **all**") or line.startswith("| stratum:")]
+    assert len(rows) == 2
+    for row in rows:
+        assert "0%" not in row, row
+        assert row.count("not measured") == 6, row          # the four per-clip rates and the two per-frame rates
+        assert "| 1 |" in row and "| 0 |" in row, "n and the date-frame count are still numbers"
+
+
+def test_an_ocr_family_that_was_asked_and_read_nothing_still_prints_zero_percent(tmp_path):
+    out, manifest = handmade_run(tmp_path, "a3-py", bench.A3_MODEL_ID)
+    path = bench.clip_file(out, digest_for(13))
+    path.write_text(path.read_text().replace("JUN 21 1991", "NONE"))
+    summary = bench.summarize_a1_run(out, manifest)
+    assert summary["ocr"]["all"]["date_frames"] == 5
+    ocr_table = bench.format_a3_markdown(summary, None).split("### OCR", 1)[1].split("###", 1)[0]
+    assert "| **all** | 1 | 0% | 0% | 0% | 0% | 5 | 0% | 0% |" in ocr_table
+    assert "not measured" not in ocr_table
+
+
+def test_the_published_report_calls_a3_a_deliberate_subset_and_its_ocr_not_measured():
+    report = (bench.Path(bench.__file__).resolve().parents[2] / "docs" / "reviews" / "video_llm_benchmarks.md").read_text(
+        encoding="utf-8")
+    a3 = report.split("## Approach `a3-py`", 1)[1]
+    assert "| run state | finished · selection stratum-rick-dated |" in a3
+    assert "Partial run" not in a3 and "**Deliberate subset:**" in a3
+    ocr_table = a3.split("### OCR", 1)[1].split("###", 1)[0]
+    assert "0%" not in ocr_table and "not measured" in ocr_table

@@ -2524,6 +2524,9 @@ def summarize_run(run_dir: Path, manifest: Dict[str, Any]) -> Dict[str, Any]:
         "git_sha": run_record.get("git_sha"),
         "corpus_hash": run_record.get("corpus_hash") or manifest.get("corpus_hash"),
         "prompts_sha256": run_record.get("prompts_sha256"),
+        "selection": run_record.get("selection"),
+        "corpus_filter": run_record.get("corpus_filter"),
+        "limit": run_record.get("limit"),
         "load_s": run_record.get("load_s"),
         "run_state": progress.get("state", "unknown"),
         "clips": {"done": clips_done, "partial": clips_partial, "unreadable": clips_unreadable,
@@ -2563,6 +2566,54 @@ def _short(digest: Optional[str]) -> str:
     return (digest or "")[:12] or "—"
 
 
+NOT_MEASURED = "not measured"
+
+
+def run_scope_words(summary: Dict[str, Any]) -> str:
+    """How the run was narrowed on purpose, from its run record: the selection word
+    (`--stratum-prefix`, `--smoke`), the corpus filter and the limit.  "" = the whole manifest.
+    `--limit 0` chose nothing: that is not a subset anyone picked, so it is not named as one."""
+    words: List[str] = []
+    if summary.get("selection"):
+        words.append("selection `{}`".format(summary["selection"]))
+    if summary.get("corpus_filter"):
+        words.append("corpus `{}`".format(summary["corpus_filter"]))
+    if summary.get("limit"):
+        words.append("limit {}".format(summary["limit"]))
+    return " · ".join(words)
+
+
+def coverage_note(summary: Dict[str, Any], resume_hint: str = "") -> Optional[str]:
+    """The line under the run table when the tables cover fewer clips than the manifest holds
+    (GH #410, Codex docs review F19).  A run that FINISHED and was narrowed on purpose is a
+    deliberate subset: nothing is waiting to resume, and calling it partial is a false fact.
+    Anything else that is short — still running, stopped at its deadline, state unknown, or
+    finished with no narrowing (clips failed or the manifest grew) — is a partial run."""
+    clips = summary["clips"]
+    if clips["era_scored"] + clips["ocr_scored"] + clips["unreadable"] >= clips["era_in_manifest"] + clips["ocr_in_manifest"]:
+        return None
+    scope = run_scope_words(summary)
+    if scope and summary.get("run_state") == "finished":
+        return ("**Deliberate subset:** this run was narrowed on purpose ({}) and finished; the tables below cover "
+                "the clips it chose and scored (counts in the row above), not the whole corpus.".format(scope))
+    return "**Partial run:** the tables below cover only the clips scored so far{}.".format(resume_hint)
+
+
+def format_ocr_row(name: str, agg: Dict[str, Any]) -> str:
+    """One row of an OCR table.  Clips that are in the OCR corpus but were never asked the
+    `date` prompt (a run narrowed to another stratum scores them with zero date frames) have
+    no rate: every rate prints "not measured", never 0 % — 0 % is a claim that the model was
+    asked and read nothing (GH #410, F19).  The counts (n, date frames) stay numbers."""
+    if agg["n"] and not agg["date_frames"]:
+        return "| {} | {} | {} | {} | {} | {} | {} | {} | {} |".format(
+            name, agg["n"], NOT_MEASURED, NOT_MEASURED, NOT_MEASURED, NOT_MEASURED, agg["date_frames"],
+            NOT_MEASURED, NOT_MEASURED)
+    return "| {} | {} | {} | {} | {} | {} | {} | {} | {} |".format(
+        name, agg["n"], _pct(agg["any_frame_exact"]), _pct(agg["majority_exact"]), _pct(agg["year_match"]),
+        _pct(agg["schema_valid"]), agg["date_frames"], _pct(agg["frames_with_date_rate"]),
+        _pct(agg["degenerate_frame_rate"]))
+
+
 def format_summary_markdown(summary: Dict[str, Any]) -> str:
     """Aggregates only.  Never a path, never a content digest, never model text.
     Hashes that identify the run (weights, corpus) are shown as 12 hex chars."""
@@ -2600,10 +2651,10 @@ def format_summary_markdown(summary: Dict[str, Any]) -> str:
         lines.append("*unreadable* = no frame could be decoded by ffmpeg (QuickTime reference movies whose media is on an "
                      "unmounted volume, zero-length files); nothing any approach could see, so they are excluded from "
                      "the tables rather than scored as \"no answer\".")
-    if clips["era_scored"] + clips["ocr_scored"] + clips["unreadable"] < clips["era_in_manifest"] + clips["ocr_in_manifest"]:
+    note = coverage_note(summary, "; rerun `run` with the same `--out` to continue (resume-safe), then `summarize` again")
+    if note:
         lines.append("")
-        lines.append("**Partial run:** the tables below cover only the clips scored so far; rerun `run` with the same "
-                     "`--out` to continue (resume-safe), then `summarize` again.")
+        lines.append(note)
     lines.append("")
     lines.append("### Cost")
     lines.append("")
@@ -2652,16 +2703,10 @@ def format_summary_markdown(summary: Dict[str, Any]) -> str:
     lines.append("| Group | n | any-frame exact | majority exact | year match | schema-valid | date frames | frames with a date | degenerate frames |")
     lines.append("|---|---|---|---|---|---|---|---|---|")
 
-    def ocr_row(name: str, agg: Dict[str, Any]) -> str:
-        return "| {} | {} | {} | {} | {} | {} | {} | {} | {} |".format(
-            name, agg["n"], _pct(agg["any_frame_exact"]), _pct(agg["majority_exact"]), _pct(agg["year_match"]),
-            _pct(agg["schema_valid"]), agg["date_frames"], _pct(agg["frames_with_date_rate"]),
-            _pct(agg["degenerate_frame_rate"]))
-
     ocr = summary["ocr"]
-    lines.append(ocr_row("**all**", ocr["all"]))
+    lines.append(format_ocr_row("**all**", ocr["all"]))
     for name, agg in ocr["by_stratum"].items():
-        lines.append(ocr_row("stratum: {}".format(name), agg))
+        lines.append(format_ocr_row("stratum: {}".format(name), agg))
     lines.append("")
     return "\n".join(lines) + "\n"
 
@@ -2877,6 +2922,8 @@ def summarize_a1_run(run_dir: Path, manifest: Dict[str, Any]) -> Dict[str, Any]:
         "corpus_hash": run_record.get("corpus_hash") or manifest.get("corpus_hash"),
         "prompts_sha256": run_record.get("prompts_sha256"),
         "selection": run_record.get("selection"),
+        "corpus_filter": run_record.get("corpus_filter"),
+        "limit": run_record.get("limit"),
         "load_s": run_record.get("load_s"),
         "run_state": progress.get("state", "unknown"),
         "clips": {"done": clips_done, "partial": clips_partial, "unreadable": clips_unreadable,
@@ -2993,9 +3040,10 @@ def format_a1_markdown(summary: Dict[str, Any], a0: Optional[Dict[str, Any]] = N
     lines.append("| clips | {} done · {} partial · {} unreadable · ERA scored {}/{} · OCR scored {}/{} |".format(
         clips["done"], clips["partial"], clips["unreadable"], clips["era_scored"], clips["era_in_manifest"],
         clips["ocr_scored"], clips["ocr_in_manifest"]))
-    if clips["era_scored"] + clips["ocr_scored"] + clips["unreadable"] < clips["era_in_manifest"] + clips["ocr_in_manifest"]:
+    note = coverage_note(summary)
+    if note:
         lines.append("")
-        lines.append("**Partial run:** the tables below cover only the clips scored so far.")
+        lines.append(note)
     lines.append("")
     lines.append("### Cost")
     lines.append("")
@@ -3052,16 +3100,10 @@ def format_a1_markdown(summary: Dict[str, Any], a0: Optional[Dict[str, Any]] = N
     lines.append("| Group | n | any-frame exact | majority exact | year match | schema-valid | date frames | frames with a date | degenerate frames |")
     lines.append("|---|---|---|---|---|---|---|---|---|")
 
-    def ocr_row(name: str, agg: Dict[str, Any]) -> str:
-        return "| {} | {} | {} | {} | {} | {} | {} | {} | {} |".format(
-            name, agg["n"], _pct(agg["any_frame_exact"]), _pct(agg["majority_exact"]), _pct(agg["year_match"]),
-            _pct(agg["schema_valid"]), agg["date_frames"], _pct(agg["frames_with_date_rate"]),
-            _pct(agg["degenerate_frame_rate"]))
-
     ocr = summary["ocr"]
-    lines.append(ocr_row("**all**", ocr["all"]))
+    lines.append(format_ocr_row("**all**", ocr["all"]))
     for name, agg in ocr["by_stratum"].items():
-        lines.append(ocr_row("stratum: {}".format(name), agg))
+        lines.append(format_ocr_row("stratum: {}".format(name), agg))
     lines.append("")
     room = summary["room"]
     lines.append("### roomFeatures")

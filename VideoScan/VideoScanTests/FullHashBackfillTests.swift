@@ -15,6 +15,9 @@
 //   SENSOR    — the job's sources hold no trash / remove / move / write-to-
 //               media call; every file's bytes, inode and mtime are unchanged
 //               after a run.
+//   TRUTH     — GH #444 item 1: the Catalog Status band's Full Hashes row
+//               follows the job's in-place writes (band == the planner's count
+//               after a run, at a checkpoint, and after a save that failed).
 
 import CryptoKit
 import Foundation
@@ -355,5 +358,122 @@ struct FullHashBackfillMediaMatrixTests {
             #expect(r.contentFixity?.digest == sha256(r.fullPath), "\(r.filename)")
         }
         #expect(try model.records.map { try MediaFingerprint.of($0.fullPath) } == before, "no file changed")
+    }
+}
+
+// MARK: - The Catalog Status band follows the job (GH #444 item 1)
+
+/// `storeContentFixity` sets a field in place: the records array does not
+/// change, so its didSet cannot see it, and a save is not the coverage
+/// trigger. Before the fix the band's Full Hashes row kept the count from the
+/// last unrelated catalog change. Same shape as GH #442
+/// (SoundPrintCoverageTruthTests.theJobsWritesRefreshTheBand).
+/// Scale and media matrix: N/A — a notification after an existing write; the
+/// pass it schedules is pinned at 100k by the coverage suites.
+/// What the save seam saw (a class so the escaping closure can write it;
+/// ≈ a C++ struct captured by pointer, used on one thread — the main actor).
+@MainActor
+private final class CheckpointBandReading {
+    var saves = 0
+    var leftAtSecondSave: Int?
+}
+
+@Suite("Fill in full hashes — the Catalog Status band follows the job (GH #444)", .serialized)
+@MainActor
+struct FullHashBackfillBandTests {
+
+    /// Let every pending debounced pass land (the fixture's appends schedule
+    /// one 250 ms out) so none can arrive after the job and hide the bug.
+    private static func drain(_ model: VideoScanModel) async throws {
+        model.scheduleAnalyzeCoverageRefresh()
+        var published = -1
+        while published != model.analyzeCoverageSnapshot.publishCount {
+            published = model.analyzeCoverageSnapshot.publishCount
+            try await Task.sleep(for: .milliseconds(700))
+        }
+    }
+
+    private static func band(_ model: VideoScanModel) -> AnalyzeCoverageCounts {
+        model.analyzeCoverageSnapshot.report.counts(.fullHashes)
+    }
+
+    @Test("RED #444 TRUTH: after the real job hashes every file, the band's Full Hashes row says none are left — no unrelated catalog change needed")
+    func theJobsHashesRefreshTheBand() async throws {
+        let sb = try ShowAgainSandbox.make("fhb_band"); defer { sb.cleanup() }
+        for i in 0..<3 { try sb.record("b\(i).mov", bytes: 2_000, stage: .none) }
+        try await Self.drain(sb.model)
+        let before = Self.band(sb.model)
+        try #require(before.remaining == 3 && FullHashBackfillPlanner.plan(records: sb.model.records).fileCount == 3,
+                     "fixture: three files left before the run (\(before.line))")
+
+        let job = await runBackfill(sb.model)
+        try #require(job.totals[.hashed] == 3 && !job.saveFailed, Comment(rawValue: job.totals.line))
+        try await SoundPrintCoverageTruthTests.settle(sb.model) { $0.counts(.fullHashes).remaining == 0 }
+        let after = Self.band(sb.model)
+        #expect(after.remaining == 0,
+                "the band still says \(after.remaining) without a full hash after the job hashed all 3")
+        #expect(after.covered == before.covered + 3 && after.eligible == before.eligible, Comment(rawValue: after.line))
+        #expect(after.remaining == FullHashBackfillPlanner.plan(records: sb.model.records).fileCount,
+                "the band's number is the job's plan")
+    }
+
+    @Test("RED #444: the band hears at a checkpoint, during the run — never more than one checkpoint behind")
+    func theBandFollowsEachCheckpoint() async throws {
+        let sb = try ShowAgainSandbox.make("fhb_band_ckpt"); defer { sb.cleanup() }
+        for i in 0..<4 { try sb.record("c\(i).mov", bytes: 2_000, stage: .none) }
+        try await Self.drain(sb.model)
+        try #require(Self.band(sb.model).remaining == 4)
+        let model = sb.model
+        let seen = CheckpointBandReading()
+        let job = await runBackfill(model, configure: { j in
+            j.checkpointFiles = 2
+            j.checkpointSeconds = 3_600
+            j.saveCatalogForTesting = {
+                seen.saves += 1
+                if seen.saves == 2 {
+                    // The second checkpoint: the first one's two hashes were
+                    // announced before its save — the band has had its pass.
+                    try? await SoundPrintCoverageTruthTests.settle(model) { $0.counts(.fullHashes).remaining <= 2 }
+                    seen.leftAtSecondSave = model.analyzeCoverageSnapshot.report.counts(.fullHashes).remaining
+                }
+                return true
+            }
+        })
+        #expect(job.saveCount == 2 && job.totals[.hashed] == 4, Comment(rawValue: job.totals.line))
+        #expect(seen.leftAtSecondSave.map { $0 <= 2 } == true,
+                "at the second checkpoint the band still said \(seen.leftAtSecondSave.map(String.init) ?? "nothing") left of 4")
+    }
+
+    @Test("RED #444 ISOLATION: a save that fails leaves the hashes in memory — the band says what the records say, not what it said before the run")
+    func aFailedSaveStillTellsTheBand() async throws {
+        let sb = try ShowAgainSandbox.make("fhb_band_fail"); defer { sb.cleanup() }
+        for i in 0..<4 { try sb.record("f\(i).mov", bytes: 2_000, stage: .none) }
+        try await Self.drain(sb.model)
+        try #require(Self.band(sb.model).remaining == 4)
+        let job = await runBackfill(sb.model, configure: { j in
+            j.checkpointFiles = 1
+            j.saveCatalogForTesting = { false }
+        })
+        try #require(job.saveFailed)
+        let left = FullHashBackfillPlanner.plan(records: sb.model.records).fileCount
+        try #require(left < 4, "fixture: at least one hash is in memory")
+        try await SoundPrintCoverageTruthTests.settle(sb.model) { $0.counts(.fullHashes).remaining == left }
+        #expect(Self.band(sb.model).remaining == left,
+                "the records hold \(4 - left) hash(es); the band still says \(Self.band(sb.model).remaining) left")
+    }
+
+    @Test("a run with nothing to hash tells the band nothing (no pass is scheduled for no write)")
+    func nothingHashedNothingAnnounced() async throws {
+        let sb = try ShowAgainSandbox.make("fhb_band_none"); defer { sb.cleanup() }
+        try sb.record("n.mov", bytes: 2_000, stage: .none)
+        _ = await runBackfill(sb.model)
+        try await Self.drain(sb.model)
+        let published = sb.model.analyzeCoverageSnapshot.publishCount
+        let recomputes = sb.model.dossierCountsRecomputeCount
+        let job = await runBackfill(sb.model)
+        #expect(job.totals.planned == 0 && job.totals.alreadyHashed == 1, Comment(rawValue: job.totals.line))
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(sb.model.analyzeCoverageSnapshot.publishCount == published && sb.model.dossierCountsRecomputeCount == recomputes,
+                "an empty run scheduled a catalog-change pass")
     }
 }

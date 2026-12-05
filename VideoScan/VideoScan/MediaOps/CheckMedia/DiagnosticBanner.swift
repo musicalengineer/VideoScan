@@ -69,13 +69,22 @@ extension DiagnosticBanner {
     /// `pairedSound` banner instead (GH #370).
     ///
     /// `card` = the file's Verify card (its Sound track row is the policy's
-    /// row); `presence` = a live assessment (Get Info's probe), which wins
-    /// over a card written before the rule existed. Either flags it.
+    /// row); `presence` = a LIVE assessment (Get Info's probe and the
+    /// record's current date and pairing). When there is one, it decides —
+    /// over a card written before the rule existed, and over a card whose
+    /// no-sound row was true when Verify wrote it and is not any more: a file
+    /// re-dated before 1980, or one a probe finds sound on (GH #370, Rick
+    /// 2026-11-25: "the live assessment decides; the card row stays
+    /// evidence"). With no live assessment (the Verify job's own row, whose
+    /// card was written a moment ago), or one that is only the catalog's
+    /// stream type saying "nothing to flag" against the card's row, the
+    /// card's row decides. The rule is SoundPresencePolicy.lacksExpectedSound
+    /// (Repair still reads the card's row itself: GH #370 follow-up).
     /// `advice` = where the sound is (SoundCopyFinder); nil = not looked up.
-    static func noSound(recordID: UUID, card: MediaReportCard?, presence: SoundPresence? = nil,
+    static func noSound(recordID: UUID, card: MediaReportCard?, live: LiveSoundPresence?,
                         advice: SoundCopyAdvice?) -> DiagnosticBanner? {
-        let flagged = (presence?.isWarning ?? false)
-            || (card.map(CheckMediaRules.hasNoSoundRow) ?? false)
+        let presence = live?.deciding(over: card)
+        let flagged = SoundPresencePolicy.lacksExpectedSound(card: card, live: live)
         // A Problem on the card is the worse news; the banner never hides
         // it (Codex round 2, 2026-10-24).
         guard flagged, (card?.verdict.rank ?? 0) < MediaCheckVerdict.problem.rank else { return nil }
@@ -94,6 +103,20 @@ extension DiagnosticBanner {
         return DiagnosticBanner(id: noSoundID, severity: .warning, symbol: noSoundSymbol,
                                 headline: noSoundHeadline, nextStep: noSoundStep(advice),
                                 action: .repair(MediaRepairPrefill(recordID: recordID, advice: advice)))
+    }
+
+    /// The same banner from the card alone (the Verify job's own row).
+    static func noSound(recordID: UUID, card: MediaReportCard?, advice: SoundCopyAdvice?) -> DiagnosticBanner? {
+        noSound(recordID: recordID, card: card, live: nil, advice: advice)
+    }
+
+    /// Get Info looks for where the sound is (and shows the lookup's row)
+    /// whenever the live answer is a warning — and whenever the loud banner
+    /// is the one SHOWN, which since review 2026-12-04 includes a card's
+    /// no-sound row standing against a catalog field: a banner that says
+    /// "No matching sound found yet" must have a lookup behind it.
+    static func wantsSoundLookup(shown banner: DiagnosticBanner?, presence: SoundPresence) -> Bool {
+        presence.isWarning || banner?.id == noSoundID
     }
 
     static let pairedSoundID = "sound.pairedSound"

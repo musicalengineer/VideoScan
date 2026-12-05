@@ -280,10 +280,10 @@ struct ArchiveSoundMarkCardTests {
     @Test func aProblemCardIsNotHiddenByTheNoSoundBanner() {
         let card = MediaReportCard(tier: .full, checkedAt: Date(), fileSizeBytes: 1_000, headline: "The picture is damaged.",
                                    checks: [MediaCheck(kind: .decode, verdict: .problem, sentence: "The picture is damaged.")])
-        #expect(DiagnosticBanner.noSound(recordID: UUID(), card: card, presence: .silentTrack(year: 1990, source: .userDate),
+        #expect(DiagnosticBanner.noSound(recordID: UUID(), card: card, live: .probed(.silentTrack(year: 1990, source: .userDate)),
                                          advice: nil) == nil)
         let warnOnly = MediaReportCard(tier: .full, checkedAt: Date(), fileSizeBytes: 1_000, headline: "x", checks: [])
-        #expect(DiagnosticBanner.noSound(recordID: UUID(), card: warnOnly, presence: .silentTrack(year: 1990, source: .userDate),
+        #expect(DiagnosticBanner.noSound(recordID: UUID(), card: warnOnly, live: .probed(.silentTrack(year: 1990, source: .userDate)),
                                          advice: nil) != nil, "without a Problem the banner still shows")
     }
 
