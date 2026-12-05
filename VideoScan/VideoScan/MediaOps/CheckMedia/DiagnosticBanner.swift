@@ -79,7 +79,7 @@ extension DiagnosticBanner {
     /// card was written a moment ago), or one that is only the catalog's
     /// stream type saying "nothing to flag" against the card's row, the
     /// card's row decides. The rule is SoundPresencePolicy.lacksExpectedSound
-    /// (Repair still reads the card's row itself: GH #370 follow-up).
+    /// — Repair's sheet, plan and row menu ask it too (GH #552).
     /// `advice` = where the sound is (SoundCopyFinder); nil = not looked up.
     static func noSound(recordID: UUID, card: MediaReportCard?, live: LiveSoundPresence?,
                         advice: SoundCopyAdvice?) -> DiagnosticBanner? {

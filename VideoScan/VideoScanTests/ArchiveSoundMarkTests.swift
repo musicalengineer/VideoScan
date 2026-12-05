@@ -399,16 +399,16 @@ struct ArchiveSoundMarkRepairTests {
         c.checks = [MediaCheck(kind: .sound, verdict: .warning, sentence: SoundPresencePolicy.silentTrackTitle + ".")]
         r.mediaReportCard = c
         #expect(r.measuredSoundPresence.isWarning)
-        #expect(MediaRepairSheet.needsSound(r, card: c))
+        #expect(MediaRepairPlan.soundExpected(for: r))
     }
 
     @Test func repairStaysQuietForSoundAndForPre1980Silence() {
         let heard = record("test_ok.mov", year: "1990")
         heard.mediaReportCard = card(silent: false)
-        #expect(!MediaRepairSheet.needsSound(heard, card: heard.mediaReportCard))
+        #expect(!MediaRepairPlan.soundExpected(for: heard))
         let film = record("test_reel.mov", year: "1965")
         film.mediaReportCard = card(silent: true)
-        #expect(!MediaRepairSheet.needsSound(film, card: film.mediaReportCard))
+        #expect(!MediaRepairPlan.soundExpected(for: film))
     }
 }
 

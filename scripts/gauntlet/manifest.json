@@ -18839,6 +18839,23 @@
     },
     {
       "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/RepairSoundExpectedTests.swift",
+      "stage": "unit",
+      "suites": [
+        "RepairSoundExpectedTests"
+      ],
+      "tests": [
+        "aRedateWhileTheSheetIsOpenRebuildsThePlan",
+        "aRedatedFileDoesNotOpenRepairWithAddSoundTicked",
+        "disabledRepairHelpNeverSaysVerifyFoundNothingOverANoSoundRow",
+        "getInfoAndRepairAgreeOnARedatedSilentFilm",
+        "repairChangesOnlyForARedatedSilentFilm",
+        "repairNeverSaysLookingWhenItWillNotLook",
+        "theThreeReadersTakeTheOneValue"
+      ]
+    },
+    {
+      "kind": "xcode",
       "path": "VideoScan/VideoScanTests/ScanCheckpointIsolationTests.swift",
       "stage": "regression",
       "suites": [
@@ -44656,7 +44673,7 @@
           "reason": "python adapter needs separate component build/count extraction and confinement audit"
         }
       ],
-      "expected_floor": 4540,
+      "expected_floor": 4547,
       "name": "unit",
       "package_expected_floor": 1448,
       "package_selectors": [
@@ -45053,6 +45070,7 @@
         "VideoScanTests/DetectResumableTargetTests",
         "VideoScanTests/DiagnosticBannerNoSoundTests",
         "VideoScanTests/GetInfoLiveSoundVerdictTests",
+        "VideoScanTests/RepairSoundExpectedTests",
         "VideoScanTests/DispositionTests",
         "VideoScanTests/DispositionThresholdTests",
         "VideoScanTests/DossierBackfillEquivalenceTests",

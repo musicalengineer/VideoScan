@@ -545,8 +545,8 @@ struct MediaRepairAddSoundPlanTests {
     typealias F = DiagnosticBannerFixtures
 
     private func offer(_ source: MediaRepairSoundSource?) -> MediaRepairOffer? {
-        MediaRepairPlan.offers(for: F.card(F.noSound2009), sound: MediaRepairSoundFacts(), originalProtected: false,
-                               soundSource: source).first { $0.fix == .addSound }
+        MediaRepairPlan.offers(for: F.card(F.noSound2009), sound: MediaRepairSoundFacts(), soundExpected: true,
+                               originalProtected: false, soundSource: source).first { $0.fix == .addSound }
     }
 
     @Test func aMeasuredCandidateIsTickedAndBecomesTheRecipe() throws {
@@ -599,8 +599,8 @@ struct MediaRepairAddSoundPlanTests {
     }
 
     @Test func moreRepairsNeverAddsSoundToAFileThatHasIt() {
-        let r = MediaRepairPlan.allOffers(for: nil, sound: MediaRepairSoundFacts(), hasPicture: true, hasSound: true,
-                                          soundSource: .measured(F.pair(delta: 0)))
+        let r = MediaRepairPlan.allOffers(for: nil, sound: MediaRepairSoundFacts(), soundExpected: false,
+                                          hasPicture: true, hasSound: true, soundSource: .measured(F.pair(delta: 0)))
         #expect(r.first { $0.fix == .addSound }?.unavailableReason == "This file already has sound.")
     }
 

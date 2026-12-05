@@ -99,6 +99,7 @@ struct MediaRepairSheet: View {
         let r = request.record
         let card = r.mediaReportCard.flatMap { $0.isCurrent(forSizeBytes: r.sizeBytes) ? $0 : nil }
         return MediaRepairPlan.allOffers(for: card, sound: MediaRepairSoundFacts(diagnosis: request.audioDiagnosis),
+                                         soundExpected: MediaRepairPlan.soundExpected(for: r),
                                          hasPicture: r.streamType == .videoAndAudio || r.streamType == .videoOnly,
                                          hasSound: r.streamType == .videoAndAudio || r.streamType == .audioOnly,
                                          soundSource: soundSource)
@@ -125,7 +126,11 @@ struct MediaRepairSheet: View {
         }
         .padding(24)
         .frame(width: 640)
-        .task {
+        // Keyed on the value (GH #552 review): a record re-dated while this
+        // sheet is open — the operations window can host it — runs the gate
+        // again and rebuilds the plan, instead of "Not looked for…" for good.
+        // (`.task(id:)` ≈ cancel-and-restart the coroutine when the key changes.)
+        .task(id: MediaRepairPlan.soundExpected(for: record)) {
             await loadSoundSource()
             await loadPicturePlan()
         }
@@ -356,24 +361,31 @@ struct MediaRepairSheet: View {
 
     // MARK: The sound file for a picture with none (Rick 2026-10-10)
 
-    /// Only for a picture the policy flags (its card's Sound track row, else
-    /// the catalog's stream type) and only when the caller didn't already
-    /// look: one catalog pass on main, the decision off it
-    /// (SoundCopyFinder.loadSoundSource). The plan is rebuilt with the
-    /// answer — ticked only on a measured length match.
+    /// Only for a file that lacks sound it should have — the SAME value the
+    /// plan above was built with (MediaRepairPlan.soundExpected, GH #552), so
+    /// "Looking for its sound file…" is on screen exactly when this runs —
+    /// and only when the caller didn't already look: one catalog pass on
+    /// main, the decision off it (SoundCopyFinder.loadSoundSource). The plan
+    /// is rebuilt with the answer — ticked only on a measured length match.
+    /// A present card never hides the live answer (Codex round 3,
+    /// 2026-10-24): a verified silent track by today's date is looked for too.
+    /// Runs again when the value changes (the task's id): the plan is then
+    /// rebuilt either way, so a file re-dated out of — or into — "missing
+    /// sound it should have" never keeps the other answer's plan.
     private func loadSoundSource() async {
-        guard soundSource == nil, Self.needsSound(record, card: card) else { return }
-        let found = await SoundCopyFinder.loadSoundSource(recordID: record.id, model: model)
-        soundSource = found
-        selection = MediaRepairSelection(offers: Self.offers(for: request, soundSource: found))
+        if soundSource == nil, MediaRepairPlan.soundExpected(for: record) {
+            soundSource = await SoundCopyFinder.loadSoundSource(recordID: record.id, model: model)
+        }
+        selection = Self.replanned(selection, for: request, soundSource: soundSource)
     }
 
-    /// Look for sound when the live answer says the file should have it
-    /// (no track, or a verified silent track, by today's date) or the card
-    /// carries the no-track row. A present card never hides the live
-    /// answer (Codex round 3, 2026-10-24).
-    static func needsSound(_ rec: VideoRecord, card: MediaReportCard?) -> Bool {
-        rec.measuredSoundPresence.isWarning || (card.map(CheckMediaRules.hasNoSoundRow) ?? false)
+    /// The selection for today's plan: `current` untouched (the person's
+    /// ticks kept) when the offers are the same, else the new plan at its
+    /// recommendation. Pure; the tests call it.
+    static func replanned(_ current: MediaRepairSelection, for request: MediaRepairSheetRequest,
+                          soundSource: MediaRepairSoundSource?) -> MediaRepairSelection {
+        let offers = Self.offers(for: request, soundSource: soundSource)
+        return offers == current.offers ? current : MediaRepairSelection(offers: offers)
     }
 
     // MARK: The picture plan (header only, off the main actor)

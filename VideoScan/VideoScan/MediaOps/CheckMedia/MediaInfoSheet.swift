@@ -82,7 +82,7 @@ struct MediaInfoSheet: View {
 
             verdictBox(live, banner: banner)
             soundSection(live, banner: banner)
-            repairBanner
+            repairBanner(live)
             repairedCopyLine
             if let store = request.avSyncResults {
                 AVSyncTimingLine(store: store, digest: request.contentDigest)
@@ -299,11 +299,16 @@ struct MediaInfoSheet: View {
     /// The ORANGE "Recommended action" box with the GREEN button, when the
     /// current card has something Repair can fix (Rick 2026-10-08). The
     /// button opens the Repair sheet, which shows the plan before running.
+    /// `live` = this sheet's one live sound assessment, the answer the No
+    /// sound banner above was drawn from; the plan requires the value (GH
+    /// #552). It changes nothing this box DRAWS: the call passes no sound
+    /// file, so Add sound is never runnable here and never recommended.
     @ViewBuilder
-    private var repairBanner: some View {
+    private func repairBanner(_ live: LiveSoundPresence) -> some View {
         let r = request.record
         if let card = r.mediaReportCard, card.isCurrent(forSizeBytes: r.sizeBytes), let onRepair = request.onRepair {
             let offers = MediaRepairPlan.offers(for: card, sound: MediaRepairSoundFacts(diagnosis: request.audioDiagnosis),
+                                                soundExpected: SoundPresencePolicy.lacksExpectedSound(card: card, live: live),
                                                 originalProtected: false)
             MediaRepairBanner(advice: MediaRepairAdvice.advice(for: card, offers: offers,
                                                               balance: MediaRepairBalanceInput(diagnosis: request.audioDiagnosis),

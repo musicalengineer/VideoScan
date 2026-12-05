@@ -91,14 +91,14 @@ struct CatalogRowMenuLayoutSensorTests {
                                      checks: [MediaCheck(kind: .layout, verdict: .problem, sentence: "apart")])
         let clean = MediaReportCard(tier: .quick, checkedAt: Date(), fileSizeBytes: 10, headline: "",
                                     checks: [MediaCheck(kind: .layout, verdict: .ok, sentence: "fine")])
-        #expect(MediaRepairPlan.menuState(card: nil, fileSizeBytes: 10, sound: none, reachable: true, selectionCount: 1) == .verifyFirst)
-        #expect(MediaRepairPlan.menuState(card: layout, fileSizeBytes: 99, sound: none, reachable: true, selectionCount: 1) == .verifyFirst)
-        #expect(MediaRepairPlan.menuState(card: layout, fileSizeBytes: 10, sound: none, reachable: true, selectionCount: 1) == .ready(count: 1))
-        #expect(!MediaRepairPlan.menuState(card: clean, fileSizeBytes: 10, sound: none, reachable: true, selectionCount: 1).isEnabled)
-        #expect(!MediaRepairPlan.menuState(card: layout, fileSizeBytes: 10, sound: none, reachable: false, selectionCount: 1).isEnabled)
-        #expect(!MediaRepairPlan.menuState(card: layout, fileSizeBytes: 10, sound: none, reachable: true, selectionCount: 2).isEnabled)
+        #expect(MediaRepairPlan.menuState(card: nil, fileSizeBytes: 10, sound: none, soundExpected: false, reachable: true, selectionCount: 1) == .verifyFirst)
+        #expect(MediaRepairPlan.menuState(card: layout, fileSizeBytes: 99, sound: none, soundExpected: false, reachable: true, selectionCount: 1) == .verifyFirst)
+        #expect(MediaRepairPlan.menuState(card: layout, fileSizeBytes: 10, sound: none, soundExpected: false, reachable: true, selectionCount: 1) == .ready(count: 1))
+        #expect(!MediaRepairPlan.menuState(card: clean, fileSizeBytes: 10, sound: none, soundExpected: false, reachable: true, selectionCount: 1).isEnabled)
+        #expect(!MediaRepairPlan.menuState(card: layout, fileSizeBytes: 10, sound: none, soundExpected: false, reachable: false, selectionCount: 1).isEnabled)
+        #expect(!MediaRepairPlan.menuState(card: layout, fileSizeBytes: 10, sound: none, soundExpected: false, reachable: true, selectionCount: 2).isEnabled)
         // Nothing to fix, but a copy to link / confirm: still the door.
-        #expect(MediaRepairPlan.menuState(card: clean, fileSizeBytes: 10, sound: none, reachable: true,
+        #expect(MediaRepairPlan.menuState(card: clean, fileSizeBytes: 10, sound: none, soundExpected: false, reachable: true,
                                           selectionCount: 1, lifecycle: true) == .ready(count: 0))
     }
 

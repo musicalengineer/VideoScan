@@ -134,17 +134,31 @@ enum MediaRepairMenuState: Equatable {
 
 enum MediaRepairPlan {
 
+    /// Repair…'s disabled help when the only thing the last Verify noted
+    /// was the missing sound and the plan stood down because that sound is
+    /// not expected (GH #552 review): "found nothing to repair" would be
+    /// false over a card that carries the no-sound warning. Names no year —
+    /// the cutoff is SoundPresencePolicy's. (Wording: Rick's to rule on.)
+    static let silentFilmNothingToRepairHelp =
+        "Nothing to repair \u{2014} the last Verify noted the missing sound, and this file's date makes a silent film normal."
+
     static let protectedSoundReason =
         "This file is on a protected drive, and this fix writes its copy next to the original — copy the file somewhere else first."
 
     /// The fixes `card` earns, in card order, then remux as always
     /// available when no row asked for it. O(rows).
+    /// `soundExpected` = the file lacks sound it should have, decided by the
+    /// CALLER from the live assessment (SoundPresencePolicy.lacksExpectedSound;
+    /// MediaRepairPlan.soundExpected(for:) for a record) — never re-derived
+    /// here: the card's no-sound row only says WHERE Add sound sits, this
+    /// says WHETHER it is earned (GH #552). No default: every caller says.
     /// `soundSource` = the sound file found for a picture with none (nil =
     /// not looked for; the add-sound offer then says so and can't run).
-    static func offers(for card: MediaReportCard, sound: MediaRepairSoundFacts,
+    static func offers(for card: MediaReportCard, sound: MediaRepairSoundFacts, soundExpected: Bool,
                        originalProtected: Bool, soundSource: MediaRepairSoundSource? = nil) -> [MediaRepairOffer] {
         var offers = card.checks.compactMap {
-            offer(for: $0, sound: sound, originalProtected: originalProtected, soundSource: soundSource)
+            offer(for: $0, sound: sound, soundExpected: soundExpected,
+                  originalProtected: originalProtected, soundSource: soundSource)
         }
         if !offers.contains(where: { $0.fix == .remux }) {
             offers.append(MediaRepairOffer(fix: .remux, answers: nil, unavailableReason: nil))
@@ -153,14 +167,18 @@ enum MediaRepairPlan {
     }
 
     /// The fix one row earns, if any.
-    static func offer(for check: MediaCheck, sound: MediaRepairSoundFacts,
+    static func offer(for check: MediaCheck, sound: MediaRepairSoundFacts, soundExpected: Bool,
                       originalProtected: Bool, soundSource: MediaRepairSoundSource? = nil) -> MediaRepairOffer? {
         switch (check.kind, check.verdict) {
         case (.sound, .warning) where CheckMediaRules.isNoSoundRow(check):
-            // The policy's "No sound" row: ticked only on a measured length
-            // match (MediaRepairSoundSource.unavailableReason).
+            // The policy's "No sound" row earns Add sound only while the
+            // live assessment still stands behind it (GH #552: a film since
+            // re-dated before 1980 earns nothing — and no other sound fix,
+            // there is no track). Ticked only on a measured length match
+            // (MediaRepairSoundSource.unavailableReason).
+            guard soundExpected else { return nil }
             return MediaRepairOffer(fix: .addSound, answers: .sound,
-                                    unavailableReason: MediaRepairSoundSource.unavailableReason(soundSource)
+                                    unavailableReason: MediaRepairSoundSource.unavailableReason(soundSource, soundExpected: true)
                                         ?? (originalProtected ? protectedSoundReason : nil))
         case (.layout, .problem), (.layout, .warning):
             return MediaRepairOffer(fix: .remux, answers: .layout, unavailableReason: nil)
@@ -197,15 +215,17 @@ enum MediaRepairPlan {
     /// rebuilt sound when there is sound, balance only with a channel
     /// measurement; removing repeated frames never (it would cut real
     /// stills). O(rows).
-    static func allOffers(for card: MediaReportCard?, sound: MediaRepairSoundFacts,
+    static func allOffers(for card: MediaReportCard?, sound: MediaRepairSoundFacts, soundExpected: Bool,
                           hasPicture: Bool, hasSound: Bool,
                           soundSource: MediaRepairSoundSource? = nil) -> [MediaRepairOffer] {
-        let earned = card.map { offers(for: $0, sound: sound, originalProtected: false, soundSource: soundSource) }
-            ?? [MediaRepairOffer(fix: .remux, answers: nil, unavailableReason: nil)]
+        let earned = card.map {
+            offers(for: $0, sound: sound, soundExpected: soundExpected, originalProtected: false, soundSource: soundSource)
+        } ?? [MediaRepairOffer(fix: .remux, answers: nil, unavailableReason: nil)]
         let present = Set(earned.map(\.fix))
         let more = MediaRepairRecipe.order.filter { !present.contains($0) }.map {
             MediaRepairOffer(fix: $0, answers: nil,
                              unavailableReason: moreRepairsReason($0, card: card, sound: sound,
+                                                                  soundExpected: soundExpected,
                                                                   hasPicture: hasPicture, hasSound: hasSound,
                                                                   soundSource: soundSource))
         }
@@ -213,7 +233,7 @@ enum MediaRepairPlan {
     }
 
     static func moreRepairsReason(_ fix: MediaRepairFix, card: MediaReportCard?, sound: MediaRepairSoundFacts,
-                                  hasPicture: Bool, hasSound: Bool,
+                                  soundExpected: Bool, hasPicture: Bool, hasSound: Bool,
                                   soundSource: MediaRepairSoundSource? = nil) -> String? {
         switch fix {
         case .remux: return nil
@@ -228,7 +248,8 @@ enum MediaRepairPlan {
             guard hasSound else { return "This file has no sound." }
             return sound.canBalance ? nil : "Needs a full Verify that measures each sound channel first."
         case .addSound:
-            return MediaRepairSoundSource.moreRepairsReason(soundSource, hasPicture: hasPicture, hasSound: hasSound)
+            return MediaRepairSoundSource.moreRepairsReason(soundSource, soundExpected: soundExpected,
+                                                            hasPicture: hasPicture, hasSound: hasSound)
         }
     }
 
@@ -236,7 +257,9 @@ enum MediaRepairPlan {
     /// verified); a card for a different file size is stale = no card.
     /// `lifecycle` = the sheet has a Link / Confirm action for this file,
     /// which keeps the item enabled even when there is nothing to fix.
+    /// `soundExpected`: as for `offers` — the caller's one value.
     static func menuState(card: MediaReportCard?, fileSizeBytes: Int64, sound: MediaRepairSoundFacts,
+                          soundExpected: Bool,
                           reachable: Bool, selectionCount: Int, lifecycle: Bool = false) -> MediaRepairMenuState {
         guard selectionCount == 1 else {
             return .disabled(help: "Repair works on one file at a time — select a single file.")
@@ -245,10 +268,15 @@ enum MediaRepairPlan {
             return .disabled(help: "The file's drive isn't connected.")
         }
         guard let card, card.isCurrent(forSizeBytes: fileSizeBytes) else { return .verifyFirst }
-        let fixes = offers(for: card, sound: sound, originalProtected: false).filter { $0.answers != nil }
+        let fixes = offers(for: card, sound: sound, soundExpected: soundExpected, originalProtected: false)
+            .filter { $0.answers != nil }
         if fixes.isEmpty {
-            return lifecycle ? .ready(count: 0)
-                : .disabled(help: "The last Verify found nothing to repair — the file plays properly. Run a full Verify to look deeper.")
+            if lifecycle { return .ready(count: 0) }
+            // The card DID note the missing sound; the plan stood down on it.
+            if !soundExpected, card.checks.contains(where: CheckMediaRules.isNoSoundRow) {
+                return .disabled(help: silentFilmNothingToRepairHelp)
+            }
+            return .disabled(help: "The last Verify found nothing to repair — the file plays properly. Run a full Verify to look deeper.")
         }
         return .ready(count: fixes.count)
     }

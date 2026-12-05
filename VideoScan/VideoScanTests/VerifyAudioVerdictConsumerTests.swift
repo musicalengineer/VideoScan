@@ -198,10 +198,11 @@ struct VerifyAudioVerdictRepairDoorTests {
         let row = MediaCheck(kind: .sound, verdict: .notRun(reason: "x"), sentence: "Not checked — x.", evidence: [])
         let card = MediaReportCard(tier: .full, checkedAt: Date(), fileSizeBytes: 1000, headline: "", checks: [row])
         let state = MediaRepairPlan.menuState(card: card, fileSizeBytes: 1000, sound: MediaRepairSoundFacts(diagnosis: d),
-                                              reachable: true, selectionCount: 1)
+                                              soundExpected: false, reachable: true, selectionCount: 1)
         #expect(state.isEnabled); #expect(!state.help.contains("plays properly"))
         #expect(state == .ready(count: 1))
-        let offers = MediaRepairPlan.offers(for: card, sound: MediaRepairSoundFacts(diagnosis: d), originalProtected: false)
+        let offers = MediaRepairPlan.offers(for: card, sound: MediaRepairSoundFacts(diagnosis: d), soundExpected: false,
+                                            originalProtected: false)
         #expect(offers.first { $0.answers == .sound }?.fix == .rebuildAudio, "the fix on offer is Rebuild Audio Track")
     }
 
@@ -209,7 +210,7 @@ struct VerifyAudioVerdictRepairDoorTests {
     func theCardRowAloneOpensRepair() throws {
         let card = fullCard([try soundRow(for: failedPassDiagnosis())])
         let state = MediaRepairPlan.menuState(card: card, fileSizeBytes: 1000, sound: MediaRepairSoundFacts(diagnosis: nil),
-                                              reachable: true, selectionCount: 1)
+                                              soundExpected: false, reachable: true, selectionCount: 1)
         #expect(state == .ready(count: 1), "\(state)")
     }
 
@@ -217,20 +218,20 @@ struct VerifyAudioVerdictRepairDoorTests {
     func otherNotRunRowsDoNotOfferRebuild() throws {
         let none = MediaRepairSoundFacts(diagnosis: nil)
         let partial = fullCard([try soundRow(for: S.soundDiagnosis(channels: [-18, -20], levelsComplete: false))])
-        #expect(!MediaRepairPlan.menuState(card: partial, fileSizeBytes: 1000, sound: none, reachable: true, selectionCount: 1).isEnabled)
+        #expect(!MediaRepairPlan.menuState(card: partial, fileSizeBytes: 1000, sound: none, soundExpected: false, reachable: true, selectionCount: 1).isEnabled)
         let quickOnly = fullCard([.notRun(.sound, because: "quick check only — the full check decodes every frame and listens to every sample")])
-        #expect(!MediaRepairPlan.menuState(card: quickOnly, fileSizeBytes: 1000, sound: none, reachable: true, selectionCount: 1).isEnabled)
+        #expect(!MediaRepairPlan.menuState(card: quickOnly, fileSizeBytes: 1000, sound: none, soundExpected: false, reachable: true, selectionCount: 1).isEnabled)
         // The card is from the failed run, but this session measured the track in full: nothing to rebuild.
         let stale = fullCard([try soundRow(for: failedPassDiagnosis())])
         let measured = MediaRepairSoundFacts(diagnosis: S.soundDiagnosis(channels: [-18, -20]))
-        #expect(!MediaRepairPlan.menuState(card: stale, fileSizeBytes: 1000, sound: measured, reachable: true, selectionCount: 1).isEnabled)
+        #expect(!MediaRepairPlan.menuState(card: stale, fileSizeBytes: 1000, sound: measured, soundExpected: false, reachable: true, selectionCount: 1).isEnabled)
     }
 
     @Test("a protected original still says why the sound fix cannot write beside it")
     func protectedOriginalStillRefuses() throws {
         let card = fullCard([try soundRow(for: failedPassDiagnosis())])
         let offer = MediaRepairPlan.offers(for: card, sound: MediaRepairSoundFacts(diagnosis: failedPassDiagnosis()),
-                                           originalProtected: true).first { $0.answers == .sound }
+                                           soundExpected: false, originalProtected: true).first { $0.answers == .sound }
         #expect(offer?.unavailableReason == MediaRepairPlan.protectedSoundReason)
     }
 }
