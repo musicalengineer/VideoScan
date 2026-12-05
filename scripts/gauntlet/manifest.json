@@ -40435,6 +40435,7 @@
         "AVSyncAgreedLevelRound3Tests"
       ],
       "tests": [
+        "aDriftIsDecidedOnWhatItQuotes",
         "aGapDoesNotSplitARun",
         "adjacentOutliersStillLocal",
         "adjacentScatter",
@@ -40474,7 +40475,8 @@
         "threeWindows",
         "tunedScatter",
         "tunedSetAsideShare",
-        "twoOfFour"
+        "twoOfFour",
+        "unmeasuredEndsDoNotMakeADrift"
       ]
     },
     {
@@ -44391,7 +44393,7 @@
       ],
       "expected_floor": 4508,
       "name": "unit",
-      "package_expected_floor": 1435,
+      "package_expected_floor": 1437,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",

@@ -304,7 +304,8 @@ struct AVSyncAgreedLevelRound2Tests {
         guard case .jump = r.verdict else { Issue.record("expected jump: \(r.sentence)"); return }
     }
 
-    // MARK: GH #541 — a drift quotes only what windows read (hard rule 1)
+    // MARK: GH #541 — a drift quotes the fitted line at the first and last kept
+    // windows' centres, clamped to the readings (not at the ends of the file)
 
     /// The kept windows' centres (seconds) and shifts (ms), in order.
     static func kept(_ r: AVSyncReport) -> (times: [Double], shifts: [Double]) {
@@ -312,23 +313,24 @@ struct AVSyncAgreedLevelRound2Tests {
         return (kept.map(\.centreSeconds), kept.compactMap(\.shiftMs))
     }
 
-    @Test("#541 as reported: −55, −55, −75 ms never says 45 or 85 — nobody measured those")
+    @Test("#541 as reported: −55, −55, −75 ms never says 45 or 85 — the line at the ends of the file, where no window sits")
     func threeWindowDriftQuotesWhatWasRead() {
         let r = Self.judged([-55, -55, -75])
         #expect(!r.sentence.contains("45") && !r.sentence.contains("85"), "\(r.sentence)")
         // Three windows are still enough for a drift verdict today (a minimum
-        // count is an open question on #541); what it says must be measured.
+        // count is an open question on #541); what it quotes is the line at
+        // the first and last windows, within the readings.
         #expect(r.sentence == "sound drifts from 55 to 75 ms late over 20 seconds", "\(r.sentence)")
     }
 
-    @Test("#541: a clean drift says its first and last readings and the time between them — not the line carried on to the ends of the file")
+    @Test("#541: a clean drift says the fitted line at its first and last windows and the time between them — not the line carried on to the ends of the file")
     func cleanDriftQuotesItsEnds() {
         let r = Self.judged((0...20).map { -5.0 * Double($0) })   // windows read 0 … 100 ms late, centres 0:10 … 3:30
         #expect(r.verdict == .drift(fromMs: 0, toMs: -100, overSeconds: 200), "\(r.verdict)")
         #expect(r.sentence == "sound drifts from 0 to 100 ms late over 3 minutes", "\(r.sentence)")
     }
 
-    @Test("#541: unmeasured windows at both ends are not spoken for — the drift covers the measured stretch only")
+    @Test("#541: the numbers a drift quotes stop at the first and last measured windows (the DECISION still does not: see the known-issue tests)")
     func driftStopsAtTheMeasuredWindows() {
         let middle: [Double?] = (0...10).map { -40.0 - 3.0 * Double($0) }
         let r = Self.judged(gaps: [nil, nil] + middle + [nil, nil])
@@ -347,6 +349,34 @@ struct AVSyncAgreedLevelRound2Tests {
         #expect(from >= low - 0.001 && from <= high + 0.001 && to >= low - 0.001 && to <= high + 0.001,
                 "\(r.sentence) — the windows read \(low) … \(high)")
         #expect(abs(over - ((times.last ?? 0) - (times.first ?? 0))) < 0.001, "\(r.sentence)")
+    }
+
+    // MARK: GH #541, OPEN (review R1) — the drift DECISION still rests on the
+    // line carried over the whole shared stretch, unmeasured ends included,
+    // while the quote stops at the measured windows. Whether to decide on the
+    // measured span (and a minimum window count) waits for Rick's ruling on
+    // #541. Known issues: the run stays green and lists them; when the rule
+    // changes, withKnownIssue fails ("known issue was not recorded") and
+    // these become ordinary tests.
+    // (For Rick: withKnownIssue ≈ an expected-failure wrapper, xfail.)
+
+    @Test("R1 (known issue, GH #541): a drift verdict quotes a change of at least maxDriftMs — else the windows never measured a drift",
+          arguments: [[-40, -46, -52], [-30, -34, -38, -42, -46]] as [[Double]])
+    func aDriftIsDecidedOnWhatItQuotes(shifts: [Double]) {
+        let r = Self.judged(shifts)
+        withKnownIssue("GH #541: the drift decision uses the line over the whole shared stretch; the quote does not") {
+            guard case let .drift(from, to, _) = r.verdict else { return }   // any other verdict is not this finding
+            #expect(abs(to - from) >= AVSyncPolicy.default.maxDriftMs,
+                    "every window in band, quoted change \(abs(to - from)) ms < \(AVSyncPolicy.default.maxDriftMs): \(r.sentence)")
+        }
+    }
+
+    @Test("R1b (known issue, GH #541): four in-band windows 6 ms apart in the middle of a file are not a drift because the ends went unmeasured")
+    func unmeasuredEndsDoNotMakeADrift() {
+        let r = Self.judged(gaps: [nil, nil, nil, -50, -52, -54, -56, nil, nil, nil])
+        withKnownIssue("GH #541: the drift decision carries the line over the unmeasured ends") {
+            #expect(!r.verdict.needsReview, "\(r.sentence)")   // today: "sound drifts from 50 to 56 ms late over 30 seconds"
+        }
     }
 
     @Test("a tuned scatter policy is judged by its own numbers")

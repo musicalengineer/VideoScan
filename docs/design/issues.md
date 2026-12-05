@@ -447,8 +447,10 @@ measured facts in plain words, per CLAUDE.md rule 1 and DECISIONS ("facts at the
   windows (3 could not be measured: no movement)".
 - **Offset** — a constant shift: "sound 80 ms late against the picture, the same through the whole file".
 - **Drift** — the shift changes steadily: "sound drifts from 0 to 160 ms late over 58 minutes". The two numbers are the fitted
-  line at the first and last measured windows, each within what the windows read, over the time between them — never the
-  line carried on to the ends of the file (GH #541, analyzer v4).
+  line at the first and last measured windows' centres, each clamped to the range the windows read, over the time between
+  those centres — not the line carried on to the ends of the file (GH #541, analyzer v4). A fit, not a reading: no single
+  window need have read either number. Open on #541: the drift *decision* (§AV-4) still uses the line over the whole
+  shared stretch, so a drift can quote a change under 20 ms.
 - **Jump** — a step change: "sound jumps 200 ms late at 23:41 (frames dropped or added there)".
 - **Could not measure** — no usable evidence: silence, a static picture, or the two files share too little. Never "in sync".
 
@@ -553,7 +555,7 @@ run when the policy changes.
 |---|---|---|---|
 | clean offset ladder, −125 … +45 ms (13 steps) | each step | within 0.25 ms | flips exactly at +30 / −60 (±2 ms straddles: +28 in sync, +32 early; −58 in sync, −62 late) |
 | Topaz-like chain (2× upscale, 30→60 fps interpolation, H.264, AAC 44.1 kHz) | 0, +25, +35, −55, −65, −100 ms | 1.4–1.8 ms later than put in at every step (a steady bias of the chain) | correct at ±5 ms of each limit; −55 reads in sync with "1 more read 71 ms late, within the scatter" (one window half a frame off — GH #539, fixed: analyzer v2) |
-| drift over 3 min | 6, 15, 30, 60 ms | 30 → "drifts from 2 to 28 ms late"; 60 → "3 to 57 ms" (the first and last windows, centred 0:10 and 2:50 — GH #541; re-measured 2026-12-04) | under 20 ms in sync, above it drift |
+| drift over 3 min | 6, 15, 30, 60 ms | 30 → "drifts from 2 to 28 ms late"; 60 → "3 to 57 ms" (the fitted line at the first and last windows' centres, 0:10 and 2:50 — GH #541; re-measured 2026-12-04) | under 20 ms in sync, above it drift |
 | picture frames dropped at 1:00 | 1, 2, 3 frames (33, 67, 100 ms) | 34, 66, 100 ms | a jump at 1:05 (±1 window) |
 
 A single dropped frame is seen. On interpolated footage the picture lag scatters up to about ±16 ms per window; since

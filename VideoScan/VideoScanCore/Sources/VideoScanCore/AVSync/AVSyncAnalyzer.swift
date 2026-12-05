@@ -26,8 +26,9 @@
 //      `allowedBeyondBand` (GH #540) → in sync; a step
 //      held ≥ 3 windows each side, > 2× the jitter → jump (both levels); a run
 //      of ≥ 2 consecutive set-aside windows beyond the band → a local shift;
-//      a steady change ≥ 20 ms (Theil–Sen) → drift, quoted only where windows
-//      measured it, see `measuredDrift` (GH #541); otherwise → offset. Each
+//      a steady change ≥ 20 ms (Theil–Sen) → drift, quoted as the fitted
+//      line at the first and last kept windows' centres, held within the
+//      readings, see `quotedDrift` (GH #541); otherwise → offset. Each
 //      of jump / drift / offset is said only when the windows agree with it
 //      (robust spread ≤ maxWindowSpreadMs), else "the windows disagree"
 //      (review 2026-11-28, F1/F2/F4).
@@ -302,7 +303,7 @@ public enum AVSyncAnalyzer {
             report.verdict = .localShift(shiftMs: local.shiftMs, atSeconds: local.atSeconds, forSeconds: local.forSeconds)
         } else if abs(to - from) >= policy.maxDriftMs {
             report.verdict = lineSpread <= policy.maxWindowSpreadMs
-                ? measuredDrift(line, times: times, values: values) : disagree(lineSpread)
+                ? quotedDrift(line, times: times, values: values) : disagree(lineSpread)
         } else if policy.isInSync(shiftMs: median) {
             // The level is in band, yet the windows do not support "in sync"
             // (too many, too far, or in a row beyond it — kept or, GH #540,
@@ -339,16 +340,23 @@ public enum AVSyncAnalyzer {
         return AVSyncScatter(count: beyond.count, worstMs: worst)
     }
 
-    /// The drift verdict in numbers that were measured (GH #541; hard rule 1).
-    /// The fitted line is read at the FIRST and LAST kept windows' centres —
-    /// never carried on to the ends of the shared stretch, where no window
-    /// sits (−55, −55, −75 once read "drifts from 45 to 85 ms late") — and
-    /// each end is held within the smallest and largest shift a kept window
-    /// read, so a number no window reached is never said. `overSeconds` is
-    /// the time between those two centres. WHETHER it is a drift is still
-    /// `maxDriftMs` against the line over the whole shared stretch (design
-    /// §AV-4: "over the file"); only what is quoted changed.
-    static func measuredDrift(_ line: (slope: Double, intercept: Double), times: [Double],
+    /// The numbers a drift verdict quotes (GH #541). Exactly this: the FITTED
+    /// LINE (Theil–Sen), read at the first and last kept windows' centres and
+    /// clamped to the range between the smallest and largest shift a kept
+    /// window read; `overSeconds` is the time between those two centres. The
+    /// line is no longer carried on to the ends of the shared stretch, where
+    /// no window sits (−55, −55, −75 once read "drifts from 45 to 85 ms
+    /// late"), and a quoted number never lies outside the readings.
+    /// What this is NOT: a quoted end is a fit, not a reading — it need not
+    /// be a number any one window read (−40, −52, −49, −63, −58, −71, −70,
+    /// −84 quotes 42 and 79), and after the clamp it need not be what the
+    /// first or last window itself read.
+    /// Also unchanged, and open on #541 for Rick: WHETHER the series is a
+    /// drift is still `maxDriftMs` against the line over the whole shared
+    /// stretch (design §AV-4: "over the file"), unmeasured ends included — so
+    /// a drift can be said while quoting a change smaller than `maxDriftMs`
+    /// (AVSyncAgreedLevelRound2Tests, the two known-issue tests).
+    static func quotedDrift(_ line: (slope: Double, intercept: Double), times: [Double],
                               values: [Double]) -> AVSyncVerdict {
         let first = times.first ?? 0, last = times.last ?? first
         let low = values.min() ?? 0, high = values.max() ?? low

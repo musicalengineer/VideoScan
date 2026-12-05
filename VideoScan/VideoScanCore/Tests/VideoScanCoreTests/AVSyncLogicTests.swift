@@ -236,9 +236,9 @@ struct AVSyncAnalyzerTests {
         guard case let .drift(from, to, over) = drift.verdict else {
             Issue.record("expected drift: \(drift.sentence)"); return
         }
-        // GH #541: the ends are the first and last windows' readings (centres
-        // 0:10 and 3:50 → 5 and 115 ms late), not the line carried on to 0:00
-        // and 4:00 (0 and 120 ms, which no window read).
+        // GH #541: the ends are the fitted line at the first and last windows'
+        // centres (0:10 and 3:50 → 5 and 115 ms late), not the line carried on
+        // to 0:00 and 4:00 (0 and 120 ms, where no window sits).
         #expect(abs(from + 5) < 2 && abs(to + 115) < 2 && abs(over - 220) < 1, "\(drift.sentence)")
         #expect(drift.sentence == "sound drifts from 5 to 115 ms late over 4 minutes", "\(drift.sentence)")
 
