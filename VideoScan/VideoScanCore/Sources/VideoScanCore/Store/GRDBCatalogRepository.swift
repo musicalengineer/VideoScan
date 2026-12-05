@@ -323,11 +323,34 @@ public actor GRDBCatalogRepository: CatalogRepository {
                     && (error.resultCode == .SQLITE_READONLY || error.resultCode == .SQLITE_CANTOPEN) {
             if let words = walSidecarRefusal(url) { throw Refusal(reason: words) }   // #386
             let pool = try makePool(at: url, durability: durability, readonly: true)
-            let folder = url.deletingLastPathComponent().path
             return Opened(pool: pool,
-                          readOnlyReason: "the folder \(folder) is not writable (\(error.message ?? "")) — opened for reading only",
+                          readOnlyReason: "\(notWritableSubject(for: url)) (\(error.message ?? "")) — opened for reading only",
                           verdict: nil)
         }
+    }
+
+    /// WHAT refused the read-write open (GH #358), read from the file system
+    /// at the moment of the refusal — SQLite answers READONLY / CANTOPEN for
+    /// all of these alike, so its error cannot say. Two reads (access, stat),
+    /// no write; the open itself is decided before this is asked.
+    ///   1. the folder cannot take a new file      → the folder (as before)
+    ///   2. the file carries an immutable flag     → the file is locked
+    ///      (uchg = Finder ▸ Get Info ▸ Locked; schg = the system's)
+    ///   3. this user may not write the file       → the file is read-only
+    ///      (its mode, e.g. 0444, or its owner)
+    ///   4. none of these could be shown           → the folder wording, as
+    ///      before #358 (unchanged; no evidence names another cause)
+    /// (C++ reading: `access(2)` then `stat(2)`, st_flags & (UF|SF)_IMMUTABLE.)
+    private static func notWritableSubject(for url: URL) -> String {
+        let folder = url.deletingLastPathComponent().path
+        let folderWords = "the folder \(folder) is not writable"
+        guard FileManager.default.isWritableFile(atPath: folder) else { return folderWords }
+        var info = stat()
+        if stat(url.path, &info) == 0, info.st_flags & UInt32(UF_IMMUTABLE | SF_IMMUTABLE) != 0 {
+            return "\(url.lastPathComponent) is locked"
+        }
+        if access(url.path, W_OK) != 0 { return "\(url.lastPathComponent) is read-only" }
+        return folderWords
     }
 
     /// The ONE place a `DatabasePool` is created (CatalogStoreSensorTests

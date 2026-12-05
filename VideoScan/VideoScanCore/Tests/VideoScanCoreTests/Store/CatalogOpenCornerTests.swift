@@ -70,10 +70,16 @@ struct CatalogOpenCornerTests {
             #expect(!words.isEmpty)
             #expect(words.lowercased().contains("read") || words.lowercased().contains("writ"),
                     "\(lock): the words do not say it cannot be written: \(words)")
-            // The folder IS writable here; the words must name the file.
-            withKnownIssue("pending (draft issue): a read-only / locked catalog.sqlite is reported as 'the folder … is not writable'") {
-                #expect(!words.contains("the folder"), "\(lock): blames the folder: \(words)")
-                #expect(words.contains("catalog.sqlite"), "\(lock): does not name the file: \(words)")
+            // GH #358: the folder IS writable here; the words must name the
+            // file and say what the file's own stat says is wrong with it.
+            #expect(!words.contains("the folder"), "\(lock): blames the folder: \(words)")
+            #expect(words.contains("catalog.sqlite"), "\(lock): does not name the file: \(words)")
+            switch lock {
+            case .readOnlyMode:
+                #expect(words.contains("catalog.sqlite is read-only"), "\(lock): \(words)")
+                #expect(!words.contains("locked"), "\(lock): a 0444 file carries no lock flag: \(words)")
+            case .finderLocked:
+                #expect(words.contains("catalog.sqlite is locked"), "\(lock): \(words)")
             }
         }
         let wrote = await repository.write(as: .ui) { _ in }
