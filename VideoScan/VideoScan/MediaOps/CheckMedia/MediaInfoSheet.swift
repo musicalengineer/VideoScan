@@ -147,16 +147,18 @@ struct MediaInfoSheet: View {
             }
             .accessibilityIdentifier("mediaInfo.verdict")
         } else if let card = request.record.mediaReportCard {
+            // ONE value from the policy — verdict, words and quick-pass
+            // together; this view only draws it (review 2026-12-04).
+            let shown = SoundPresencePolicy.display(card: card, live: liveSound)
             Label {
                 VStack(alignment: .leading, spacing: 2) {
                     // A Sound row stored before 2026-11-25 is shown in today's words.
-                    Text(AudioTrouble.displaySoundSentence(SoundPresencePolicy.displayHeadline(card: card, presence: soundPresence)))
+                    Text(AudioTrouble.displaySoundSentence(shown.headline))
                         .font(.body.weight(.medium))
                     lastChecked(card)
                 }
             } icon: {
-                let shown = SoundPresencePolicy.displayVerdict(card: card, presence: soundPresence)
-                MediaVerdictIcon(verdict: shown, quickPassOnly: shown == card.verdict && card.isQuickPassOnly)
+                MediaVerdictIcon(verdict: shown.verdict, quickPassOnly: shown.isQuickPass)
             }
             .accessibilityIdentifier("mediaInfo.verdict")
         } else {
@@ -194,16 +196,26 @@ struct MediaInfoSheet: View {
     private var noSoundBanner: DiagnosticBanner? {
         let r = request.record
         let card = r.mediaReportCard.flatMap { $0.isCurrent(forSizeBytes: r.sizeBytes) ? $0 : nil }
-        return DiagnosticBanner.noSound(recordID: r.id, card: card, presence: soundPresence, advice: soundAdvice)
+        return DiagnosticBanner.noSound(recordID: r.id, card: card, live: liveSound, advice: soundAdvice)
     }
 
-    /// SoundPresencePolicy's answer: from the probe once it has read the
-    /// header, else from the catalog's stream type. O(1) — one date
+    /// SoundPresencePolicy's answer and where its stream facts came from:
+    /// the probe once it has read the header, else the catalog's stream
+    /// type (which never calls a Verify card stale). O(1) — one date
     /// resolution and one pointer hop; nothing here scans the catalog.
-    private var soundPresence: SoundPresence {
+    private var liveSound: LiveSoundPresence {
         var probed: MediaFacts?
         if case .loaded(let f) = load { probed = f }
-        return CheckMediaRules.getInfoSoundPresence(record: request.record, probed: probed)
+        return CheckMediaRules.getInfoLiveSound(record: request.record, probed: probed)
+    }
+
+    private var soundPresence: SoundPresence { liveSound.presence }
+
+    /// The verdict line drawn above the sound note, when it is the card's
+    /// line (no banner): the note does not repeat its first sentence.
+    private var shownVerdictLine: SoundVerdictDisplay? {
+        guard noSoundBanner == nil, let card = request.record.mediaReportCard else { return nil }
+        return SoundPresencePolicy.display(card: card, live: liveSound)
     }
 
     /// The pair / silent-film note (quiet); for "No sound" (the banner
@@ -214,11 +226,15 @@ struct MediaInfoSheet: View {
         let presence = soundPresence
         if presence.isWarning {
             soundAdviceRow
-        } else if let headline = presence.headline, noSoundBanner?.id != DiagnosticBanner.pairedSoundID {
+        } else if presence.headline != nil, noSoundBanner?.id != DiagnosticBanner.pairedSoundID {
             VStack(alignment: .leading, spacing: 6) {
                 Label {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(headline).font(.body.weight(.medium))
+                        // Not twice: when the verdict line above already
+                        // starts with these words, only the reason is added.
+                        if let headline = SoundPresencePolicy.soundNoteHeadline(presence, under: shownVerdictLine) {
+                            Text(headline).font(.body.weight(.medium))
+                        }
                         if let why = presence.reason {
                             Text(why).font(.callout).foregroundStyle(.secondary)
                         }

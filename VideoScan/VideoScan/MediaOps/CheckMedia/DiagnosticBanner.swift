@@ -73,20 +73,17 @@ extension DiagnosticBanner {
     /// record's current date and pairing). When there is one, it decides —
     /// over a card written before the rule existed, and over a card whose
     /// no-sound row was true when Verify wrote it and is not any more: a file
-    /// re-dated before 1980, or one that has sound (GH #370, Rick 2026-11-25:
-    /// "the live assessment decides; the card row stays evidence"). With no
-    /// live assessment (the Verify job's own row, whose card was written a
-    /// moment ago) the card's row decides.
+    /// re-dated before 1980, or one a probe finds sound on (GH #370, Rick
+    /// 2026-11-25: "the live assessment decides; the card row stays
+    /// evidence"). With no live assessment (the Verify job's own row, whose
+    /// card was written a moment ago), or one that is only the catalog's
+    /// stream type contradicting the card, the card's row decides. The rule
+    /// is SoundPresencePolicy.lacksExpectedSound — Repair asks the same one.
     /// `advice` = where the sound is (SoundCopyFinder); nil = not looked up.
-    static func noSound(recordID: UUID, card: MediaReportCard?, presence: SoundPresence? = nil,
+    static func noSound(recordID: UUID, card: MediaReportCard?, live: LiveSoundPresence?,
                         advice: SoundCopyAdvice?) -> DiagnosticBanner? {
-        let cardSaysNoSound = card.map(CheckMediaRules.hasNoSoundRow) ?? false
-        let flagged: Bool
-        switch presence {
-        case .videoHalfOfPair?: flagged = cardSaysNoSound      // the quiet pair banner, below
-        case let live?: flagged = live.isWarning
-        case nil: flagged = cardSaysNoSound
-        }
+        let presence = live?.deciding(over: card)
+        let flagged = SoundPresencePolicy.lacksExpectedSound(card: card, live: live)
         // A Problem on the card is the worse news; the banner never hides
         // it (Codex round 2, 2026-10-24).
         guard flagged, (card?.verdict.rank ?? 0) < MediaCheckVerdict.problem.rank else { return nil }
@@ -105,6 +102,13 @@ extension DiagnosticBanner {
         return DiagnosticBanner(id: noSoundID, severity: .warning, symbol: noSoundSymbol,
                                 headline: noSoundHeadline, nextStep: noSoundStep(advice),
                                 action: .repair(MediaRepairPrefill(recordID: recordID, advice: advice)))
+    }
+
+    /// The same banner for a presence the caller probed, or (nil) from the
+    /// card alone.
+    static func noSound(recordID: UUID, card: MediaReportCard?, presence: SoundPresence? = nil,
+                        advice: SoundCopyAdvice?) -> DiagnosticBanner? {
+        noSound(recordID: recordID, card: card, live: presence.map(LiveSoundPresence.probed), advice: advice)
     }
 
     static let pairedSoundID = "sound.pairedSound"

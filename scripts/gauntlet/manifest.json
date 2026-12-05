@@ -15438,6 +15438,7 @@
         "aPairedPictureSaysItsSoundComesFromItsPair",
         "aPairedPictureWhoseCardNeverSaidNoSoundKeepsTheQuietNote",
         "aProblemAndAnAgreementAreLeftAlone",
+        "aQuickCardRedatedToSilentFilmIsNotASolidGreenTick",
         "aRedatedRecordFollowsItsCurrentDate",
         "aRedatedSilentFilmFollowsTheLiveAssessment",
         "addSoundIsItsOwnPass",
@@ -15454,7 +15455,11 @@
         "theLiveAssessmentWinsOverAStaleCard",
         "thePairedSoundBannerNeverHidesAnotherWarning",
         "theProofIsThePictureUntouchedPlusTheSoundTrack",
-        "verdictsMapToSeverities"
+        "theQuickPassFlagFollowsTheVerdictShown",
+        "theSoundNoteAsksThePolicy",
+        "theSoundNoteIsNotPrintedTwice",
+        "verdictsMapToSeverities",
+        "withNoProbeTheCardIsNotCalledStale"
       ]
     },
     {
@@ -44568,7 +44573,7 @@
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         }
       ],
-      "expected_floor": 4532,
+      "expected_floor": 4537,
       "name": "unit",
       "package_expected_floor": 1437,
       "package_selectors": [

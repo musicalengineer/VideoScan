@@ -62,10 +62,19 @@ extension CheckMediaRules {
     /// asks (Codex P0 2026-10-24). O(1).
     @MainActor
     static func getInfoSoundPresence(record: VideoRecord, probed: MediaFacts?) -> SoundPresence {
-        guard let f = probed else { return record.measuredSoundPresence }
-        return SoundPresencePolicy.assess(hasPicture: f.video != nil, hasSound: f.audio != nil,
-                                          soundMeasuredSilent: record.soundMeasuredSilent,
-                                          context: record.soundPresenceContext)
+        getInfoLiveSound(record: record, probed: probed).presence
+    }
+
+    /// The same answer tagged with where its stream facts came from: the
+    /// probe, or (file offline, probe still loading) the catalog's stored
+    /// stream type — which never calls a Verify card stale (review
+    /// 2026-12-04; LiveSoundPresence.deciding). O(1).
+    @MainActor
+    static func getInfoLiveSound(record: VideoRecord, probed: MediaFacts?) -> LiveSoundPresence {
+        guard let f = probed else { return .fromCatalog(record.measuredSoundPresence) }
+        return .probed(SoundPresencePolicy.assess(hasPicture: f.video != nil, hasSound: f.audio != nil,
+                                                  soundMeasuredSilent: record.soundMeasuredSilent,
+                                                  context: record.soundPresenceContext))
     }
 
     /// What the full check MEASURED on the sound track: true when every

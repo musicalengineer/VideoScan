@@ -187,8 +187,8 @@ struct SoundPresenceMediaMatrixTests {
     /// policy's guard, never the raw stored headline.
     @Test func getInfoVerdictLineGoesThroughThePolicy() throws {
         let code = try SourceTree.appCode(named: "MediaInfoSheet.swift")
-        #expect(code.contains("SoundPresencePolicy.displayHeadline(card: card, presence: soundPresence)"))
-        #expect(code.contains("SoundPresencePolicy.displayVerdict(card: card, presence: soundPresence)"))
+        #expect(code.contains("let shown = SoundPresencePolicy.display(card: card, live: liveSound)"))
+        #expect(code.contains("Text(AudioTrouble.displaySoundSentence(shown.headline))"))
         #expect(!code.contains("Text(card.displayHeadline)"), "the raw stored headline can say 'Looks healthy'")
     }
 
