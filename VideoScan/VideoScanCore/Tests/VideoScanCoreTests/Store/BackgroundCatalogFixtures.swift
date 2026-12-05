@@ -8,6 +8,23 @@ import GRDB
 import Testing
 @testable import VideoScanCore
 
+extension Trait where Self == ConditionTrait {
+    /// On a test that builds a real EraJob (its canary rips a clip with
+    /// ffmpeg at START): on a Mac with no ffmpeg/ffprobe the test is SKIPPED
+    /// with these words instead of failing — a missing tool is the test
+    /// environment, not a regression, so a red run means code (GH #488). The
+    /// skip is counted and printed by every lane; it never reads as a pass.
+    /// Only an ABSENT tool skips: tools that are here but refused by the
+    /// production door make the test run and fail (EraFixture.missingMediaTools).
+    /// (C++: GoogleTest's `GTEST_SKIP() << "ffmpeg not installed"` in SetUp.)
+    static var needsMediaTools: Self {
+        .enabled(Comment(rawValue: "ffmpeg/ffprobe are not on this Mac (looked at VS_FFMPEG_PATH / VS_FFPROBE_PATH and FFmpegLocator's "
+                                   + "candidates): the test environment, not a regression — `brew install ffmpeg` (the repo's Brewfile)")) {
+            EraFixture.missingMediaTools() == nil
+        }
+    }
+}
+
 enum EraFixture {
     static func hex(_ n: Int) -> String { String(format: "%064x", n) }
 
@@ -148,12 +165,46 @@ enum EraFixture {
 
     static func stateRoot() throws -> URL { try BackgroundFixtures.scratch("era") }
 
+    /// The tool a test that builds a real EraJob cannot run without and this
+    /// Mac does not have, in words (the tool, every place looked, how to
+    /// install it); nil when ffmpeg and ffprobe are both found by
+    /// FFmpegLocator — the one locator the job uses. ABSENCE only (review
+    /// 2026-12-04): when both tools are here and the production door
+    /// (SubprocessEnvironment.mediaTools) refuses for another reason — an
+    /// override that is not the tool, a shadowed folder, a regression in the
+    /// door — this is nil, the test RUNS and fails with the door's own words.
+    /// The PATH the test process was started with does not decide it (GH #488).
+    static func missingMediaTools(inheriting base: [String: String] = ProcessInfo.processInfo.environment,
+                                  fileManager: FileManager = .default) -> String? {
+        for (name, envVar, candidates) in [("ffmpeg", FFmpegLocator.ffmpegEnvVar, FFmpegLocator.ffmpegCandidates),
+                                           ("ffprobe", FFmpegLocator.ffprobeEnvVar, FFmpegLocator.ffprobeCandidates)]
+        where FFmpegLocator.locate(envVar: envVar, candidates: candidates, environment: base, fileManager: fileManager) == nil {
+            let override = base[envVar].map { "\(envVar)=\($0) (not executable)" } ?? "\(envVar) (unset)"
+            return "\(name) is not on this Mac — looked at \(override), \(candidates.joined(separator: ", ")); "
+                + "install it with `brew install ffmpeg` (the repo's Brewfile) or set \(envVar)"
+        }
+        return nil
+    }
+
+    /// The worker's environment is built through the production door
+    /// (`SubprocessEnvironment.mediaTools`, as `EraJob.setup` does), so the job
+    /// finds ffmpeg however the test process was launched: `swift test` from a
+    /// plain ssh session or launchd has no Homebrew on PATH (GH #488, the M4
+    /// 2026-11-18: 12 tests failed "no ffmpeg on the worker's PATH" on a Mac
+    /// that has ffmpeg). On a Mac with no ffmpeg at all `base` is kept as it
+    /// is; the tests that need the tool carry `.needsMediaTools` and are
+    /// skipped there in words.
     static func setup(_ fixture: StoreFixture, root: URL, jobID: JobID = JobID(), limit: Int? = nil, clipTimeout: Duration = .seconds(20),
                       log: URL? = nil, readable: @escaping @Sendable (String) -> Bool = { _ in true },
-                      afterAppend: (@Sendable (Int) async -> Void)? = nil) -> EraJob.Setup {
-        EraJob.Setup(jobID: jobID, catalogURL: fixture.url, stateRoot: root,
-                     worker: ClipWorkerFixture.configuration(clipTimeout: clipTimeout, log: log),
-                     limit: limit, isReadable: readable, afterJournalAppend: afterAppend)
+                      afterAppend: (@Sendable (Int) async -> Void)? = nil,
+                      inheriting base: [String: String] = ProcessInfo.processInfo.environment,
+                      fileManager: FileManager = .default) -> EraJob.Setup {
+        var worker = ClipWorkerFixture.configuration(clipTimeout: clipTimeout, log: log)
+        var environment = (try? SubprocessEnvironment.mediaTools(inheriting: base, fileManager: fileManager)) ?? base
+        if let log { environment["FAKE_CLIP_LOG"] = log.path }
+        worker.environment = environment
+        return EraJob.Setup(jobID: jobID, catalogURL: fixture.url, stateRoot: root, worker: worker,
+                            limit: limit, isReadable: readable, afterJournalAppend: afterAppend)
     }
 
     static func lines(_ root: URL) throws -> [ObservationLine] {

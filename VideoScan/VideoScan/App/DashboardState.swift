@@ -587,13 +587,109 @@ final class DashboardState: ObservableObject {
     // MARK: - Per-Job Combine Tracking
 
     @Published var combineJobs: [CombineJobStatus] = []
+
+    // MARK: - A Combine row, by id
+    //
+    // A Combine task reports to ITS row by the row's `id`, never by array
+    // position (review of GH #373, 2026-12-04): a pair still verifying after
+    // Stop All, or a batch appended to a running one, reports after rows
+    // have left the array, and a position would then name a neighbour's row.
+    // (For Rick: the id is a stable handle, like holding a key into a
+    // std::map instead of an iterator into a std::vector that erase()
+    // invalidates.) The lookup is a linear scan — a batch is tens to a few
+    // thousand rows and a report is a phase change or an ffmpeg progress
+    // tick, so worst case a few thousand 16-byte compares per report.
+
+    /// The row with this id, nil when it has been cleared or replaced.
+    func combineJob(_ id: UUID) -> CombineJobStatus? {
+        combineJobs.first { $0.id == id }
+    }
+
+    /// Pairs already told "your row is gone" (said once a pair, not once a
+    /// phase). Only pairs that outlive their row land here — a handful; the
+    /// set is emptied at 4,096 ids (64 KB) so it cannot grow without bound.
+    private var rowlessCombinePairs: Set<UUID> = []
+
+    /// True the first time a rowless pair reports, false after.
+    func isFirstRowlessCombineReport(_ id: UUID) -> Bool {
+        if rowlessCombinePairs.count >= 4096 { rowlessCombinePairs.removeAll() }
+        return rowlessCombinePairs.insert(id).inserted
+    }
+
+    /// Apply `change` to the row with this id. False when the row is no
+    /// longer in the list — the caller drops the report (and says so).
+    @discardableResult
+    func updateCombineJob(_ id: UUID, _ change: (inout CombineJobStatus) -> Void) -> Bool {
+        guard let index = combineJobs.firstIndex(where: { $0.id == id }) else { return false }
+        change(&combineJobs[index])
+        return true
+    }
+
+    // MARK: - Clear Finished (GH #373)
+    //
+    // Finished rows are dropped only while no batch runs. With rows
+    // addressed by id (above) a removal can no longer misdirect a report;
+    // the `isCombining` guard stays as a belt, and so the rows of a batch in
+    // progress stay together until it ends. One pass over the rows, on the
+    // click only.
+
+    /// What one Clear Finished removed from the Combine queue.
+    struct ClearedCombineJobs: Equatable {
+        var removed = 0
+        /// Of `removed`, the rows that had Failed.
+        var failed = 0
+
+        /// The line for the log, nil when nothing was removed.
+        var logLine: String? {
+            guard removed > 0 else { return nil }
+            return "Clear Finished: cleared \(removed) Combine row\(removed == 1 ? "" : "s") (\(failed) Failed)"
+        }
+    }
+
+    /// Whether Clear Finished has a Combine row to drop right now.
+    func hasClearableCombineJobs(isCombining: Bool) -> Bool {
+        !isCombining && combineJobs.contains { $0.phase.isTerminal }
+    }
+
+    /// Drop the finished Combine rows (Verified / Failed / Already
+    /// Combined); a row that never finished stays. One assignment, so the
+    /// window redraws once; one line through the log sink.
+    @discardableResult
+    func clearFinishedCombineJobs(isCombining: Bool) -> ClearedCombineJobs {
+        guard hasClearableCombineJobs(isCombining: isCombining) else { return ClearedCombineJobs() }
+        var cleared = ClearedCombineJobs()
+        var kept: [CombineJobStatus] = []
+        for job in combineJobs {
+            if job.phase.isTerminal {
+                cleared.removed += 1
+                if job.phase == .failed { cleared.failed += 1 }
+            } else {
+                kept.append(job)
+            }
+        }
+        combineJobs = kept
+        if let line = cleared.logLine { log(line) }
+        return cleared
+    }
 }
 
 // MARK: - CombineJobStatus
 
+/// What a Combine task holds for its pair, fixed at enqueue: the row's id
+/// (to report to) and the pair's WORK INPUTS. A task never reads an input
+/// back from its display row — the row can leave the list while the pair
+/// runs (review round 2 of GH #373). (For Rick: a small value captured by
+/// copy, like passing a struct by value into a std::thread.)
+struct CombineJobTicket: Sendable, Equatable {
+    let id: UUID
+    /// What verify compares the output's duration against.
+    let expectedDurationSeconds: Double
+    /// The technique asked for (a codec check may still upgrade it).
+    let technique: CombineJobStatus.CombineTechnique
+}
+
 struct CombineJobStatus: Identifiable {
     let id = UUID()
-    let pairIndex: Int
     let videoFilename: String
     let audioFilename: String
     /// Predicted at enqueue; replaced with the name actually published
@@ -612,6 +708,11 @@ struct CombineJobStatus: Identifiable {
     var progressFraction: Double = 0
     var isPaused: Bool = false
     var warningMessage: String?
+
+    /// This row's ticket, as enqueued (see `CombineJobTicket`).
+    var ticket: CombineJobTicket {
+        CombineJobTicket(id: id, expectedDurationSeconds: totalDurationSeconds, technique: technique)
+    }
 
     var estimatedBytes: Int64 { videoSizeBytes + audioSizeBytes }
     var bothOnline: Bool { videoOnline && audioOnline }
@@ -635,5 +736,8 @@ struct CombineJobStatus: Identifiable {
         case done = "Verified"
         case failed = "Failed"
         case skipped = "Already Combined"
+
+        /// The pair has its outcome; nothing more will be written to the row.
+        var isTerminal: Bool { self == .done || self == .failed || self == .skipped }
     }
 }
