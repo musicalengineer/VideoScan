@@ -40384,6 +40384,8 @@
         "AVSyncReportWordsTests"
       ],
       "tests": [
+        "aFilledInPolicyIsNotKeyedAsItsOldVersion",
+        "aNewerVersionIsRefused",
         "ambiguityAndSilence",
         "anyMissingKeyTakesItsDefault",
         "asymmetricBand",
@@ -40406,6 +40408,7 @@
         "motionGridCutImpulse",
         "motionGridGaps",
         "motionGridVFR",
+        "nullIsRefused",
         "onsetEnvelope",
         "onsetGainInvariant",
         "outlier",
@@ -40415,6 +40418,8 @@
         "sentences",
         "tooFewFraction",
         "tunedPolicy",
+        "unknownKeysAreTolerated",
+        "unusableValuesAreRefused",
         "windowCount",
         "wrongTypeIsRefused"
       ]
@@ -44385,7 +44390,7 @@
       ],
       "expected_floor": 4508,
       "name": "unit",
-      "package_expected_floor": 1429,
+      "package_expected_floor": 1434,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",

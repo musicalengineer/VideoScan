@@ -107,21 +107,46 @@ public struct AVSyncPolicy: Sendable, Equatable, Codable {
 
     /// Decoding by hand (GH #542): the synthesized decoder throws keyNotFound
     /// for a key the file does not have, so a policy saved before a field
-    /// existed would not load. Here a missing key keeps the default declared
-    /// above; a key that is present with the wrong type still throws. Encoding
-    /// stays synthesized. A NEW FIELD NEEDS A LINE HERE — AVSyncPolicyTests
-    /// (everyFieldRoundTrips, anyMissingKeyTakesItsDefault) is red without it.
+    /// existed would not load. The rules of this one door (review 2026-12-04):
+    ///   - a key the file does not have keeps the default declared above;
+    ///   - a key that is present must hold a usable number: the wrong type or
+    ///     `null` throws (never defaulted), and so does a value the analyzer
+    ///     cannot run with — see `unusable` (a zero grid would trap there);
+    ///   - a file from an OLDER version, once filled in with today's fields,
+    ///     IS today's version: `version` becomes `currentVersion`, so its
+    ///     identity is "v2" or "v2~values" — never "v1", the key of results
+    ///     judged before those fields existed;
+    ///   - a file from a NEWER version throws: its fields are not known here
+    ///     and this build's defaults must not be labelled with its number;
+    ///   - an unknown key is ignored.
+    /// Encoding stays synthesized. A NEW FIELD NEEDS A LINE HERE (and a row in
+    /// `unusable`) — AVSyncPolicyTests (everyFieldRoundTrips,
+    /// anyMissingKeyTakesItsDefault) is red without it. The alternative that
+    /// cannot drift — overlay the file on the encoded default and decode with
+    /// the synthesized decoder — needs a second type with the same 25 fields
+    /// (a type with its own init(from:) has no synthesized one), so the list
+    /// lives here once, under those two tests.
     ///
     /// (For Rick: ≈ a C++ deserialiser that starts from the default-constructed
-    /// struct and overwrites only the members the file names.)
+    /// struct, overwrites only the members the file names, then range-checks.)
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        func int(_ key: CodingKeys, _ fallback: Int) throws -> Int { try c.decodeIfPresent(Int.self, forKey: key) ?? fallback }
+        // `contains` then `decode`, not decodeIfPresent: that reads null as absent.
+        func int(_ key: CodingKeys, _ fallback: Int) throws -> Int {
+            c.contains(key) ? try c.decode(Int.self, forKey: key) : fallback
+        }
         func number(_ key: CodingKeys, _ fallback: Double) throws -> Double {
-            try c.decodeIfPresent(Double.self, forKey: key) ?? fallback
+            c.contains(key) ? try c.decode(Double.self, forKey: key) : fallback
+        }
+        func refuse(_ why: String) -> DecodingError {
+            .dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "AVSyncPolicy: " + why))
         }
         let d = AVSyncPolicy()
-        version = try int(.version, d.version)
+        let written = try int(.version, d.version)
+        guard written <= AVSyncPolicy.currentVersion else {
+            throw refuse("version \(written) is newer than this build's \(AVSyncPolicy.currentVersion)")
+        }
+        version = AVSyncPolicy.currentVersion
         earlyLimitMs = try number(.earlyLimitMs, d.earlyLimitMs)
         lateLimitMs = try number(.lateLimitMs, d.lateLimitMs)
         maxDriftMs = try number(.maxDriftMs, d.maxDriftMs)
@@ -146,6 +171,42 @@ public struct AVSyncPolicy: Sendable, Equatable, Codable {
         scatterAllowanceMs = try number(.scatterAllowanceMs, d.scatterAllowanceMs)
         maxScatterFraction = try number(.maxScatterFraction, d.maxScatterFraction)
         scatterSmallFileWindows = try int(.scatterSmallFileWindows, d.scatterSmallFileWindows)
+        if let why = unusable { throw refuse(why) }
+    }
+
+    /// Why the analyzer cannot run with these values, or nil. Checked where a
+    /// policy comes in from a file; the limits are arithmetic, not taste: a
+    /// length or a count below zero, a fraction outside 0…1, a number that is
+    /// not finite, a grid, window or hop of zero, a window shorter than one
+    /// grid step, or so many grid steps that the count does not fit an Int32
+    /// (AVSyncAnalyzer turns seconds ÷ grid into array lengths).
+    var unusable: String? {
+        let atLeastZero: [(String, Double)] = [
+            ("earlyLimitMs", earlyLimitMs), ("lateLimitMs", lateLimitMs), ("maxDriftMs", maxDriftMs),
+            ("minMeasuredWindows", Double(minMeasuredWindows)), ("soundSearchMs", soundSearchMs),
+            ("pictureSearchMs", pictureSearchMs), ("soundAmbiguitySearchMs", soundAmbiguitySearchMs),
+            ("minSoundActivity", minSoundActivity), ("minPictureActivity", minPictureActivity),
+            ("outlierSigmas", outlierSigmas), ("outlierFloorMs", outlierFloorMs),
+            ("maxWindowSpreadMs", maxWindowSpreadMs), ("jumpJitterFactor", jumpJitterFactor), ("minJumpMs", minJumpMs),
+            ("jumpHoldWindows", Double(jumpHoldWindows)), ("scatterAllowanceMs", scatterAllowanceMs),
+            ("scatterSmallFileWindows", Double(scatterSmallFileWindows))]
+        let fractions: [(String, Double)] = [
+            ("minMeasuredFraction", minMeasuredFraction), ("maxScatterFraction", maxScatterFraction),
+            ("minPeak", minPeak), ("maxSecondPeakRatio", maxSecondPeakRatio)]
+        let aboveZero: [(String, Double)] = [
+            ("gridSeconds", gridSeconds), ("windowSeconds", windowSeconds), ("hopSeconds", hopSeconds)]
+        // In grid steps (÷ 0 gives inf or nan, refused by the first line below).
+        let steps: [(String, Double)] = [
+            ("windowSeconds", windowSeconds / gridSeconds), ("hopSeconds", hopSeconds / gridSeconds),
+            ("soundSearchMs", soundSearchMs / 1_000 / gridSeconds), ("pictureSearchMs", pictureSearchMs / 1_000 / gridSeconds),
+            ("soundAmbiguitySearchMs", soundAmbiguitySearchMs / 1_000 / gridSeconds)]
+        if let bad = (atLeastZero + fractions + aboveZero).first(where: { !$0.1.isFinite }) { return "\(bad.0) is not a number" }
+        if let bad = atLeastZero.first(where: { $0.1 < 0 }) { return "\(bad.0) is below zero" }
+        if let bad = fractions.first(where: { $0.1 < 0 || $0.1 > 1 }) { return "\(bad.0) is not between 0 and 1" }
+        if let bad = aboveZero.first(where: { $0.1 <= 0 }) { return "\(bad.0) must be above zero" }
+        if windowSeconds < gridSeconds { return "windowSeconds is shorter than one grid step" }
+        if let bad = steps.first(where: { !($0.1 < Double(Int32.max)) }) { return "\(bad.0) is too many grid steps" }
+        return nil
     }
 
     /// The in-sync band (§4), inclusive.
