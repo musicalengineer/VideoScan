@@ -41563,6 +41563,24 @@
       "tests": [
         "picksChangeOnlyWhereIssuesSaySo"
       ]
+    },
+    {
+      "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/ProcessRunnerLineStreamTests.swift",
+      "stage": "regression",
+      "suites": [
+        "ProcessRunnerLineStreamTests"
+      ],
+      "tests": [
+        "aLineOfInvalidBytesIsDeliveredLossyNotDropped",
+        "aLineSplitInsideAMultibyteCharacterIsDelivered",
+        "aSplitCharacterOnStderrIsDelivered",
+        "everyTwoWaySplitDeliversTheSameLines",
+        "finishFlushesTheTailOnce",
+        "oneByteAtATimeDeliversTheSameLines",
+        "oneHundredThousandLinesInSevenByteReads",
+        "streamersAreIndependentAndAnAbsentHandlerBuffersNothing"
+      ]
     }
   ],
   "discovery": "Source declaration inventory; parameterized runtime counts may exceed declaration floors. New tests require explicit reviewed assignment.",
@@ -45772,7 +45790,7 @@
       ],
       "expected_floor": 1263,
       "name": "regression",
-      "package_expected_floor": 434,
+      "package_expected_floor": 442,
       "package_selectors": [
         "VideoScanCoreTests.GRDBCatalogRepositoryTests",
         "VideoScanCoreTests.GRDBCatalogRepositoryLedgerTests",
@@ -45842,7 +45860,8 @@
         "VideoScanCoreTests.HeldBackCuratedTests",
         "VideoScanCoreTests.CatalogAudioStatusMigrationTests",
         "VideoScanCoreTests.CatalogIssueRunsTests",
-        "VideoScanCoreTests.CatalogIssueRunsMigrationTests"
+        "VideoScanCoreTests.CatalogIssueRunsMigrationTests",
+        "VideoScanCoreTests.ProcessRunnerLineStreamTests"
       ],
       "requires_tools": [
         "/opt/homebrew/bin/ffmpeg",
