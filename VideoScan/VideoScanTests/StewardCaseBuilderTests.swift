@@ -108,7 +108,8 @@ struct StewardCaseBuilderLogicTests {
             inputs: inputs.map { ReclaimableInput(fullPath: $0.fullPath, sizeBytes: $0.sizeBytes, isExtraCopy: $0.isExtraCopy,
                                                   isKeeper: $0.isKeeper, groupID: $0.duplicateGroupID,
                                                   hasUsableDigest: $0.hasUsableDigest) },
-            volumeRoot: "/Volumes/SanDisk", mountedRoots: mounted, alsoCleanUpWorkingCopies: false)
+            volumeRoot: "/Volumes/SanDisk", mountedRoots: mounted, alsoCleanUpWorkingCopies: false,
+            workingCopyPolicy: .unconfigured)
         #expect(drive.id == "drive:/Volumes/SanDisk")
         #expect(drive.facts == StewardFacts(bytes: estimate.bytes, count: estimate.copies))
         #expect(drive.estimate?.copies == 2 && drive.estimate?.bytes == 5 * GB)
@@ -168,6 +169,53 @@ struct StewardCaseBuilderLogicTests {
                 == "Left alone — the copy to keep is on another drive, and that drive is retired.")
         let unknown = try #require(build(inputs, crossMode: true).cases.first { $0.kind == .reclaimGroup })
         #expect(unknown.actionableBytes == 0, "with no policy handed in, nothing on another drive counts as checked")
+    }
+
+    /// GH #263 item 2: the per-drive card counted EVERY working copy when
+    /// "Also clean up working copies" was on, whatever the Delete planner's
+    /// cross-drive rule said — a number (and a "Show these in the Catalog"
+    /// list) for copies the run would skip.
+    @Test func theDriveCardCountsOnlyWorkingCopiesThePlannerWouldTake() throws {
+        let g = UUID(), h = UUID()
+        let taken = extra("/Volumes/SanDisk/working.mov", g, bytes: 2 * GB)
+        let inputs = [keeper("/Volumes/LaCie/master.mov", g), taken,
+                      keeper("/Volumes/X9/master.mov", h), extra("/Volumes/SanDisk/other.mov", h, bytes: 5 * GB)]
+        // LaCie is listed first, SanDisk second; X9 is in no list and is no
+        // scan target the policy knows — the planner never trusts it.
+        let policy = DuplicateKeeperPolicy(precedence: ["LaCie", "SanDisk"], facts: [:])
+        let q = build(inputs, crossMode: true, policy: policy)
+        let drive = try #require(q.cases.first { $0.kind == .reclaimDrive })
+        #expect(q.cases.filter { $0.kind == .reclaimDrive }.count == 1)
+        #expect(drive.driveLabel == "SanDisk")
+        #expect(drive.estimate?.copies == 1 && drive.estimate?.bytes == 2 * GB,
+                "the card counted \(drive.estimate?.copies ?? -1) copies; the run would check 1 (the copy whose keeper is on X9 is skipped)")
+        #expect(drive.recordIDs == [taken.id], "Show these in the Catalog lists what the number counts")
+        #expect(drive.title == "SanDisk: \(ByteCountFormatter.string(fromByteCount: 2 * GB, countStyle: .file)) in 1 duplicate copy")
+
+        // The rule refuses every working copy: no drive card at all.
+        let retired = DuplicateKeeperPolicy(
+            precedence: ["LaCie", "X9", "SanDisk"],
+            facts: ["/Volumes/LaCie": .init(role: .unassigned, isReachable: true, isRetired: true),
+                    "/Volumes/X9": .init(role: .unassigned, isReachable: false, isRetired: false)])
+        #expect(build(inputs, crossMode: true, policy: retired).cases.contains { $0.kind == .reclaimDrive } == false,
+                "a retired and a disconnected keeper drive: the run would check nothing")
+        #expect(build(inputs, crossMode: true).cases.contains { $0.kind == .reclaimDrive } == false,
+                "with no policy handed in, no working copy is counted")
+    }
+
+    /// Review 12/04 (poisoned state): two keepers in one set. The calculator
+    /// and the Delete selection (`keepersByGroupID`) take the LAST; the
+    /// "Show these in the Catalog" list took the FIRST, so the card said one
+    /// copy and listed none.
+    @Test func theDriveCardsListMatchesItsCountWithTwoKeepers() throws {
+        let g = UUID()
+        let working = extra("/Volumes/SanDisk/working.mov", g)
+        let inputs = [keeper("/Volumes/X9/k1.mov", g), keeper("/Volumes/LaCie/k2.mov", g), working]
+        let q = build(inputs, crossMode: true, policy: DuplicateKeeperPolicy(precedence: ["LaCie", "SanDisk"], facts: [:]))
+        let drive = try #require(q.cases.first { $0.kind == .reclaimDrive }, "fixture: SanDisk has a drive card")
+        #expect(drive.estimate?.copies == 1)
+        #expect(drive.recordIDs == [working.id],
+                "the card says \(drive.estimate?.copies ?? -1) cop(ies); Show these in the Catalog lists \(drive.recordIDs.count)")
     }
 
     @Test func aSetWithNoKeeperOrOnlyReviewRowsProposesNothing() {

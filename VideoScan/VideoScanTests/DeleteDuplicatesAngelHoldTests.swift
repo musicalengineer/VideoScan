@@ -235,12 +235,13 @@ struct DeleteDuplicatesAngelHoldTests {
         let inputs = ReclaimableCalculator.project(model.records, leftAlone: { hold($0) != nil })
         #expect(inputs.map(\.isExtraCopy) == [false, true, false])
         let estimate = ReclaimableCalculator.compute(inputs: inputs, volumeRoot: volume, mountedRoots: [volume],
-                                                     alsoCleanUpWorkingCopies: false)
+                                                     alsoCleanUpWorkingCopies: false, workingCopyPolicy: .unconfigured)
         #expect(estimate.copies == 1 && estimate.bytes == 100, "the estimate counted the Angel's copy as reclaimable")
         #expect(model.volumesWithDeletableDuplicates().map(\.count) == [estimate.copies], "the card and the Delete step agree")
         // Without the rule (the old projection) it over-stated.
         #expect(ReclaimableCalculator.compute(inputs: ReclaimableCalculator.project(model.records), volumeRoot: volume,
-                                              mountedRoots: [volume], alsoCleanUpWorkingCopies: false).copies == 2)
+                                              mountedRoots: [volume], alsoCleanUpWorkingCopies: false,
+                                              workingCopyPolicy: .unconfigured).copies == 2)
     }
 
     /// NOT held (ruling 2026-10-03): the Angel merely LISTS the copy as a

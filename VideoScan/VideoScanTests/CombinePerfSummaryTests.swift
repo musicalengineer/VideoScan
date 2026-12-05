@@ -19,7 +19,6 @@ struct CombinePerfSummaryTests {
                      end: Date?,
                      phase: CombineJobStatus.CombinePhase) -> CombineJobStatus {
         var j = CombineJobStatus(
-            pairIndex: 0,
             videoFilename: "\(name).V.mxf",
             audioFilename: "\(name).A.mxf",
             outputFilename: "\(name)_combined.mov",
@@ -141,7 +140,6 @@ struct CombinePerfSummaryTests {
         let j = job("test", start: t0, end: t1, phase: .done)
         // Override outputPath to the real file we just wrote.
         let jobs = [CombineJobStatus(
-            pairIndex: j.pairIndex,
             videoFilename: j.videoFilename,
             audioFilename: j.audioFilename,
             outputFilename: j.outputFilename,

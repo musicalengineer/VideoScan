@@ -426,7 +426,6 @@ struct CodecCompatibilityBoundaryTests {
 
     @Test func combineJobStatusEstimatedBytesOverflow() {
         let job = CombineJobStatus(
-            pairIndex: 0,
             videoFilename: "v.mxf",
             audioFilename: "a.mxf",
             outputFilename: "out.mov",
@@ -445,7 +444,6 @@ struct CodecCompatibilityBoundaryTests {
 
     @Test func combineJobStatusZeroDuration() {
         let job = CombineJobStatus(
-            pairIndex: 0,
             videoFilename: "v.mxf",
             audioFilename: "a.mxf",
             outputFilename: "out.mov",
@@ -925,7 +923,7 @@ struct CombineJobStatusBoundaryTests {
 
     @Test func elapsedWithNoStartTime() {
         let job = CombineJobStatus(
-            pairIndex: 0, videoFilename: "v", audioFilename: "a",
+            videoFilename: "v", audioFilename: "a",
             outputFilename: "o", outputPath: "/tmp/o",
             videoSizeBytes: 0, audioSizeBytes: 0,
             totalDurationSeconds: 0, videoOnline: true, audioOnline: true
@@ -935,7 +933,7 @@ struct CombineJobStatusBoundaryTests {
 
     @Test func bothOnlineFalseWhenVideoOffline() {
         let job = CombineJobStatus(
-            pairIndex: 0, videoFilename: "v", audioFilename: "a",
+            videoFilename: "v", audioFilename: "a",
             outputFilename: "o", outputPath: "/tmp/o",
             videoSizeBytes: 100, audioSizeBytes: 100,
             totalDurationSeconds: 10, videoOnline: false, audioOnline: true
@@ -945,21 +943,11 @@ struct CombineJobStatusBoundaryTests {
 
     @Test func bothOnlineFalseWhenAudioOffline() {
         let job = CombineJobStatus(
-            pairIndex: 0, videoFilename: "v", audioFilename: "a",
+            videoFilename: "v", audioFilename: "a",
             outputFilename: "o", outputPath: "/tmp/o",
             videoSizeBytes: 100, audioSizeBytes: 100,
             totalDurationSeconds: 10, videoOnline: true, audioOnline: false
         )
         #expect(job.bothOnline == false)
-    }
-
-    @Test func pairIndexNegative() {
-        let job = CombineJobStatus(
-            pairIndex: -1, videoFilename: "v", audioFilename: "a",
-            outputFilename: "o", outputPath: "/tmp/o",
-            videoSizeBytes: 0, audioSizeBytes: 0,
-            totalDurationSeconds: 0, videoOnline: true, audioOnline: true
-        )
-        #expect(job.pairIndex == -1)
     }
 }

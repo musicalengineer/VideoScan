@@ -26,8 +26,9 @@ extension VideoScanModel {
     /// Probe a single URL and update the dashboard counters for one volume.
     /// Extracted from `runScanForTarget` / `runParallelScan` so the big scan
     /// methods stay below the SwiftLint function-body ceiling. Returns the
-    /// resulting Sendable `ProbeOutcome` — a `StreamType.ffprobeFailed`
-    /// placeholder when the task is cancelled. The VideoRecord is materialized
+    /// resulting Sendable `ProbeOutcome` — the cancelled sentinel
+    /// (`probeCancelled`, no counter touched) when the scan was stopped before
+    /// or during the probe. The VideoRecord is materialized
     /// later, at the main-actor drain points in the probe task groups.
     ///
     /// - Parameter useTimeout: true → `probeFileWithTimeoutOutcome` (per-target
@@ -53,10 +54,10 @@ extension VideoScanModel {
         scanGeneration: UInt64
     ) async -> ProbeOutcome {
         if Task.isCancelled {
-            var skip = ProbeOutcome()
-            skip.filename = url.lastPathComponent
-            skip.probe.streamTypeRaw = StreamType.ffprobeFailed.rawValue
-            return skip
+            // Stopped before the probe began: the full sentinel (path and
+            // extension included — the hand-built one here had neither, so the
+            // drain gated and audited it under an empty path), no tile.
+            return cancelledProbeOutcome(url: url)
         }
         await MainActor.run {
             if echoFilename {
@@ -85,6 +86,20 @@ extension VideoScanModel {
                 scanRootPath: root,
                 catalogedPaths: catalogedPaths
             )
+        }
+        // GH #435: the Stop interrupted this probe. The cancel ends the
+        // timeout race at once ("Timed out — exceeded 300s", which is false)
+        // and SIGTERMs ffprobe; neither is a verdict on the file. It leaves
+        // as the cancelled sentinel and passes NO counter below — a tile
+        // counts only what really happened (ScanTileTally.stopLeftUnjudged).
+        if ScanTileTally.stopLeftUnjudged(
+            scanCancelled: Task.isCancelled,
+            streamTypeRaw: outcome.probe.streamTypeRaw,
+            sniffRejected: outcome.sniffRejected,
+            stillBeingWritten: outcome.stillBeingWritten,
+            fileNotFound: outcome.fileNotFound,
+            notAccessible: outcome.probe.isPlayable == Self.notAccessibleVerdict) {
+            return cancelledProbeOutcome(url: url, interrupted: true, ffprobeRan: outcome.ffprobeRan)
         }
         await MainActor.run {
             // One rule for every counter in the Realtime Catalog Scan window
@@ -199,12 +214,15 @@ extension VideoScanModel {
     /// treatment). Pure: the words, not the accounting.
     ///   • still being written (bug 3, 2026-10-17) → "⏳ SKIPPED" — never a
     ///     FAILED row, never a step toward the unmount abort;
+    ///   • the scan was stopped before the file was judged (GH #435) → quiet:
+    ///     nothing failed; the appLog line at the drain point records it;
     ///   • file not found, or a failure the catalog would have admitted →
     ///     "⚠ FAILED" with the probe's note.
     nonisolated static func probeFailureLine(outcome: ProbeOutcome, notFound: Bool, catalogGated: Bool) -> String? {
         if outcome.stillBeingWritten {
             return "  ⏳ SKIPPED: \(outcome.filename) — \(ScanWriteInProgress.skipWords)"
         }
+        if outcome.probeCancelled { return nil }
         guard notFound || !catalogGated else { return nil }
         let detail = outcome.notes.isEmpty ? "no detail available" : outcome.notes
         return "  ⚠ FAILED: \(outcome.filename) — \(detail)"
@@ -222,6 +240,30 @@ extension VideoScanModel {
         audit: DiscoveryAuditCollector?
     ) async {
         target.filesScanned = completedCount
+        if rootIsNetwork { await ramDisk.unmount() }
+        // Cancelled is tested FIRST (GH #524). A scan stopped before the walk
+        // found its first file also has discoveredCount == 0; the empty-
+        // discovery branch below used to take it — checkpoint deleted, status
+        // .complete, lastScannedDate stamped, "No media files were found" in
+        // Update Catalog — for a scan that walked nothing. Pinned by
+        // ScanCancelBeforeFirstFileTests.
+        if Task.isCancelled {
+            target.status = .stopped
+            target.stopElapsedTimer()
+            // Drop the rescan snapshot so the map doesn't grow unbounded.
+            // Since the 2026-07-02 merge restructure, a cancelled scan
+            // loses NOTHING: existing records were never removed (the old
+            // wipe-at-start is gone) and the partial targetRecords buffer
+            // is simply discarded here. The checkpoint (if any) is
+            // deliberately KEPT: this branch commits nothing, so
+            // resumability must survive a user cancel (QA 2026-07-02;
+            // pinned by userCancelMidProbeLeavesCatalogAndCheckpointIntact).
+            discardPreservedFieldsSnapshot(of: target)
+            noteUpdateCatalogScanEnded(target: target, emptyDiscovery: false, cancelled: true)
+            appLog.write("Cancelled catalog scan of volume \(volName) at \(completedCount)/\(discoveredCount) file(s) — catalog unchanged")
+            updateGlobalScanState()
+            return
+        }
         if discoveredCount == 0 {
             log("  No video files found on \(volName).")
             // Discovery audit still runs for empty discovery — an unreadable
@@ -249,28 +291,9 @@ extension VideoScanModel {
             // checkpoint is consumed — e.g. a network scan's post-walk
             // checkpoint, or a resumed checkpoint with zero paths.
             ScanCheckpointStorage.delete(for: target.searchPath)
-            if rootIsNetwork { await ramDisk.unmount() }
             target.status = .complete
             target.lastScannedDate = Date()
             target.stopElapsedTimer()
-            updateGlobalScanState()
-            return
-        }
-        if rootIsNetwork { await ramDisk.unmount() }
-        if Task.isCancelled {
-            target.status = .stopped
-            target.stopElapsedTimer()
-            // Drop the rescan snapshot so the map doesn't grow unbounded.
-            // Since the 2026-07-02 merge restructure, a cancelled scan
-            // loses NOTHING: existing records were never removed (the old
-            // wipe-at-start is gone) and the partial targetRecords buffer
-            // is simply discarded here. The checkpoint (if any) is
-            // deliberately KEPT: this branch commits nothing, so
-            // resumability must survive a user cancel (QA 2026-07-02;
-            // pinned by userCancelMidProbeLeavesCatalogAndCheckpointIntact).
-            discardPreservedFieldsSnapshot(of: target)
-            noteUpdateCatalogScanEnded(target: target, emptyDiscovery: false, cancelled: true)
-            appLog.write("Cancelled catalog scan of volume \(volName) at \(completedCount)/\(discoveredCount) file(s) — catalog unchanged")
             updateGlobalScanState()
             return
         }
@@ -432,11 +455,11 @@ extension VideoScanModel {
 
         log(Self.discoveryAuditLines(audit, volName: volName, sidecarPath: sidecarPath).joined(separator: "\n"))
 
-        discoveryAuditLog.info("Discovery audit \(volName, privacy: .public): enumerated=\(audit.filesEnumerated) admitted=\(audit.filesAdmitted) cataloged=\(audit.filesCataloged) sniffRejected=\(audit.sniffRejected) probeRejected=\(audit.probeRejected) enumErrors=\(audit.directoryEnumerationErrors)")
+        discoveryAuditLog.info("Discovery audit \(volName, privacy: .public): enumerated=\(audit.filesEnumerated) admitted=\(audit.filesAdmitted) cataloged=\(audit.filesCataloged) sniffRejected=\(audit.sniffRejected) probeRejected=\(audit.probeRejected) goneBeforeProbeNoKnownExt=\(audit.goneBeforeProbeNoKnownExtension) notProbedNoKnownExt=\(audit.notProbedNoKnownExtension) enumErrors=\(audit.directoryEnumerationErrors)")
         if audit.directoryEnumerationErrors > 0 {
             discoveryAuditLog.warning("Discovery INCOMPLETE for \(volName, privacy: .public): \(audit.directoryEnumerationErrors) unreadable directories — scan finalized as not-complete (upsert, no prune)")
         }
-        appLog.write("Discovery audit (\(volName)): enumerated \(audit.filesEnumerated), admitted \(audit.filesAdmitted), cataloged \(audit.filesCataloged), sniff-rejected \(audit.sniffRejected), probe-rejected \(audit.probeRejected), editor cache dirs \(audit.skippedEditorCacheDirs), unreadable dirs \(audit.directoryEnumerationErrors), unreadable files \(audit.unreadableFiles)\(sidecarPath.map { "; sidecar: \($0)" } ?? "")")
+        appLog.write("Discovery audit (\(volName)): enumerated \(audit.filesEnumerated), admitted \(audit.filesAdmitted), cataloged \(audit.filesCataloged), sniff-rejected \(audit.sniffRejected), probe-rejected \(audit.probeRejected), gone before probe (no known extension) \(audit.goneBeforeProbeNoKnownExtension), not probed (no known extension) \(audit.notProbedNoKnownExtension), editor cache dirs \(audit.skippedEditorCacheDirs), unreadable dirs \(audit.directoryEnumerationErrors), unreadable files \(audit.unreadableFiles)\(sidecarPath.map { "; sidecar: \($0)" } ?? "")")
     }
 
     /// The discovery audit's console block, one line per class that has
@@ -451,6 +474,12 @@ extension VideoScanModel {
         }
         if audit.sniffRejected > 0 || audit.probeRejected > 0 {
             lines.append("  Not cataloged: \(audit.sniffRejected) no media signature (sniff) · \(audit.probeRejected) unidentified by ffprobe")
+        }
+        if audit.goneBeforeProbeNoKnownExtension > 0 {
+            lines.append("  \(audit.goneBeforeProbeNoKnownExtension) file(s) with no or an unrecognized extension were gone before they could be probed — not cataloged; the next scan looks again")
+        }
+        if audit.notProbedNoKnownExtension > 0 {
+            lines.append("  ⚠ \(audit.notProbedNoKnownExtension) file(s) with no or an unrecognized extension could not be probed (unreadable, or timed out before ffprobe ran) — not cataloged; the next scan looks again")
         }
         if audit.stillBeingWritten > 0 {
             lines.append("  ⏳ \(audit.stillBeingWritten) file(s) \(ScanWriteInProgress.skipWords) — not cataloged; the next scan looks again")

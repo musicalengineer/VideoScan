@@ -85,7 +85,7 @@ struct EraJobEnvironmentTests {
 
     /// Red on main 6f2934a8: "finished: 0 run · 0 skipped · 7 failed", seven
     /// clips tried, seven failure lines, the queue file removed as "finished".
-    @Test func theFirstUnitsFailingWithTheSameWorkerErrorStopTheJobAndSayItOnce() async throws {
+    @Test(.needsMediaTools) func theFirstUnitsFailingWithTheSameWorkerErrorStopTheJobAndSayItOnce() async throws {
         let n = 7
         let fixture = try await EraFixture.catalog((1...n).map { EraFixture.File(n: $0, path: "/synthetic/19\(70 + $0)/boom.mov") })
         defer { fixture.remove() }
@@ -114,7 +114,7 @@ struct EraJobEnvironmentTests {
 
     /// Confirms (green on main too): a failed unit writes nothing, so every
     /// one of the failed units is planned again by the next job.
-    @Test func unitsThatFailedAreAllPlannedAgain() async throws {
+    @Test(.needsMediaTools) func unitsThatFailedAreAllPlannedAgain() async throws {
         let fixture = try await EraFixture.catalog((1...3).map { EraFixture.File(n: $0, path: "/synthetic/19\(70 + $0)/boom.mov") })
         defer { fixture.remove() }
         let root = try EraFixture.stateRoot()

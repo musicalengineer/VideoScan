@@ -13,11 +13,18 @@
 // refreshed on catalog mutation (the VolumeDashboard pattern).
 //
 // What counts as a copy here: an `extraCopy` row on THIS volume whose
-// group's elected keeper is on this same volume (the Delete flow's default
-// scope), or — only when "Also clean up working copies" is ON — whose
-// keeper is on another drive (the forecast and the picker apply the
-// keeper-policy verdict on top of that; this card does not, so with the
-// toggle ON the copy count is an upper bound).
+// group's elected keeper is inside the path the card is drawn for (the
+// Delete flow's default scope, by its own predicate
+// `VideoScanModel.duplicateKeeperIsOnVolume` — a scan target can be a
+// folder of a drive, and a keeper elsewhere on that drive is not "here"), or — only when "Also clean up working copies" is ON — whose
+// keeper is on another drive AND the Delete planner's own cross-drive rule
+// would take it (GH #263 item 2): `DuplicateKeeperPolicy.crossVolumeVerdict`,
+// asked exactly as `duplicateDeletionSelection(onVolume:)` asks it — the
+// keeper's drive known, connected, not retired and ranked above this one.
+// Before that, every working copy was counted, so the Storage card and the
+// steward's per-drive card overstated what the run would check. The policy
+// is a Sendable value handed in by the caller (the model's
+// `duplicateKeeperPolicy()`); one verdict per keeper drive, memoised.
 //
 // "Verified copies elsewhere" for a row = other group members whose drive
 // is connected and that carry a usable stamp-bound fixity digest — the
@@ -140,6 +147,46 @@ struct ReclaimableEstimate: Sendable, Equatable {
     static let estimateNote = "Estimate from the catalog's duplicate groups — the Delete step shows the real forecast and the run proves every copy before it acts."
 }
 
+// MARK: - Which copies the Delete step would consider on one drive
+
+/// The Delete flow's scope for ONE drive's card: a copy whose keeper is
+/// inside the card's path (`VideoScanModel.duplicateKeeperIsOnVolume`, the
+/// one predicate the selection and the steward use), or — with "Also clean up working copies" on — a copy whose
+/// keeper's drive the planner's cross-drive rule accepts (GH #263 item 2).
+/// The verdict is asked as `duplicateDeletionSelection(onVolume:)` asks it
+/// and kept per keeper drive: every copy here shares "this drive", so the
+/// keeper's root is the whole key. A handful of drives — a few hundred bytes.
+/// (For Rick: a small functor with a std::unordered_map cache.)
+struct ReclaimableScope {
+    let scanRoot: String
+    let hereRoot: String
+    let alsoCleanUpWorkingCopies: Bool
+    let policy: DuplicateKeeperPolicy
+    private var verdicts: [String: Bool] = [:]
+
+    init(scanRoot: String, hereRoot: String, alsoCleanUpWorkingCopies: Bool, policy: DuplicateKeeperPolicy) {
+        self.scanRoot = scanRoot
+        self.hereRoot = hereRoot
+        self.alsoCleanUpWorkingCopies = alsoCleanUpWorkingCopies
+        self.policy = policy
+    }
+
+    mutating func takes(keeperRoot: String, keeperPath: String) -> Bool {
+        // The selection's own same-drive test: the keeper sits INSIDE the
+        // path the card is drawn for (a scan target can be a folder of a
+        // drive). A keeper elsewhere on the same drive is not "here": the
+        // run on this target leaves the copy, and so does the rule below
+        // (`.sameVolume` is not eligible).
+        if VideoScanModel.duplicateKeeperIsOnVolume(keeperPath: keeperPath, volumePath: scanRoot) { return true }
+        guard alsoCleanUpWorkingCopies else { return false }
+        if let known = verdicts[keeperRoot] { return known }
+        let taken = policy.crossVolumeVerdict(extraPath: scanRoot, volumeRoot: hereRoot,
+                                              keeperPath: keeperPath, keeperRoot: keeperRoot).isEligible
+        verdicts[keeperRoot] = taken
+        return taken
+    }
+}
+
 // MARK: - Calculator (pure)
 
 enum ReclaimableCalculator {
@@ -176,10 +223,16 @@ enum ReclaimableCalculator {
 
     /// `volumeRoot`: the drive the card describes (its scan target's
     /// search path, normalised). `mountedRoots`: the kernel mount table.
+    /// `workingCopyPolicy`: the Delete planner's keeper policy, consulted
+    /// only when `alsoCleanUpWorkingCopies` is on and a copy's keeper is on
+    /// another drive. No default on purpose: a caller that forgot it would
+    /// silently count no working copy at all (`.unconfigured` knows no
+    /// drive, and the rule never trusts a drive it knows nothing about).
     static func compute(inputs: [ReclaimableInput],
                         volumeRoot rawRoot: String,
                         mountedRoots: Set<String>,
                         alsoCleanUpWorkingCopies: Bool,
+                        workingCopyPolicy: DuplicateKeeperPolicy,
                         now: Date = Date()) -> ReclaimableEstimate {
         var out = ReclaimableEstimate()
         out.computedAt = now
@@ -197,13 +250,16 @@ enum ReclaimableCalculator {
 
         // Pass 1: group facts — keeper's drive, verified/online members,
         // offline members. Keyed by group id.
-        struct GroupAcc { var keeperRoot: String? ; var verifiedOnline = 0; var offline = 0 }
+        struct GroupAcc { var keeperRoot: String?; var keeperPath: String?; var verifiedOnline = 0; var offline = 0 }
         var groups: [UUID: GroupAcc] = [:]
         for r in inputs {
             guard let g = r.groupID else { continue }
             var acc = groups[g] ?? GroupAcc()
             let isOnline = online(r.fullPath)
-            if r.isKeeper { acc.keeperRoot = volumeRoot(of: r.fullPath, scanRoot: root) }
+            if r.isKeeper {
+                acc.keeperRoot = volumeRoot(of: r.fullPath, scanRoot: root)
+                acc.keeperPath = r.fullPath
+            }
             if !isOnline { acc.offline += 1 }
             else if r.hasUsableDigest { acc.verifiedOnline += 1 }
             groups[g] = acc
@@ -211,6 +267,8 @@ enum ReclaimableCalculator {
 
         // Pass 2: this volume's rows.
         var floor = Int.max
+        var scope = ReclaimableScope(scanRoot: root, hereRoot: hereRoot,
+                                alsoCleanUpWorkingCopies: alsoCleanUpWorkingCopies, policy: workingCopyPolicy)
         for r in inputs where VolumeDashboardCalculator.isUnder(r.fullPath, root: root) {
             out.volumeFiles += 1
             if let d = r.dupAnalyzedAt {
@@ -218,9 +276,9 @@ enum ReclaimableCalculator {
             } else {
                 out.neverChecked += 1
             }
-            guard r.isExtraCopy, let g = r.groupID, let acc = groups[g], let keeperRoot = acc.keeperRoot else { continue }
-            let sameDrive = keeperRoot == hereRoot
-            guard sameDrive || alsoCleanUpWorkingCopies else { continue }
+            guard r.isExtraCopy, let g = r.groupID, let acc = groups[g],
+                  let keeperRoot = acc.keeperRoot, let keeperPath = acc.keeperPath else { continue }
+            guard scope.takes(keeperRoot: keeperRoot, keeperPath: keeperPath) else { continue }
             out.copies += 1
             out.bytes += max(0, r.sizeBytes)
             // Verified copies ELSEWHERE: the group's verified online members

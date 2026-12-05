@@ -142,6 +142,11 @@ struct CatalogContent: View {
     /// is current. (A class in @State ≈ a shared_ptr member SwiftUI keeps
     /// alive for the view's lifetime.)
     @State private var audioChecker = PlaybackAudioChecker()
+    /// A viewer's stream the master is still preparing (GH #452): the wait
+    /// has a ticket and a row, and every teardown below cancels it, so a
+    /// late "ready" for a row that was stopped or left never starts a
+    /// player (PreviewStreamStart.swift).
+    @State private var streamStart = PreviewStreamStart()
 
     /// "Preview follows selection" mode (live-preview, 2026-07-28).
     /// Spacebar (when the table owns focus) toggles it; while armed, an
@@ -348,12 +353,14 @@ struct CatalogContent: View {
         case .none:
             break
         case .stop:
+            streamStart.cancel()
             player?.pause()
             player = nil
             isPlaying = false
             model.stopFilmstrip()
         case .start(let path):
             // Tear down any AVPlayer, then hand the row to the filmstrip.
+            streamStart.cancel()
             player?.pause()
             player = nil
             isPlaying = false
@@ -795,6 +802,9 @@ struct CatalogContent: View {
             // the files, which can change this selection; grabbing focus
             // here pulled the keyboard out of the volumes table. A click on
             // a row focuses its own table natively.
+            // A stream still being prepared for the row just left is
+            // dropped whether or not anything is playing yet (GH #452).
+            streamStart.cancel()
             if isPlaying {
                 player?.pause()
                 player = nil
@@ -824,6 +834,9 @@ struct CatalogContent: View {
         // (The files table's default focus is declared on CatalogView's
         // rootSplit, the common ancestor of both panes.)
         .onDisappear {
+            // The pane is leaving the screen: a stream still being prepared
+            // must not start a player nobody can see (GH #452).
+            streamStart.cancel()
             removeSpaceKeyMonitor()
             // The folder join is kept warm only while this pane is on
             // screen with the option on (FootageFoldersSnapshot.swift).
@@ -1536,6 +1549,7 @@ struct CatalogContent: View {
             if ViewerModeCenter.shared.isViewer {
                 playFromMaster(rec)
             } else {
+                streamStart.cancel()
                 let url = URL(fileURLWithPath: rec.fullPath)
                 player = AVPlayer(url: url)
                 isPlaying = true
@@ -1548,6 +1562,8 @@ struct CatalogContent: View {
     /// Remote viewer (Phase 1): the file is on the master — play its stream
     /// (or a mapped mount) instead of the master path.
     private func playFromMaster(_ rec: VideoRecord) {
+        // Whatever this click resolves to replaces a start still waiting.
+        streamStart.cancel()
         let resolver = MediaStreamResolver.current(designation: model.masterArchive)
         switch resolver.resolve(rec) {
         case .local(let url):
@@ -1562,15 +1578,23 @@ struct CatalogContent: View {
                 player?.play()
                 _ = audioChecker.playerStarted()
             } else {
+                // The master makes an access copy first (seconds to
+                // minutes). The wait carries a ticket and this row's id:
+                // a Stop or a row change during it drops the late start
+                // (GH #452; PreviewStreamStart.swift).
                 let status = resolver.statusURL(recordID: rec.id)
-                Task { @MainActor in
-                    if await MediaStreamClient().prepare(streamURL: url, statusURL: status) == .ready {
+                let name = rec.filename
+                streamStart.begin(
+                    rowID: rec.id,
+                    prepare: { await MediaStreamClient().prepare(streamURL: url, statusURL: status) },
+                    isCurrentRow: { selectedRecord?.id == $0 },
+                    start: {
                         player = AVPlayer(url: url)
                         isPlaying = true
                         player?.play()
                         _ = audioChecker.playerStarted()
-                    }
-                }
+                    },
+                    notReady: { appLog.write(PreviewStreamStartWords.notStarted(filename: name, result: $0)) })
             }
         case .masterOffline:
             appLog.write("Viewer: preview of \(rec.filename) refused — master offline, volume not mounted")
@@ -1583,6 +1607,7 @@ struct CatalogContent: View {
     /// Stop also EXITS preview-follows-selection mode (live preview,
     /// 2026-07-28) — Space and Stop are the two symmetric off-switches.
     private func stopPreview() {
+        streamStart.cancel()
         player?.pause()
         player = nil
         isPlaying = false

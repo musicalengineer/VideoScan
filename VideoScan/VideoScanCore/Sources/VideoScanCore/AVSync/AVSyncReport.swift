@@ -123,6 +123,10 @@ public enum AVSyncVerdict: Codable, Sendable, Equatable {
     case inSync(withinMs: Double, measured: Int, total: Int, notMeasured: [AVSyncReasonCount], setAside: Int,
                 scatter: AVSyncScatter? = nil)
     case offset(shiftMs: Double)
+    /// The fitted line at the first and last kept windows' centres, each
+    /// clamped to the range the kept windows read; `overSeconds` between
+    /// those centres (GH #541: not the line carried on to the ends of the
+    /// file). A fit, not a reading: no single window need have read either.
     case drift(fromMs: Double, toMs: Double, overSeconds: Double)
     /// The shift steps from one level to another (both s, ms).
     case jump(fromMs: Double, toMs: Double, atSeconds: Double)
@@ -177,7 +181,11 @@ public struct AVSyncReport: Codable, Sendable, Equatable {
     /// Bump when the measurement itself (signals, correlation, rules)
     /// changes in a way that could change a verdict.
     /// 2 (2026-11-28, GH #539): in sync judges the agreed level, not the worst window.
-    public static let currentAnalyzerVersion = 2
+    /// 3 (2026-12-04, GH #540): too many windows set aside beyond the band is never in sync.
+    /// 4 (2026-12-04, GH #541): a drift quotes the fitted line at the first and last kept
+    /// windows' centres, clamped to the readings — not at the ends of the file.
+    /// 5 (2026-12-04, #540 review): scatter and set-aside windows beyond the band share one bound.
+    public static let currentAnalyzerVersion = 5
 
     public var analyzerVersion: Int
     public var policyIdentity: String

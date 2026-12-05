@@ -918,38 +918,78 @@ public enum ProcessRunner {
         }
     }
 
-    private final class LineStreamer: @unchecked Sendable {
+    /// Turns a pipe's reads into whole lines for `stdoutLine:` / `stderrLine:`.
+    ///
+    /// A pipe read ends wherever the kernel's buffer did — also in the middle
+    /// of a multibyte UTF-8 character. So the BYTES are buffered and cut at
+    /// `\n` (0x0A, which is never part of a multibyte sequence), and only a
+    /// complete line is decoded; the bytes after the last newline wait for the
+    /// next read. GH #261: this used to decode each read on its own and drop
+    /// the whole read — every line in it — when it ended mid-character.
+    /// (C++: a `std::string` byte buffer you `find('\n')` in, not a decoder
+    /// you feed arbitrary fragments.)
+    ///
+    /// A line that is not UTF-8 at all (a Latin-1 file name echoed by a tool)
+    /// is delivered with U+FFFD in place of the bad bytes, never dropped: the
+    /// caller is shown what the child wrote, and its neighbours are unaffected.
+    ///
+    /// Memory: `pending` holds only the bytes since the last newline, so its
+    /// worst case is the longest run the child writes without one (ffmpeg and
+    /// ffprobe lines are < 1 KB; a child that never writes a newline grows it
+    /// without bound, as the String buffer before it did). The decoded lines
+    /// of one read live for that one call (a read is at most the pipe buffer,
+    /// 64 KiB). Nothing is kept when there is no handler.
+    /// Internal, not private, for ProcessRunnerLineStreamTests.
+    final class LineStreamer: @unchecked Sendable {
+        private static let newline: UInt8 = 0x0A
+        private static let byteOrderMark: [UInt8] = [0xEF, 0xBB, 0xBF]
         private let lock = NSLock()
         private let lineHandler: (@Sendable (String) -> Void)?
-        private var pending = ""
+        private var pending = Data()
+        /// Bytes held for a line whose newline has not arrived (tests).
+        var pendingByteCount: Int { lock.lock(); defer { lock.unlock() }; return pending.count }
 
         init(lineHandler: (@Sendable (String) -> Void)?) {
             self.lineHandler = lineHandler
         }
 
         func append(_ data: Data) {
-            guard let lineHandler,
-                  let text = String(data: data, encoding: .utf8) else { return }
+            guard let lineHandler, !data.isEmpty else { return }
             lock.lock()
-            pending += text
-            let parts = pending.components(separatedBy: "\n")
-            pending = parts.last ?? ""
-            let complete = parts.dropLast()
+            // Only the new bytes can hold a newline: `pending` never does.
+            guard let lastInChunk = data.lastIndex(of: Self.newline) else {
+                pending.append(data)
+                lock.unlock()
+                return
+            }
+            var whole = pending
+            whole.append(data[data.startIndex..<lastInChunk])
+            pending = Data(data[data.index(after: lastInChunk)...])     // a fresh, zero-based buffer
             lock.unlock()
 
-            for line in complete {
-                let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty { lineHandler(trimmed) }
+            for line in whole.split(separator: Self.newline) {
+                Self.deliver(line, to: lineHandler)
             }
         }
 
         func finish() {
             guard let lineHandler else { return }
             lock.lock()
-            let tail = pending.trimmingCharacters(in: .whitespacesAndNewlines)
-            pending = ""
+            let tail = pending
+            pending = Data()
             lock.unlock()
-            if !tail.isEmpty { lineHandler(tail) }
+            Self.deliver(tail, to: lineHandler)
+        }
+
+        /// One line's bytes → text (lossy: U+FFFD for bytes that are not UTF-8), trimmed; blank lines are not delivered.
+        /// A leading byte-order mark (EF BB BF) is not text: `String(data:encoding:)`, which this replaced, swallowed
+        /// it, and a caller's `hasPrefix("out_time_us=")` must still match (review 2026-12-04). Inside a line it is kept.
+        private static func deliver(_ bytes: Data, to lineHandler: @Sendable (String) -> Void) {
+            let text = bytes.starts(with: byteOrderMark) ? bytes.dropFirst(byteOrderMark.count) : bytes
+            // Lossy on purpose: the failable initializer is what dropped lines (GH #261).
+            // swiftlint:disable:next optional_data_string_conversion
+            let trimmed = String(decoding: text, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { lineHandler(trimmed) }
         }
     }
 

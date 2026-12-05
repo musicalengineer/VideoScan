@@ -284,9 +284,10 @@ struct MediaFileOperationsWindow: View {
             .vsGlassButtonStyle()
         }
 
-        if center.jobs.contains(where: { !$0.state.isActive }) {
+        // Finished Combine rows count too (GH #373): Combine keeps its own queue.
+        if center.offersClearFinished(combine: dashboard, isCombining: model.isCombining) {
             Button("Clear Finished") {
-                center.clearFinished()
+                center.clearFinished(combine: dashboard, isCombining: model.isCombining)
             }
             .vsGlassButtonStyle()
         }

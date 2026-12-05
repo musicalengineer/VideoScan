@@ -222,10 +222,28 @@ enum ArchivistConversationCommand: Equatable, Sendable {
         // questions ("how do i change donna's bio") are classified BEFORE
         // this by ArchivistCapabilityQuestion, so only genuine how-to reaches
         // here.
+        //
+        // GH #397: the closed vocabulary judges the words AFTER the lead.
+        // It used to judge every word, the lead's own "how" included, and
+        // "how" is not in it — so only the bare lead ever matched and "how
+        // do i ask things" went to the translator. The second-person lead
+        // keeps the bare-lead rule: what follows "how do you" belongs to
+        // other lanes ("how do you know this" is a provenance follow-up,
+        // answered after this step; "how do you say Latta" a pronunciation
+        // ask; "how do you do" a greeting).
+        //
+        // The closed vocabulary alone is not enough (review 2026-12-04): its
+        // words also spell questions that later lanes own — "how can i find
+        // out anything about this" is the record lane's (the selected
+        // video), "how do we know this" a follow-up on the last answer. So
+        // the remainder must also carry a positive anchor (`isAboutUsingHallie`).
+        // The same shape as the what-branch below (vocabulary + anchor words).
+        // (`dropFirst(n)` ≈ a std::span starting n elements in — no copy.)
         for lead in howToLeads where phrase == lead || phrase.hasPrefix(lead + " ") {
-            if phrase == lead || words.allSatisfy({ helpVocabulary.contains($0) }) {
-                return .help()
-            }
+            if phrase == lead { return .help() }
+            guard !secondPersonHowToLeads.contains(lead) else { continue }
+            let rest = words.dropFirst(lead.split(separator: " ").count)
+            if isAboutUsingHallie(rest), rest.allSatisfy({ helpVocabulary.contains($0) }) { return .help() }
         }
         // "what can you do", "what can i ask you about", "what do you know
         // how to do", "what kinds of things can i ask" — any what-can/what-do
@@ -520,6 +538,32 @@ enum ArchivistConversationCommand: Equatable, Sendable {
         "how should i", "how do you", "how to",
     ]
 
+    /// Leads that ask about Hallie in the second person; see `howToHelp`.
+    private static let secondPersonHowToLeads: Set<String> = ["how do you"]
+
+    /// The positive anchor of a how-to about Hallie herself, judged on the
+    /// words after the lead (see `howToHelp`). Either it is about ASKING
+    /// her ("how do i ask a question"), or it asks WHAT she can do or what
+    /// to say to her ("how do i find out what you can do", "how do we find
+    /// out what Hallie can do" — her name is already stripped, leaving
+    /// "what can do" — "how do i know what to say"). Review round 2,
+    /// 2026-12-04: "ask" alone lost the second kind.
+    ///
+    /// Neither anchor is in the questions other lanes own that share this
+    /// vocabulary: "how can i find out anything about this" (the record
+    /// lane) and "how do we know this" (a follow-up) have no "ask" and no
+    /// "what". "how do i ask all about this" DOES show the help card
+    /// although the record lane would claim it too: the person is asking
+    /// how to ask, and the card's worked examples answer that; the record's
+    /// dossier answers a question they have not asked yet.
+    private static func isAboutUsingHallie(_ rest: ArraySlice<String>) -> Bool {
+        if rest.contains("ask") { return true }
+        return rest.contains("what") && rest.contains(where: { whatAnchorCompanions.contains($0) })
+    }
+
+    /// With "what", the words that make it a question about using Hallie.
+    private static let whatAnchorCompanions: Set<String> = ["you", "can", "to"]
+
     private static let helpVocabulary: Set<String> = [
         "what", "can", "could", "do", "does", "should", "you", "i", "we", "ask",
         "hallie", "know", "help", "questions", "question", "things", "thing",
@@ -528,6 +572,11 @@ enum ArchivistConversationCommand: Equatable, Sendable {
         "stuff", "all", "anything", "else", "here", "this", "tell", "find",
         "out", "exactly", "actually", "even", "answer", "handle", "understand",
         "good", "at", "your", "job", "purpose",
+        // Review round 2 (GH #397): "how do i ask a question", "… ask you
+        // something", "… ask the right questions". Articles and these two
+        // words only; all four were already phrase-table words, so the
+        // typo normalizer's vocabulary gains nothing but "an".
+        "a", "an", "something", "right",
     ]
 
     private static let resetPhrases: Set<String> = [

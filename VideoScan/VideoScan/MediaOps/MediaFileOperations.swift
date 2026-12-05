@@ -1186,6 +1186,21 @@ final class MediaFileOperationsCenter: ObservableObject {
         fileOpsLog.info("cleared \(removed.count) finished operation(s)")
     }
 
+    /// Whether the window shows "Clear Finished": a finished job here, or a
+    /// finished Combine row (GH #373 — Combine still keeps its own queue in
+    /// `DashboardState`, so the button has to ask both lists).
+    func offersClearFinished(combine dashboard: DashboardState, isCombining: Bool) -> Bool {
+        jobs.contains { !$0.state.isActive } || dashboard.hasClearableCombineJobs(isCombining: isCombining)
+    }
+
+    /// The "Clear Finished" button: every non-active job AND the finished
+    /// Combine rows (GH #373). A running Combine batch is left whole — see
+    /// `DashboardState.clearFinishedCombineJobs`.
+    func clearFinished(combine dashboard: DashboardState, isCombining: Bool) {
+        clearFinished()
+        dashboard.clearFinishedCombineJobs(isCombining: isCombining)   // logs its own line (dashboard.log)
+    }
+
     /// Remove specific jobs from the list regardless of state, releasing
     /// their subscriptions/bookkeeping (OUTCOME line written first if the
     /// job is terminal and unlogged). Used by the vanish-on-cancel path
