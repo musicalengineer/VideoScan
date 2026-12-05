@@ -219,8 +219,20 @@ struct SQLiteLaunchRead: Sendable {
 
 /// Waits, at launch only, for async store work from the synchronous model
 /// init. The work runs on the cooperative pool and never touches the main
-/// actor, so blocking the main thread for it cannot deadlock.
-/// (For Rick: a future.get() — a semaphore the worker signals.)
+/// actor, so blocking the MAIN THREAD for it cannot deadlock. That holds for
+/// a main-thread caller only: called from a task on the cooperative pool,
+/// `run` parks one of the pool's few threads (one per core) while its work
+/// needs another — enough such callers at once and nothing is left to run
+/// the work. Do not call it from pool tasks in bulk.
+/// (For Rick: a future.get() — a semaphore the worker signals; safe from the
+/// UI thread, a thread-pool starvation risk from inside the pool.)
+///
+/// GH #431: the work is started at the waiter's priority (`workPriority`),
+/// not the Default an unprioritised detached task gets. The wait itself —
+/// the semaphore — stays: the model's `init` is synchronous and returns the
+/// records, so taking the wait away means making the launch asynchronous,
+/// which changes what the first frame sees and the order the launch runs
+/// in. That is a design change, not a priority fix.
 enum CatalogLaunchWait {
 
     private final class Box<T: Sendable>: @unchecked Sendable {
@@ -232,10 +244,32 @@ enum CatalogLaunchWait {
         }
     }
 
+    /// The priority the waited-for work runs at (GH #431). A semaphore has
+    /// no owner, so the kernel cannot lend the blocked waiter's priority to
+    /// the worker; the worker is therefore STARTED at the waiter's priority.
+    /// The waiter's priority is the higher of its thread's QoS (the main
+    /// thread is user-interactive whatever task it happens to be running)
+    /// and its task's priority. Two bounds:
+    ///   * never below `.medium`, what an unprioritised detached task got
+    ///     before — this change only ever raises the work;
+    ///   * never above `.userInitiated`, the highest priority `TaskPriority`
+    ///     names. A user-interactive waiter is therefore still one class
+    ///     above its worker; Xcode's Thread Performance Checker, which
+    ///     flagged the Default worker, does not flag this one (seen in the
+    ///     test host, 2026-12-04).
+    /// (For Rick: with no priority inheritance on the wait, the worker thread
+    /// is created at the waiter's priority instead — a fixed ceiling.)
+    static func workPriority(threadQoS: qos_class_t, taskPriority: TaskPriority) -> TaskPriority {
+        let thread = TaskPriority(rawValue: UInt8(truncatingIfNeeded: threadQoS.rawValue))
+        return min(max(thread, taskPriority, .medium), .userInitiated)
+    }
+
     static func run<T: Sendable>(_ work: @escaping @Sendable () async -> T) -> T {
         let box = Box<T>()
         let done = DispatchSemaphore(value: 0)
-        Task.detached {
+        // Read HERE, on the waiter's thread, before the task exists.
+        let priority = workPriority(threadQoS: qos_class_self(), taskPriority: Task.currentPriority)
+        Task.detached(priority: priority) {
             box.value = await work()
             done.signal()
         }

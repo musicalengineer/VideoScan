@@ -28,9 +28,10 @@
 // `crossVolumeVerdict` exactly as `volumesWithDeletableDuplicates` asks it:
 // the keeper's drive known, connected, not retired and ranked above the
 // copy's). A set the flow would not touch today still gets a card, with the
-// action off and the reason in words. (The per-DRIVE card's numbers are
-// still ReclaimableCalculator's, which counts every working copy in that
-// mode — the Storage tab's arithmetic, not changed here.)
+// action off and the reason in words. The per-DRIVE card's numbers are
+// ReclaimableCalculator's — the Storage tab's arithmetic — which asks the
+// same rule with the same policy (GH #263 item 2); "Show these in the
+// Catalog" lists the copies behind that number by the same rule.
 //
 // JUNK CLUSTERS. A record counts when its junk score is at or above
 // `junkThreshold` (the score Triage's Analyze calls Suspected Junk, and
@@ -334,7 +335,8 @@ enum StewardCaseBuilder {
 
         let reclaim = reclaimDriveCases(inputs: inputs, roots: roots, groups: dupGroups,
                                         drives: drivesWithReclaimable, mountedRoots: mountedRoots,
-                                        alsoCleanUpWorkingCopies: alsoCleanUpWorkingCopies, skipped: skipped)
+                                        alsoCleanUpWorkingCopies: alsoCleanUpWorkingCopies,
+                                        workingCopyPolicy: workingCopyPolicy, skipped: skipped)
             + reclaimGroupCases(inputs: inputs, roots: roots, groups: dupGroups, online: online,
                                 alsoCleanUpWorkingCopies: alsoCleanUpWorkingCopies,
                                 workingCopyPolicy: workingCopyPolicy, skipped: skipped)
@@ -383,18 +385,25 @@ enum StewardCaseBuilder {
     static func reclaimDriveCases(inputs: [StewardInput], roots: [String], groups: [UUID: [Int]],
                                   drives: Set<String>, mountedRoots: Set<String>,
                                   alsoCleanUpWorkingCopies: Bool,
+                                  workingCopyPolicy: DuplicateKeeperPolicy = .unconfigured,
                                   skipped: [String: StewardFacts] = [:]) -> [StewardCase] {
         guard !drives.isEmpty else { return [] }
         // The copies behind each drive's number, for "Show these in the
-        // Catalog": the calculator's rule again (keeper on this drive, or
-        // any drive when working copies are cleaned too).
+        // Catalog": the calculator's rule again (keeper on this drive, or —
+        // when working copies are cleaned too — a keeper on a drive the
+        // planner's cross-drive rule accepts; GH #263 item 2).
         var idsByDrive: [String: [UUID]] = [:]
+        var rule = WorkingCopyRule(policy: workingCopyPolicy)
         for members in groups.values {
-            guard let keeper = members.first(where: { inputs[$0].isKeeper }) else { continue }
-            for i in members where inputs[i].isExtraCopy && !inputs[i].protection.isProtected
-                && (VideoScanModel.duplicateKeeperIsOnVolume(keeperPath: inputs[keeper].fullPath, volumePath: roots[i])
-                    || alsoCleanUpWorkingCopies) {
-                if idsByDrive[roots[i], default: []].count < maxIDsPerCase {
+            // A set with two keepers (poisoned state): the LAST one, as the
+            // calculator below and the Delete selection (`keepersByGroupID`)
+            // take it — so the list is the copies the number counts.
+            guard let keeper = members.last(where: { inputs[$0].isKeeper }) else { continue }
+            for i in members where inputs[i].isExtraCopy && !inputs[i].protection.isProtected {
+                let taken = VideoScanModel.duplicateKeeperIsOnVolume(keeperPath: inputs[keeper].fullPath, volumePath: roots[i])
+                    || rule.verdict(copyRoot: roots[i], keeperRoot: roots[keeper], keeperPath: inputs[keeper].fullPath,
+                                    modeOn: alsoCleanUpWorkingCopies)?.isEligible == true
+                if taken, idsByDrive[roots[i], default: []].count < maxIDsPerCase {
                     idsByDrive[roots[i], default: []].append(inputs[i].id)
                 }
             }
@@ -411,6 +420,7 @@ enum StewardCaseBuilder {
             // identical queues compare unequal (the snapshot's gate).
             let e = ReclaimableCalculator.compute(inputs: rows, volumeRoot: root, mountedRoots: mountedRoots,
                                                   alsoCleanUpWorkingCopies: alsoCleanUpWorkingCopies,
+                                                  workingCopyPolicy: workingCopyPolicy,
                                                   now: Date(timeIntervalSince1970: 0))
             guard e.copies > 0 else { continue }
             let label = driveLabel(root)
