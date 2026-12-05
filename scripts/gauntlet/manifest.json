@@ -680,6 +680,7 @@
         "EraJobFailFastTests"
       ],
       "tests": [
+        "aMacWithNoFFmpegIsSaidInWordsAndTheFixtureStillBuilds",
         "aPerFileFailureBreaksTheSystemicRunEvenWithTheSameWords",
         "aSuccessOrDifferentWordsStartTheCountOver",
         "failuresTheJobCallsPerFileNeverStopIt",
@@ -687,6 +688,7 @@
         "fiveIdenticalSystemicFailuresStopTheJobAndTheOutcomeNamesThem",
         "noFFmpegIsRefusedAtStartInWordsNeverOncePerFile",
         "theFailureStreakIsAPureValue",
+        "theFixturesWorkerFindsFFmpegUnderLaunchdsPATH",
         "timeoutsAndWorkerDeathsArePerFileEverythingElseIsSystemic"
       ]
     },
@@ -45790,7 +45792,7 @@
       ],
       "expected_floor": 1263,
       "name": "regression",
-      "package_expected_floor": 442,
+      "package_expected_floor": 444,
       "package_selectors": [
         "VideoScanCoreTests.GRDBCatalogRepositoryTests",
         "VideoScanCoreTests.GRDBCatalogRepositoryLedgerTests",
