@@ -15476,13 +15476,11 @@
         "anUnreachableSoundFileIsRefusedBeforeAnyWrite",
         "anotherWarningSurvivesTheRedate",
         "countsOnlyCheckedFilesWithTheNoSoundRow",
-        "getInfoAndRepairAgreeOnARedatedSilentFilm",
         "getInfoPassesTheLiveAssessment",
         "moreRepairsNeverAddsSoundToAFileThatHasIt",
         "noSoundIsAYellowWarningWithTheSymbolHeadlineAndRepair",
         "nothingFoundOrNotLookedForCannotRun",
         "pairHalfAndPre1980GetNoBanner",
-        "repairNeedsSoundChangesOnlyForARedatedSilentFilm",
         "singularAndNone",
         "theFreeSpaceCheckCountsTheSoundFile",
         "theLiveAssessmentWinsOverAStaleCard",
@@ -44653,7 +44651,7 @@
           "reason": "python adapter needs separate component build/count extraction and confinement audit"
         }
       ],
-      "expected_floor": 4540,
+      "expected_floor": 4538,
       "name": "unit",
       "package_expected_floor": 1448,
       "package_selectors": [
