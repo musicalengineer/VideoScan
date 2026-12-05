@@ -222,6 +222,30 @@ extension VideoScanModel {
         audit: DiscoveryAuditCollector?
     ) async {
         target.filesScanned = completedCount
+        if rootIsNetwork { await ramDisk.unmount() }
+        // Cancelled is tested FIRST (GH #524). A scan stopped before the walk
+        // found its first file also has discoveredCount == 0; the empty-
+        // discovery branch below used to take it — checkpoint deleted, status
+        // .complete, lastScannedDate stamped, "No media files were found" in
+        // Update Catalog — for a scan that walked nothing. Pinned by
+        // ScanCancelBeforeFirstFileTests.
+        if Task.isCancelled {
+            target.status = .stopped
+            target.stopElapsedTimer()
+            // Drop the rescan snapshot so the map doesn't grow unbounded.
+            // Since the 2026-07-02 merge restructure, a cancelled scan
+            // loses NOTHING: existing records were never removed (the old
+            // wipe-at-start is gone) and the partial targetRecords buffer
+            // is simply discarded here. The checkpoint (if any) is
+            // deliberately KEPT: this branch commits nothing, so
+            // resumability must survive a user cancel (QA 2026-07-02;
+            // pinned by userCancelMidProbeLeavesCatalogAndCheckpointIntact).
+            discardPreservedFieldsSnapshot(of: target)
+            noteUpdateCatalogScanEnded(target: target, emptyDiscovery: false, cancelled: true)
+            appLog.write("Cancelled catalog scan of volume \(volName) at \(completedCount)/\(discoveredCount) file(s) — catalog unchanged")
+            updateGlobalScanState()
+            return
+        }
         if discoveredCount == 0 {
             log("  No video files found on \(volName).")
             // Discovery audit still runs for empty discovery — an unreadable
@@ -249,28 +273,9 @@ extension VideoScanModel {
             // checkpoint is consumed — e.g. a network scan's post-walk
             // checkpoint, or a resumed checkpoint with zero paths.
             ScanCheckpointStorage.delete(for: target.searchPath)
-            if rootIsNetwork { await ramDisk.unmount() }
             target.status = .complete
             target.lastScannedDate = Date()
             target.stopElapsedTimer()
-            updateGlobalScanState()
-            return
-        }
-        if rootIsNetwork { await ramDisk.unmount() }
-        if Task.isCancelled {
-            target.status = .stopped
-            target.stopElapsedTimer()
-            // Drop the rescan snapshot so the map doesn't grow unbounded.
-            // Since the 2026-07-02 merge restructure, a cancelled scan
-            // loses NOTHING: existing records were never removed (the old
-            // wipe-at-start is gone) and the partial targetRecords buffer
-            // is simply discarded here. The checkpoint (if any) is
-            // deliberately KEPT: this branch commits nothing, so
-            // resumability must survive a user cancel (QA 2026-07-02;
-            // pinned by userCancelMidProbeLeavesCatalogAndCheckpointIntact).
-            discardPreservedFieldsSnapshot(of: target)
-            noteUpdateCatalogScanEnded(target: target, emptyDiscovery: false, cancelled: true)
-            appLog.write("Cancelled catalog scan of volume \(volName) at \(completedCount)/\(discoveredCount) file(s) — catalog unchanged")
             updateGlobalScanState()
             return
         }
