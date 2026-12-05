@@ -329,28 +329,45 @@ public actor GRDBCatalogRepository: CatalogRepository {
         }
     }
 
-    /// WHAT refused the read-write open (GH #358), read from the file system
-    /// at the moment of the refusal — SQLite answers READONLY / CANTOPEN for
-    /// all of these alike, so its error cannot say. Two reads (access, stat),
-    /// no write; the open itself is decided before this is asked.
-    ///   1. the folder cannot take a new file      → the folder (as before)
-    ///   2. the file carries an immutable flag     → the file is locked
-    ///      (uchg = Finder ▸ Get Info ▸ Locked; schg = the system's)
-    ///   3. this user may not write the file       → the file is read-only
-    ///      (its mode, e.g. 0444, or its owner)
-    ///   4. none of these could be shown           → the folder wording, as
-    ///      before #358 (unchanged; no evidence names another cause)
+    /// What the file system showed when the read-write open was refused.
+    struct WriteRefusalEvidence: Equatable, Sendable {
+        /// The folder can take a new file (`access(folder, W_OK)`).
+        var folderWritable: Bool
+        /// catalog.sqlite carries uchg (Finder ▸ Get Info ▸ Locked) or schg.
+        var fileImmutable: Bool
+        /// This user may write catalog.sqlite (`access(file, W_OK)`: its mode, its owner).
+        var fileWritable: Bool
+    }
+
+    /// WHAT refused the read-write open (GH #358), in words, from the
+    /// evidence — SQLite answers READONLY / CANTOPEN for all of these alike,
+    /// so its error cannot say. The first row that applies wins:
+    ///   1. the folder cannot take a new file  → "the folder … is not writable"
+    ///   2. the file carries an immutable flag → "… is locked in Finder"
+    ///      ("in Finder": never to be read as SQLite's "database is locked")
+    ///   3. this user may not write the file   → "… is read-only"
+    ///   4. none of these was shown            → "… could not be opened for
+    ///      writing": no cause is named, because none was found — never the
+    ///      folder, which row 1 has just shown to be writable (review 12/04)
+    /// Pure, so every row has a test; SQLite's own message follows in the caller.
+    static func notWritableSubject(fileName: String, folder: String, _ evidence: WriteRefusalEvidence) -> String {
+        let folderWords = "the folder \(folder) is not writable"
+        guard evidence.folderWritable else { return folderWords }
+        if evidence.fileImmutable { return "\(fileName) is locked in Finder" }
+        if !evidence.fileWritable { return "\(fileName) is read-only" }
+        return "\(fileName) could not be opened for writing"
+    }
+
+    /// The evidence, read at the moment of the refusal: two reads (access,
+    /// stat), no write; the open itself is decided before this is asked.
     /// (C++ reading: `access(2)` then `stat(2)`, st_flags & (UF|SF)_IMMUTABLE.)
     private static func notWritableSubject(for url: URL) -> String {
         let folder = url.deletingLastPathComponent().path
-        let folderWords = "the folder \(folder) is not writable"
-        guard FileManager.default.isWritableFile(atPath: folder) else { return folderWords }
         var info = stat()
-        if stat(url.path, &info) == 0, info.st_flags & UInt32(UF_IMMUTABLE | SF_IMMUTABLE) != 0 {
-            return "\(url.lastPathComponent) is locked"
-        }
-        if access(url.path, W_OK) != 0 { return "\(url.lastPathComponent) is read-only" }
-        return folderWords
+        let immutable = stat(url.path, &info) == 0 && info.st_flags & UInt32(UF_IMMUTABLE | SF_IMMUTABLE) != 0
+        let evidence = WriteRefusalEvidence(folderWritable: FileManager.default.isWritableFile(atPath: folder),
+                                            fileImmutable: immutable, fileWritable: access(url.path, W_OK) == 0)
+        return notWritableSubject(fileName: url.lastPathComponent, folder: folder, evidence)
     }
 
     /// The ONE place a `DatabasePool` is created (CatalogStoreSensorTests

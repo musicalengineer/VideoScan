@@ -79,7 +79,8 @@ struct CatalogOpenCornerTests {
                 #expect(words.contains("catalog.sqlite is read-only"), "\(lock): \(words)")
                 #expect(!words.contains("locked"), "\(lock): a 0444 file carries no lock flag: \(words)")
             case .finderLocked:
-                #expect(words.contains("catalog.sqlite is locked"), "\(lock): \(words)")
+                // "locked in Finder", so it cannot be read as SQLite's own "database is locked".
+                #expect(words.contains("catalog.sqlite is locked in Finder"), "\(lock): \(words)")
             }
         }
         let wrote = await repository.write(as: .ui) { _ in }
@@ -87,6 +88,85 @@ struct CatalogOpenCornerTests {
         await repository.close()
         try FileManager.default.setAttributes([.immutable: false, .posixPermissions: 0o644], ofItemAtPath: fixture.url.path)
         #expect(try Self.fingerprint(fixture) == before, "\(lock): catalog.sqlite or a witness changed")
+    }
+
+    // Reviewer's red test (review of f980fa358, 12/04): the cause the file system cannot show.
+    @Test("case 9 (#358): a read-only -shm / -wal beside a writable catalog.sqlite in a writable folder is never 'the folder … is not writable'; nothing is written",
+          arguments: ["-shm", "-wal", "both"])
+    func aReadOnlySidecarIsNotTheFolder(_ which: String) async throws {
+        let fixture = try await StoreFixture.make(.grdb, generation: 3)
+        let sidecars = ["-shm", "-wal"].filter { which == "both" || which == $0 }.map { fixture.url.path + $0 }
+        defer {
+            for path in sidecars { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path) }
+            fixture.remove()
+        }
+        for path in sidecars {
+            if !FileManager.default.fileExists(atPath: path) { FileManager.default.createFile(atPath: path, contents: nil) }
+            try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: path)
+        }
+        let before = try Self.fingerprint(fixture)
+        let repository = GRDBCatalogRepository(host: "corner-test", durability: .volatileForTests)
+        let opened = await repository.open(at: fixture.url)
+        print("[corner-open] read-only \(which): \(opened)")
+        let folder = fixture.url.deletingLastPathComponent().path
+        try #require(access(folder, W_OK) == 0, "the fixture's folder must be writable for this case")
+        switch opened {
+        case .readWrite:
+            break   // SQLite could write after all; nothing to word.
+        case .readOnly(let words), .refused(let words):
+            #expect(!words.contains("the folder \(folder) is not writable"), "\(which): blames a folder that access(2) says is writable: \(words)")
+            #expect(!words.contains("is locked in Finder") && !words.contains("catalog.sqlite is read-only"),
+                    "\(which): catalog.sqlite itself is writable and unlocked: \(words)")
+        }
+        if case .readWrite = opened {} else {
+            let wrote = await repository.write(as: .ui) { _ in }
+            #expect(!wrote.isCommitted, "\(which): a write landed: \(wrote)")
+        }
+        await repository.close()
+        if case .readWrite = opened {} else {
+            #expect(try Self.fingerprint(fixture) == before, "\(which): catalog.sqlite or a witness changed")
+        }
+    }
+
+    // Review 12/04: row 4 returned "the folder … is not writable" right after
+    // row 1 had shown the folder writable. No file-system fixture reaches it
+    // (the reviewer's sidecar and symlink probes are refused or open
+    // elsewhere), so the decision is pinned on its evidence, row by row.
+    @Test("case 9 (#358): the words follow the evidence — a writable folder is never blamed; with no cause shown, none is named")
+    func theWordsFollowTheEvidence() {
+        typealias Evidence = GRDBCatalogRepository.WriteRefusalEvidence
+        func words(_ e: Evidence) -> String { GRDBCatalogRepository.notWritableSubject(fileName: "catalog.sqlite", folder: "/Lib/VideoScan", e) }
+        #expect(words(Evidence(folderWritable: true, fileImmutable: false, fileWritable: true)) == "catalog.sqlite could not be opened for writing")
+        #expect(words(Evidence(folderWritable: true, fileImmutable: true, fileWritable: true)) == "catalog.sqlite is locked in Finder")
+        #expect(words(Evidence(folderWritable: true, fileImmutable: true, fileWritable: false)) == "catalog.sqlite is locked in Finder")
+        #expect(words(Evidence(folderWritable: true, fileImmutable: false, fileWritable: false)) == "catalog.sqlite is read-only")
+        // Every combination: the folder is named exactly when it is not writable.
+        for bits in 0..<8 {
+            let e = Evidence(folderWritable: bits & 1 != 0, fileImmutable: bits & 2 != 0, fileWritable: bits & 4 != 0)
+            #expect(words(e).contains("the folder") == !e.folderWritable, "\(e): \(words(e))")
+            if !e.folderWritable { #expect(words(e) == "the folder /Lib/VideoScan is not writable") }
+        }
+    }
+
+    // Reviewer's pin (12/04): the diagnosis reads (access, stat) and writes nothing.
+    @Test("case 9 (#358): the diagnosis only reads — mode, flags, mtime, size and inode of catalog.sqlite are the same after a 0444 open")
+    func theDiagnosisOnlyReads() async throws {
+        let fixture = try await StoreFixture.make(.grdb, generation: 3)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: fixture.url.path)
+            fixture.remove()
+        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: fixture.url.path)
+        var before = stat(); stat(fixture.url.path, &before)
+        let repository = GRDBCatalogRepository(host: "corner-test", durability: .volatileForTests)
+        let opened = await repository.open(at: fixture.url)
+        await repository.close()
+        var after = stat(); stat(fixture.url.path, &after)
+        guard case .readOnly(let words) = opened else { Issue.record("expected .readOnly, got \(opened)"); return }
+        #expect(words.contains("catalog.sqlite is read-only"))
+        #expect(before.st_mode == after.st_mode && before.st_flags == after.st_flags)
+        #expect(before.st_mtimespec.tv_sec == after.st_mtimespec.tv_sec && before.st_mtimespec.tv_nsec == after.st_mtimespec.tv_nsec)
+        #expect(before.st_size == after.st_size && before.st_ino == after.st_ino)
     }
 
     @Test("case 9: another connection holds the write lock — open is refused or read-only within the busy timeout, with words; nothing written; it opens once the lock is gone",

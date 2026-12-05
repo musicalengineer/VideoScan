@@ -4769,6 +4769,7 @@
         "CatalogOpenCornerTests"
       ],
       "tests": [
+        "aReadOnlySidecarIsNotTheFolder",
         "adoptAfterTheFileMovedIsRefused",
         "closeAfterSwapQuarantinesTheSessionsWAL",
         "closeLeavesSomeoneElsesWALAlone",
@@ -4784,6 +4785,8 @@
         "quarantineThatCannotMoveSaysWhatToMove",
         "readOnlyFileIsNotWritten",
         "skippedQuarantineSaysWhatToMove",
+        "theDiagnosisOnlyReads",
+        "theWordsFollowTheEvidence",
         "writeLockHeldElsewhere"
       ]
     },
@@ -45791,7 +45794,7 @@
       ],
       "expected_floor": 1263,
       "name": "regression",
-      "package_expected_floor": 434,
+      "package_expected_floor": 437,
       "package_selectors": [
         "VideoScanCoreTests.GRDBCatalogRepositoryTests",
         "VideoScanCoreTests.GRDBCatalogRepositoryLedgerTests",
