@@ -20,11 +20,15 @@
 //   5. Across windows: outliers set aside (they WERE measured — counted as
 //      "set aside", never "could not be measured"); then, in order — every
 //      kept window in band — or all but a bounded scatter around an in-band
-//      level, see `scatter` (GH #539) — drift < 20 ms and no local run → in
-//      sync; a step
+//      level, see `scatter` (GH #539) — drift < 20 ms, no local run, and the
+//      windows beyond the band, kept as scatter AND set aside together, no
+//      more than one small share of all that gave a shift, see
+//      `allowedBeyondBand` (GH #540) → in sync; a step
 //      held ≥ 3 windows each side, > 2× the jitter → jump (both levels); a run
 //      of ≥ 2 consecutive set-aside windows beyond the band → a local shift;
-//      a steady change ≥ 20 ms (Theil–Sen) → drift; otherwise → offset. Each
+//      a steady change ≥ 20 ms (Theil–Sen) → drift, quoted as the fitted
+//      line at the first and last kept windows' centres, held within the
+//      readings, see `quotedDrift` (GH #541); otherwise → offset. Each
 //      of jump / drift / offset is said only when the windows agree with it
 //      (robust spread ≤ maxWindowSpreadMs), else "the windows disagree"
 //      (review 2026-11-28, F1/F2/F4).
@@ -268,7 +272,6 @@ public enum AVSyncAnalyzer {
         let to = line.intercept + line.slope * report.overlapEndSeconds
         let local = localEvent(report.windows, measured: measured, setAside: setAside, median: median,
                                drifting: abs(to - from) >= policy.maxDriftMs, policy: policy)
-        let span = report.overlapEndSeconds - report.overlapStartSeconds
         report.medianShiftMs = median
         report.driftMsPerMinute = line.slope * 60
         report.worstAbsShiftMs = values.map(abs).max()
@@ -280,9 +283,15 @@ public enum AVSyncAnalyzer {
         // GH #539: a window or two beyond the band, sitting with an in-band
         // level, is measurement scatter (interpolated footage: the picture can
         // read half a frame off in one window) — see `scatter(...)`.
-        let scattered = allInBand ? nil : scatter(report.windows, indices: measured, policy: policy)
+        // GH #540: ONE bound for every window that read beyond the band — set
+        // aside (wherever it sits in the file) or kept as scatter — against
+        // all the windows that gave a shift. `room` is what the set-aside ones
+        // leave for scatter; below zero they are already too many.
+        let astray = setAsideBeyondBand(report.windows, setAside: setAside, policy: policy)
+        let room = allowedBeyondBand(of: measuredAll.count, policy: policy) - astray.count
+        let scattered = allInBand ? nil : scatter(report.windows, indices: measured, room: room, policy: policy)
         let inSync = allInBand || (scattered != nil && step == nil)
-        if inSync, abs(to - from) < policy.maxDriftMs, local == nil {
+        if inSync, room >= 0, abs(to - from) < policy.maxDriftMs, local == nil {
             let inBand = values.filter { policy.isInSync(shiftMs: $0) }
             report.verdict = .inSync(withinMs: inBand.map(abs).max() ?? 0, measured: inBand.count, total: total,
                                      notMeasured: reasonCounts(report.windows), setAside: setAside.count,
@@ -294,31 +303,33 @@ public enum AVSyncAnalyzer {
             report.verdict = .localShift(shiftMs: local.shiftMs, atSeconds: local.atSeconds, forSeconds: local.forSeconds)
         } else if abs(to - from) >= policy.maxDriftMs {
             report.verdict = lineSpread <= policy.maxWindowSpreadMs
-                ? .drift(fromMs: from, toMs: to, overSeconds: span) : disagree(lineSpread)
+                ? quotedDrift(line, times: times, values: values) : disagree(lineSpread)
         } else if policy.isInSync(shiftMs: median) {
             // The level is in band, yet the windows do not support "in sync"
-            // (too many, too far, or in a row beyond it): never an "offset"
-            // whose number sits inside the band (review 2026-11-28).
-            report.verdict = disagree(max(levelSpread, values.map { abs($0 - median) }.max() ?? 0))
+            // (too many, too far, or in a row beyond it — kept or, GH #540,
+            // set aside): never an "offset" whose number sits inside the band
+            // (review 2026-11-28). The spread said is the furthest of those
+            // windows from the level.
+            report.verdict = disagree(max(levelSpread, (values + astray).map { abs($0 - median) }.max() ?? 0))
         } else {
             report.verdict = levelSpread <= policy.maxWindowSpreadMs ? .offset(shiftMs: median) : disagree(levelSpread)
         }
     }
 
     /// The beyond-band windows, if they are measurement scatter around an
-    /// in-band level — else nil. Scatter is (1) a small minority: at most one
-    /// window below `scatterSmallFileWindows` measured, else at most
-    /// `maxScatterFraction`, with at least `minMeasuredWindows` in band; (2)
+    /// in-band level — else nil. Scatter is (1) a small minority: at most
+    /// `room` windows — what `allowedBeyondBand` of all the windows that gave
+    /// a shift leaves once the set-aside windows beyond the band are counted
+    /// (GH #540: one bound for both) — with at least `minMeasuredWindows` in
+    /// band; (2)
     /// each within `scatterAllowanceMs` of the in-band windows' median; (3)
     /// never two without an in-band window between them. With the default
     /// band (90 ms wide) and allowance (20 ms), scatter lies on one side only.
-    static func scatter(_ windows: [AVSyncWindow], indices: [Int], policy: AVSyncPolicy) -> AVSyncScatter? {
+    static func scatter(_ windows: [AVSyncWindow], indices: [Int], room: Int, policy: AVSyncPolicy) -> AVSyncScatter? {
         let inBand = indices.filter { policy.isInSync(shiftMs: windows[$0].shiftMs ?? 0) }
         let beyond = indices.filter { !policy.isInSync(shiftMs: windows[$0].shiftMs ?? 0) }
         guard !beyond.isEmpty, inBand.count >= policy.minMeasuredWindows else { return nil }
-        let allowed = indices.count < policy.scatterSmallFileWindows
-            ? 1 : Int((policy.maxScatterFraction * Double(indices.count)).rounded(.down))
-        guard beyond.count <= allowed else { return nil }
+        guard beyond.count <= room else { return nil }
         let level = AVSyncStats.median(inBand.map { windows[$0].shiftMs ?? 0 })
         let shifts = beyond.map { windows[$0].shiftMs ?? 0 }
         guard shifts.allSatisfy({ abs($0 - level) <= policy.scatterAllowanceMs }) else { return nil }
@@ -327,6 +338,52 @@ public enum AVSyncAnalyzer {
         guard !adjacent else { return nil }
         guard let worst = shifts.max(by: { abs($0) < abs($1) }) else { return nil }
         return AVSyncScatter(count: beyond.count, worstMs: worst)
+    }
+
+    /// The numbers a drift verdict quotes (GH #541). Exactly this: the FITTED
+    /// LINE (Theil–Sen), read at the first and last kept windows' centres and
+    /// clamped to the range between the smallest and largest shift a kept
+    /// window read; `overSeconds` is the time between those two centres. The
+    /// line is no longer carried on to the ends of the shared stretch, where
+    /// no window sits (−55, −55, −75 once read "drifts from 45 to 85 ms
+    /// late"), and a quoted number never lies outside the readings.
+    /// What this is NOT: a quoted end is a fit, not a reading — it need not
+    /// be a number any one window read (−40, −52, −49, −63, −58, −71, −70,
+    /// −84 quotes 42 and 79), and after the clamp it need not be what the
+    /// first or last window itself read.
+    /// Also unchanged, and open on #541 for Rick: WHETHER the series is a
+    /// drift is still `maxDriftMs` against the line over the whole shared
+    /// stretch (design §AV-4: "over the file"), unmeasured ends included — so
+    /// a drift can be said while quoting a change smaller than `maxDriftMs`
+    /// (AVSyncAgreedLevelRound2Tests, the two known-issue tests).
+    static func quotedDrift(_ line: (slope: Double, intercept: Double), times: [Double],
+                              values: [Double]) -> AVSyncVerdict {
+        let first = times.first ?? 0, last = times.last ?? first
+        let low = values.min() ?? 0, high = values.max() ?? low
+        func read(at t: Double) -> Double { min(max(line.intercept + line.slope * t, low), high) }
+        return .drift(fromMs: read(at: first), toMs: read(at: last), overSeconds: last - first)
+    }
+
+    /// How many of `count` windows — all that gave a shift — may read beyond
+    /// the band without changing an in-sync verdict: one below
+    /// `scatterSmallFileWindows`, else `maxScatterFraction` of them. ONE bound
+    /// for the kept windows called scatter (GH #539) and the set-aside ones
+    /// (GH #540) TOGETHER: bounded apart, one of each in a five-window file
+    /// read in sync with 2 of 5 beyond the band (review 2026-12-04, R2).
+    static func allowedBeyondBand(of count: Int, policy: AVSyncPolicy) -> Int {
+        count < policy.scatterSmallFileWindows ? 1 : Int((policy.maxScatterFraction * Double(count)).rounded(.down))
+    }
+
+    /// The shifts of the set-aside windows that read beyond the band. A
+    /// window or three set aside in a long file is a stray reading and may be
+    /// left out of an in-sync verdict (said as "set aside"); more than the
+    /// bound is the file, not the measurement, and "in sync" would be said of
+    /// the windows that happened to agree (GH #540: −50 / −75 alternating read
+    /// "in sync … 4 of 7"). `localRun` sees only set-aside windows in a row;
+    /// these are counted wherever they are. Windows set aside INSIDE the band
+    /// are not here: every one of them read in sync.
+    static func setAsideBeyondBand(_ windows: [AVSyncWindow], setAside: [Int], policy: AVSyncPolicy) -> [Double] {
+        setAside.compactMap { windows[$0].shiftMs }.filter { !policy.isInSync(shiftMs: $0) }
     }
 
     /// The local event in the series, if any: the longest run beyond the band

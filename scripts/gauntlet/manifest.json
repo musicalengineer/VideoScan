@@ -680,6 +680,7 @@
         "EraJobFailFastTests"
       ],
       "tests": [
+        "aMacWithNoFFmpegIsSaidInWordsAndTheFixtureStillBuilds",
         "aPerFileFailureBreaksTheSystemicRunEvenWithTheSameWords",
         "aSuccessOrDifferentWordsStartTheCountOver",
         "failuresTheJobCallsPerFileNeverStopIt",
@@ -687,6 +688,8 @@
         "fiveIdenticalSystemicFailuresStopTheJobAndTheOutcomeNamesThem",
         "noFFmpegIsRefusedAtStartInWordsNeverOncePerFile",
         "theFailureStreakIsAPureValue",
+        "theFixturesWorkerFindsFFmpegUnderLaunchdsPATH",
+        "theSkipFiresOnlyWhenAToolIsAbsent",
         "timeoutsAndWorkerDeathsArePerFileEverythingElseIsSystemic"
       ]
     },
@@ -40401,7 +40404,10 @@
         "AVSyncReportWordsTests"
       ],
       "tests": [
+        "aFilledInPolicyIsNotKeyedAsItsOldVersion",
+        "aNewerVersionIsRefused",
         "ambiguityAndSilence",
+        "anyMissingKeyTakesItsDefault",
         "asymmetricBand",
         "band",
         "cannotMeasure",
@@ -40409,9 +40415,11 @@
         "codable",
         "codable",
         "cuts",
+        "decodesAVersion1Policy",
         "driftAndJump",
         "earlyLate",
         "edge",
+        "everyFieldRoundTrips",
         "fftMatchesDirect",
         "filtersKeepTiming",
         "harmlessTrim",
@@ -40420,6 +40428,7 @@
         "motionGridCutImpulse",
         "motionGridGaps",
         "motionGridVFR",
+        "nullIsRefused",
         "onsetEnvelope",
         "onsetGainInvariant",
         "outlier",
@@ -40429,7 +40438,10 @@
         "sentences",
         "tooFewFraction",
         "tunedPolicy",
-        "windowCount"
+        "unknownKeysAreTolerated",
+        "unusableValuesAreRefused",
+        "windowCount",
+        "wrongTypeIsRefused"
       ]
     },
     {
@@ -40443,15 +40455,20 @@
         "AVSyncAgreedLevelRound3Tests"
       ],
       "tests": [
+        "aDriftIsDecidedOnWhatItQuotes",
         "aGapDoesNotSplitARun",
         "adjacentOutliersStillLocal",
         "adjacentScatter",
         "allInBandUnchanged",
         "allowanceEdge",
+        "alternatingSetAsideIsNotInSync",
         "analyzerVersionBumped",
+        "cleanDriftQuotesItsEnds",
         "countBound",
         "disagreeingWindowsAreNotInSync",
         "driftAcrossTheEdgeIsStillADrift",
+        "driftNeverQuotesBeyondTheReadings",
+        "driftStopsAtTheMeasuredWindows",
         "driftWithTwoDistantOutliersIsStillADrift",
         "earlyDriftAcrossTheEdge",
         "earlyScatter",
@@ -40465,15 +40482,21 @@
         "offsetIsNotALocalRun",
         "offsetWithTwoDistantOutliersIsStillAnOffset",
         "oneScatteredWindowIsInSync",
+        "scatterAndSetAsideShareOneBound",
         "scatterBothSides",
         "scatterInALongFile",
         "scatterRounding",
+        "setAsideInsideTheBandStaysInSync",
+        "setAsideShareBound",
         "shortDriftAcrossTheEdge",
         "stepAcrossTheEdgeIsAJump",
         "sustainedExcursion",
+        "threeWindowDriftQuotesWhatWasRead",
         "threeWindows",
         "tunedScatter",
-        "twoOfFour"
+        "tunedSetAsideShare",
+        "twoOfFour",
+        "unmeasuredEndsDoNotMakeADrift"
       ]
     },
     {
@@ -41579,6 +41602,58 @@
       ],
       "tests": [
         "picksChangeOnlyWhereIssuesSaySo"
+      ]
+    },
+    {
+      "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/ProcessRunnerLineStreamTests.swift",
+      "stage": "regression",
+      "suites": [
+        "ProcessRunnerLineStreamTests"
+      ],
+      "tests": [
+        "aLeadingByteOrderMarkIsNotPartOfTheFirstLine",
+        "aLineOfInvalidBytesIsDeliveredLossyNotDropped",
+        "aLineSplitInsideAMultibyteCharacterIsDelivered",
+        "aSplitCharacterOnStderrIsDelivered",
+        "everyTwoWaySplitDeliversTheSameLines",
+        "finishFlushesTheTailOnce",
+        "oneByteAtATimeDeliversTheSameLines",
+        "oneHundredThousandLinesInSevenByteReads",
+        "streamersAreIndependentAndAnAbsentHandlerBuffersNothing"
+      ]
+    },
+    {
+      "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/ScanCancelBeforeFirstFileTests.swift",
+      "stage": "regression",
+      "suites": [
+        "ScanCancelBeforeFirstFileTests"
+      ],
+      "tests": [
+        "anEmptyTreeScannedToTheEndIsStillComplete",
+        "stopBeforeAnyFileKeepsTheCheckpoint",
+        "stopBeforeTheFirstFileIsStoppedNeverComplete"
+      ]
+    },
+    {
+      "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/ScanCancelledProbeTruthTests.swift",
+      "stage": "regression",
+      "suites": [
+        "ScanCancelledProbeTruthTests"
+      ],
+      "tests": [
+        "aCancelledProbeIsNeverAuditedAsAnFFprobeRejection",
+        "aFileFFprobeRanOnIsStillAnFFprobeRejection",
+        "aProbeCancelledBeforeItsPermitCountsOnNoTile",
+        "aProbeTheStopInterruptedIsNeverAFailure",
+        "goneAuditEqualsGoneTileWithAKnownExtension",
+        "goneBeforeProbeAtScale",
+        "notAccessibleExtensionlessIsNotAnFFprobeRejection",
+        "theDrainBuildsNoRowForACancelledProbe",
+        "theRule",
+        "vanishedExtensionlessFilesAreAuditedAsGoneNotAsFFprobeRejections"
       ]
     }
   ],
@@ -44390,7 +44465,7 @@
       ],
       "expected_floor": 4515,
       "name": "unit",
-      "package_expected_floor": 1417,
+      "package_expected_floor": 1437,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",
@@ -45787,9 +45862,9 @@
           "reason": "confinement: the Runner gives the test host HOME=CFFIXED_USER_HOME=<run>/home (Runner.swift prepareRoots/patch), so FileManager's Application Support is <run>/home/Library/Application Support, the live catalog.sqlite + catalog.cutover are absent, the suite's .enabled(if: LiveCatalogCopy.present) skips its test, and classify() fails the stage on any skip; runs in the nightly all-tests pass and scripts/run_catalog_tests.sh on Rick's Mac"
         }
       ],
-      "expected_floor": 1263,
+      "expected_floor": 1276,
       "name": "regression",
-      "package_expected_floor": 434,
+      "package_expected_floor": 446,
       "package_selectors": [
         "VideoScanCoreTests.GRDBCatalogRepositoryTests",
         "VideoScanCoreTests.GRDBCatalogRepositoryLedgerTests",
@@ -45859,7 +45934,8 @@
         "VideoScanCoreTests.HeldBackCuratedTests",
         "VideoScanCoreTests.CatalogAudioStatusMigrationTests",
         "VideoScanCoreTests.CatalogIssueRunsTests",
-        "VideoScanCoreTests.CatalogIssueRunsMigrationTests"
+        "VideoScanCoreTests.CatalogIssueRunsMigrationTests",
+        "VideoScanCoreTests.ProcessRunnerLineStreamTests"
       ],
       "requires_tools": [
         "/opt/homebrew/bin/ffmpeg",
@@ -46089,7 +46165,9 @@
         "VideoScanTests/AudioVerdictWithdrawal518Tests",
         "VideoScanTests/RescanCarryWithNoteTests",
         "VideoScanTests/RescanCarryUndoTests",
-        "VideoScanTests/RescanCarryRound2Tests"
+        "VideoScanTests/RescanCarryRound2Tests",
+        "VideoScanTests/ScanCancelBeforeFirstFileTests",
+        "VideoScanTests/ScanCancelledProbeTruthTests"
       ]
     },
     {
