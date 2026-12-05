@@ -18,6 +18,10 @@
 //   * SCALE: 10,000 starts replaced one after another — one start, bounded.
 //   * SOURCE SENSOR: every teardown of the pane's player also cancels the
 //     pending start, and the pane has no unowned `prepare` task.
+//   * REVIEW 12/04: a cancelled start releases an owner its closures hold
+//     (red before: the task held them); the row guard compares record ids;
+//     every player start is preceded by a cancel; the pane cancels on
+//     disappear; a failed or timed-out prepare is one log line.
 // Media matrix: N/A — no media is opened; the pane's AVPlayer construction
 // is not in this type.
 //
@@ -27,12 +31,51 @@ import Foundation
 import Testing
 @testable import VideoScan
 
-/// What the fake pane did: the paths a player was started for, in order.
+/// What the fake pane did: the rows a player was started for, in order.
 @MainActor
 private final class Pane {
-    var started: [String] = []
-    var selected: String?
+    var started: [UUID] = []
+    var selected: UUID?
+    var notReady: [MediaStreamClient.PrepareResult] = []
 }
+
+/// A pane as the real one is: it OWNS its starter, and the closures it hands
+/// over capture it (review 12/04).
+@MainActor
+private final class OwningPane {
+    let starter = PreviewStreamStart()
+    var selected: UUID?
+    var started = 0
+}
+
+/// A `prepare` that ignores cancellation altogether and comes back only when
+/// the test says so — a transport call that cannot be interrupted.
+private final class StubbornPrepare: @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiter: CheckedContinuation<Void, Never>?
+    private var released = false
+    func callAsFunction() async -> MediaStreamClient.PrepareResult {
+        await withCheckedContinuation { c in
+            let now = lock.withLock { () -> Bool in
+                if released { return true }
+                waiter = c
+                return false
+            }
+            if now { c.resume() }
+        }
+        return .ready
+    }
+    func release() {
+        let c = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+            released = true
+            defer { waiter = nil }
+            return waiter
+        }
+        c?.resume()
+    }
+}
+
+private let rowA = UUID(), rowB = UUID()
 
 /// A `prepare` that waits until the test opens it, then reports `result`.
 /// When its task is cancelled it comes back at once STILL saying `result` —
@@ -75,12 +118,13 @@ private final class Calls: @unchecked Sendable {
 @MainActor
 struct PreviewStreamStartTests {
 
-    private func begin(_ starter: PreviewStreamStart, _ pane: Pane, path: String,
+    private func begin(_ starter: PreviewStreamStart, _ pane: Pane, row: UUID,
                        prepare: @escaping @Sendable () async -> MediaStreamClient.PrepareResult) -> Task<Void, Never> {
-        pane.selected = path
-        return starter.begin(path: path, prepare: prepare,
+        pane.selected = row
+        return starter.begin(rowID: row, prepare: prepare,
                              isCurrentRow: { pane.selected == $0 },
-                             start: { pane.started.append(path) })
+                             start: { pane.started.append(row) },
+                             notReady: { pane.notReady.append($0) })
     }
 
     // MARK: Regression
@@ -88,8 +132,8 @@ struct PreviewStreamStartTests {
     /// The issue's own case: Stop while the master is still preparing.
     @Test func stopDuringASlowPrepareNeverStartsAPlayer() async {
         let starter = PreviewStreamStart(), pane = Pane(), slow = SlowPrepare()
-        let waiting = begin(starter, pane, path: "/Volumes/X9/a.mxf", prepare: slow())
-        #expect(starter.isPending && starter.pendingPath == "/Volumes/X9/a.mxf")
+        let waiting = begin(starter, pane, row: rowA, prepare: slow())
+        #expect(starter.isPending && starter.pendingRowID == rowA)
         starter.cancel()                       // Stop
         slow.finish()                          // …and only now the master says "ready"
         await waiting.value
@@ -101,33 +145,33 @@ struct PreviewStreamStartTests {
     /// The first row's "ready" arrives last and must not replace the player.
     @Test func aRowChangeDuringASlowPrepareStartsOnlyTheNewRow() async {
         let starter = PreviewStreamStart(), pane = Pane(), slowA = SlowPrepare()
-        let first = begin(starter, pane, path: "/Volumes/X9/a.mxf", prepare: slowA())
+        let first = begin(starter, pane, row: rowA, prepare: slowA())
         starter.cancel()                       // the selection moved
-        let second = begin(starter, pane, path: "/Volumes/X9/b.mxf", prepare: { .ready })
+        let second = begin(starter, pane, row: rowB, prepare: { .ready })
         await second.value
         slowA.finish()
         await first.value
-        #expect(pane.started == ["/Volumes/X9/b.mxf"], "the row that was left started a player too: \(pane.started)")
+        #expect(pane.started == [rowB], "the row that was left started a player too: \(pane.started)")
     }
 
     /// Play pressed twice on one pane: the newer start replaces the older
     /// one without anyone calling cancel.
     @Test func aSecondStartReplacesTheFirst() async {
         let starter = PreviewStreamStart(), pane = Pane(), slowA = SlowPrepare()
-        let first = begin(starter, pane, path: "/Volumes/X9/a.mxf", prepare: slowA())
-        let second = begin(starter, pane, path: "/Volumes/X9/b.mxf", prepare: { .ready })
+        let first = begin(starter, pane, row: rowA, prepare: slowA())
+        let second = begin(starter, pane, row: rowB, prepare: { .ready })
         await second.value
         slowA.finish()
         await first.value
-        #expect(pane.started == ["/Volumes/X9/b.mxf"], "\(pane.started)")
+        #expect(pane.started == [rowB], "\(pane.started)")
     }
 
     /// Row identity, independent of the ticket: the selection moved and
     /// nobody told the starter. The ticket is still current; the row is not.
     @Test func aStartForARowNoLongerSelectedIsDroppedEvenWithACurrentTicket() async {
         let starter = PreviewStreamStart(), pane = Pane(), slow = SlowPrepare()
-        let waiting = begin(starter, pane, path: "/Volumes/X9/a.mxf", prepare: slow())
-        pane.selected = "/Volumes/X9/b.mxf"    // no cancel()
+        let waiting = begin(starter, pane, row: rowA, prepare: slow())
+        pane.selected = rowB    // no cancel()
         slow.finish()
         await waiting.value
         #expect(pane.started.isEmpty, "a player started for a row that is not the selected one: \(pane.started)")
@@ -138,7 +182,7 @@ struct PreviewStreamStartTests {
     /// the polling of the master ends.
     @Test func stopCancelsTheWaitItself() async {
         let starter = PreviewStreamStart(), pane = Pane(), slow = SlowPrepare()
-        let waiting = begin(starter, pane, path: "/Volumes/X9/a.mxf", prepare: slow())
+        let waiting = begin(starter, pane, row: rowA, prepare: slow())
         starter.cancel()
         slow.finish()
         await waiting.value
@@ -159,7 +203,7 @@ struct PreviewStreamStartTests {
             },
             sleep: { _ in await Task.yield() }, pollInterval: .milliseconds(1), maximumPolls: 20_000)
         let stream = URL(fileURLWithPath: "/api/media/x"), status = URL(fileURLWithPath: "/api/media/x/status")
-        let waiting = begin(starter, pane, path: "/Volumes/X9/a.mxf",
+        let waiting = begin(starter, pane, row: rowA,
                             prepare: { await client.prepare(streamURL: stream, statusURL: status) })
         for await _ in polled { break }        // it is polling
         starter.cancel()
@@ -175,33 +219,53 @@ struct PreviewStreamStartTests {
 
     @Test func anUndisturbedStartRunsOnceAndLeavesNothingPending() async {
         let starter = PreviewStreamStart(), pane = Pane(), slow = SlowPrepare()
-        let waiting = begin(starter, pane, path: "/Volumes/X9/a.mxf", prepare: slow())
+        let waiting = begin(starter, pane, row: rowA, prepare: slow())
         #expect(pane.started.isEmpty, "nothing starts before the bytes are ready")
         slow.finish()
         await waiting.value
-        #expect(pane.started == ["/Volumes/X9/a.mxf"])
-        #expect(!starter.isPending && starter.pendingPath == nil)
+        #expect(pane.started == [rowA])
+        #expect(!starter.isPending && starter.pendingRowID == nil)
     }
 
     @Test func aFailedOrTimedOutPrepareNeverStartsAPlayer() async {
         for result in [MediaStreamClient.PrepareResult.failed(reason: "ffmpeg exit 1"), .timedOut] {
             let starter = PreviewStreamStart(), pane = Pane()
-            await begin(starter, pane, path: "/Volumes/X9/a.mxf", prepare: { result }).value
+            await begin(starter, pane, row: rowA, prepare: { result }).value
             #expect(pane.started.isEmpty, "\(result) started a player")
             #expect(!starter.isPending)
+            #expect(pane.notReady == [result], "a start nobody cancelled says why it did not play, once")
         }
+    }
+
+    /// The one log line (review 12/04: the pane said nothing).
+    @Test func theNotStartedLineNamesTheFileAndTheReason() {
+        #expect(PreviewStreamStartWords.notStarted(filename: "tape.mxf", result: .failed(reason: "ffmpeg exit 1"))
+                == "Viewer: preview of tape.mxf not started — ffmpeg exit 1")
+        #expect(PreviewStreamStartWords.notStarted(filename: "tape.mxf", result: .timedOut)
+                == "Viewer: preview of tape.mxf not started — the master was still preparing it when the wait ran out")
+    }
+
+    /// A start that was cancelled reports nothing: Stop is not a failure
+    /// (a cancelled real prepare comes back `.timedOut`).
+    @Test func aCancelledStartReportsNothing() async {
+        let starter = PreviewStreamStart(), pane = Pane(), slow = SlowPrepare()
+        let waiting = begin(starter, pane, row: rowA, prepare: slow(.timedOut))
+        starter.cancel()
+        slow.finish()
+        await waiting.value
+        #expect(pane.notReady.isEmpty && pane.started.isEmpty)
     }
 
     /// Stop, then Play again on the same row: the new start is its own.
     @Test func aStartAfterAStopPlays() async {
         let starter = PreviewStreamStart(), pane = Pane(), slow = SlowPrepare()
-        let stopped = begin(starter, pane, path: "/Volumes/X9/a.mxf", prepare: slow())
+        let stopped = begin(starter, pane, row: rowA, prepare: slow())
         starter.cancel()
-        let again = begin(starter, pane, path: "/Volumes/X9/a.mxf", prepare: { .ready })
+        let again = begin(starter, pane, row: rowA, prepare: { .ready })
         await again.value
         slow.finish()
         await stopped.value
-        #expect(pane.started == ["/Volumes/X9/a.mxf"], "exactly one player, the second click's: \(pane.started)")
+        #expect(pane.started == [rowA], "exactly one player, the second click's: \(pane.started)")
     }
 
     // MARK: Isolation
@@ -211,8 +275,8 @@ struct PreviewStreamStartTests {
         starter.cancel()
         starter.cancel()
         #expect(!starter.isPending)
-        await begin(starter, pane, path: "/Volumes/X9/a.mxf", prepare: { .ready }).value
-        #expect(pane.started == ["/Volumes/X9/a.mxf"], "earlier cancels do not poison the next start")
+        await begin(starter, pane, row: rowA, prepare: { .ready }).value
+        #expect(pane.started == [rowA], "earlier cancels do not poison the next start")
         starter.cancel()
         starter.cancel()
         #expect(pane.started.count == 1)
@@ -222,12 +286,54 @@ struct PreviewStreamStartTests {
     @Test func aStartWhoseOwnerIsGoneDoesNothing() async {
         let pane = Pane(), slow = SlowPrepare()
         var starter: PreviewStreamStart? = PreviewStreamStart()
-        let waiting = starter?.begin(path: "/Volumes/X9/a.mxf", prepare: slow(), isCurrentRow: { _ in true },
-                                     start: { pane.started.append("/Volumes/X9/a.mxf") })
+        let waiting = starter?.begin(rowID: rowA, prepare: slow(), isCurrentRow: { _ in true },
+                                     start: { pane.started.append(rowA) })
         starter = nil
         slow.finish()
         await waiting?.value
         #expect(pane.started.isEmpty)
+    }
+
+    /// Review 12/04: in the pane the closures capture the view whose @State
+    /// owns the starter, so whoever holds the closures holds the pane. They
+    /// were held by the waiting TASK, so a cancelled start kept its owner
+    /// alive until `prepare` came back. Now `cancel()` drops them: the pane
+    /// is released at once, while a prepare that cannot be interrupted is
+    /// still out — and when it does come back, nothing starts.
+    @Test func aCancelledStartReleasesAnOwnerItsClosuresHold() async {
+        let stubborn = StubbornPrepare()
+        var pane: OwningPane? = OwningPane()
+        weak var stillAlive = pane
+        pane?.selected = rowA
+        let waiting = pane?.starter.begin(
+            rowID: rowA,
+            prepare: { await stubborn() },
+            isCurrentRow: { [pane] in pane?.selected == $0 },
+            start: { [pane] in pane?.started += 1 })
+        pane?.starter.cancel()                       // what the pane's onDisappear does
+        pane = nil
+        #expect(stillAlive == nil, "the cancelled start still holds the pane's state (through its closures)")
+        stubborn.release()
+        await waiting?.value
+        #expect(stillAlive == nil)
+    }
+
+    /// The limit, stated: with NO cancel, a pane whose closures hold it
+    /// lives until `prepare` returns — then it is let go.
+    @Test func anAbandonedStartLetsGoOfItsOwnerWhenPrepareReturns() async {
+        let stubborn = StubbornPrepare()
+        var pane: OwningPane? = OwningPane()
+        weak var stillAlive = pane
+        pane?.selected = rowB                        // the row is no longer rowA
+        let waiting = pane?.starter.begin(
+            rowID: rowA,
+            prepare: { await stubborn() },
+            isCurrentRow: { [pane] in pane?.selected == $0 },
+            start: { [pane] in pane?.started += 1 })
+        pane = nil
+        stubborn.release()
+        await waiting?.value
+        #expect(stillAlive == nil, "the finished wait keeps the pane's state alive")
     }
 
     // MARK: Scale
@@ -239,12 +345,13 @@ struct PreviewStreamStartTests {
         let clock = ContinuousClock.now
         var tasks: [Task<Void, Never>] = []
         tasks.reserveCapacity(10_000)
-        for i in 0..<10_000 {
-            tasks.append(begin(starter, pane, path: "/Volumes/X9/clip\(i).mxf", prepare: { .ready }))
+        let rows = (0..<10_000).map { _ in UUID() }
+        for row in rows {
+            tasks.append(begin(starter, pane, row: row, prepare: { .ready }))
         }
         for task in tasks { await task.value }
         let elapsed = ContinuousClock.now - clock
-        #expect(pane.started == ["/Volumes/X9/clip9999.mxf"], "\(pane.started.count) players started")
+        #expect(pane.started == [rows[9_999]], "\(pane.started.count) players started")
         #expect(!starter.isPending)
         #expect(elapsed < PerformanceLane.debugCeiling(.seconds(2)), "10,000 replaced starts took \(elapsed)")
     }
@@ -280,6 +387,37 @@ struct PreviewStreamStartSourceSensors {
         }
     }
 
+    /// Review 12/04: every start of a player — local, native stream, the
+    /// deferred one — first drops a start still waiting (`cancel()`, or
+    /// `begin`, which cancels), inside the same function.
+    @Test func everyPlayerStartIsPrecededByACancel() throws {
+        let lines = try Self.paneCode()
+        let starts = lines.indices.filter { lines[$0].contains("player = AVPlayer(") }
+        try #require(starts.count >= 4, "the pane's player starts moved (\(starts.count) found) — update the sensor")
+        for line in starts {
+            let top = try #require(lines[..<line].lastIndex { $0.contains("func ") }, "no enclosing function above code line \(line + 1)")
+            #expect(lines[top..<line].contains { $0.contains("streamStart.cancel()") || $0.contains("streamStart.begin(") },
+                    "a player starts near code line \(line + 1) with a stream start possibly still waiting — its late 'ready' would replace this player")
+        }
+    }
+
+    /// The pane going away cancels the wait (the starter cannot know).
+    @Test func thePaneCancelsWhenItDisappears() throws {
+        let lines = try Self.paneCode()
+        let at = try #require(lines.firstIndex { $0.contains(".onDisappear {") }, "the pane's onDisappear moved — update the sensor")
+        #expect(lines[at...min(at + 3, lines.count - 1)].contains { $0.contains("streamStart.cancel()") },
+                "the pane leaves the screen without cancelling a stream start still waiting")
+    }
+
+    /// The row guard compares record ids, and a failed prepare is logged.
+    @Test func theDeferredStartIsKeyedByRecordIDAndLogsAFailure() throws {
+        let code = try Self.paneCode().joined(separator: "\n")
+        #expect(code.contains("rowID: rec.id,"))
+        #expect(code.contains("isCurrentRow: { selectedRecord?.id == $0 },"), "the second guard compares paths, not record ids")
+        #expect(code.contains("notReady: { appLog.write(PreviewStreamStartWords.notStarted(filename: name, result: $0)) })"),
+                "a failed or timed-out prepare is not written to the log sink")
+    }
+
     /// The wait is owned: the pane starts it through the ticketed seam and
     /// has no bare task around `prepare`.
     @Test func thePaneHasNoUnownedPrepareTask() throws {
@@ -287,7 +425,7 @@ struct PreviewStreamStartSourceSensors {
         let prepares = lines.indices.filter { lines[$0].contains("MediaStreamClient().prepare(") }
         try #require(prepares.count == 1, "the pane's stream prepare moved (\(prepares.count) found) — update the sensor")
         for line in prepares {
-            let window = lines[max(0, line - 4)...line]
+            let window = lines[max(0, line - 5)...line]
             #expect(window.contains { $0.contains("streamStart.begin(") },
                     "MediaStreamClient().prepare is awaited outside streamStart.begin — no ticket, no cancellation")
             #expect(!window.contains { $0.contains("Task {") }, "a bare Task around prepare has no handle to cancel")

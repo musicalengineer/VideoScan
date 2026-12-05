@@ -1579,20 +1579,22 @@ struct CatalogContent: View {
                 _ = audioChecker.playerStarted()
             } else {
                 // The master makes an access copy first (seconds to
-                // minutes). The wait carries a ticket and this row's path:
+                // minutes). The wait carries a ticket and this row's id:
                 // a Stop or a row change during it drops the late start
                 // (GH #452; PreviewStreamStart.swift).
                 let status = resolver.statusURL(recordID: rec.id)
+                let name = rec.filename
                 streamStart.begin(
-                    path: rec.fullPath,
+                    rowID: rec.id,
                     prepare: { await MediaStreamClient().prepare(streamURL: url, statusURL: status) },
-                    isCurrentRow: { selectedRecord?.fullPath == $0 },
+                    isCurrentRow: { selectedRecord?.id == $0 },
                     start: {
                         player = AVPlayer(url: url)
                         isPlaying = true
                         player?.play()
                         _ = audioChecker.playerStarted()
-                    })
+                    },
+                    notReady: { appLog.write(PreviewStreamStartWords.notStarted(filename: name, result: $0)) })
             }
         case .masterOffline:
             appLog.write("Viewer: preview of \(rec.filename) refused — master offline, volume not mounted")
