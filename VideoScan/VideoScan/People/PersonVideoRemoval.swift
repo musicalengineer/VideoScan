@@ -107,6 +107,26 @@ enum PersonVideoRemoval {
         return out
     }
 
+    /// The records a PAGE action (hide, put back, drop the pick) on `rec`
+    /// acts on: `rec`, and those of its row's records PROVEN to be the same
+    /// bytes — an equal stored whole-file SHA-256. A linked row that stores
+    /// another digest (a working source re-hashed as other bytes keeps its
+    /// promote link), or none, is another video as far as anyone can prove:
+    /// hiding B never hides A or drops A's pick (Codex 2026-12-04, P1-1).
+    static func pageRecords(_ rec: VideoRecord, in model: VideoScanModel) -> [VideoRecord] {
+        guard let mine = VideoScanModel.storedFullDigest(rec) else { return [rec] }
+        return rowRecords(rec, in: model).filter { $0 === rec || VideoScanModel.storedFullDigest($0) == mine }
+    }
+
+    /// `pageRecords` of each of the given rows, once.
+    static func pageRecords(_ recs: [VideoRecord], in model: VideoScanModel) -> [VideoRecord] {
+        var out: [VideoRecord] = []
+        for rec in recs {
+            for r in pageRecords(rec, in: model) where !out.contains(where: { $0 === r }) { out.append(r) }
+        }
+        return out
+    }
+
     /// Every record the given rows stand for (`rowRecords` of each), once.
     static func rowRecords(_ recs: [VideoRecord], in model: VideoScanModel) -> [VideoRecord] {
         var out: [VideoRecord] = []
@@ -127,12 +147,14 @@ enum PersonVideoRemoval {
         switch action {
         case .removeFromPage, .putBackOnPage:
             let hide = action == .removeFromPage
-            guard let out = PersonPageHides.set(recs, hidden: hide, for: profile.uuid, in: model) else { return }
+            guard let out = PersonPageHides.set(pageRecords(rows, in: model), hidden: hide, for: profile.uuid, in: model) else { return }
             appLog.write("People tab: \(title) — \(what): \(out.entriesChanged) \(hide ? "hidden" : "put back")"
                 + (out.picksDropped > 0 ? ", \(out.picksDropped) pick(s) dropped" : "") + "; tags untouched")
         case .notInVideo:
+            // The tags follow the whole row, as before (what this untags is
+            // Rick's call); the pick goes only for the same bytes.
             untag(recs, profile: profile, model: model)
-            FeaturedVideos.remove(resolvingTo: recs, for: profile.uuid, in: model)
+            FeaturedVideos.remove(resolvingTo: pageRecords(rows, in: model), for: profile.uuid, in: model)
             appLog.write("People tab: \(title) — \(what)")
         }
     }

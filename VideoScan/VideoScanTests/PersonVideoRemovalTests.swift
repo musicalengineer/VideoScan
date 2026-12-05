@@ -373,14 +373,19 @@ struct PersonVideoRemovalTests {
         let source = try SourceTree.strippingComments(SourceTree.appSource(named: "FeaturedVideos.swift"))
         #expect(!source.contains("VideoScanModel?"), "the catalog is never optional: one rule, not two selected by nil")
         #expect(!source.contains("static func matches("), "no catalog-free second rule")
-        #expect(source.contains("removePicks(resolvingTo: recs.map { shownRow(of: $0, in: model) }"),
-                "the toggle's removal is removePicks(resolvingTo:)")
-        // (the legs of a pick that carries a digest; a digestless pick has only id and path)
-        let resolve = try #require(source.range(of: "let idDigest ="))
+        #expect(source.contains("guard on else { return removePicks(resolvingTo: recs, from: &picks, in: model) }"),
+                "the toggle's removal is removePicks(resolvingTo:) on exactly the acted-on rows — no stand-in, no link")
+        // A pick that carries a digest returns from its own branch before any path lookup exists.
+        let resolve = try #require(source.range(of: "private static func ownRow("))
         let body = source[resolve.upperBound...]
-        let byDigest = try #require(body.range(of: "catalog.record(digest:"))
+        let byDigest = try #require(body.range(of: "return catalog.record(digest: content, in: records)"))
         let byPath = try #require(body.range(of: "catalog.record(path:"))
-        #expect(byDigest.lowerBound < byPath.lowerBound, "the pick's own SHA-256 is asked before its path")
+        #expect(byDigest.lowerBound < byPath.lowerBound, "a digest pick is answered by its digest; the path leg is for digestless picks only")
+        #expect(!body[..<byDigest.lowerBound].contains("record(path:") && !body[..<byDigest.lowerBound].contains("sameSize"),
+                "no path or size leg for a pick that carries a digest")
+        let removal = try #require(source.range(of: "static func removePicks("))
+        let removeBody = source[removal.upperBound...].prefix(900)
+        #expect(!removeBody.contains("shownRow") && !removeBody.contains("resolveOne"), "removal never follows a stand-in or a promote link")
         for walk in ["model.record(for", "model.records.", "in model.records", "records.first", "records.filter"] {
             #expect(!source.contains(walk), "no pick lookup walks the catalog (rule 5): \(walk)")
         }
@@ -441,37 +446,56 @@ struct PersonVideoRemovalTests {
         // The picked content is gone altogether: B at the old path is PROVEN other bytes — not shown, reported missing.
         let alone = model([b])
         #expect(FeaturedVideos.resolve(picks, in: alone).missing == 1, "a path hit whose digest differs is refused")
-        // …while a row there with no hash yet is still re-found by path + size (nothing says it is another file).
+        // …and a row there with no hash yet is not it either (round 3: an unproven row is never a digest
+        // pick's content) — until Full Hashes proves the pick's bytes; the pick itself is kept meanwhile.
         let unhashed = rec("rv_reused.mov")
         unhashed.sizeBytes = 4_096
-        #expect(FeaturedVideos.resolve(picks, in: model([unhashed])).videos.map(\.id) == [unhashed.id])
+        let later = model([unhashed])
+        #expect(FeaturedVideos.resolve(picks, in: later).videos.isEmpty && picks.count == 1)
+        unhashed.contentFixity = a.contentFixity
+        #expect(FeaturedVideos.resolve(picks, in: later).videos.map(\.id) == [unhashed.id])
     }
 
-    /// A pick made before its file had a full hash, since promoted: the page
-    /// shows the proven archive copy, and the Archive tab's menu on that very
-    /// row (it hands its catalog over now) is checked, adds nothing, and
-    /// unchecking takes the video off the page.
+    /// The Archive tab's menu (it hands its catalog over now) and the page.
+    /// A pick that CARRIES its digest: the archive copy storing that digest
+    /// is the pick — checked, not added twice, and unchecking it takes the
+    /// video off the page. A pick made BEFORE its file was hashed is ONE row
+    /// (round 3): the page still shows its proven archive copy, but only the
+    /// picked row is checked; unchecking that row, or Remove from Page on
+    /// the page's row, takes it off.
     @Test func r371_theArchiveTabMenuAgreesWithThePage() throws {
-        let d = hex(0xC3)
-        let source = rec("rv_arch_source.mov")
-        source.sizeBytes = 4_096
-        var picks = [FeaturedVideo(recordID: source.id, path: source.fullPath, filename: source.filename,
-                                   contentHash: nil, addedAt: Date(), fullDigest: nil, sizeBytes: nil)]
-        source.contentFixity = ContentFixity(digest: d, byteCount: 4_096, stamp: FileIdentityStamp(device: 1, inode: 2, size: 4_096, mtimeNs: 3))
-        let copy = rec("1989-xx-xx_rv_arch_copy.mov")
-        copy.sizeBytes = 4_096
-        copy.derivedFrom = source.id
-        copy.derivationKind = ArchivePromotion.derivationKind
-        copy.archiveFixity = ArchiveFixity(digest: d, verifiedAt: Date(), sizeBytes: 4_096)
-        let m = model([source, copy])
-        #expect(FeaturedVideos.resolve(picks, in: m).videos.map(\.id) == [copy.id], "precondition: the page shows the archive copy")
-
         #expect(try SourceTree.appSource(named: "ArchiveView+Table.swift").contains("ShowInPeopleTabMenu(records: [rec], model: model)"),
                 "the Archive tab must hand its catalog to the toggle")
-        #expect(FeaturedVideos.featured([copy], in: picks, model: m) == [true], "Archive tab: the row on the page shows a checkmark")
-        #expect(FeaturedVideos.apply([copy], on: true, to: &picks, in: m) == 0, "Archive tab: checking a video already on the page adds nothing")
-        #expect(FeaturedVideos.apply([copy], on: false, to: &picks, in: m) == 1)
-        #expect(FeaturedVideos.resolve(picks, in: m).videos.isEmpty, "Archive tab: unchecking takes the video off the page")
+        let d = hex(0xC3)
+        func scene(pickCarriesDigest: Bool) -> (m: VideoScanModel, source: VideoRecord, copy: VideoRecord, picks: [FeaturedVideo]) {
+            let source = rec("rv_arch_source.mov")
+            source.sizeBytes = 4_096
+            let picks = [FeaturedVideo(recordID: source.id, path: source.fullPath, filename: source.filename, contentHash: nil,
+                                       addedAt: Date(), fullDigest: pickCarriesDigest ? d : nil, sizeBytes: pickCarriesDigest ? 4_096 : nil)]
+            source.contentFixity = fixity(d)
+            let copy = rec("1989-xx-xx_rv_arch_copy.mov")
+            copy.sizeBytes = 4_096
+            copy.derivedFrom = source.id
+            copy.derivationKind = ArchivePromotion.derivationKind
+            copy.archiveFixity = ArchiveFixity(digest: d, verifiedAt: Date(), sizeBytes: 4_096)
+            return (model([source, copy]), source, copy, picks)
+        }
+        var with = scene(pickCarriesDigest: true)
+        #expect(FeaturedVideos.resolve(with.picks, in: with.m).videos.map(\.id) == [with.copy.id], "precondition: the page shows the archive copy")
+        #expect(FeaturedVideos.featured([with.copy, with.source], in: with.picks, model: with.m) == [true, true], "both rows store the pick's digest")
+        #expect(FeaturedVideos.apply([with.copy], on: true, to: &with.picks, in: with.m) == 0, "checking a video already on the page adds nothing")
+        #expect(FeaturedVideos.apply([with.copy], on: false, to: &with.picks, in: with.m) == 1)
+        #expect(FeaturedVideos.resolve(with.picks, in: with.m).videos.isEmpty, "unchecking takes the video off the page")
+
+        var early = scene(pickCarriesDigest: false)
+        #expect(FeaturedVideos.resolve(early.picks, in: early.m).videos.map(\.id) == [early.copy.id], "the page shows the proven archive copy")
+        #expect(FeaturedVideos.featured([early.source, early.copy], in: early.picks, model: early.m) == [true, false],
+                "a pick with no digest is ONE row and lends no digest")
+        #expect(FeaturedVideos.apply([early.copy], on: false, to: &early.picks, in: early.m) == 0 && early.picks.count == 1)
+        var viaPage = early.picks
+        #expect(FeaturedVideos.removePicks(resolvingTo: PersonVideoRemoval.pageRecords(early.copy, in: early.m), from: &viaPage, in: early.m) == 1,
+                "Remove from Page on the page's row reaches the picked row: proven the same bytes")
+        #expect(FeaturedVideos.apply([early.source], on: false, to: &early.picks, in: early.m) == 1 && early.picks.isEmpty)
     }
 
     /// Hard rule 5: no O(records) work while a menu is built. Picks whose
@@ -482,9 +506,10 @@ struct PersonVideoRemovalTests {
     @Test func r371_theMenuBodyDoesNoWholeCatalogScan() {
         let recs = (0..<20_000).map { rec("rv_s\($0).mov", digest: hex(1_000_000 + $0)) }
         let m = model(recs)
+        // Picks made before hashing (an id and a path lookup each) and picks that carry a digest, all lost.
         let lost = (0..<10).map { FeaturedVideo(recordID: UUID(), path: "/Volumes/Gone/rv_lost\($0).mov", filename: "rv_lost\($0).mov",
-                                                 contentHash: nil, addedAt: Date(), fullDigest: hex(9_000_000 + $0), sizeBytes: 4_096) }
-        _ = FeaturedVideos.featured([recs[0]], in: [lost[0]], model: m)      // the index, built once (no picks, no lookup)
+                                                 contentHash: nil, addedAt: Date(), fullDigest: $0 % 2 == 0 ? hex(9_000_000 + $0) : nil, sizeBytes: 4_096) }
+        _ = FeaturedVideos.featured([recs[0]], in: [lost[1]], model: m)      // the index, built once (a digestless pick asks it)
         let passes = m.featuredPickCatalog.rebuildCount
         #expect(passes == 1, "one pass builds the index")
         let one = ContinuousClock().measure { _ = FeaturedVideos.featured([recs[0]], in: [], model: m) }
@@ -595,5 +620,189 @@ struct PersonVideoRemovalTests {
         #expect(FeaturedVideos.featured([other], in: picks, model: m) == [false])
         #expect(FeaturedVideos.apply([other], on: false, to: &picks, in: m) == 0)
         #expect(picks.count == 1 && picks.first?.fullDigest == dA)
+    }
+
+    // MARK: - Round 3 (Codex round 2), 2026-12-04 (each seen red on 255d257e9)
+
+    /// A tiny seeded generator (the model-based tests replay exactly).
+    private struct Dice {
+        var seed: UInt64
+        mutating func next(_ n: Int) -> Int {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return Int((seed >> 33) % UInt64(n))
+        }
+    }
+
+    private func fixity(_ digest: String) -> ContentFixity {
+        ContentFixity(digest: digest, byteCount: 4_096, stamp: FileIdentityStamp(device: 1, inode: 2, size: 4_096, mtimeNs: 3))
+    }
+
+    /// What "Remove from Page" acts on for one row (the page's own expansion).
+    private func pageRecords(_ rec: VideoRecord, in m: VideoScanModel) -> [VideoRecord] {
+        PersonVideoRemoval.pageRecords(rec, in: m)
+    }
+
+    /// Codex round 2, P1-1: the archive copy (bytes A) is picked; its working
+    /// source is re-hashed as bytes B with the promote link kept, and B is
+    /// picked separately. "Remove from Page" on B alone must leave A's pick
+    /// and must not hide A.
+    @Test func cx2_hidingARehashedSourceLeavesItsArchiveCopysPickAndPage() {
+        let dA = hex(0xA3), dB = hex(0xB3)
+        let source = rec("cx2_source.mov", digest: dA)
+        let copy = rec("1991-xx-xx_cx2_copy.mov")
+        copy.sizeBytes = 4_096
+        copy.derivedFrom = source.id
+        copy.derivationKind = ArchivePromotion.derivationKind
+        copy.archiveFixity = ArchiveFixity(digest: dA, verifiedAt: Date(), sizeBytes: 4_096)
+        let m = model([source, copy])
+        var picks: [FeaturedVideo] = []
+        #expect(FeaturedVideos.apply([copy], on: true, to: &picks, in: m) == 1)
+        source.contentFixity = fixity(dB)
+        #expect(FeaturedVideos.apply([source], on: true, to: &picks, in: m) == 1, "B is its own video now: it can be picked")
+        let acted = pageRecords(source, in: m)
+        var hidden: [HiddenVideo] = []
+        _ = PersonPageHides.apply(acted, hidden: true, to: &hidden)
+        #expect(FeaturedVideos.removePicks(resolvingTo: acted, from: &picks, in: m) == 1, "B's pick, and only B's")
+        #expect(picks.map(\.fullDigest) == [dA], "A's pick is preserved")
+        #expect(hidden.map(\.fullDigest) == [dB], "and A is not hidden")
+    }
+
+    /// Codex round 2, P1-2: a pick that carries digest A never binds to a row
+    /// that does not STORE A — not by its id (the file was replaced in place
+    /// and its hash cleared), not by its path (a rescan gave the path a fresh
+    /// row). The row is not checked, unticking it removes nothing, and the
+    /// pick is kept for the day a row proves A again.
+    @Test func cx2_aPickWithADigestNeverBindsToAnUnprovenRow() {
+        let dA = hex(0xA4)
+        let a = rec("cx2_inplace.mov", digest: dA)
+        let m = model([a])
+        var picks: [FeaturedVideo] = []
+        #expect(FeaturedVideos.apply([a], on: true, to: &picks, in: m) == 1)
+        a.contentFixity = nil                                  // same size, other bytes; the rescan cleared the hash
+        #expect(FeaturedVideos.featured([a], in: picks, model: m) == [false], "id leg: an unproven row is not the pick")
+        #expect(FeaturedVideos.apply([a], on: false, to: &picks, in: m) == 0)
+        let fresh = rec("cx2_inplace.mov")                     // the rescan's fresh row at the same path
+        fresh.sizeBytes = 4_096
+        m.records = [fresh]
+        #expect(FeaturedVideos.featured([fresh], in: picks, model: m) == [false], "path leg: the same")
+        #expect(FeaturedVideos.apply([fresh], on: false, to: &picks, in: m) == 0)
+        #expect(picks.map(\.fullDigest) == [dA], "the pick is kept, untouched")
+        #expect(FeaturedVideos.resolve(picks, in: m).videos.isEmpty)
+        fresh.contentFixity = fixity(dA)                       // Full Hashes proves the same bytes after all
+        #expect(FeaturedVideos.resolve(picks, in: m).videos.map(\.id) == [fresh.id], "and it comes back when a row proves A")
+        #expect(FeaturedVideos.featured([fresh], in: picks, model: m) == [true])
+    }
+
+    /// Codex round 2, P1-2 (digestless): a pick made before hashing binds to
+    /// ONE row and lends no digest. Its path now holds same-size bytes B under
+    /// a fresh id; unticking a separate copy of B is not an act on that pick.
+    @Test func cx2_aDigestlessPickLendsNoDigestToTwins() {
+        let dB = hex(0xB5)
+        let a = rec("cx2_early.mov")
+        a.sizeBytes = 4_096
+        let m = model([a])
+        var picks: [FeaturedVideo] = []
+        #expect(FeaturedVideos.apply([a], on: true, to: &picks, in: m) == 1)
+        #expect(picks.first?.fullDigest == nil, "precondition: picked before hashing")
+        let replaced = rec("cx2_early.mov", digest: dB), twin = rec("cx2_twin.mov", digest: dB)
+        m.records = [replaced, twin]
+        #expect(FeaturedVideos.featured([replaced, twin], in: picks, model: m) == [true, false], "only its one row is checked")
+        #expect(FeaturedVideos.apply([twin], on: false, to: &picks, in: m) == 0)
+        #expect(picks.count == 1, "the original pick is kept")
+    }
+
+    /// MODEL-BASED (300 seeded sequences): 2–3 contents, 2–4 rows, random
+    /// picks, unticks, removes-from-page, in-place replacements, cleared and
+    /// filled hashes, rescans (a fresh id at the path) and promotions.
+    /// ORACLE, computed by this test with linear scans: a pick is removed
+    /// only by an action on a row that at that moment STORED the pick's
+    /// digest — or, for a pick without one, was its single resolved row (id,
+    /// else path + size); nothing else ever changes the list; and a row is
+    /// checked only for such a pick.
+    @Test func mb_aPickIsRemovedOnlyByAnActionOnItsOwnContent() {
+        var dice = Dice(seed: 0x371)
+        for round in 0..<300 {
+            let contents = (0..<(2 + dice.next(2))).map { hex(0x70_0000 + round * 8 + $0) }
+            var truth: [UUID: Int] = [:]
+            let rows = (0..<(2 + dice.next(3))).map { i -> VideoRecord in
+                let r = rec("mb\(round)_\(i).mov")
+                r.sizeBytes = 4_096
+                truth[r.id] = dice.next(contents.count)
+                if dice.next(2) == 0 { r.contentFixity = fixity(contents[truth[r.id] ?? 0]) }
+                return r
+            }
+            let m = model(rows)
+            var picks: [FeaturedVideo] = []
+            var trace: [String] = []
+            func stored(_ r: VideoRecord) -> String? { VideoScanModel.storedFullDigest(r) }
+            func oneRow(_ pick: FeaturedVideo) -> VideoRecord? {
+                let live = m.records.filter { !$0.isPurged }
+                return live.first { $0.id == pick.recordID } ?? live.first { $0.fullPath == pick.path && (pick.sizeBytes ?? $0.sizeBytes) == $0.sizeBytes }
+            }
+            for _ in 0..<(6 + dice.next(12)) {
+                let live = m.records.filter { !$0.isPurged }
+                let r = live[dice.next(live.count)]
+                let n = m.records.firstIndex { $0 === r } ?? 0
+                let before = picks
+                let had = stored(r)
+                let rowsBefore = before.map(oneRow)
+                let op = dice.next(8)
+                var removal = false, page = false
+                switch op {
+                case 0:
+                    _ = FeaturedVideos.apply([r], on: true, to: &picks, in: m); trace.append("pick\(n)")
+                    guard picks.count <= before.count + 1, Array(picks.prefix(before.count)) == before else {
+                        Issue.record("round \(round): a pick op changed other picks after \(trace)"); return
+                    }
+                case 1:
+                    _ = FeaturedVideos.apply([r], on: false, to: &picks, in: m); trace.append("untick\(n)"); removal = true
+                case 2:
+                    FeaturedVideos.removePicks(resolvingTo: pageRecords(r, in: m), from: &picks, in: m); trace.append("remove\(n)")
+                    removal = true; page = true
+                case 3:
+                    truth[r.id] = ((truth[r.id] ?? 0) + 1) % contents.count
+                    r.contentFixity = dice.next(2) == 0 ? nil : fixity(contents[truth[r.id] ?? 0]); trace.append("replace\(n)")
+                case 4:
+                    r.contentFixity = nil; trace.append("clear\(n)")
+                case 5:
+                    if !m.isArchiveCopy(r) { r.contentFixity = fixity(contents[truth[r.id] ?? 0]) }; trace.append("fill\(n)")
+                case 6:
+                    guard !m.isArchiveCopy(r) else { continue }
+                    let fresh = rec(r.filename)
+                    fresh.sizeBytes = 4_096
+                    truth[fresh.id] = truth[r.id]
+                    m.records[n] = fresh; trace.append("rescan\(n)")
+                default:
+                    guard !m.isArchiveCopy(r), let digest = had, m.records.count < 7 else { continue }
+                    let copy = rec("1990-xx-xx_mb\(round)_copy\(m.records.count).mov")
+                    copy.sizeBytes = 4_096
+                    copy.derivedFrom = r.id
+                    copy.derivationKind = ArchivePromotion.derivationKind
+                    copy.archiveFixity = ArchiveFixity(digest: digest, verifiedAt: Date(), sizeBytes: 4_096)
+                    truth[copy.id] = truth[r.id]
+                    m.records.append(copy); trace.append("promote\(n)")
+                }
+                if removal {
+                    for (i, pick) in before.enumerated() where !picks.contains(pick) {
+                        let own = rowsBefore[i]
+                        let ok: Bool
+                        if let digest = pick.fullDigest {
+                            ok = had == digest
+                        } else {
+                            ok = own === r || (page && had != nil && own.flatMap(stored) == had)
+                        }
+                        guard ok else { Issue.record("round \(round): \(trace) removed a pick of other content (\(pick.filename))"); return }
+                    }
+                    guard picks.allSatisfy(before.contains) else { Issue.record("round \(round): a removal added a pick after \(trace)"); return }
+                } else if op >= 3 {
+                    guard picks == before else { Issue.record("round \(round): \(trace) changed the picks"); return }
+                }
+                for row in m.records where !row.isPurged && FeaturedVideos.featured([row], in: picks, model: m) == [true] {
+                    let mine = stored(row)
+                    let why = picks.contains { pick in pick.fullDigest.map { $0 == mine } ?? (oneRow(pick) === row) }
+                    guard why else { Issue.record("round \(round): \(trace) checks \(row.filename) for no pick of its own"); return }
+                }
+            }
+        }
     }
 }
