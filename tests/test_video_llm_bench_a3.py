@@ -135,6 +135,19 @@ def test_a_finished_run_with_no_selection_that_is_short_is_still_partial(tmp_pat
     assert "**Partial run:**" in md and "Deliberate subset" not in md
 
 
+def test_limit_zero_is_not_a_deliberate_subset(tmp_path):
+    """Review 2026-12-04: `--limit 0` chose nothing; "narrowed on purpose (limit 0) and finished"
+    is not a subset anyone picked.  A real limit still is one."""
+    assert bench.run_scope_words({"limit": 0}) == ""
+    assert bench.run_scope_words({"limit": 5}) == "limit 5"
+    out, manifest = selected_a3_run(tmp_path, selection=None)
+    record = json.loads((out / "run.json").read_text())
+    record["limit"] = 0
+    (out / "run.json").write_text(json.dumps(record))
+    md = bench.format_a3_markdown(bench.summarize_a1_run(out, manifest), None)
+    assert "**Partial run:**" in md and "Deliberate subset" not in md
+
+
 def test_a_whole_corpus_run_carries_neither_label(tmp_path):
     out, manifest = handmade_run(tmp_path, "a3-py", bench.A3_MODEL_ID)
     md = bench.format_a3_markdown(bench.summarize_a1_run(out, manifest), None)

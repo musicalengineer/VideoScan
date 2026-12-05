@@ -2571,13 +2571,14 @@ NOT_MEASURED = "not measured"
 
 def run_scope_words(summary: Dict[str, Any]) -> str:
     """How the run was narrowed on purpose, from its run record: the selection word
-    (`--stratum-prefix`, `--smoke`), the corpus filter and the limit.  "" = the whole manifest."""
+    (`--stratum-prefix`, `--smoke`), the corpus filter and the limit.  "" = the whole manifest.
+    `--limit 0` chose nothing: that is not a subset anyone picked, so it is not named as one."""
     words: List[str] = []
     if summary.get("selection"):
         words.append("selection `{}`".format(summary["selection"]))
     if summary.get("corpus_filter"):
         words.append("corpus `{}`".format(summary["corpus_filter"]))
-    if summary.get("limit") is not None:
+    if summary.get("limit"):
         words.append("limit {}".format(summary["limit"]))
     return " · ".join(words)
 

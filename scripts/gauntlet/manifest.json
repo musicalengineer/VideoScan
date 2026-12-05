@@ -37372,6 +37372,7 @@
         "test_a_whole_corpus_run_carries_neither_label",
         "test_an_ocr_family_that_was_asked_and_read_nothing_still_prints_zero_percent",
         "test_an_unasked_ocr_family_prints_not_measured_never_zero_percent",
+        "test_limit_zero_is_not_a_deliberate_subset",
         "test_select_entries_is_pure_and_names_the_selection",
         "test_summarize_command_puts_a3_last",
         "test_the_published_report_calls_a3_a_deliberate_subset_and_its_ocr_not_measured"
