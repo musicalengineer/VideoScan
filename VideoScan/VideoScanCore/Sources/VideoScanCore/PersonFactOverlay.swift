@@ -197,12 +197,15 @@ extension GedcomFamilyGraph {
         var report = PersonFactOverlayReport()
         guard !overlay.entries.isEmpty else { return (self, report) }
         var edit = FactOverlayEdit(people: people, families: families)
-        for fsid in overlay.entries.keys.sorted() {
+        // (key, entry) pairs in key order — the entry comes with its key, so
+        // there is no second lookup to prove non-nil (#460). C++: iterating
+        // a std::map's pairs instead of its keys followed by map.at(key).
+        for (fsid, entry) in overlay.entries.sorted(by: { $0.key < $1.key }) {
             guard let id = personIDByFamilySearchID[fsid], edit.people[id] != nil else {
                 report.missingFamilySearchIDs.append(fsid)
                 continue
             }
-            let changed = edit.apply(overlay.entries[fsid]!.facts, toPersonID: id)
+            let changed = edit.apply(entry.facts, toPersonID: id)
             if changed > 0 {
                 report.peopleChanged += 1
                 report.fieldsChanged += changed
@@ -246,9 +249,9 @@ extension GedcomFamilyGraph {
         mutating func apply(_ facts: [String: PersonFactOverlay.Fact], toPersonID id: String) -> Int {
             guard var person = people[id] else { return 0 }
             var changed = 0
-            for key in facts.keys.sorted() {
+            for (key, fact) in facts.sorted(by: { $0.key < $1.key }) {
                 guard let field = PersonRefreshField(key: key) else { continue }  // unknown key: ignored
-                if apply(field, value: facts[key]!.value, to: &person) { changed += 1 }
+                if apply(field, value: fact.value, to: &person) { changed += 1 }
             }
             if changed > 0 { people[id] = person }
             return changed
@@ -511,7 +514,16 @@ public struct PersonFactOverlayStore: Sendable {
         let stale = overlay.superseded(byPullAt: newestPullAt)
         guard !stale.isEmpty else { return overlay }
         for fsid in stale {
-            let entry = overlay.entries[fsid]!
+            // `stale` holds each entry's familySearchID FIELD; the lookup is
+            // by dictionary KEY. `record` keeps them equal, but the file can
+            // be edited and the decoder does not compare them. An entry
+            // filed under another key is said and left as found — `retire`
+            // below skips the same ID the same way (#460: this was a `!`).
+            guard let entry = overlay.entries[fsid] else {
+                log("[fs-refresh] \(Self.fileName) has no entry filed under \(fsid), which an entry older than the "
+                    + "full pull dated \(Self.iso(newestPullAt)) names as its FamilySearch ID; that entry was not retired")
+                continue
+            }
             log("[fs-refresh] retired overlay for \(entry.displayName) (\(fsid)): applied "
                 + "\(Self.iso(entry.appliedAt)), superseded by a full pull dated \(Self.iso(newestPullAt)); "
                 + "fields were \(entry.facts.keys.sorted().joined(separator: ", "))")

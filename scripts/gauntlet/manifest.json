@@ -3710,6 +3710,21 @@
     {
       "blocked_reason": "package adapter needs separate component build/count extraction and confinement audit",
       "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/PersonFactOverlayKeyLookupTests.swift",
+      "stage": "unit",
+      "suites": [
+        "PersonFactOverlayKeyLookupTests"
+      ],
+      "tests": [
+        "aSupersededEntryIsLoggedWithItsFieldsAndRetired",
+        "anEntryFiledUnderAnotherKeyDoesNotCrashTheSupersedeLog",
+        "applyUsesTheEntryFiledUnderEachKeyInKeyOrder",
+        "eachKeyAppliesItsOwnFactAndANilValueIsAClear"
+      ]
+    },
+    {
+      "blocked_reason": "package adapter needs separate component build/count extraction and confinement audit",
+      "kind": "package",
       "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/PersonFactRefreshTests.swift",
       "stage": "unit",
       "suites": [
@@ -42057,6 +42072,10 @@
         },
         {
           "name": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/PersonFactOverlayApplyCharacterizationTests.swift",
+          "reason": "package adapter needs separate component build/count extraction and confinement audit"
+        },
+        {
+          "name": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/PersonFactOverlayKeyLookupTests.swift",
           "reason": "package adapter needs separate component build/count extraction and confinement audit"
         },
         {
