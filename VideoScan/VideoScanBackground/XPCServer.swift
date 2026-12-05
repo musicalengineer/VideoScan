@@ -8,6 +8,11 @@
 // peer must be the app or this helper, signed by the same leaf certificate
 // as this process. A refusal is logged with the pid and the reason.
 //
+// What is logged about connections (GH #428): the app's status poll is a new
+// connection every minute, so an accept is logged only the FIRST time its pid
+// is seen, a refusal always, a routine accept or a close never. The decision
+// is `XPCConnectionLog` (Core, tested); this file only supplies the words.
+//
 // Peer identity, two tiers (review 2026-10-30, fix 4):
 //   • A certificate-signed helper ("VideoScan Local") puts a code-signing
 //     REQUIREMENT on every connection (`setCodeSigningRequirement`, built by
@@ -35,6 +40,8 @@ final class XPCServer: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
     private let listener: NSXPCListener
     private let supervisor: JobSupervisor
     private let log: any BackgroundLogSink
+    /// Which connections reach the log: the first accept per pid, every refusal (GH #428). Locks itself.
+    private let connections: XPCConnectionLog
     private let allowedPeers: Set<String>
     private let startedAt: Date
     private let selfLeafSHA1: String?
@@ -46,6 +53,7 @@ final class XPCServer: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
         self.listener = NSXPCListener(machServiceName: machServiceName)
         self.supervisor = supervisor
         self.log = log
+        self.connections = XPCConnectionLog(log: log)
         self.allowedPeers = allowedPeers
         self.startedAt = startedAt
         self.selfLeafSHA1 = CodeSignatureReader.selfLeafSHA1()
@@ -79,24 +87,23 @@ final class XPCServer: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
             // XPC checks the peer's audit token against this on every message;
             // a peer that fails it never reaches the exported object.
             connection.setCodeSigningRequirement(peerRequirement)
-            log.write("XPC connection from pid \(pid) accepted under the code-signing requirement")
+            connections.accepted(pid: pid, words: "XPC connection from pid \(pid) accepted under the code-signing requirement")
         } else {
             let peer = CodeSignatureReader.peer(pid: pid)
             let decision = PeerTrustPolicy.decide(selfLeafSHA1: selfLeafSHA1, allowedIdentifiers: allowedPeers,
                                                   peerIdentifier: peer.identifier, peerLeafSHA1: peer.leafSHA1, peerPID: pid)
             switch decision {
             case .refuse(let words):
-                log.write("XPC refused: \(words)")
+                connections.refused("XPC refused: \(words)")
                 return false
             case .accept(let note):
-                if let note { log.write("XPC: \(note)") }
-                log.write("XPC connection accepted from \(peer.identifier ?? "?") pid \(pid)")
+                connections.accepted(pid: pid, words: "XPC connection accepted from \(peer.identifier ?? "?") pid \(pid)",
+                                     note: note.map { "XPC: \($0)" })
             }
         }
         connection.exportedInterface = NSXPCInterface(with: BackgroundServiceXPC.self)
         connection.exportedObject = Servant(supervisor: supervisor, log: log, startedAt: startedAt, progress: progress)
-        let log = self.log
-        connection.invalidationHandler = { log.write("XPC connection from pid \(pid) closed") }
+        // No line on close (GH #428): a status poll's connection closes a moment after it opens.
         connection.resume()
         return true
     }

@@ -9516,6 +9516,7 @@
         "BackgroundServiceSensorTests"
       ],
       "tests": [
+        "aConnectionIsNotALogLine",
         "catalogDoorIsReadOnly",
         "embeddedShape",
         "lifecycleLines",
@@ -41563,6 +41564,22 @@
       "tests": [
         "picksChangeOnlyWhereIssuesSaySo"
       ]
+    },
+    {
+      "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/Background/XPCConnectionLogTests.swift",
+      "stage": "unit",
+      "suites": [
+        "XPCConnectionLogTests"
+      ],
+      "tests": [
+        "boundedAtScale",
+        "eachPidOnce",
+        "noteOnlyWithTheFirstAccept",
+        "oneLineUnderContention",
+        "pollsFromOneClientAddOneLine",
+        "refusalsAlwaysLogged"
+      ]
     }
   ],
   "discovery": "Source declaration inventory; parameterized runtime counts may exceed declaration floors. New tests require explicit reviewed assignment.",
@@ -44371,9 +44388,9 @@
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         }
       ],
-      "expected_floor": 4508,
+      "expected_floor": 4509,
       "name": "unit",
-      "package_expected_floor": 1417,
+      "package_expected_floor": 1423,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",
@@ -44543,7 +44560,8 @@
         "VideoScanCoreTests.IssuesCellTests",
         "VideoScanCoreTests.IssuesBackfillRulesTests",
         "VideoScanCoreTests.IssuesCellScaleTests",
-        "VideoScanCoreTests.IssuesCellReviewTests"
+        "VideoScanCoreTests.IssuesCellReviewTests",
+        "VideoScanCoreTests.XPCConnectionLogTests"
       ],
       "selectors": [
         "VideoScanTests/AVKitLinkSensorTests",
