@@ -68,6 +68,9 @@ struct MediaInfoSheet: View {
     @State private var soundAdvice: SoundCopyAdvice?
 
     var body: some View {
+        // Bound once per body pass: the live answer and the banner it gives.
+        let live = liveSound
+        let banner = noSoundBanner(live)
         VStack(alignment: .leading, spacing: 14) {
             Text("Media Information")
                 .font(.title2.weight(.semibold))
@@ -77,8 +80,8 @@ struct MediaInfoSheet: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
 
-            verdictBox
-            soundSection
+            verdictBox(live, banner: banner)
+            soundSection(live, banner: banner)
             repairBanner
             repairedCopyLine
             if let store = request.avSyncResults {
@@ -137,8 +140,8 @@ struct MediaInfoSheet: View {
     /// gets the loud banner with Repair… instead of a plain headline (Rick
     /// 2026-10-10), whether or not it has been verified.
     @ViewBuilder
-    private var verdictBox: some View {
-        if let banner = noSoundBanner {
+    private func verdictBox(_ live: LiveSoundPresence, banner: DiagnosticBanner?) -> some View {
+        if let banner {
             VStack(alignment: .leading, spacing: 4) {
                 DiagnosticBannerView(banner: banner, onAction: bannerHandler)
                 if let card = request.record.mediaReportCard {
@@ -149,7 +152,7 @@ struct MediaInfoSheet: View {
         } else if let card = request.record.mediaReportCard {
             // ONE value from the policy — verdict, words and quick-pass
             // together; this view only draws it (review 2026-12-04).
-            let shown = SoundPresencePolicy.display(card: card, live: liveSound)
+            let shown = SoundPresencePolicy.display(card: card, live: live)
             Label {
                 VStack(alignment: .leading, spacing: 2) {
                     // A Sound row stored before 2026-11-25 is shown in today's words.
@@ -193,10 +196,10 @@ struct MediaInfoSheet: View {
     /// row written under an older date or pairing is evidence, not the
     /// verdict — with where the sound is once the lookup has answered.
     /// O(card rows).
-    private var noSoundBanner: DiagnosticBanner? {
+    private func noSoundBanner(_ live: LiveSoundPresence) -> DiagnosticBanner? {
         let r = request.record
         let card = r.mediaReportCard.flatMap { $0.isCurrent(forSizeBytes: r.sizeBytes) ? $0 : nil }
-        return DiagnosticBanner.noSound(recordID: r.id, card: card, live: liveSound, advice: soundAdvice)
+        return DiagnosticBanner.noSound(recordID: r.id, card: card, live: live, advice: soundAdvice)
     }
 
     /// SoundPresencePolicy's answer and where its stream facts came from:
@@ -209,30 +212,28 @@ struct MediaInfoSheet: View {
         return CheckMediaRules.getInfoLiveSound(record: request.record, probed: probed)
     }
 
-    private var soundPresence: SoundPresence { liveSound.presence }
-
     /// The verdict line drawn above the sound note, when it is the card's
     /// line (no banner): the note does not repeat its first sentence.
-    private var shownVerdictLine: SoundVerdictDisplay? {
-        guard noSoundBanner == nil, let card = request.record.mediaReportCard else { return nil }
-        return SoundPresencePolicy.display(card: card, live: liveSound)
+    private func shownVerdictLine(_ live: LiveSoundPresence, banner: DiagnosticBanner?) -> SoundVerdictDisplay? {
+        guard banner == nil, let card = request.record.mediaReportCard else { return nil }
+        return SoundPresencePolicy.display(card: card, live: live)
     }
 
     /// The pair / silent-film note (quiet); for "No sound" (the banner
     /// above says it) only the lookup's Reveal / Play. Empty otherwise, and
     /// empty when the paired-sound banner above already says it (GH #370).
     @ViewBuilder
-    private var soundSection: some View {
-        let presence = soundPresence
-        if presence.isWarning {
+    private func soundSection(_ live: LiveSoundPresence, banner: DiagnosticBanner?) -> some View {
+        let presence = live.presence
+        if DiagnosticBanner.wantsSoundLookup(shown: banner, presence: presence) {
             soundAdviceRow
-        } else if presence.headline != nil, noSoundBanner?.id != DiagnosticBanner.pairedSoundID {
+        } else if presence.headline != nil, banner?.id != DiagnosticBanner.pairedSoundID {
             VStack(alignment: .leading, spacing: 6) {
                 Label {
                     VStack(alignment: .leading, spacing: 2) {
                         // Not twice: when the verdict line above already
                         // starts with these words, only the reason is added.
-                        if let headline = SoundPresencePolicy.soundNoteHeadline(presence, under: shownVerdictLine) {
+                        if let headline = SoundPresencePolicy.soundNoteHeadline(presence, under: shownVerdictLine(live, banner: banner)) {
                             Text(headline).font(.body.weight(.medium))
                         }
                         if let why = presence.reason {
@@ -286,8 +287,12 @@ struct MediaInfoSheet: View {
         }
     }
 
+    /// Runs once the probe has answered (or failed): the lookup is for the
+    /// banner that will stay on screen.
     private func loadSoundAdvice() async {
-        guard soundPresence.isWarning, let hooks = request.soundCopy else { return }
+        let live = liveSound
+        guard DiagnosticBanner.wantsSoundLookup(shown: noSoundBanner(live), presence: live.presence),
+              let hooks = request.soundCopy else { return }
         soundAdvice = await hooks.load()
     }
 

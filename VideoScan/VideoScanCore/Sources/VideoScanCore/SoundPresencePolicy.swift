@@ -129,10 +129,15 @@ public enum SoundPresence: Sendable, Equatable {
 
 /// A live sound assessment WITH where its stream facts came from. The
 /// difference is a truth matter (review 2026-12-04): only a probe that read
-/// the file can say a stored Verify card "no longer matches this file"; the
-/// catalog's stream type is a field written once, and it never overrules a
-/// card that decoded the file. The date and the pairing are catalog facts
-/// either way, so a re-date or a pairing decides on both bases.
+/// the file can say a stored Verify card's "no sound track" row "no longer
+/// matches this file". ONE direction is guarded, in `deciding(over:)`: a
+/// catalog stream type that says "nothing to flag" does not overrule a card
+/// carrying the no-sound row. The other direction is NOT guarded: a catalog
+/// stream type that says "picture only" still overrules a card that found
+/// sound, as it did before this type existed (awaits Rick's ruling, GH #370
+/// follow-up; pinned as a known issue in GetInfoLiveSoundVerdictTests). The
+/// date and the pairing are catalog facts either way, so a re-date or a
+/// pairing decides on both bases.
 /// (For Rick: a value tagged with its provenance — a struct holding the
 /// answer plus an enum, so the compiler makes every caller say which.)
 public struct LiveSoundPresence: Sendable, Equatable {
@@ -338,7 +343,7 @@ public enum SoundPresencePolicy {
     public static let staleNoTrackReason = "the last Verify found no sound track, which no longer matches this file"
     /// What replaces "No sound — this copy has no audio track" in that
     /// card's headline.
-    public static let staleNoTrackHeadline = "Sound not checked: " + staleNoTrackReason
+    public static let staleNoTrackHeadline = MediaReportCard.soundNotCheckedLead + staleNoTrackReason
 
     /// The card's verdict with a stale "no sound track" Warning re-judged by
     /// `presence` (GH #370). nil when the card has no such row or the live

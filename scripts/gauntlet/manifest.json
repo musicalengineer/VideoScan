@@ -15458,6 +15458,7 @@
         "GetInfoLiveSoundVerdictTests"
       ],
       "tests": [
+        "aCatalogFieldNeverOverrulesACardThatMeasuredSound",
         "aCopyWithSoundIsNamedAndRepairStillLooks",
         "aFileWithSoundGetsNoBanner",
         "aLiveNoSoundOverridesAStoredAllClear",
@@ -15487,6 +15488,7 @@
         "thePairedSoundBannerNeverHidesAnotherWarning",
         "theProofIsThePictureUntouchedPlusTheSoundTrack",
         "theQuickPassFlagFollowsTheVerdictShown",
+        "theShownBannerHasALookupBehindIt",
         "theSoundNoteAsksThePolicy",
         "theSoundNoteIsNotPrintedTwice",
         "verdictsMapToSeverities",
@@ -44651,7 +44653,7 @@
           "reason": "python adapter needs separate component build/count extraction and confinement audit"
         }
       ],
-      "expected_floor": 4538,
+      "expected_floor": 4540,
       "name": "unit",
       "package_expected_floor": 1448,
       "package_selectors": [

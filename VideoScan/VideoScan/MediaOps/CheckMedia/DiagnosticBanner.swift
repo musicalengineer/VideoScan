@@ -77,8 +77,9 @@ extension DiagnosticBanner {
     /// 2026-11-25: "the live assessment decides; the card row stays
     /// evidence"). With no live assessment (the Verify job's own row, whose
     /// card was written a moment ago), or one that is only the catalog's
-    /// stream type contradicting the card, the card's row decides. The rule
-    /// is SoundPresencePolicy.lacksExpectedSound — Repair asks the same one.
+    /// stream type saying "nothing to flag" against the card's row, the
+    /// card's row decides. The rule is SoundPresencePolicy.lacksExpectedSound
+    /// (Repair still reads the card's row itself: GH #370 follow-up).
     /// `advice` = where the sound is (SoundCopyFinder); nil = not looked up.
     static func noSound(recordID: UUID, card: MediaReportCard?, live: LiveSoundPresence?,
                         advice: SoundCopyAdvice?) -> DiagnosticBanner? {
@@ -104,11 +105,18 @@ extension DiagnosticBanner {
                                 action: .repair(MediaRepairPrefill(recordID: recordID, advice: advice)))
     }
 
-    /// The same banner for a presence the caller probed, or (nil) from the
-    /// card alone.
-    static func noSound(recordID: UUID, card: MediaReportCard?, presence: SoundPresence? = nil,
-                        advice: SoundCopyAdvice?) -> DiagnosticBanner? {
-        noSound(recordID: recordID, card: card, live: presence.map(LiveSoundPresence.probed), advice: advice)
+    /// The same banner from the card alone (the Verify job's own row).
+    static func noSound(recordID: UUID, card: MediaReportCard?, advice: SoundCopyAdvice?) -> DiagnosticBanner? {
+        noSound(recordID: recordID, card: card, live: nil, advice: advice)
+    }
+
+    /// Get Info looks for where the sound is (and shows the lookup's row)
+    /// whenever the live answer is a warning — and whenever the loud banner
+    /// is the one SHOWN, which since review 2026-12-04 includes a card's
+    /// no-sound row standing against a catalog field: a banner that says
+    /// "No matching sound found yet" must have a lookup behind it.
+    static func wantsSoundLookup(shown banner: DiagnosticBanner?, presence: SoundPresence) -> Bool {
+        presence.isWarning || banner?.id == noSoundID
     }
 
     static let pairedSoundID = "sound.pairedSound"

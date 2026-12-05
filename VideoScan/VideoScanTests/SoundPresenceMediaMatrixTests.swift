@@ -150,7 +150,7 @@ struct SoundPresenceMediaMatrixTests {
         guard case .finished(let summary) = job.state else { Issue.record("\(job.state)"); return }
         #expect(summary.hasPrefix("Warning — No sound — this copy has no audio track"), "\(summary)")
         // Get Info reads the same card through its guard.
-        #expect(SoundPresencePolicy.displayHeadline(card: card, presence: rec.catalogSoundPresence)
+        #expect(SoundPresencePolicy.display(card: card, live: .fromCatalog(rec.catalogSoundPresence)).headline
                 .hasPrefix("No sound — this copy has no audio track"))
     }
 
@@ -179,7 +179,7 @@ struct SoundPresenceMediaMatrixTests {
         // testsrc encode can read as "mostly repeats"); the SOUND must not.
         #expect(!card.checks.contains { $0.kind == .sound && $0.verdict.rank >= MediaCheckVerdict.warning.rank })
         #expect(!card.headline.hasPrefix("No sound"), "\(card.headline)")
-        #expect(SoundPresencePolicy.displayHeadline(card: card, presence: rec.catalogSoundPresence) == card.displayHeadline,
+        #expect(SoundPresencePolicy.display(card: card, live: .fromCatalog(rec.catalogSoundPresence)).headline == card.displayHeadline,
                 "Get Info adds no warning for pre-1980 film")
     }
 
@@ -187,7 +187,7 @@ struct SoundPresenceMediaMatrixTests {
     /// policy's guard, never the raw stored headline.
     @Test func getInfoVerdictLineGoesThroughThePolicy() throws {
         let code = try SourceTree.appCode(named: "MediaInfoSheet.swift")
-        #expect(code.contains("let shown = SoundPresencePolicy.display(card: card, live: liveSound)"))
+        #expect(code.contains("let shown = SoundPresencePolicy.display(card: card, live: live)"))
         #expect(code.contains("Text(AudioTrouble.displaySoundSentence(shown.headline))"))
         #expect(!code.contains("Text(card.displayHeadline)"), "the raw stored headline can say 'Looks healthy'")
     }
