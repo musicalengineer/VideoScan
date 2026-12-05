@@ -110,11 +110,17 @@ struct ProvenanceReviewItem: Identifiable, Equatable {
     }
 
     /// The rows for `contents`, each shown by its first record still in the
-    /// catalog. O(contents).
+    /// catalog that HOLDS that content now: its whole-file SHA-256
+    /// (`CatalogCommit.digest(of:)`, the digest the notice was built from)
+    /// equals the content's. A record whose file was replaced, or whose hash
+    /// is not known at the moment, makes no row — Save writes under the
+    /// row's digest, and that must be the bytes of the file shown (GH #533).
+    /// O(contents).
     static func make(contents: [NewContentFinder.NewContent], record: (UUID) -> VideoRecord?,
                      dateLocked: (VideoRecord) -> Bool) -> [ProvenanceReviewItem] {
         contents.compactMap { content in
-            guard let rec = content.recordIDs.lazy.compactMap(record).first else { return nil }
+            guard let rec = content.recordIDs.lazy.compactMap(record)
+                .first(where: { CatalogCommit.digest(of: $0) == content.digest }) else { return nil }
             return item(rec, digest: content.digest, dateLocked: dateLocked(rec))
         }
     }

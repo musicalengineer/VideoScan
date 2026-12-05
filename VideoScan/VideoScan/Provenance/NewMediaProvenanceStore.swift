@@ -19,7 +19,9 @@
 //
 // Remembered per CONTENT, not path: a digest offered once (reviewed or
 // skipped) is never offered again, and a copy of content the catalog already
-// holds is settled quietly. Never shown for zero.
+// holds is settled quietly. Never shown for zero. An open notice offers a
+// digest only while a file of it still proves it: a file a rescan re-saw
+// without its hash goes back to waiting (GH #533, `register`).
 //
 // Persistence: `new-media-provenance.json` beside the catalog — the waiting
 // record ids, the offered digests and the digests a changed path held before
@@ -126,13 +128,43 @@ final class NewMediaProvenanceStore: ObservableObject {
     /// A scan merge's arrivals: the ids wait; the digests their re-seen paths
     /// held before are KNOWN content, so the same bytes under a moved stamp
     /// settle quietly while genuinely new bytes are offered (Codex round 2).
+    ///
+    /// An OPEN notice is checked first (GH #533): a file it offers that
+    /// arrives here again was re-seen WITHOUT its whole-file hash — its bytes
+    /// may be other bytes now — so it leaves the notice and waits like any
+    /// arrival. A content left with no file is taken out of the notice and is
+    /// neither `offered` nor `known`: if Full Hashes finds the same bytes it
+    /// is offered again; if it finds new bytes, those are offered instead.
+    /// The notice never keeps a digest its file no longer proves.
     func register(_ arrivals: NewContentFinder.Strangers, why: String) {
-        let unseen = arrivals.priorDigests.subtracting(known)
-        if !unseen.isEmpty {
+        let withdrawn = withdrawFromNotice(waitingAgain: Set(arrivals.ids))
+        let unseen = arrivals.priorDigests.subtracting(known).subtracting(withdrawn)
+        if !unseen.isEmpty || !withdrawn.isEmpty {
             known.formUnion(unseen)
             persist()
         }
         register(arrivals.ids, why: why)
+    }
+
+    /// Take the files in `ids` out of the open notice; returns the digests
+    /// left with no file (no longer offered). O(the notice's files).
+    private func withdrawFromNotice(waitingAgain ids: Set<UUID>) -> Set<String> {
+        guard var shown = notice, !ids.isEmpty else { return [] }
+        var withdrawn = Set<String>()
+        var files = 0
+        for i in shown.contents.indices {
+            let kept = shown.contents[i].recordIDs.filter { !ids.contains($0) }
+            files += shown.contents[i].recordIDs.count - kept.count
+            shown.contents[i].recordIDs = kept
+            if kept.isEmpty { withdrawn.insert(shown.contents[i].digest) }
+        }
+        guard files > 0 else { return [] }
+        shown.contents.removeAll { $0.recordIDs.isEmpty }
+        offered.subtract(withdrawn)
+        notice = shown.contents.isEmpty ? nil : shown
+        note("New media: \(files.formatted()) file(s) of the open notice changed on disk since they were hashed — waiting for a full hash again; "
+             + "\(withdrawn.count.formatted()) content(s) left the notice, \(shown.count.formatted()) still offered")
+        return withdrawn
     }
 
     /// A rescan replaced re-seen records with fresh instances (old id → new

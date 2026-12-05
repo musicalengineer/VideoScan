@@ -38234,6 +38234,7 @@
         "ProvenanceFieldsRound2AppTests"
       ],
       "tests": [
+        "aReplacedFileLeavesTheOpenNotice",
         "acrossAViewerMasterFlip",
         "archivedContentKeepsItsDate",
         "clearAfterCorrectionNeverResurrects",
@@ -38258,9 +38259,11 @@
         "shape",
         "sharedCarrierField",
         "theRealJobOffersOnlyNewContent",
+        "theWithdrawnOfferComesBackForTheSameBytes",
         "twoLayers",
         "waitingFileFollowsTheRescan",
-        "wiring"
+        "wiring",
+        "withdrawingFromALargeNotice"
       ]
     },
     {
@@ -44379,7 +44382,7 @@
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         }
       ],
-      "expected_floor": 4516,
+      "expected_floor": 4519,
       "name": "unit",
       "package_expected_floor": 1417,
       "package_selectors": [

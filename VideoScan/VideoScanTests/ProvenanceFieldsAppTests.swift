@@ -503,6 +503,11 @@ struct NewMediaProvenanceAppTests {
         let a = VideoRecord(), b = VideoRecord()
         a.fullPath = "/Volumes/TestVolume/test_a.mov"; a.filename = "test_a.mov"; a.embeddedCreationDate = savedAt
         b.fullPath = "/V/dir/test_b.mov"; b.filename = "test_b.mov"; b.directory = "/V/dir"
+        // Each file holds the content it stands for (GH #533: a row needs that).
+        for (rec, n) in [(a, 1), (b, 2)] {
+            rec.sizeBytes = 64
+            rec.contentFixity = ContentFixity(digest: hex(n), byteCount: 64, stamp: FileIdentityStamp(device: 1, inode: 1, size: 64, mtimeNs: 1), computedAt: savedAt)
+        }
         let gone = UUID()
         let items = ProvenanceReviewItem.make(contents: [.init(digest: hex(1), recordIDs: [gone, a.id]), .init(digest: hex(2), recordIDs: [b.id]),
                                                          .init(digest: hex(3), recordIDs: [gone])],
@@ -519,6 +524,25 @@ struct NewMediaProvenanceAppTests {
 @Suite("New media — scale")
 @MainActor
 struct NewMediaProvenanceScaleAppTests {
+
+    @Test("GH #533 SCALE: an open notice of 10k contents, a rescan that re-sees 5k of their files without a hash — withdrawn inside the budget")
+    func withdrawingFromALargeNotice() {
+        let recs = (0..<10_000).map { i -> VideoRecord in
+            let r = VideoRecord()
+            r.fullPath = "/V/test_\(i).mov"; r.sizeBytes = 64
+            r.contentFixity = ContentFixity(digest: hex(100_000 + i), byteCount: 64, stamp: FileIdentityStamp(device: 1, inode: 1, size: 64, mtimeNs: 1), computedAt: savedAt)
+            return r
+        }
+        let store = NewMediaProvenanceStore()
+        store.register(recs.map(\.id), why: "scan of test")
+        store.evaluate(records: recs)
+        #expect(store.notice?.count == 10_000)
+        let again = NewContentFinder.Strangers(ids: recs.prefix(5_000).map(\.id), priorDigests: Set(recs.prefix(5_000).map { CatalogCommit.digest(of: $0) ?? "" }))
+        let took = ContinuousClock().measure { store.register(again, why: "scan of test") }
+        #expect(store.notice?.count == 5_000)
+        #expect(store.pending.count == 5_000 && store.offered.count == 5_000 && store.known.isEmpty)
+        #expect(took < .seconds(1), "withdrawn in \(took) (Debug budget 1 s)")
+    }
 
     @Test("SCALE: 100k records, 10k waiting → the store's evaluation, and the search join of 50k contents, inside their budgets")
     func hundredThousand() {
@@ -699,6 +723,104 @@ struct ProvenanceFieldsRound2AppTests {
         #expect(store.notice?.contents.first?.recordIDs == [b.id])
         let items = ProvenanceReviewItem.make(contents: store.notice?.contents ?? [], record: { $0 == b.id ? b : nil }, dateLocked: { _ in false })
         #expect(items.map(\.filename) == ["test_a.mov"], "Review produces the row")
+    }
+
+    // MARK: GH #533 — an open notice never keeps a digest its file no longer proves
+
+    /// The whole pipeline (red before the fix): notice open → the file is
+    /// replaced with other bytes → rescan → Review offered the NEW file under
+    /// the OLD digest, so Save filed its provenance under bytes that are gone.
+    @Test("GH #533: a rescan that replaces an open notice's file withdraws it — Review offers no row under the old digest; after Full Hashes the new bytes are offered under their own")
+    func aReplacedFileLeavesTheOpenNotice() async throws {
+        let dir = try makeTempDir("replaced533"); defer { try? FileManager.default.removeItem(at: dir) }
+        let folder = try makeTempDir("replaced533_queue"); defer { try? FileManager.default.removeItem(at: folder) }
+        try bytes(21).write(to: dir.appendingPathComponent("test_r.mov"))
+        try bytes(22).write(to: dir.appendingPathComponent("test_s.mov"))
+        let model = pipelineModel()
+        let store = model.newMediaProvenance
+        var lines: [String] = []
+        store.note = { lines.append($0) }
+        store.attach(folder: folder)
+        var targets = await scan(model, dir, previous: [])
+        hashAll(model)
+        store.evaluate(records: model.records)
+        let oldDigest = sha(bytes(21)), newDigest = sha(bytes(23))
+        #expect(store.notice?.contents.map(\.digest).sorted() == [oldDigest, sha(bytes(22))].sorted(), "precondition: the notice is open on both")
+
+        try bytes(23).write(to: dir.appendingPathComponent("test_r.mov"))      // the notice stays open; the file is replaced
+        targets = await scan(model, dir, previous: targets)
+        let r = try #require(model.records.first { $0.filename == "test_r.mov" && $0.removal == nil })
+        #expect(CatalogCommit.digest(of: r) == nil, "fixture: the rescan did not keep the old hash for other bytes")
+
+        func review() -> [ProvenanceReviewItem] {
+            ProvenanceReviewItem.make(contents: store.notice?.contents ?? [], record: { model.record(forID: $0) }, dateLocked: { _ in false })
+        }
+        // TRUTH: every row's digest is the digest of the file it shows, now.
+        #expect(review().allSatisfy { item in model.record(forID: item.recordID).flatMap { CatalogCommit.digest(of: $0) } == item.digest })
+        #expect(!review().contains { $0.digest == oldDigest }, "no row can save under the replaced bytes' digest")
+        #expect(store.notice?.contents.map(\.digest) == [sha(bytes(22))], "the untouched file is still offered")
+        #expect(store.notice?.text == "1 new media file came into the catalog — review its provenance when you can.", "and the count is true")
+        #expect(store.pending == [r.id], "the replaced file waits for its hash")
+        #expect(lines.contains { $0.contains("1 file(s) of the open notice changed on disk") }, "\(lines)")
+
+        // RELAUNCH before the hashes: the waiting file and the withdrawn offer survive.
+        let relaunched = NewMediaProvenanceStore()
+        relaunched.attach(folder: folder)
+        #expect(relaunched.pending == [r.id])
+        #expect(!relaunched.offered.contains(oldDigest), "the withdrawn digest is not remembered as offered")
+
+        hashAll(model)
+        relaunched.evaluate(records: model.records)
+        #expect(relaunched.notice?.contents == [.init(digest: newDigest, recordIDs: [r.id])], "the new bytes are offered under their own digest")
+        store.evaluate(records: model.records)
+        #expect(review().map(\.digest).sorted() == [newDigest, sha(bytes(22))].sorted())
+        #expect(review().first { $0.digest == newDigest }?.recordID == r.id)
+        _ = targets
+    }
+
+    @Test("GH #533 LOGIC: a file re-seen without its hash leaves the notice and is offered again when its bytes prove the same; a copy that kept its hash keeps the content offered")
+    func theWithdrawnOfferComesBackForTheSameBytes() {
+        func rec(_ path: String, _ n: Int?) -> VideoRecord {
+            let r = VideoRecord()
+            r.fullPath = path; r.filename = (path as NSString).lastPathComponent; r.sizeBytes = 64
+            if let n {
+                r.contentFixity = ContentFixity(digest: hex(n), byteCount: 64, stamp: FileIdentityStamp(device: 1, inode: 1, size: 64, mtimeNs: 1), computedAt: savedAt)
+            }
+            return r
+        }
+        let a = rec("/V/test_a.mov", 1), twin = rec("/W/test_a_copy.mov", 1), c = rec("/V/test_c.mov", 3)
+        let store = NewMediaProvenanceStore()
+        store.register([a.id, twin.id, c.id], why: "scan of test")
+        store.evaluate(records: [a, twin, c])
+        #expect(store.notice?.contents == [.init(digest: hex(1), recordIDs: [a.id, twin.id]), .init(digest: hex(3), recordIDs: [c.id])])
+
+        // a's stamp moved: re-seen as a fresh record with no hash. Its twin still proves the content.
+        let a2 = rec("/V/test_a.mov", nil)
+        store.followReplacements([a.id: a2.id])
+        store.register(NewContentFinder.strangers(targetRecords: [a2], existingPaths: ["/V/test_a.mov"], adoptedNewPaths: [], replaced: [a]),
+                       why: "scan of test")
+        #expect(store.notice?.contents == [.init(digest: hex(1), recordIDs: [twin.id]), .init(digest: hex(3), recordIDs: [c.id])])
+        #expect(store.offered.contains(hex(1)), "still offered through the twin")
+
+        // c's only file is re-seen without its hash: the content leaves the notice…
+        let c2 = rec("/V/test_c.mov", nil)
+        store.followReplacements([c.id: c2.id])
+        store.register(NewContentFinder.strangers(targetRecords: [c2], existingPaths: ["/V/test_c.mov"], adoptedNewPaths: [], replaced: [c]),
+                       why: "scan of test")
+        #expect(store.notice?.contents.map(\.digest) == [hex(1)])
+        #expect(!store.offered.contains(hex(3)) && !store.known.contains(hex(3)))
+        #expect(ProvenanceReviewItem.make(contents: [.init(digest: hex(3), recordIDs: [c2.id])], record: { $0 == c2.id ? c2 : nil },
+                                          dateLocked: { _ in false }).isEmpty, "a file with no hash makes no row, whoever asks")
+        // …and comes back when Full Hashes proves the same bytes.
+        c2.contentFixity = c.contentFixity
+        store.evaluate(records: [a2, twin, c2])
+        #expect(store.notice?.contents.map(\.digest) == [hex(1), hex(3)])
+        #expect(store.notice?.contents.last?.recordIDs == [c2.id])
+
+        // ISOLATION: no notice open, or a scan that re-saw none of its files, changes nothing.
+        let quiet = NewMediaProvenanceStore()
+        quiet.register(NewContentFinder.Strangers(ids: [UUID()], priorDigests: [hex(9)]), why: "scan of test")
+        #expect(quiet.notice == nil && quiet.known == [hex(9)] && quiet.pending.count == 1)
     }
 
     @Test("P2 same path, new bytes: a known file replaced in place is offered once Full Hashes shows content never seen; an untouched one is not")
