@@ -8630,7 +8630,10 @@
         "aFirstPersonHowToAboutHallieShowsTheHelpCard",
         "aHowQuestionAboutTheSelectedVideoStaysWithTheRecordLane",
         "aHowQuestionWithRealContentIsNeverTheHelpCard",
+        "aHowToAboutWhatHallieCanDoIsStillTheHelpCard",
         "apologyAndHoldOnRepliesInviteAnotherTry",
+        "askingHowToAskAQuestionShowsTheHelpCard",
+        "askingHowToAskAboutTheSelectedVideoIsStillAHowTo",
         "capabilityQuestionsWinOverHowToHelp",
         "compoundGreetingNeverReachesTheEvidencePipeline",
         "conversationalAcknowledgementsMatchWhatThePersonSaid",
@@ -44385,7 +44388,7 @@
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         }
       ],
-      "expected_floor": 4512,
+      "expected_floor": 4515,
       "name": "unit",
       "package_expected_floor": 1417,
       "package_selectors": [

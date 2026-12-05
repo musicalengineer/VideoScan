@@ -268,6 +268,39 @@ struct ArchivistConversationCommandTests {
         #expect(Command.detect(text) == nil, Comment(rawValue: text))
     }
 
+    // Review round 2 of GH #397 (2026-12-04): the "ask" anchor alone lost
+    // how-tos about what Hallie can do — each was the help card before the
+    // anchor, and is a question about Hallie herself.
+    @Test(arguments: [
+        "how do i find out what you know", "how do i find out what you can do",
+        "how do i know what you can do", "How do we find out what Hallie can do?",
+        "how do i know what to say",
+    ])
+    func aHowToAboutWhatHallieCanDoIsStillTheHelpCard(text: String) {
+        #expect(ArchivistCapabilityQuestion.detect(text) == nil, Comment(rawValue: text))
+        #expect(Command.detect(text) == .help(), Comment(rawValue: text))
+    }
+
+    // Same review: the most natural wording of the question #397 is about.
+    // The closed vocabulary had no article, nor "something" / "right".
+    @Test(arguments: [
+        "how do i ask a question", "How do I ask you a question?", "How do I ask Hallie a question?",
+        "how to ask a question", "how do i ask you something", "how do i ask the right questions",
+    ])
+    func askingHowToAskAQuestionShowsTheHelpCard(text: String) {
+        #expect(Command.detect(text) == .help(), Comment(rawValue: text))
+    }
+
+    // Same review, ruled the other way: the record lane would claim these
+    // too ("all | anything about this"), but the person is asking HOW TO ASK
+    // — the help card, with its worked examples, is the answer to that; the
+    // record's dossier is the answer to the question they have not asked yet.
+    @Test(arguments: ["how do i ask all about this", "How can I ask you anything about this?"])
+    func askingHowToAskAboutTheSelectedVideoIsStillAHowTo(text: String) {
+        #expect(ArchivistRecordQuestion.detect(text)?.reference == .currentSelection, Comment(rawValue: text))
+        #expect(Command.detect(text) == .help(), Comment(rawValue: text))
+    }
+
     // Topic-scoped help (Rick 2026-08-29 17:50): "help with pronunciation"
     // reached the social-lane model. Deterministic now: the matching
     // section only; an unknown topic gets the whole card; "help me find
