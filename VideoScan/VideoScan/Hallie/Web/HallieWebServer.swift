@@ -253,9 +253,10 @@ struct HallieStreamSource: Sendable {
     var read: @Sendable (_ offset: Int64, _ count: Int) throws -> Data
     var close: @Sendable () -> Void
 
-    /// The real file, opened for reading; nil when it cannot be opened.
-    static func file(_ url: URL) -> HallieStreamSource? {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+    /// The real file, opened for reading. Throws the open's own error, so
+    /// the stream can say why in the log.
+    static func file(_ url: URL) throws -> HallieStreamSource {
+        let handle = try FileHandle(forReadingFrom: url)
         return HallieStreamSource(
             read: { offset, count in
                 try handle.seek(toOffset: UInt64(offset))
@@ -291,17 +292,21 @@ final class HallieWebServer: @unchecked Sendable {
     // queue never reads it.
     private var listener: NWListener?
     private let handler: Handler
-    private let openSource: @Sendable (URL) -> HallieStreamSource?
+    private let openSource: @Sendable (URL) throws -> HallieStreamSource
+    private let log: @Sendable (String) -> Void
     // `port` is written on the listener queue (every `.ready`) and read by
     // callers, so it lives behind a lock.
     private let portLock = NSLock()
     private var boundPort: UInt16 = 0
     var port: UInt16 { portLock.withLock { boundPort } }
 
-    /// `openSource` is the test seam for the file reader (default: the file).
-    init(openSource: @escaping @Sendable (URL) -> HallieStreamSource? = { HallieStreamSource.file($0) },
+    /// `openSource` is the test seam for the file reader (default: the
+    /// file); `log` is the seam for the one log sink (default: `appLog`).
+    init(openSource: @escaping @Sendable (URL) throws -> HallieStreamSource = { try HallieStreamSource.file($0) },
+         log: @escaping @Sendable (String) -> Void = { appLog.write($0) },
          handler: @escaping Handler) {
         self.openSource = openSource
+        self.log = log
         self.handler = handler
     }
 
@@ -418,19 +423,24 @@ final class HallieWebServer: @unchecked Sendable {
 
     /// Hand a file response to a `HallieFileStream` (GH #380). This queue —
     /// the server's only one — never opens or reads the file: the stream
-    /// does both on a utility queue of its own and comes back here only to
+    /// does both on a read queue of its own and comes back here only to
     /// send, so a slow disk (a drive spinning up, a 1 MiB read off a NAS)
     /// delays that one response and no other request.
     private func stream(url: URL, range: Range<Int64>, on connection: NWConnection) {
         let openSource = self.openSource
         let stream = HallieFileStream(
-            open: { openSource(url) },
+            name: url.path,
+            open: { try openSource(url) },
             range: range,
             // Serial, one per response: a response's reads stay in order
             // and its file is closed on the queue that reads it; two
             // responses never wait on each other's disk.
-            readQueue: DispatchQueue(label: "Rick-Breen.VideoScan.HallieWeb.read", qos: .utility),
+            // .userInitiated, not .utility: a person is waiting on these
+            // bytes (a video that will not start), and utility I/O is
+            // throttled behind a scan or a hash pass on the same drive.
+            readQueue: DispatchQueue(label: "Rick-Breen.VideoScan.HallieWeb.read", qos: .userInitiated),
             sendQueue: queue,
+            log: log,
             sink: HallieFileStream.Sink(
                 send: { data, done in
                     connection.send(content: data, completion: .contentProcessed { error in done(error == nil) })
@@ -455,7 +465,7 @@ final class HallieWebServer: @unchecked Sendable {
 ///
 /// Who touches what — the whole design:
 /// - the FILE (`open`, `read`, `close`) only on `readQueue`, a serial
-///   utility queue. So reads are in order, the file is never closed under a
+///   queue of its own. So reads are in order, the file is never closed under a
 ///   read in flight, and nothing here can stall the server's queue;
 /// - the CONNECTION (`sink`) only on `sendQueue`, the server's queue;
 /// - `ended`, the one shared flag, behind a lock. Whoever sets it first
@@ -467,7 +477,7 @@ final class HallieWebServer: @unchecked Sendable {
 /// MEMORY, worst case: ONE chunk (1 MiB) per response — either being read
 /// or in the connection's hands, never both, because the next read is
 /// scheduled by the completion of the send before it. A 4 GB file costs
-/// 1 MiB. N responses at once cost N MiB and N utility threads when every
+/// 1 MiB. N responses at once cost N MiB and N threads when every
 /// one of them is blocked in a read; N is the number of open media
 /// requests on the home network (a handful).
 ///
@@ -486,7 +496,10 @@ final class HallieFileStream: @unchecked Sendable {
 
     static let defaultChunkSize = 1 << 20
 
-    private let open: @Sendable () -> HallieStreamSource?
+    /// The file, for the log line (its path).
+    private let name: String
+    private let open: @Sendable () throws -> HallieStreamSource
+    private let log: @Sendable (String) -> Void
     private let range: Range<Int64>
     private let chunkSize: Int
     private let readQueue: DispatchQueue
@@ -496,10 +509,13 @@ final class HallieFileStream: @unchecked Sendable {
     /// `readQueue` only.
     private var source: HallieStreamSource?
 
-    init(open: @escaping @Sendable () -> HallieStreamSource?, range: Range<Int64>,
+    init(name: String, open: @escaping @Sendable () throws -> HallieStreamSource, range: Range<Int64>,
          chunkSize: Int = HallieFileStream.defaultChunkSize,
-         readQueue: DispatchQueue, sendQueue: DispatchQueue, sink: Sink) {
+         readQueue: DispatchQueue, sendQueue: DispatchQueue,
+         log: @escaping @Sendable (String) -> Void, sink: Sink) {
+        self.name = name
         self.open = open
+        self.log = log
         self.range = range
         self.chunkSize = max(1, chunkSize)
         self.readQueue = readQueue
@@ -511,8 +527,15 @@ final class HallieFileStream: @unchecked Sendable {
     func start() {
         readQueue.async {
             guard !self.hasEnded else { return }
-            guard let source = self.open() else { self.end(); return }
-            self.source = source
+            do {
+                self.source = try self.open()
+            } catch {
+                // A file on a family drive that will not open leaves a line.
+                self.log("Hallie web: could not open \(self.name) to stream bytes "
+                         + "\(self.range.lowerBound)..<\(self.range.upperBound) — \(error.localizedDescription)")
+                self.end()
+                return
+            }
             self.read(from: self.range.lowerBound)
         }
     }
@@ -531,9 +554,27 @@ final class HallieFileStream: @unchecked Sendable {
         guard offset < range.upperBound else { end(); return }
         let count = Int(min(Int64(chunkSize), range.upperBound - offset))
         // A read that throws and a file shorter than its range end the
-        // response the same way: the connection closes short of its
-        // Content-Length, which is how the client learns.
-        guard let data = try? source.read(offset, count), !data.isEmpty else { end(); return }
+        // response the same way — the connection closes short of its
+        // Content-Length, which is how the client learns — and each
+        // leaves one line: a read error on a family drive is news.
+        let read: Data
+        do {
+            read = try source.read(offset, count)
+        } catch {
+            log("Hallie web: read error in \(name) at offset \(offset) (\(count) bytes asked, range ends at "
+                + "\(range.upperBound)) — \(error.localizedDescription); the response was cut short")
+            end()
+            return
+        }
+        guard !read.isEmpty else {
+            log("Hallie web: \(name) ended at offset \(offset), before the end of the range at "
+                + "\(range.upperBound); the response was cut short")
+            end()
+            return
+        }
+        // Never more than was asked: a source that over-delivers cannot
+        // push the response past its range (and its Content-Length).
+        let data = read.prefix(count)
         let next = offset + Int64(data.count)
         sendQueue.async { self.send(data, thenReadFrom: next) }
     }

@@ -29,16 +29,21 @@ final class HallieStreamSourceProbe: @unchecked Sendable {
     /// Which read (0-based) waits for `release()`; nil = none.
     private let heldRead: Int?
     private let failingRead: Int?
+    /// Extra bytes every read hands back beyond what was asked.
+    private let overDeliver: Int
     private let entered = DispatchSemaphore(value: 0)
     private let released = DispatchSemaphore(value: 0)
     /// Called (off the lock) for every read and close, to record order.
     private let note: @Sendable (String) -> Void
 
-    struct ReadFailed: Error {}
+    struct ReadFailed: LocalizedError {
+        var errorDescription: String? { "the disk said no" }
+    }
 
-    init(bytes: Data, holdingRead: Int? = nil, failingRead: Int? = nil,
+    init(bytes: Data, holdingRead: Int? = nil, failingRead: Int? = nil, overDeliver: Int = 0,
          note: @escaping @Sendable (String) -> Void = { _ in }) {
         self.bytes = bytes
+        self.overDeliver = overDeliver
         self.heldRead = holdingRead
         self.failingRead = failingRead
         self.note = note
@@ -66,7 +71,7 @@ final class HallieStreamSourceProbe: @unchecked Sendable {
         }
         if ordinal == failingRead { throw ReadFailed() }
         let start = min(Int(offset), bytes.count)
-        let end = min(start + count, bytes.count)
+        let end = min(start + count + overDeliver, bytes.count)
         return bytes.subdata(in: start..<end)
     }
 
@@ -157,6 +162,29 @@ struct HallieWebStreamLoopbackTests {
         #expect(probe.readsStartedAfterClose == 0)
     }
 
+    /// Through the real listener and the real reader: a file that is not
+    /// there leaves one line in the server's log sink naming the file and
+    /// the open's own error, and the connection is closed.
+    @MainActor
+    @Test func aFileThatWillNotOpenLeavesALineInTheServersLog() async throws {
+        let missing = FileManager.default.temporaryDirectory
+            .appendingPathComponent("test_HallieWebStream-missing-\(UUID().uuidString).mov")
+        let lines = HallieStreamEvents()
+        let server = HallieWebServer(log: { lines.note($0) }) { _, _ in
+            HallieHTTPResponse(status: 200, reason: "OK", headers: [("Content-Type", "application/octet-stream")],
+                               body: .file(missing, range: 0..<1_000, totalLength: 1_000))
+        }
+        try server.start(port: 0)
+        defer { server.stop() }
+        let url = try #require(URL(string: "http://127.0.0.1:\(server.port)/media"))
+        // 1,000 bytes were promised and none sent: the client sees a failure.
+        await #expect(throws: (any Error).self) { _ = try await Self.session().data(from: url) }
+        #expect(lines.all.count == 1)
+        let line = lines.all.first ?? ""
+        #expect(line.hasPrefix("Hallie web: could not open \(missing.path) to stream bytes 0..<1000 — "), Comment(rawValue: line))
+        #expect(line.count > "Hallie web: could not open \(missing.path) to stream bytes 0..<1000 — ".count, "the error is named")
+    }
+
     /// A real file of three chunks and a ragged tail arrives byte for
     /// byte, whole and as an unaligned range that crosses two boundaries.
     @MainActor
@@ -195,7 +223,7 @@ struct HallieWebStreamLoopbackTests {
 }
 
 /// What the stream did, in order, across both queues.
-private final class StreamEvents: @unchecked Sendable {
+final class HallieStreamEvents: @unchecked Sendable {
     private let lock = NSLock()
     private var stored: [String] = []
     func note(_ event: String) { lock.withLock { stored.append(event) } }
@@ -212,9 +240,9 @@ private final class StreamSinkProbe: @unchecked Sendable {
     private var finishes = 0
     private var mostPending = 0
     private let holdSends: Bool
-    private let events: StreamEvents
+    private let events: HallieStreamEvents
 
-    init(holdSends: Bool, events: StreamEvents) {
+    init(holdSends: Bool, events: HallieStreamEvents) {
         self.holdSends = holdSends
         self.events = events
     }
@@ -263,13 +291,15 @@ struct HallieFileStreamTests {
         let stream: HallieFileStream
         let source: HallieStreamSourceProbe
         let sink: StreamSinkProbe
-        let events: StreamEvents
+        let events: HallieStreamEvents
         let readQueue: DispatchQueue
         let sendQueue: DispatchQueue
 
         /// Run both queues dry: a full pass over both in which nothing
         /// happened means nothing is queued. A HELD read parks the read
         /// queue, so do not call this while one is held.
+        var logLines: [String] { events.all.filter { $0.hasPrefix("LOG ") }.map { String($0.dropFirst(4)) } }
+
         func settle() {
             var before = -1
             while before != events.count {
@@ -282,20 +312,28 @@ struct HallieFileStreamTests {
         }
     }
 
+    private struct OpenFailed: LocalizedError {
+        var errorDescription: String? { "no such drive" }
+    }
+
     private static func rig(bytes: Data, range: Range<Int64>, chunkSize: Int, holdSends: Bool,
-                            holdingRead: Int? = nil, failingRead: Int? = nil, opens: Bool = true) -> Rig {
-        let events = StreamEvents()
+                            holdingRead: Int? = nil, failingRead: Int? = nil, overDeliver: Int = 0,
+                            opens: Bool = true) -> Rig {
+        let events = HallieStreamEvents()
         let source = HallieStreamSourceProbe(bytes: bytes, holdingRead: holdingRead, failingRead: failingRead,
-                                             note: { events.note($0) })
+                                             overDeliver: overDeliver, note: { events.note($0) })
         let sink = StreamSinkProbe(holdSends: holdSends, events: events)
         let readQueue = DispatchQueue(label: "HallieFileStreamTests.read")
         let sendQueue = DispatchQueue(label: "HallieFileStreamTests.send")
         let stream = HallieFileStream(
+            name: "/Volumes/Tapes/cape.mov",
             open: {
                 events.note("open")
-                return opens ? source.source : nil
+                guard opens else { throw OpenFailed() }
+                return source.source
             },
-            range: range, chunkSize: chunkSize, readQueue: readQueue, sendQueue: sendQueue, sink: sink.sink)
+            range: range, chunkSize: chunkSize, readQueue: readQueue, sendQueue: sendQueue,
+            log: { events.note("LOG " + $0) }, sink: sink.sink)
         return Rig(stream: stream, source: source, sink: sink, events: events, readQueue: readQueue, sendQueue: sendQueue)
     }
 
@@ -314,8 +352,22 @@ struct HallieFileStreamTests {
         #expect(rig.events.all.prefix(7) == ["open", "read 3", "send 8", "read 11", "send 8", "read 19", "send 6"])
         #expect(Set(rig.events.all.suffix(2)) == ["close", "finish"])
         #expect(rig.events.all.count == 9)
+        #expect(rig.logLines.isEmpty, "a clean stream says nothing")
         #expect(rig.source.closeCount == 1)
         #expect(rig.sink.finishCount == 1)
+    }
+
+    /// A source that hands back more than it was asked for cannot push the
+    /// response past its range: each chunk is cut to the bytes asked, so
+    /// what is sent is exactly the range (and its Content-Length).
+    @Test func aSourceThatOverDeliversCannotOverrunTheRange() {
+        let rig = Self.rig(bytes: Self.bytes, range: 3..<25, chunkSize: 8, holdSends: false, overDeliver: 5)
+        rig.stream.start()
+        rig.settle()
+        #expect(rig.sink.chunkSizes == [8, 8, 6])
+        #expect(rig.sink.received == Self.bytes.subdata(in: 3..<25))
+        #expect(rig.source.offsetsRead == [3, 11, 19])
+        #expect(rig.logLines.isEmpty)
     }
 
     /// No unbounded buffering: while the connection has not taken a chunk,
@@ -408,6 +460,10 @@ struct HallieFileStreamTests {
         failing.settle()
         #expect(failing.sink.chunkSizes == [8, 8])
         #expect(failing.source.offsetsRead == [0, 8, 16])
+        #expect(failing.logLines == [
+            "Hallie web: read error in /Volumes/Tapes/cape.mov at offset 16 (8 bytes asked, range ends at 40) — "
+                + "the disk said no; the response was cut short",
+        ], "a read error must leave one line: which file, which offset, the error")
         #expect(failing.source.closeCount == 1)
         #expect(failing.sink.finishCount == 1)
 
@@ -416,13 +472,21 @@ struct HallieFileStreamTests {
         short.settle()
         #expect(short.sink.received == Self.bytes.subdata(in: 32..<40))
         #expect(short.source.offsetsRead == [32, 40])
+        #expect(short.logLines == [
+            "Hallie web: /Volumes/Tapes/cape.mov ended at offset 40, before the end of the range at 64; "
+                + "the response was cut short",
+        ])
         #expect(short.source.closeCount == 1)
         #expect(short.sink.finishCount == 1)
 
         let unopened = Self.rig(bytes: Self.bytes, range: 0..<40, chunkSize: 8, holdSends: false, opens: false)
         unopened.stream.start()
         unopened.settle()
-        #expect(unopened.events.all == ["open", "finish"])
+        #expect(unopened.events.all == [
+            "open",
+            "LOG Hallie web: could not open /Volumes/Tapes/cape.mov to stream bytes 0..<40 — no such drive",
+            "finish",
+        ], "a file that will not open must leave one line: which file, the error")
         #expect(unopened.source.closeCount == 0)
 
         let early = Self.rig(bytes: Self.bytes, range: 0..<40, chunkSize: 8, holdSends: false)

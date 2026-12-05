@@ -22865,8 +22865,10 @@
         "aCloseDuringAReadWaitsForItThenDropsItsBytes",
         "aConnectionClosedMidFileReadsNoMoreAndClosesTheFileOnce",
         "aFailedSendReadsNoMoreAndClosesTheFileOnce",
+        "aFileThatWillNotOpenLeavesALineInTheServersLog",
         "aMultiChunkFileArrivesByteForByte",
         "aRangeIsReadAndSentChunkByChunkInOrder",
+        "aSourceThatOverDeliversCannotOverrunTheRange",
         "aStuckReadOfOneResponseDoesNotDelayASecondRequest",
         "everyOtherEndingFinishesOnceAndClosesWhatItOpened",
         "theNextChunkIsNotReadUntilTheConnectionTookTheLast"
@@ -46882,7 +46884,7 @@
           "reason": "python adapter needs separate component build/count extraction and confinement audit"
         }
       ],
-      "expected_floor": 1124,
+      "expected_floor": 1126,
       "modes": [
         {
           "name": "strict",
