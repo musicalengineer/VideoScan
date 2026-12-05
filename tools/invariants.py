@@ -24,6 +24,12 @@ read when a folder is passed — the adversarial-nightly tests build one.
 Globs are repo-relative: `*` and `?` stay inside one path component, `**`
 crosses components (`a/**` matches everything under a/, `a/**/b.swift` matches
 a/b.swift and a/x/y/b.swift).
+
+An invariant is its numbered line PLUS the block indented under it (GH #410):
+a rule followed by a decision table or an ordered sequence, as MOPS-14 and
+MOPS-16 are written since 2026-11-01. The numbered line stays in
+`invariants`; the block, dedented and bounded by MAX_DETAIL_CHARS, is in
+`details[ID]`, and the nightly brief prints it under the rule.
 """
 
 from __future__ import annotations
@@ -39,6 +45,12 @@ INVARIANTS_DIR = REPO / "docs" / "practices" / "invariants"   # the pre-2026-11-
 AREA_RE = re.compile(r"^<!--\s*area:\s*(?P<name>[A-Za-z][\w-]*)\s*-->\s*$", re.MULTILINE)
 TIERS = ("data-risk", "truth")
 INVARIANT_RE = re.compile(r"^\s*\d+\.\s+\*\*(?P<id>[A-Z]+-\d+)\*\*\s*(?P<text>.+)$")
+BLOCK_INDENT = 4            # Markdown's list-continuation indent: what keeps a table inside item 14
+# The bound on one invariant's block in a brief. The largest today is MOPS-16's ≈ 10,200
+# characters (MOPS-14: ≈ 8,300); a block past the bound is cut at a line and says how much was
+# dropped, and tests/test_invariants_coverage.py fails so the cut is a decision, not an accident.
+# Worst case added to one brief: (blocks in the areas in scope) × 16,000 characters ≈ 4,000 tokens each.
+MAX_DETAIL_CHARS = 16_000
 
 
 @dataclass
@@ -47,7 +59,8 @@ class InvariantsFile:
     path: Path
     tier: str
     paths: list[str]
-    invariants: list[tuple[str, str]] = field(default_factory=list)   # (ID, text)
+    invariants: list[tuple[str, str]] = field(default_factory=list)   # (ID, text of the numbered line)
+    details: dict[str, str] = field(default_factory=dict)             # ID → its indented block (only when it has one)
     known_accepted: list[str] = field(default_factory=list)
 
     def covers(self, rel_path: str) -> bool:
@@ -130,20 +143,51 @@ def parse_area(name: str, path: Path, text: str) -> InvariantsFile:
         raise ValueError(f"{name}: paths must be a non-empty list")
     result = InvariantsFile(name=name, path=path, tier=tier, paths=paths)
     section = None
+    open_id = None                       # the invariant whose indented block is being read
+    blocks: dict[str, list[str]] = {}
     for line in body.splitlines():
         heading = re.match(r"^##\s+(.*)$", line)
         if heading:
             title = heading.group(1).lower()
             section = "known" if title.startswith("known and accepted") else (
                 "inv" if title.startswith("invariants") else None)
+            open_id = None
             continue
         if section == "inv":
+            # A blank or indented line under an invariant continues it — checked BEFORE the
+            # invariant pattern, so a numbered step inside a block is never taken for a rule.
+            if open_id is not None and (not line.strip() or _indent(line) >= BLOCK_INDENT):
+                blocks[open_id].append(line)
+                continue
             match = INVARIANT_RE.match(line)
             if match:
-                result.invariants.append((match.group("id"), match.group("text").strip()))
+                open_id = match.group("id")
+                blocks.setdefault(open_id, [])
+                result.invariants.append((open_id, match.group("text").strip()))
+            else:
+                open_id = None
         elif section == "known" and line.lstrip().startswith("- "):
             result.known_accepted.append(line.lstrip()[2:].strip())
+    for invariant_id, lines in blocks.items():
+        detail = _bounded("\n".join(l[BLOCK_INDENT:] if l.strip() else "" for l in lines).strip("\n"))
+        if detail:
+            result.details[invariant_id] = detail
     return result
+
+
+def _indent(line: str) -> int:
+    expanded = line.expandtabs(BLOCK_INDENT)
+    return len(expanded) - len(expanded.lstrip(" "))
+
+
+def _bounded(detail: str, limit: int | None = None) -> str:
+    """The block, whole when it fits; else whole lines up to the bound plus one line saying
+    how many characters stayed behind (never a silent cut, never a cut inside a line)."""
+    limit = MAX_DETAIL_CHARS if limit is None else limit
+    if len(detail) <= limit:
+        return detail
+    kept = detail[:limit + 1].rsplit("\n", 1)[0] if "\n" in detail[:limit + 1] else ""
+    return "{}\n[… {} more characters in the invariants file]".format(kept, len(detail) - len(kept))
 
 
 def parse_areas(path: Path) -> list[InvariantsFile]:

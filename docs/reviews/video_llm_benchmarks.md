@@ -367,7 +367,7 @@ No ground truth yet (design §4: needs Rick's place labels); reported for shape 
 | run state | finished · selection stratum-rick-dated |
 | clips | 72 done · 0 partial · 0 unreadable · ERA scored 72/272 · OCR scored 6/63 |
 
-**Partial run:** the tables below cover only the clips scored so far.
+**Deliberate subset:** this run was narrowed on purpose (selection `stratum-rick-dated`) and finished; the tables below cover the clips it chose and scored (counts in the row above), not the whole corpus.
 
 ### Cost
 
@@ -416,11 +416,11 @@ A3 covers the one stratum with era truth; the OCR corpus was not sent to the 32B
 
 | Group | n | any-frame exact | majority exact | year match | schema-valid | date frames | frames with a date | degenerate frames |
 |---|---|---|---|---|---|---|---|---|
-| **all** | 6 | 0% | 0% | 0% | 0% | 0 | — | — |
-| stratum: ocr/dvvideo | 1 | 0% | 0% | 0% | 0% | 0 | — | — |
-| stratum: ocr/ffv1 | 1 | 0% | 0% | 0% | 0% | 0 | — | — |
-| stratum: ocr/h264 | 1 | 0% | 0% | 0% | 0% | 0 | — | — |
-| stratum: ocr/hevc | 3 | 0% | 0% | 0% | 0% | 0 | — | — |
+| **all** | 6 | not measured | not measured | not measured | not measured | 0 | not measured | not measured |
+| stratum: ocr/dvvideo | 1 | not measured | not measured | not measured | not measured | 0 | not measured | not measured |
+| stratum: ocr/ffv1 | 1 | not measured | not measured | not measured | not measured | 0 | not measured | not measured |
+| stratum: ocr/h264 | 1 | not measured | not measured | not measured | not measured | 0 | not measured | not measured |
+| stratum: ocr/hevc | 3 | not measured | not measured | not measured | not measured | 0 | not measured | not measured |
 
 ### roomFeatures
 

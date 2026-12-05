@@ -260,6 +260,20 @@ def test_brief_shape_and_contract(env, tmp_path):
     assert "HallieFooAnswer" not in text                             # truth file is in brief 2
 
 
+def test_brief_carries_an_invariants_continuation_block(env, tmp_path):
+    """GH #410 item 4: a rule + decision table reaches the reviewer whole, under its number."""
+    write(env["repo"], "/".join(("docs", "practices", "invariants", "Archive.md")), INVARIANTS["Archive.md"].replace(
+        "1. **ARCH-2** Nothing is overwritten.\n",
+        "1. **ARCH-2** Nothing is overwritten.\n\n    | Observed | Result |\n    |---|---|\n    | a file is there | refuse |\n"))
+    head = change_day(env["repo"])
+    scope = adv.compute_scope(f"{env['base']}..{head}")
+    text = adv.prepare_briefs(scope, head, "2026-12-04", tmp_path / "out", ".adv-review")[0]["text"]
+    assert codex_review.validate_brief(text) is None
+    block = text.split("1. **ARCH-2** Nothing is overwritten.\n", 1)[1].split("2. **ARCH-9**", 1)[0]
+    assert block == "    | Observed | Result |\n    |---|---|\n    | a file is there | refuse |\n"
+    assert "Known and accepted (do not report):\n- per-process lock only." in text
+
+
 # ---------------------------------------------------------------- parse
 
 def test_parse_claude_json_and_findings():

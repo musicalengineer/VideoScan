@@ -33522,6 +33522,7 @@
         "test_a_stale_baseline_is_replaced",
         "test_a_success_resets_the_failure_count",
         "test_bad_answer_is_a_failed_night_and_the_baseline_stays",
+        "test_brief_carries_an_invariants_continuation_block",
         "test_brief_shape_and_contract",
         "test_close_and_decline",
         "test_comment_only_changes_are_dropped",
@@ -34118,6 +34119,23 @@
         "test_live_docs_stay_under_the_ceiling",
         "test_the_ceiling_counts_live_markdown_only_and_names_every_file",
         "test_the_guards_scale_to_ten_thousand_files"
+      ]
+    },
+    {
+      "blocked_reason": "python adapter needs separate component build/count extraction and confinement audit",
+      "kind": "python",
+      "path": "tests/test_data_organization.py",
+      "stage": "unit",
+      "suites": [
+        "test_data_organization.py"
+      ],
+      "tests": [
+        "test_inferred_dates_keeps_its_own_row_and_it_is_not_the_models",
+        "test_no_landing_row_sends_a_model_era_to_inferred_dates",
+        "test_the_committed_document_carries_the_generators_text",
+        "test_the_machine_era_lands_in_provenance_assertions_only",
+        "test_the_tables_stay",
+        "test_the_three_homes_paragraph_is_a_two_line_pointer"
       ]
     },
     {
@@ -35068,6 +35086,8 @@
         "test_invariants_coverage.py"
       ],
       "tests": [
+        "test_a_continuation_block_belongs_to_its_invariant",
+        "test_a_continuation_block_is_bounded_and_says_what_it_dropped",
         "test_an_area_marker_without_front_matter_is_loud",
         "test_data_risk_writers_land_in_the_data_risk_bucket",
         "test_every_data_risk_writer_is_covered",
@@ -35076,6 +35096,8 @@
         "test_files_are_well_formed",
         "test_front_matter_errors_are_loud",
         "test_glob_match",
+        "test_mops_14_and_16_carry_their_full_mechanics",
+        "test_no_block_in_the_repo_is_cut_by_the_bound",
         "test_one_file_parses_exactly_like_one_file_per_area",
         "test_the_230_gap_files_are_covered",
         "test_the_repo_keeps_its_invariants_in_one_file"
@@ -37230,6 +37252,7 @@
         "test_video_llm_bench.py"
       ],
       "tests": [
+        "test_a0_partial_run_and_deliberate_subset_labels",
         "test_a_failing_generation_is_recorded_and_the_run_continues",
         "test_allocation_floor_then_proportional",
         "test_an_unrippable_clip_is_marked_failed_not_fatal",
@@ -37323,8 +37346,15 @@
         "test_a3_is_registered_with_the_32b_model_through_a2s_paths",
         "test_a3_markdown_carries_no_path_digest_model_text_or_proper_noun",
         "test_a3_reading_against_a2_and_without_it",
+        "test_a_finished_run_with_no_selection_that_is_short_is_still_partial",
+        "test_a_finished_selected_run_is_a_deliberate_subset_not_a_partial_run",
+        "test_a_selected_run_that_did_not_finish_is_still_partial",
+        "test_a_whole_corpus_run_carries_neither_label",
+        "test_an_ocr_family_that_was_asked_and_read_nothing_still_prints_zero_percent",
+        "test_an_unasked_ocr_family_prints_not_measured_never_zero_percent",
         "test_select_entries_is_pure_and_names_the_selection",
-        "test_summarize_command_puts_a3_last"
+        "test_summarize_command_puts_a3_last",
+        "test_the_published_report_calls_a3_a_deliberate_subset_and_its_ocr_not_measured"
       ]
     },
     {
@@ -44157,6 +44187,10 @@
         },
         {
           "name": "tests/test_docs_shape.py",
+          "reason": "python adapter needs separate component build/count extraction and confinement audit"
+        },
+        {
+          "name": "tests/test_data_organization.py",
           "reason": "python adapter needs separate component build/count extraction and confinement audit"
         },
         {

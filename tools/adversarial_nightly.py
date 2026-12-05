@@ -624,7 +624,11 @@ def build_brief(date: str, index: int, total: int, group: list[dict], scope: dic
         if not inv:
             continue
         lines.append(f"### {inv.name} ({inv.tier})")
-        lines += [f"{n}. **{i}** {t}" for n, (i, t) in enumerate(inv.invariants, 1)]
+        for n, (i, t) in enumerate(inv.invariants, 1):
+            lines.append(f"{n}. **{i}** {t}")
+            # The rule's decision table / ordered sequence, indented so it stays inside item n
+            # (invariants.MAX_DETAIL_CHARS bounds it; GH #410).
+            lines += [("    " + d) if d else "" for d in inv.details.get(i, "").splitlines()]
         if inv.known_accepted:
             lines.append("Known and accepted (do not report):")
             lines += [f"- {k}" for k in inv.known_accepted]

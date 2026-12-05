@@ -509,6 +509,26 @@ def test_markdown_carries_no_path_digest_or_model_text(tmp_path):
     assert "`ababababab" in md and "ab" * 32 not in md              # weights digest: 12 hex only
 
 
+def test_a0_partial_run_and_deliberate_subset_labels(tmp_path):
+    """GH #410 item 3: the handmade run is short of its manifest.  Unfinished, or finished with
+    no selection → "Partial run" with the resume hint; finished WITH a selection → a deliberate
+    subset; and a family that was asked and read nothing keeps its 0 %."""
+    out, manifest = handmade_run(tmp_path)
+    md = bench.format_summary_markdown(bench.summarize_run(out, manifest))
+    assert "**Partial run:**" in md and "resume-safe" in md and "Deliberate subset" not in md
+    (out / "progress.json").write_text(json.dumps({"state": "finished"}))
+    md = bench.format_summary_markdown(bench.summarize_run(out, manifest))
+    assert "**Partial run:**" in md and "Deliberate subset" not in md, "finished but unselected and short: still partial"
+    record = json.loads((out / "run.json").read_text())
+    record.update(corpus_filter="era", limit=6, selection="stratified-smoke-6")
+    (out / "run.json").write_text(json.dumps(record))
+    md = bench.format_summary_markdown(bench.summarize_run(out, manifest))
+    assert "Partial run" not in md and "**Deliberate subset:**" in md
+    assert "selection `stratified-smoke-6`" in md and "corpus `era`" in md and "limit 6" in md
+    assert "| stratum: ocr/h264 | 1 | 0% | 0% | 0% | 0% | 2 | 0% | 0% |" in md, "asked, read nothing: a real 0 %"
+    assert "not measured" not in md
+
+
 def test_summarize_tolerates_a_missing_clips_dir_and_run_json(tmp_path):
     manifest = {"record_type": "manifest", "schema_version": 1, "corpus_hash": "x",
                 "counts": {"era": 0, "ocr": 0, "strata": {}}, "clips": []}

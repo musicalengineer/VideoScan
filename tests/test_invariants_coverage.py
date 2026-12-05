@@ -201,3 +201,79 @@ def test_the_repo_keeps_its_invariants_in_one_file():
     assert {f.name for f in invariants.load_all()} == {
         "Archive", "ArchiveAngelPromote", "Dates", "FamilyTree", "Genealogy",
         "Hallie", "MediaOps", "Volumes"}
+
+
+# ---------------------------------------------------------------------------
+# GH #410 item 4 (Codex docs review F18/F23): an invariant's indented continuation
+# block (a decision table, an ordered sequence) is part of the invariant.
+# ---------------------------------------------------------------------------
+BLOCK_AREA = """---
+tier: data-risk
+paths:
+  - a/**
+---
+# Alpha
+
+    1. **TMPL-1** An indented example in prose is not an invariant.
+
+## Invariants
+1. **A-1** One rule; the table follows.
+
+    **Decision table.**
+
+    | Observed | Result |
+    |---|---|
+    | gone | marked |
+
+    - *Mechanics*: the walk, in order.
+        1. **Step one** nested deeper.
+2. **A-2** A rule with no block.
+3. **A-3** Last rule, with a block that runs to the next heading.
+
+    Only this.
+
+## Known and accepted (do not report)
+- per-process lock only.
+"""
+
+
+def test_a_continuation_block_belongs_to_its_invariant(tmp_path):
+    path = tmp_path / "Alpha.md"
+    path.write_text(BLOCK_AREA)
+    area = invariants.parse_file(path)
+    assert [i for i, _ in area.invariants] == ["A-1", "A-2", "A-3"], "the numbered lines are unchanged"
+    assert area.invariants[0][1] == "One rule; the table follows."
+    assert area.details["A-1"] == ("**Decision table.**\n\n| Observed | Result |\n|---|---|\n| gone | marked |\n\n"
+                                   "- *Mechanics*: the walk, in order.\n    1. **Step one** nested deeper.")
+    assert "A-2" not in area.details
+    assert area.details["A-3"] == "Only this."
+    assert area.known_accepted == ["per-process lock only."]
+
+
+def test_a_continuation_block_is_bounded_and_says_what_it_dropped(tmp_path):
+    lines = ["    line {:04d} of the mechanics".format(n) for n in range(2000)]
+    path = tmp_path / "Alpha.md"
+    path.write_text(BLOCK_AREA.replace("    Only this.", "\n".join(lines)))
+    detail = invariants.parse_file(path).details["A-3"]
+    kept, marker = detail.rsplit("\n", 1)
+    assert len(kept) <= invariants.MAX_DETAIL_CHARS
+    assert kept.splitlines()[-1].startswith("line ") and kept.splitlines()[-1].endswith("of the mechanics"), "cut at a line"
+    full = len("\n".join(line[4:] for line in lines))
+    assert marker == "[… {} more characters in the invariants file]".format(full - len(kept))
+
+
+def test_mops_14_and_16_carry_their_full_mechanics(files):
+    media_ops = next(f for f in files if any(i == "MOPS-14" for i, _ in f.invariants))
+    table, sequence = media_ops.details["MOPS-14"], media_ops.details["MOPS-16"]
+    for needle in ("**Decision table", "neverSeenByAnAudit", "**Mechanics.**", "*Compare-and-set*", "**Pinned by**"):
+        assert needle in table, needle
+    for needle in ("**The sequence (a run that completes).**", "**Interruption branches.**", "*Quit during a run*",
+                   "**What it writes.**", "**Pinned by**"):
+        assert needle in sequence, needle
+    assert "MOPS-15" not in media_ops.details, "a one-paragraph invariant has no block"
+
+
+def test_no_block_in_the_repo_is_cut_by_the_bound(files):
+    cut = [i for f in files for i, d in f.details.items() if d.rstrip().endswith("more characters in the invariants file]")]
+    assert cut == [], "raise invariants.MAX_DETAIL_CHARS or shorten the block: " + ", ".join(cut)
+    assert sum(len(d) for f in files for d in f.details.values()) <= 3 * invariants.MAX_DETAIL_CHARS
