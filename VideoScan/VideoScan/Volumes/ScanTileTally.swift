@@ -54,4 +54,23 @@ enum ScanTileTally {
         return Tally(tileKey: streamTypeRaw, ranFFprobe: ffprobeRan,
                      isProbeError: streamTypeRaw == StreamType.ffprobeFailed.rawValue)
     }
+
+    /// Did the Stop, not the file, produce this outcome? (GH #435.) True when
+    /// the scan was cancelled while the probe ran AND the probe came back a
+    /// failure that rests on nothing the stop cannot fake: the timeout race
+    /// ends at once on a cancel ("Timed out"), and the stop's SIGTERM makes
+    /// ffprobe exit without output ("ffprobe failed"). Such a file was never
+    /// judged — it counts on no tile and no card, and the next scan looks.
+    ///
+    /// False for a verdict that has its own evidence, cancelled or not: a
+    /// successful probe or cache hit, a file stat(2) says is gone or
+    /// unreadable, a sniff that read the header, a size/mtime that moved.
+    /// The cost of the rule: a real ffprobe failure that lands in the same
+    /// instant as the stop is left unjudged too — the safe side, because a
+    /// failure is never cached and the next scan probes the file again.
+    static func stopLeftUnjudged(scanCancelled: Bool, streamTypeRaw: String, sniffRejected: Bool,
+                                 stillBeingWritten: Bool, fileNotFound: Bool, notAccessible: Bool) -> Bool {
+        guard scanCancelled, streamTypeRaw == StreamType.ffprobeFailed.rawValue else { return false }
+        return !(sniffRejected || stillBeingWritten || fileNotFound || notAccessible)
+    }
 }

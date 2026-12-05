@@ -394,7 +394,8 @@ extension VideoScanModel {
         // A file still being written (bug 3, 2026-10-17) is never a row,
         // whatever its extension: the junk gate alone would admit a known
         // extension with a failed probe.
-        let shouldCatalog = !outcome.stillBeingWritten && Self.shouldCatalogProbeResult(
+        // Nor is a probe the scan was stopped before judging (GH #435).
+        let shouldCatalog = !outcome.stillBeingWritten && !outcome.probeCancelled && Self.shouldCatalogProbeResult(
             ext: outcome.ext, streamTypeRaw: outcome.probe.streamTypeRaw,
             knownMediaExtensions: ctx.knownMediaExtensions)
 
@@ -480,7 +481,14 @@ extension VideoScanModel {
     /// Shared drain-point bookkeeping for a gated-out (never-cataloged)
     /// outcome: the quiet appLog line (fa24921 etiquette — file log, not
     /// console) plus the discovery-audit entry, classified by whether the
-    /// content sniff or ffprobe did the rejecting.
+    /// content sniff or ffprobe did the rejecting — or by neither (GH #435):
+    /// a file that was gone before its probe is audited as gone, a file that
+    /// could not be read (or timed out) before ffprobe launched as not probed,
+    /// and a probe the scan was stopped before judging as nothing at all.
+    /// "ffprobe could not identify" is said only of a file ffprobe was asked
+    /// (`outcome.ffprobeRan`, the process runner's evidence).
+    /// Every class here is for files whose extension can't vouch for them —
+    /// that is what "gated" means; a known-extension file never arrives.
     ///
     /// - Parameter gatedLog: when the caller runs inside a probe group, the
     ///   line goes through the run's GatedOutcomeLogBatcher (GH #163: same
@@ -489,15 +497,27 @@ extension VideoScanModel {
     func recordGatedOutcome(_ outcome: ProbeOutcome, audit: DiscoveryAuditCollector?,
                             gatedLog: GatedOutcomeLogBatcher? = nil) {
         let line: String
-        if outcome.stillBeingWritten {
+        if outcome.probeCancelled {
+            // Never judged: a line so the file has a trail, no audit class.
+            line = "NOT CATALOGED — the scan was stopped before this file was probed: \(outcome.fullPath)"
+        } else if outcome.stillBeingWritten {
             line = "SKIPPED — \(ScanWriteInProgress.skipWords): \(outcome.fullPath)"
             audit?.stillBeingWritten(path: outcome.fullPath)
+        } else if outcome.fileNotFound {
+            line = "NOT CATALOGED — extension can't vouch for it and it was gone before it could be probed (ffprobe never ran): \(outcome.fullPath)"
+            audit?.goneBeforeProbeNoKnownExtension(path: outcome.fullPath)
         } else if outcome.sniffRejected {
             line = "NOT CATALOGED — no media signature in file header (ffprobe skipped): \(outcome.fullPath)"
             audit?.sniffRejected(path: outcome.fullPath)
-        } else {
+        } else if outcome.ffprobeRan {
             line = "NOT CATALOGED — extension can't vouch for it and ffprobe could not identify as media: \(outcome.fullPath)"
             audit?.probeRejected(path: outcome.fullPath)
+        } else {
+            // Review 12/04 R1: unreadable, or timed out before ffprobe was
+            // launched. ffprobe was never asked, so it rejected nothing.
+            let why = outcome.probe.isPlayable.isEmpty ? "no verdict" : outcome.probe.isPlayable
+            line = "NOT CATALOGED — extension can't vouch for it and it could not be probed (\(why); ffprobe never ran): \(outcome.fullPath)"
+            audit?.notProbedNoKnownExtension(path: outcome.fullPath, why: why)
         }
         if let gatedLog {
             gatedLog.append(line)
@@ -651,19 +671,26 @@ extension VideoScanModel {
         )
     }
 
-    /// Sentinel outcome for a probe cancelled before it acquired a permit.
+    /// Sentinel outcome for a probe the scan was stopped before judging:
+    /// cancelled before it acquired a permit (the default), or `interrupted`
+    /// while it ran (GH #435; `ffprobeRan` then carries the process runner's
+    /// evidence). `probeCancelled` is what the drain reads — never a row,
+    /// never a FAILED line, never an audit class.
     /// Pure off-actor producer — returns the Sendable carrier, never a
-    /// VideoRecord. The task group consumes this; the VideoRecord is built at
-    /// the main-actor drain point.
-    nonisolated func cancelledProbeOutcome(url: URL) -> ProbeOutcome {
+    /// VideoRecord. The task group consumes this.
+    nonisolated func cancelledProbeOutcome(url: URL, interrupted: Bool = false, ffprobeRan: Bool = false) -> ProbeOutcome {
         var o = ProbeOutcome()
         o.filename            = url.lastPathComponent
         o.ext                 = url.pathExtension.uppercased()
         o.fullPath            = url.path
         o.directory           = url.deletingLastPathComponent().path
         o.probe.isPlayable    = "Cancelled"
-        o.notes               = MachineNote.line(author: .scan, text: "Probe cancelled before acquiring a concurrency permit")
+        o.notes               = MachineNote.line(author: .scan, text: interrupted
+            ? "Probe cancelled: the scan was stopped while this file was being probed"
+            : "Probe cancelled before acquiring a concurrency permit")
         o.probe.streamTypeRaw = StreamType.ffprobeFailed.rawValue
+        o.probeCancelled      = true
+        o.ffprobeRan          = ffprobeRan
         return o
     }
 

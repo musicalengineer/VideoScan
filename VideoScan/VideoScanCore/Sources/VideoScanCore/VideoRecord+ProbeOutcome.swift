@@ -99,6 +99,14 @@ public struct ProbeOutcome: Sendable {
     /// Transient drain-point signal like `sniffRejected`.
     public var fileNotFound: Bool = false
 
+    /// True when the scan was stopped before this file was judged: the probe
+    /// never got a permit, or the stop interrupted it (GH #435 — the stop
+    /// cancels the timeout race, so an interrupted probe used to come back
+    /// "Timed out" and count as Failed). Not a verdict on the file: never a
+    /// tile, never an error, never a row, never an audit class. Transient
+    /// drain-point signal like `fileNotFound`.
+    public var probeCancelled: Bool = false
+
     public init() {}
 }
 

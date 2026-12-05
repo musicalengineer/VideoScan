@@ -18,9 +18,9 @@
 //   * and an honesty hook: enumeration errors force scanWasComplete=false,
 //     so the completion merge takes the upsert-never-prune path.
 //
-// Memory (worst case): every per-path list (seven as of GH #383) is capped
+// Memory (worst case): every per-path list (nine as of GH #435) is capped
 // at `maxRecordedPaths` (5,000) entries; at a generous ~300 bytes per path
-// that bounds the collector at ~10.5 MB regardless of volume size.
+// that bounds the collector at ~13.5 MB regardless of volume size.
 // Counters keep counting past the cap; `pathListsTruncated` says so.
 
 import Foundation
@@ -101,6 +101,27 @@ struct DiscoveryAudit: Codable, Equatable, Sendable {
     /// Probed files gated out of the catalog (extensionless/unknown
     /// extension + ffprobe could not identify — the 11e7ad0 junk gate).
     var probeRejected: Int = 0
+    /// Files with NO or an UNRECOGNIZED extension that the walk found and
+    /// that were gone when the probe reached them (so no row) — GH #435:
+    /// these were counted under `probeRejected`, "unidentified by ffprobe",
+    /// though ffprobe never opened them.
+    /// SCOPE: this is NOT every vanished file. A vanished file with a KNOWN
+    /// media extension is not gated, so it is not counted here — it counts on
+    /// the Realtime Catalog Scan's Gone tile and (GH #548, open) becomes a
+    /// "File not found" row. The two numbers agree only when every vanished
+    /// file has no known extension.
+    /// Not a statement about any catalog row (the scan never marks a row
+    /// gone); the next scan looks again. Additive, write-only sidecar field
+    /// like `scopeStillOrMusicExcluded`.
+    var goneBeforeProbeNoKnownExtension: Int = 0
+    /// Files with no or an unrecognized extension that ffprobe was NEVER asked
+    /// about for a reason other than absence, the sniff or a write in
+    /// progress: stat(2) refused the file (EACCES, EIO, …) before the probe,
+    /// or the probe timed out before ffprobe was launched. Review 12/04 R1:
+    /// these were counted under `probeRejected` too. Same scope note as
+    /// above — a known-extension file in this state is a row, not counted
+    /// here. Additive, write-only sidecar field.
+    var notProbedNoKnownExtension: Int = 0
     /// Files still being written when probed (size or mtime changed under
     /// the probe, or mtime inside the settle window — ScanWriteInProgress,
     /// Verify Catalog bug 3 2026-10-17): skipped this scan, never a row.
@@ -124,6 +145,10 @@ struct DiscoveryAudit: Codable, Equatable, Sendable {
 
     var sniffRejectedPaths: [String] = []
     var probeRejectedPaths: [String] = []
+    /// "Where did my file go?" for an unprobed file ("path — why").
+    var notProbedNoKnownExtensionPaths: [String] = []
+    /// "Where did my file go?" for a file that vanished before its probe.
+    var goneBeforeProbeNoKnownExtensionPaths: [String] = []
     /// "Where did my file go?" for a file skipped as still being written.
     var stillBeingWrittenPaths: [String] = []
     /// "path — error description" per unreadable directory.
@@ -248,6 +273,14 @@ final class DiscoveryAuditCollector: @unchecked Sendable {
     func probeRejected(path: String) {
         with { $0.probeRejected += 1 }
         append(path, to: \.probeRejectedPaths)
+    }
+    func goneBeforeProbeNoKnownExtension(path: String) {
+        with { $0.goneBeforeProbeNoKnownExtension += 1 }
+        append(path, to: \.goneBeforeProbeNoKnownExtensionPaths)
+    }
+    func notProbedNoKnownExtension(path: String, why: String) {
+        with { $0.notProbedNoKnownExtension += 1 }
+        append("\(path) — \(why)", to: \.notProbedNoKnownExtensionPaths)
     }
     func stillBeingWritten(path: String) {
         with { $0.stillBeingWritten += 1 }
