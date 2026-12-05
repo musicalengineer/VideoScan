@@ -93,6 +93,20 @@ struct CompareMediaTests {
         #expect(CompareMediaWords.duration(.differentEvents, RelatedEvidence(a: a, b: b)) == "no shared minute")
     }
 
+    @Test("GH #325: a pair with no connection established, or an unresolved occasion, gets no 'no shared minute' beside its band")
+    func unresolvedBandsMakeNoDurationClaim() {
+        // Two undated files in differently named folders: nothing was compared, so nothing was found absent.
+        let a = RelatedEvidence.Side(sizeBytes: 10, durationSeconds: 60, folderLabel: "Summer Reels")
+        let b = RelatedEvidence.Side(sizeBytes: 20, durationSeconds: 60, folderLabel: "Tape 14")
+        let none = RelatedEvidence(a: a, b: b)
+        #expect(CompareMediaWords.duration(RelatedLadder.judge(none).band, none).isEmpty)
+        // The same people, no date.
+        var withA = a, withB = b
+        withA.people = ["Alex"]; withB.people = ["Alex"]
+        let unresolved = RelatedEvidence(a: withA, b: withB)
+        #expect(CompareMediaWords.duration(RelatedLadder.judge(unresolved).band, unresolved).isEmpty)
+    }
+
     @Test("codex 10/15 F5: 'byte for byte' only for a true identical copy — equal stored digests with different sizes are not")
     func durationWordsRequireEqualSizesForByteIdentity() {
         let a = RelatedEvidence.Side(digest: "x", sizeBytes: 1, durationSeconds: 2280), b = RelatedEvidence.Side(digest: "x", sizeBytes: 2, durationSeconds: 2280)

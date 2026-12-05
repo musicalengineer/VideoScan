@@ -4238,7 +4238,9 @@
         "betterTransferOrder",
         "clipOfMaster",
         "differentIsAnAnswer",
+        "differentSoundNeedsEnoughAudibleSeconds",
         "emptyDigestsCannotAuthorizeCopyRemoval",
+        "framesAndPeopleAloneDoNotMakeDifferentEvents",
         "identicalCopy",
         "identicalCopyOverlapWording",
         "identicalCopyStillShowsSoundContradiction",
@@ -4248,10 +4250,15 @@
         "notOnDisk",
         "overlapTooShort",
         "relatedAndNone",
+        "reliableDateConflictIsStillDifferentEvents",
         "sameMoment",
         "sameOccasion",
         "sameRecordingOtherTransfer",
+        "sameReliableDayNothingSharedIsNoConnection",
+        "sharedContextWithReliableContradictionIsStillDifferentOccasions",
+        "sharedContextWithUnknownDateIsUnresolved",
         "silentFootageByFrames",
+        "undatedTwoFoldersIsNoConnectionEstablished",
         "words",
         "yearOnly"
       ]
@@ -13937,6 +13944,7 @@
         "sideFromRecord",
         "sizes",
         "stripBins",
+        "unresolvedBandsMakeNoDurationClaim",
         "yearOnlyDate"
       ]
     },
@@ -44393,7 +44401,7 @@
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         }
       ],
-      "expected_floor": 4508,
+      "expected_floor": 4509,
       "name": "unit",
       "package_expected_floor": 1417,
       "package_selectors": [

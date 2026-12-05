@@ -206,7 +206,8 @@ struct CompareMediaView: View {
         case .clipFromSameEvent: return Color(red: 0.50, green: 0.72, blue: 0.60)
         case .differentCapture: return Color(red: 0.79, green: 0.64, blue: 0.15)
         case .differentEvents: return Color(red: 0.64, green: 0.23, blue: 0.17)
-        case .notEnoughEvidence: return Color.gray
+        // GH #325: not a verdict about the recordings — grey, like "not enough evidence".
+        case .noConnectionEstablished, .occasionUnresolved, .notEnoughEvidence: return Color.gray
         }
     }
     static func bandForeground(_ band: RelatedBand) -> Color {
@@ -371,7 +372,8 @@ enum CompareMediaWords {
         case .differentCapture(let shared):
             return shared > 0 ? "\(Int(shared.rounded())) s of shared sound" : "no shared sound"
         case .differentEvents: return "no shared minute"
-        case .notEnoughEvidence: return ""
+        // GH #325: nothing was found absent, so nothing is claimed beside the band.
+        case .noConnectionEstablished, .occasionUnresolved, .notEnoughEvidence: return ""
         }
     }
 

@@ -10,6 +10,8 @@
 //   R6  same event, nothing archived yet           Promote the best capture as the master.
 //   R7  different events                           Nothing to do.
 //   R8  not enough evidence                        Fingerprint and hash these first.
+//       no connection established / occasion       (GH #325) the verdict's own words; no
+//       unresolved                                 door, and never R7's "Nothing to do".
 //
 // Rulings (Rick 2026-10-15): a DVD rip is a transfer like any other (the disc
 // is the backup); for content before 2000, "promote the better transfer" is
@@ -49,9 +51,14 @@ public struct EventRecommendation: Sendable, Equatable {
                          door: .fingerprint, subject: e.a.isOnDisk == false ? .a : .b)
         case .notEnoughEvidence:
             return .init(rule: .r8, words: "Fingerprint and hash these first; the analyzer can't say yet.",
-                         why: (verdict.lines.first(where: { $0.kind == .missing && $0.words.localizedCaseInsensitiveContains("fingerprint") })
-                               ?? verdict.lines.first(where: { $0.kind == .missing }))?.words ?? "A fingerprint or a full hash is missing.",
+                         why: missingLine(verdict) ?? "A fingerprint or a full hash is missing.",
                          door: .fingerprint, subject: nil)
+        case .noConnectionEstablished, .occasionUnresolved:
+            // GH #325: no verdict either way, so no door and no "Nothing to
+            // do" (R7's claim rests on a reliable difference). The sentence
+            // is the verdict's own; the why is the first thing the catalog
+            // does not have yet, when there is one.
+            return .init(rule: .r8, words: verdict.headline, why: missingLine(verdict) ?? "", door: .none, subject: nil)
         case .differentEvents:
             return .init(rule: .r7, words: "Nothing to do.", why: verdict.headline, door: .none, subject: nil)
         case .differentCapture:
@@ -64,6 +71,13 @@ public struct EventRecommendation: Sendable, Equatable {
         }
     }
 
+
+    /// The verdict's line about what the catalog does not have yet: the
+    /// fingerprint line first, else the first missing line.
+    static func missingLine(_ verdict: RelatedVerdict) -> String? {
+        (verdict.lines.first(where: { $0.kind == .missing && $0.words.localizedCaseInsensitiveContains("fingerprint") })
+         ?? verdict.lines.first(where: { $0.kind == .missing }))?.words
+    }
 
     /// Rung 5, one side cut from the other: R2 when the master is archived
     /// and the clip is not; R6 when nothing is; an archived clip is never a

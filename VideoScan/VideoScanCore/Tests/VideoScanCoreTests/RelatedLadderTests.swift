@@ -167,6 +167,106 @@ struct RelatedLadderTests {
         #expect(v.rung == RelatedRung.none && v.band == .differentEvents)
     }
 
+    // MARK: GH #325 — absence of shared context is not a contradiction
+
+    @Test("GH #325: two undated files in differently named folders, no people, no names, no fingerprints → 'No connection established', never 'Different events'; no door, no 'Nothing to do'")
+    func undatedTwoFoldersIsNoConnectionEstablished() {
+        let a = Side(sizeBytes: 10, durationSeconds: 60, folderLabel: "Summer Reels")
+        let b = Side(sizeBytes: 20, durationSeconds: 60, folderLabel: "Tape 14")
+        let e = RelatedEvidence(a: a, b: b)
+        let v = RelatedLadder.judge(e)
+        #expect(v.band != .differentEvents, "nothing here contradicts: \(v.lines)")
+        #expect(v.band.word == "No connection established")
+        #expect(v.headline == "No connection established.")
+        #expect(v.rung == RelatedRung.none)
+        let r = EventRecommendation.recommend(v, evidence: e)
+        #expect(r.door == .none && r.subject == nil)
+        #expect(r.rule != .r7, "R7 is the claim about two different events")
+        #expect(!r.words.contains("Nothing to do") && !r.why.contains("Nothing to do"))
+        #expect(!r.words.isEmpty, "the recommendation row is never blank")
+    }
+
+    @Test("GH #325: a reliable date conflict with nothing shared still reads 'Different events' (R7, nothing to do)")
+    func reliableDateConflictIsStillDifferentEvents() {
+        let a = Side(sizeBytes: 10, durationSeconds: 60, day: day(1984, 6, 10), dayIsReliable: true, folderLabel: "Summer Reels")
+        let b = Side(sizeBytes: 20, durationSeconds: 60, day: day(1996, 4, 22), dayIsReliable: true, folderLabel: "Tape 14")
+        let e = RelatedEvidence(a: a, b: b)
+        let v = RelatedLadder.judge(e)
+        #expect(v.rung == RelatedRung.none && v.band == .differentEvents && v.band.word == "Different events")
+        #expect(has(v, .contradicts, "Dates disagree: Jun 10, 1984 vs Apr 22, 1996"))
+        let r = EventRecommendation.recommend(v, evidence: e)
+        #expect(r.rule == .r7 && r.door == .none && r.words == "Nothing to do.")
+    }
+
+    @Test("GH #325: 'the sound differs' is a contradiction only when both sides had enough audible seconds for a match to be possible")
+    func differentSoundNeedsEnoughAudibleSeconds() {
+        func pair(_ audibleA: Double?, _ audibleB: Double?, _ audio: AudioMatchVerdict) -> RelatedVerdict {
+            RelatedLadder.judge(RelatedEvidence(a: Side(sizeBytes: 10, durationSeconds: 60, audibleSeconds: audibleA, folderLabel: "Summer Reels"),
+                                                b: Side(sizeBytes: 20, durationSeconds: 60, audibleSeconds: audibleB, folderLabel: "Tape 14"),
+                                                audio: audio))
+        }
+        #expect(pair(50, 50, .different).band == .differentEvents)
+        #expect(pair(RelatedLadder.minSharedSeconds, 50, .different).band == .differentEvents, "the floor itself is enough")
+        #expect(pair(50, 50, .overlap(offsetSeconds: 3, seconds: 2)).band == .differentEvents, "a too-short overlap is 'nothing in common'")
+        // Under the shortest run the matcher will call anything, "different"
+        // is the only answer it could give: it proves nothing.
+        #expect(pair(3, 50, .different).band.word == "No connection established")
+        #expect(pair(50, 4.9, .different).band.word == "No connection established")
+        #expect(pair(nil, 50, .different).band.word == "No connection established", "audible seconds not known")
+    }
+
+    @Test("GH #325: frames with no run in common, or different confirmed people, are shown but are not a reliable contradiction")
+    func framesAndPeopleAloneDoNotMakeDifferentEvents() {
+        let a = Side(sizeBytes: 10, durationSeconds: 60, people: ["Mark"], folderLabel: "Summer Reels")
+        let b = Side(sizeBytes: 20, durationSeconds: 60, people: ["Timmy"], folderLabel: "Tape 14")
+        let people = RelatedLadder.judge(RelatedEvidence(a: a, b: b))
+        #expect(people.band.word == "No connection established" && has(people, .contradicts, "Different people"))
+        let frames = RelatedLadder.judge(RelatedEvidence(a: a, b: b, video: .noRunInCommon))
+        #expect(frames.band.word == "No connection established" && has(frames, .contradicts, "no run in common"))
+    }
+
+    @Test("GH #325: shared people, names or a folder with no reliable date → 'Date unknown; occasion unresolved', never 'Different occasions'")
+    func sharedContextWithUnknownDateIsUnresolved() {
+        let undatedA = Side(sizeBytes: 10, durationSeconds: 60, people: ["Donna", "Mark"], folderLabel: "Summer Reels")
+        let undatedB = Side(sizeBytes: 20, durationSeconds: 60, people: ["Donna", "Timmy"], folderLabel: "Tape 14")
+        let e = RelatedEvidence(a: undatedA, b: undatedB)
+        let v = RelatedLadder.judge(e)
+        #expect(v.band != .differentEvents && v.band.word == "Date unknown; occasion unresolved")
+        #expect(v.headline == "Date unknown; occasion unresolved.")
+        #expect(!v.headline.contains("Different occasions"))
+        #expect(v.rung == .related && has(v, .supports, "Donna seen in both"))
+        let r = EventRecommendation.recommend(v, evidence: e)
+        #expect(r.door == .none && r.subject == nil && r.rule != .r7)
+        #expect(!r.words.contains("Nothing to do") && !r.why.contains("Nothing to do"))
+        // The same folder alone, and one reliable day against an unreliable one, are unresolved too.
+        let folder = RelatedLadder.judge(RelatedEvidence(a: Side(sizeBytes: 10, durationSeconds: 60, folderLabel: "Tape 14"),
+                                                         b: Side(sizeBytes: 20, durationSeconds: 60, folderLabel: "Tape 14")))
+        #expect(folder.band.word == "Date unknown; occasion unresolved")
+        var oneReliable = undatedA; oneReliable.day = day(1984, 6, 10); oneReliable.dayIsReliable = true
+        var fileDate = undatedB; fileDate.day = day(2006, 1, 9)
+        #expect(RelatedLadder.judge(RelatedEvidence(a: oneReliable, b: fileDate)).band.word == "Date unknown; occasion unresolved")
+    }
+
+    @Test("GH #325: shared context with a RELIABLE contradiction keeps 'Different occasions that share …' (red band)")
+    func sharedContextWithReliableContradictionIsStillDifferentOccasions() {
+        var a = Side(sizeBytes: 10, durationSeconds: 60, audibleSeconds: 50, people: ["Donna", "Mark"], folderLabel: "Summer Reels")
+        var b = Side(sizeBytes: 20, durationSeconds: 60, audibleSeconds: 50, people: ["Donna", "Timmy"], folderLabel: "Tape 14")
+        let sound = RelatedLadder.judge(RelatedEvidence(a: a, b: b, audio: .different))
+        #expect(sound.rung == .related && sound.band == .differentEvents && sound.headline == "Different occasions that share people.")
+        a.day = day(1984, 6, 10); a.dayIsReliable = true
+        b.day = day(1996, 4, 22); b.dayIsReliable = true
+        let dates = RelatedLadder.judge(RelatedEvidence(a: a, b: b))
+        #expect(dates.rung == .related && dates.band == .differentEvents && dates.headline == "Different occasions that share people.")
+    }
+
+    @Test("GH #325: the same reliable day with nothing else in common is not 'Different events' either")
+    func sameReliableDayNothingSharedIsNoConnection() {
+        let a = Side(sizeBytes: 10, durationSeconds: 60, day: day(1996, 4, 22), dayIsReliable: true, folderLabel: "Summer Reels")
+        let b = Side(sizeBytes: 20, durationSeconds: 60, day: day(1996, 4, 22), dayIsReliable: true, folderLabel: "Tape 14")
+        let v = RelatedLadder.judge(RelatedEvidence(a: a, b: b))
+        #expect(v.band.word == "No connection established" && has(v, .supports, "Same day"))
+    }
+
     @Test("a file that is not on disk gets no verdict — even when the catalog's stored hashes say identical (Rick 2026-10-15)")
     func notOnDisk() {
         var gone = master; gone.isOnDisk = false

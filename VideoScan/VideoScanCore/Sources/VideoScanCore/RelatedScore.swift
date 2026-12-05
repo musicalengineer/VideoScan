@@ -19,13 +19,20 @@
 //                                 or the same folder label, or names said in
 //                                 both); blocked by a reliable date conflict
 //   rung 2  related               people in common, or the same folder label,
-//                                 on a different day
+//                                 not on the same reliable day
 //   rung 1  no connection found
 //   —       not enough evidence   nothing above could be asked
 //
 // Bands (Rick 2026-10-15): SAME EVENT (6, 5 whole) · CLIP FROM SAME EVENT (5
 // contained) · SAME EVENT, DIFFERENT CAPTURE (4, 3) · DIFFERENT EVENTS (2, 1) ·
 // NOT ENOUGH EVIDENCE. Contradictions are shown, never subtracted.
+//
+// GH #325: DIFFERENT EVENTS is a claim, so rungs 2 and 1 reach it only on a
+// RELIABLE contradiction (`reliablyApart`: both days reliable and apart, or
+// the sound compared as different with enough audible seconds on both
+// sides). Without one, the absence of shared context is not evidence:
+//   rung 1  → NO CONNECTION ESTABLISHED
+//   rung 2  → DATE UNKNOWN; OCCASION UNRESOLVED
 //
 // (For Rick: everything here is a value type; `judge` is a function of its
 // argument and nothing else, so the truth table in RelatedLadderTests is the
@@ -168,8 +175,14 @@ public enum RelatedBand: Sendable, Equatable {
     case clipFromSameEvent(clip: PairSide, seconds: Double, offsetSeconds: Double)
     /// Yellow: one occasion, different footage; `sharedSeconds` of common sound (0 for rung 3).
     case differentCapture(sharedSeconds: Double)
-    /// Red.
+    /// Red: a reliable contradiction (`RelatedLadder.reliablyApart`).
     case differentEvents
+    /// Grey (GH #325): nothing ties the two together and nothing reliable
+    /// sets them apart. Not a verdict about the recordings.
+    case noConnectionEstablished
+    /// Grey (GH #325): people, names or a folder in common, but no reliable
+    /// date (and no reliable contradiction) to say whether it is one occasion.
+    case occasionUnresolved
     /// Grey.
     case notEnoughEvidence
 
@@ -179,6 +192,8 @@ public enum RelatedBand: Sendable, Equatable {
         case .clipFromSameEvent: return "Clip from same event"
         case .differentCapture: return "Same event · different capture"
         case .differentEvents: return "Different events"
+        case .noConnectionEstablished: return "No connection established"
+        case .occasionUnresolved: return "Date unknown; occasion unresolved"
         case .notEnoughEvidence: return "Not enough evidence"
         }
     }
@@ -392,7 +407,14 @@ public enum RelatedLadder {
         guard evidenceAvailable(e) else {
             return RelatedVerdict(rung: nil, band: .notEnoughEvidence, headline: "Not enough evidence yet.", lines: lines, better: nil)
         }
+        // GH #325: "different" is said only on a reliable contradiction;
+        // without one the band says what is not known, in its own word.
+        let apart = reliablyApart(e, dates: dates)
         guard !people.isEmpty || !names.isEmpty || sameFolder else {
+            guard apart else {
+                let band = RelatedBand.noConnectionEstablished
+                return RelatedVerdict(rung: RelatedRung.none, band: band, headline: band.word + ".", lines: lines, better: nil)
+            }
             return RelatedVerdict(rung: RelatedRung.none, band: .differentEvents,
                                   headline: "These files do not represent the same event in any way.", lines: lines, better: nil)
         }
@@ -400,9 +422,36 @@ public enum RelatedLadder {
             return RelatedVerdict(rung: .sameOccasion, band: .differentCapture(sharedSeconds: 0),
                                   headline: "The same day, the same people — different footage.", lines: lines, better: nil)
         }
+        guard apart else {
+            // Not the same reliable day and not reliably apart: the date relation is unknown.
+            let band = RelatedBand.occasionUnresolved
+            return RelatedVerdict(rung: .related, band: band, headline: band.word + ".", lines: lines, better: nil)
+        }
         let what = people.isEmpty ? (names.isEmpty ? "a folder" : "names") : "people"
         return RelatedVerdict(rung: .related, band: .differentEvents,
                               headline: "Different occasions that share \(what).", lines: lines, better: nil)
+    }
+
+    /// A RELIABLE contradiction (GH #325) — the only ground for "Different
+    /// events" on rungs 2 and 1:
+    ///   • both days are reliable and apart (`dates == .conflict`), or
+    ///   • the sound was compared and nothing matched (`.different`, or an
+    ///     overlap too short for rung 4) AND each side has at least
+    ///     `minSharedSeconds` of audible sound. Below that floor no run the
+    ///     matcher would call anything can exist, so "different" is the only
+    ///     answer it could have given and proves nothing; audible seconds
+    ///     that are not known count as below it.
+    /// Frames with no run in common, different confirmed people and
+    /// different folder names are shown as lines but are not this: two
+    /// cameras at one party can differ in all three.
+    static func reliablyApart(_ e: RelatedEvidence, dates: DateRelation) -> Bool {
+        if dates == .conflict { return true }
+        switch e.audio {
+        case .different?, .overlap?:
+            return min(e.a.audibleSeconds ?? 0, e.b.audibleSeconds ?? 0) >= minSharedSeconds
+        default:
+            return false
+        }
     }
 
     // MARK: Pieces
