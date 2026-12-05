@@ -138,19 +138,35 @@ public struct PersonFactOverlay: Codable, Equatable, Sendable {
         return (before, entry)
     }
 
-    /// FamilySearch IDs whose entry is OLDER than a full pull installed at
-    /// `pullDate` — the pull is the fresher snapshot and wins.
+    /// The KEYS (FamilySearch IDs) of the entries OLDER than a full pull
+    /// installed at `pullDate` — the pull is the fresher snapshot and wins.
+    /// By key, as apply, undo and retire all work: the entry's own
+    /// `familySearchID` field is for humans and can be mistyped in a
+    /// hand-edited file; it never decides which entry is meant (#460).
     public func superseded(byPullAt pullDate: Date) -> [String] {
-        entries.values.filter { $0.appliedAt < pullDate }.map(\.familySearchID).sorted()
+        supersededEntries(byPullAt: pullDate).map(\.key)
     }
 
-    /// Move entries to `retired` (kept for the record, never applied).
+    /// The same entries with their keys, in key order.
+    func supersededEntries(byPullAt pullDate: Date) -> [(key: String, value: Entry)] {
+        entries.filter { $0.value.appliedAt < pullDate }.sorted { $0.key < $1.key }
+    }
+
+    /// Move entries (by KEY) to `retired`: kept in the same file for the
+    /// record — name, apply date, every fact with its value and its
+    /// `before` — and never applied. Nothing reads `retired` back; putting
+    /// one back is a hand edit. NOT kept: the entry's undo `history`, and
+    /// anything past the newest `retiredLimit` retirees. When the entry's
+    /// own `familySearchID` field differs from its key, the reason says so,
+    /// so the mistyped value is not lost either.
     public mutating func retire(_ ids: [String], at date: Date, reason: String) {
         for fsid in ids {
             guard let entry = entries.removeValue(forKey: fsid) else { continue }
+            let said = entry.familySearchID == fsid ? reason
+                : "\(reason); filed under \(fsid), the entry named itself \(entry.familySearchID)"
             retired.append(RetiredEntry(familySearchID: fsid, displayName: entry.displayName,
                                         appliedAt: entry.appliedAt, facts: entry.facts,
-                                        retiredAt: date, reason: reason))
+                                        retiredAt: date, reason: said))
         }
         if retired.count > Self.retiredLimit {
             retired.removeFirst(retired.count - Self.retiredLimit)
@@ -197,12 +213,15 @@ extension GedcomFamilyGraph {
         var report = PersonFactOverlayReport()
         guard !overlay.entries.isEmpty else { return (self, report) }
         var edit = FactOverlayEdit(people: people, families: families)
-        for fsid in overlay.entries.keys.sorted() {
+        // (key, entry) pairs in key order — the entry comes with its key, so
+        // there is no second lookup to prove non-nil (#460). C++: iterating
+        // a std::map's pairs instead of its keys followed by map.at(key).
+        for (fsid, entry) in overlay.entries.sorted(by: { $0.key < $1.key }) {
             guard let id = personIDByFamilySearchID[fsid], edit.people[id] != nil else {
                 report.missingFamilySearchIDs.append(fsid)
                 continue
             }
-            let changed = edit.apply(overlay.entries[fsid]!.facts, toPersonID: id)
+            let changed = edit.apply(entry.facts, toPersonID: id)
             if changed > 0 {
                 report.peopleChanged += 1
                 report.fieldsChanged += changed
@@ -246,9 +265,9 @@ extension GedcomFamilyGraph {
         mutating func apply(_ facts: [String: PersonFactOverlay.Fact], toPersonID id: String) -> Int {
             guard var person = people[id] else { return 0 }
             var changed = 0
-            for key in facts.keys.sorted() {
+            for (key, fact) in facts.sorted(by: { $0.key < $1.key }) {
                 guard let field = PersonRefreshField(key: key) else { continue }  // unknown key: ignored
-                if apply(field, value: facts[key]!.value, to: &person) { changed += 1 }
+                if apply(field, value: fact.value, to: &person) { changed += 1 }
             }
             if changed > 0 { people[id] = person }
             return changed
@@ -508,15 +527,17 @@ public struct PersonFactOverlayStore: Sendable {
     public func effective(newestPullAt: Date?, canWrite: Bool, now: Date = Date()) -> PersonFactOverlay {
         var overlay = load()
         guard let newestPullAt else { return overlay }
-        let stale = overlay.superseded(byPullAt: newestPullAt)
+        // (key, entry) pairs: the entry judged is the one filed under the
+        // key, so there is nothing to look up and nothing that can be nil
+        // (#460; this was `overlay.entries[fsid]!` on the entry's FIELD).
+        let stale = overlay.supersededEntries(byPullAt: newestPullAt)
         guard !stale.isEmpty else { return overlay }
-        for fsid in stale {
-            let entry = overlay.entries[fsid]!
+        for (fsid, entry) in stale {
             log("[fs-refresh] retired overlay for \(entry.displayName) (\(fsid)): applied "
                 + "\(Self.iso(entry.appliedAt)), superseded by a full pull dated \(Self.iso(newestPullAt)); "
                 + "fields were \(entry.facts.keys.sorted().joined(separator: ", "))")
         }
-        overlay.retire(stale, at: now, reason: "superseded by a full pull dated \(Self.iso(newestPullAt))")
+        overlay.retire(stale.map(\.key), at: now, reason: "superseded by a full pull dated \(Self.iso(newestPullAt))")
         if canWrite {
             do { try save(overlay) } catch {
                 log("[fs-refresh] could not record the retirement in \(Self.fileName): \(error.localizedDescription) "
