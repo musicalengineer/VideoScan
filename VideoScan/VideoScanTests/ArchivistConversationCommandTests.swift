@@ -210,6 +210,35 @@ struct ArchivistConversationCommandTests {
         #expect(Command.helpExamples.count == 3)
     }
 
+    // GH #397: the how-to branch checked EVERY word against the help
+    // vocabulary, the lead's own "how" included — which is not in it — so
+    // only the bare lead ("how do i") ever reached the help card and "how
+    // do i ask things" went to the translator. The words AFTER a
+    // first-person lead are what the closed vocabulary judges.
+    @Test(arguments: [
+        "how do i ask things", "How can I ask you questions?", "how do we ask you things",
+        "how should I ask for help?", "how would i ask about things", "Hallie, how can we ask you stuff?",
+        "how to ask questions",
+    ])
+    func aFirstPersonHowToAboutHallieShowsTheHelpCard(text: String) {
+        #expect(Command.detect(text) == .help(), Comment(rawValue: text))
+    }
+
+    // GH #397 negatives: a name or any family content after the lead is a
+    // real question. The second-person lead ("how do you …") keeps today's
+    // rule — its remainder is a provenance follow-up ("how do you know
+    // this"), a pronunciation ask ("how do you say Latta") or a greeting
+    // ("how do you do"), each answered elsewhere.
+    @Test(arguments: [
+        "how do i find donna", "how do you say Latta", "how do i change donna's bio",
+        "how can i see the christmas videos", "how do we get to the cape",
+        "how do you know", "how do you know this", "How do you know that?", "how do you do",
+        "how do you say this",
+    ])
+    func aHowQuestionWithRealContentIsNeverTheHelpCard(text: String) {
+        #expect(Command.detect(text) == nil, Comment(rawValue: text))
+    }
+
     // Topic-scoped help (Rick 2026-08-29 17:50): "help with pronunciation"
     // reached the social-lane model. Deterministic now: the matching
     // section only; an unknown topic gets the whole card; "help me find
@@ -394,10 +423,10 @@ struct ArchivistConversationCommandTests {
             ("It's pouring rain here in the Berkshires today.", .smalltalk(.weather)),
             ("how do i", .help()),
             ("how do i use this", .help()),
-            // Not a help phrase, so it reaches the how-to vocabulary check —
-            // which can never pass ("how" is not in helpVocabulary): nil
-            // today. Pinned as-is; the fix is GH #397 (codex cycle on 0940f9a9).
-            ("how do i ask things", nil),
+            // Not a help phrase, so it reaches the how-to vocabulary check,
+            // which judges the words after the lead (GH #397; pinned nil
+            // until then).
+            ("how do i ask things", .help()),
             ("how do i change donna's bio", nil),
             ("what can you do", .help()),
             ("what could i ask hallie", .help()),

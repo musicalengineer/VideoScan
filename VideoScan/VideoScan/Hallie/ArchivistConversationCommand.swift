@@ -222,10 +222,21 @@ enum ArchivistConversationCommand: Equatable, Sendable {
         // questions ("how do i change donna's bio") are classified BEFORE
         // this by ArchivistCapabilityQuestion, so only genuine how-to reaches
         // here.
+        //
+        // GH #397: the closed vocabulary judges the words AFTER the lead.
+        // It used to judge every word, the lead's own "how" included, and
+        // "how" is not in it — so only the bare lead ever matched and "how
+        // do i ask things" went to the translator. The second-person lead
+        // keeps the bare-lead rule: what follows "how do you" belongs to
+        // other lanes ("how do you know this" is a provenance follow-up,
+        // answered after this step; "how do you say Latta" a pronunciation
+        // ask; "how do you do" a greeting).
+        // (`dropFirst(n)` ≈ a std::span starting n elements in — no copy.)
         for lead in howToLeads where phrase == lead || phrase.hasPrefix(lead + " ") {
-            if phrase == lead || words.allSatisfy({ helpVocabulary.contains($0) }) {
-                return .help()
-            }
+            if phrase == lead { return .help() }
+            guard !secondPersonHowToLeads.contains(lead) else { continue }
+            let rest = words.dropFirst(lead.split(separator: " ").count)
+            if rest.allSatisfy({ helpVocabulary.contains($0) }) { return .help() }
         }
         // "what can you do", "what can i ask you about", "what do you know
         // how to do", "what kinds of things can i ask" — any what-can/what-do
@@ -519,6 +530,9 @@ enum ArchivistConversationCommand: Equatable, Sendable {
         "how do i", "how do we", "how can i", "how can we", "how would i",
         "how should i", "how do you", "how to",
     ]
+
+    /// Leads that ask about Hallie in the second person; see `howToHelp`.
+    private static let secondPersonHowToLeads: Set<String> = ["how do you"]
 
     private static let helpVocabulary: Set<String> = [
         "what", "can", "could", "do", "does", "should", "you", "i", "we", "ask",

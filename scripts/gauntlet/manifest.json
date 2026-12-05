@@ -8626,6 +8626,8 @@
         "ArchivistConversationCommandTests"
       ],
       "tests": [
+        "aFirstPersonHowToAboutHallieShowsTheHelpCard",
+        "aHowQuestionWithRealContentIsNeverTheHelpCard",
         "apologyAndHoldOnRepliesInviteAnotherTry",
         "capabilityQuestionsWinOverHowToHelp",
         "compoundGreetingNeverReachesTheEvidencePipeline",
@@ -44371,7 +44373,7 @@
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         }
       ],
-      "expected_floor": 4508,
+      "expected_floor": 4510,
       "name": "unit",
       "package_expected_floor": 1417,
       "package_selectors": [
