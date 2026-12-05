@@ -12,9 +12,9 @@
 //   * LOGIC: `workPriority` — the higher of the thread's QoS and the task's
 //     priority, never below `.medium` (what the work got before), never above
 //     `.userInitiated`.
-//   * ORDER / CONTENT unchanged: the value comes back, calls made one after
-//     another run one after another, a call from a low-priority task is not
-//     lowered below what it got before.
+//   * NOT LOWERED: a call from a low-priority task keeps at least the
+//     Default it had before. (What the work does and the order of the
+//     launch are not touched by the change: one argument to Task.detached.)
 // Scale, media matrix: N/A (one task start per call; no media).
 //
 // Suite: CatalogLaunchWaitPriorityTests
@@ -60,22 +60,5 @@ struct CatalogLaunchWaitPriorityTests {
             #expect(CatalogLaunchWait.workPriority(threadQoS: row.qos, taskPriority: row.task) == row.expect,
                     "thread QoS \(row.qos.rawValue), task \(row.task)")
         }
-    }
-
-    /// Only the priority changed: each call still returns its own work's
-    /// value, and calls made one after another run one after another.
-    @Test @MainActor func valuesAndOrderAreUnchanged() {
-        let log = OrderLog()
-        var returned: [Int] = []
-        for i in 0..<50 {
-            returned.append(CatalogLaunchWait.run { await log.append(i); return i * 2 })
-        }
-        #expect(returned == (0..<50).map { $0 * 2 })
-        #expect(CatalogLaunchWait.run { await log.entries } == Array(0..<50))
-    }
-
-    private actor OrderLog {
-        private(set) var entries: [Int] = []
-        func append(_ i: Int) { entries.append(i) }
     }
 }

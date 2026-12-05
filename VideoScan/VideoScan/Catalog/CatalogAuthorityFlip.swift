@@ -219,8 +219,13 @@ struct SQLiteLaunchRead: Sendable {
 
 /// Waits, at launch only, for async store work from the synchronous model
 /// init. The work runs on the cooperative pool and never touches the main
-/// actor, so blocking the main thread for it cannot deadlock.
-/// (For Rick: a future.get() — a semaphore the worker signals.)
+/// actor, so blocking the MAIN THREAD for it cannot deadlock. That holds for
+/// a main-thread caller only: called from a task on the cooperative pool,
+/// `run` parks one of the pool's few threads (one per core) while its work
+/// needs another — enough such callers at once and nothing is left to run
+/// the work. Do not call it from pool tasks in bulk.
+/// (For Rick: a future.get() — a semaphore the worker signals; safe from the
+/// UI thread, a thread-pool starvation risk from inside the pool.)
 ///
 /// GH #431: the work is started at the waiter's priority (`workPriority`),
 /// not the Default an unprioritised detached task gets. The wait itself —
