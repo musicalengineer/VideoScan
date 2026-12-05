@@ -826,7 +826,7 @@ struct ArchivistChatWindow: View {
                     + "it may have been removed or replaced by a re-scan."))
             return
         }
-        UserDefaults.standard.set(1, forKey: "selectedTab")
+        UserDefaults.standard.set(MainTab.catalog.rawValue, forKey: "selectedTab")
         model.pendingCatalogSelection = citation.recordID
         MainWindowHelper.shared.openMainWindow()
     }
@@ -947,7 +947,7 @@ struct ArchivistChatWindow: View {
             // Same AppStorage hand-off as focus; the tab presents the sheet
             // when the request token changes.
             UserDefaults.standard.set(UUID().uuidString, forKey: "ftGetFamilyTreeRequest")
-            UserDefaults.standard.set(5, forKey: "selectedTab")
+            UserDefaults.standard.set(MainTab.familyTree.rawValue, forKey: "selectedTab")
             MainWindowHelper.shared.openMainWindow()
             messages.append(ArchivistMessage(
                 role: .assistant,
@@ -955,7 +955,7 @@ struct ArchivistChatWindow: View {
         case .recompileFamilyTree(let thenAsk):
             recompileFamilyTree(thenAsk: thenAsk)
         case .openPeopleTab:
-            UserDefaults.standard.set(0, forKey: "selectedTab")
+            UserDefaults.standard.set(MainTab.people.rawValue, forKey: "selectedTab")
             MainWindowHelper.shared.openMainWindow()
             messages.append(ArchivistMessage(
                 role: .assistant, text: "Opening the People tab."))
@@ -1075,7 +1075,7 @@ struct ArchivistChatWindow: View {
         if let surname {
             UserDefaults.standard.set(surname, forKey: "ftIncomingSearchText")
         }
-        UserDefaults.standard.set(5, forKey: "selectedTab")
+        UserDefaults.standard.set(MainTab.familyTree.rawValue, forKey: "selectedTab")
         MainWindowHelper.shared.openMainWindow()
         guard announce else { return }
         messages.append(ArchivistMessage(

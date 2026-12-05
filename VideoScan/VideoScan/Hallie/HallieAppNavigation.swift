@@ -26,16 +26,17 @@ enum HallieAppNavigation {
             }
         }
 
-        /// ContentView's stable tab tags. Storage intentionally remains 6;
-        /// tag 3 is the retired Workbench compatibility value.
+        /// ContentView's stable tab tags, by name (`MainTab`). Storage
+        /// intentionally remains 6; tag 3 is the retired Workbench
+        /// compatibility value.
         var selectedTab: Int {
             switch self {
-            case .people: return 0
-            case .catalog: return 1
-            case .triage: return 2
-            case .archive: return 4
-            case .familyTree: return 5
-            case .storage: return 6
+            case .people: return MainTab.people.rawValue
+            case .catalog: return MainTab.catalog.rawValue
+            case .triage: return MainTab.triage.rawValue
+            case .archive: return MainTab.archive.rawValue
+            case .familyTree: return MainTab.familyTree.rawValue
+            case .storage: return MainTab.storage.rawValue
             }
         }
 

@@ -863,7 +863,7 @@ struct MediaFileOperationRow: View {
             guard let rec = model.records.first(where: { $0.fullPath == url.path }) else {
                 return
             }
-            UserDefaults.standard.set(1, forKey: "selectedTab")
+            UserDefaults.standard.set(MainTab.catalog.rawValue, forKey: "selectedTab")
             model.pendingCatalogSelection = rec.id
             MainWindowHelper.shared.openMainWindow()
         } label: {
@@ -904,7 +904,7 @@ struct MediaFileOperationRow: View {
                 showInCatalogNotice = "This file is no longer in the catalog — it may have been removed or replaced by a re-scan."
                 return
             }
-            UserDefaults.standard.set(1, forKey: "selectedTab")
+            UserDefaults.standard.set(MainTab.catalog.rawValue, forKey: "selectedTab")
             model.pendingCatalogSelection = id
             MainWindowHelper.shared.openMainWindow()
         } label: {

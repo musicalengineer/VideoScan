@@ -554,7 +554,7 @@ struct DossierDashboardView: View {
     /// only on an explicit user click — never per render.
     private func showInCatalog(path: String) {
         guard let rec = model.records.first(where: { $0.fullPath == path }) else { return }
-        UserDefaults.standard.set(1, forKey: "selectedTab")
+        UserDefaults.standard.set(MainTab.catalog.rawValue, forKey: "selectedTab")
         model.pendingCatalogSelection = rec.id
         MainWindowHelper.shared.openMainWindow()
     }
@@ -578,7 +578,7 @@ struct DossierDashboardView: View {
     /// the catalog's regular search.
     private func showInCatalog(filename: String) {
         guard let rec = model.records.first(where: { $0.filename == filename }) else { return }
-        UserDefaults.standard.set(1, forKey: "selectedTab")
+        UserDefaults.standard.set(MainTab.catalog.rawValue, forKey: "selectedTab")
         model.pendingCatalogSelection = rec.id
         MainWindowHelper.shared.openMainWindow()
     }

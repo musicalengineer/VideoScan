@@ -290,14 +290,14 @@ struct PersonFinderView: View {
         if case .family(let familyID)? = entry {
             FamilyVideosSection(familyUUID: familyID, catalogModel: catalogModel) { title in
                 catalogModel.archivistSearchRequest = title
-                selectedTab = 1
+                selectedTab = MainTab.catalog.rawValue
             }
             .frame(minHeight: 200, maxHeight: .infinity)
             Divider()
         } else if let profile = PeopleEntryList.profile(for: entry, in: model.savedProfiles) {
             PersonVideosSection(profile: profile, catalogModel: catalogModel, onShowInCatalog: { title in
                 catalogModel.archivistSearchRequest = title
-                selectedTab = 1
+                selectedTab = MainTab.catalog.rawValue
             }, onShowAllInCatalog: {
                 guard let catalogPersonFilter else {
                     appLog.write("People tab: See all in the Catalog refused \u{2014} no Catalog person store (outside the main window)")
