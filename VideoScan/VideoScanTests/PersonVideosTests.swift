@@ -121,23 +121,21 @@ struct FeaturedVideosTests {
 
     /// GH #327 (2026-10-23): a pick is found by id, path (+ size when the
     /// pick stored one) or the whole-file SHA-256 — never by the sampled
-    /// content hash, which can match a different video. GH #371: the path
-    /// leg belongs to `resolveOne` alone (the catalog knows whether the
-    /// pick's id still answers first); `matches`, asked without a catalog,
-    /// goes by id or whole-file SHA-256 and never by the path.
+    /// content hash, which can match a different video. GH #371: one rule,
+    /// asked of the catalog (`resolveOne` / `featured`).
     @Test func aPickIsFoundByIdPathOrFullDigestNeverTheSampledHash() {
         let r = rec("/Volumes/X/a.mov", hash: "abc")
         let byID = FeaturedVideo(recordID: r.id, path: "/old/elsewhere.mov", filename: "", contentHash: nil, addedAt: Date())
         let byPath = FeaturedVideo(recordID: UUID(), path: "/Volumes/X/a.mov", filename: "", contentHash: nil, addedAt: Date())
         let bySampledHash = FeaturedVideo(recordID: UUID(), path: "/renamed.mov", filename: "", contentHash: "abc", addedAt: Date())
         let none = FeaturedVideo(recordID: UUID(), path: "/nope.mov", filename: "", contentHash: "", addedAt: Date())
-        #expect(FeaturedVideos.matches(byID, r))
-        #expect(!FeaturedVideos.matches(byPath, r), "a path alone does not say whose pick it is (GH #371)")
-        #expect(!FeaturedVideos.matches(bySampledHash, r), "the sampled hash is no identity")
-        #expect(!FeaturedVideos.matches(none, r), "an empty hash never matches an unhashed record")
         let m = VideoScanModel()
         m.records = [r]
-        #expect(FeaturedVideos.resolve([byPath], in: m).videos.map(\.id) == [r.id], "the catalog re-finds it by path")
+        #expect(FeaturedVideos.featured([r], in: [byID], model: m) == [true])
+        #expect(FeaturedVideos.featured([r], in: [byPath], model: m) == [true], "the catalog re-finds it by path")
+        #expect(FeaturedVideos.featured([r], in: [bySampledHash], model: m) == [false], "the sampled hash is no identity")
+        #expect(FeaturedVideos.featured([r], in: [none], model: m) == [false], "an empty hash never matches an unhashed record")
+        #expect(FeaturedVideos.resolve([byPath], in: m).videos.map(\.id) == [r.id])
         r.sizeBytes = 10
         var sized = byPath
         sized.sizeBytes = 11
@@ -216,10 +214,12 @@ struct FamilyGroupTests {
         rec.fullPath = "/Volumes/X/cape.mov"
         rec.filename = "cape.mov"
         var picks: [FeaturedVideo] = []
-        #expect(FeaturedVideos.apply([rec], on: true, to: &picks) == 1)
-        #expect(FeaturedVideos.apply([rec], on: true, to: &picks) == 0, "no duplicate pick")
+        let m = VideoScanModel()
+        m.records = [rec]
+        #expect(FeaturedVideos.apply([rec], on: true, to: &picks, in: m) == 1)
+        #expect(FeaturedVideos.apply([rec], on: true, to: &picks, in: m) == 0, "no duplicate pick")
         #expect(picks.count == 1)
-        #expect(FeaturedVideos.apply([rec], on: false, to: &picks) == 1)
+        #expect(FeaturedVideos.apply([rec], on: false, to: &picks, in: m) == 1)
         #expect(picks.isEmpty)
     }
 

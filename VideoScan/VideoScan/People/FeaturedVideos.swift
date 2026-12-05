@@ -12,7 +12,8 @@
 //  STORAGE: the person's profile.json (`POIProfile.featuredVideos`) — the
 //  People tab is the source of truth for the inner circle. Each pick keeps
 //  the record id, its path + size, its filename and its whole-file SHA-256,
-//  so it is found again after a rename or a move; a promoted pick shows its
+//  so it is found again after a rename or a move (id, then the SHA-256, then
+//  path + size — `resolveOne`); a promoted pick shows its
 //  PROVEN archive copy. The sampled `v1:` content hash is kept for the
 //  record but never used to find a pick: it can match a different video
 //  (GH #327, Rick 2026-10-23) — a pick with no other identity is reported
@@ -68,17 +69,6 @@ enum FeaturedVideos {
     /// Posted after a pick is added or removed (object: the profile uuid).
     static let changed = Notification.Name("VideoScan.featuredVideosChanged")
 
-    /// Is `pick` a pick OF `rec`, asked without a catalog? Its record id, or
-    /// its whole-file SHA-256. Never the path (GH #371: another video can sit
-    /// at a pick's old path) and never the sampled hash (GH #327). Path +
-    /// size is a way to FIND a pick's record again (`resolveOne`, which
-    /// knows whether the id still answers first), not a way to recognise one.
-    static func matches(_ pick: FeaturedVideo, _ rec: VideoRecord) -> Bool {
-        if pick.recordID == rec.id { return true }
-        if let digest = pick.fullDigest, !digest.isEmpty, digest == VideoScanModel.storedFullDigest(rec) { return true }
-        return false
-    }
-
     /// The pick's size agrees with the row's (or the pick predates sizes).
     static func sameSize(_ pick: FeaturedVideo, _ rec: VideoRecord) -> Bool {
         pick.sizeBytes.map { $0 == rec.sizeBytes } ?? true
@@ -92,53 +82,70 @@ enum FeaturedVideos {
         return rec
     }
 
+    /// What a pick list puts on a page, as two sets: the rows its picks
+    /// resolve to, and the whole-file SHA-256 of each of those rows.
+    @MainActor
+    private struct Shown {
+        var rows: Set<ObjectIdentifier> = []
+        var digests: Set<String> = []
+
+        /// Is `rec` on the page? Its shown row is one of the rows, or its
+        /// bytes are (identity is the whole-file SHA-256: a byte-identical
+        /// copy of a picked video IS the picked video).
+        func holds(_ rec: VideoRecord, in model: VideoScanModel) -> Bool {
+            if rows.contains(ObjectIdentifier(FeaturedVideos.shownRow(of: rec, in: model))) { return true }
+            return VideoScanModel.storedFullDigest(rec).map(digests.contains) ?? false
+        }
+
+        mutating func add(_ row: VideoRecord) {
+            rows.insert(ObjectIdentifier(row))
+            if let digest = VideoScanModel.storedFullDigest(row) { digests.insert(digest) }
+        }
+    }
+
+    @MainActor
+    private static func shown(by picks: [FeaturedVideo], in model: VideoScanModel) -> Shown {
+        var out = Shown()
+        for pick in picks {
+            if let row = resolveOne(pick, in: model) { out.add(row) }
+        }
+        return out
+    }
+
     /// Is each of `recs` on the page these picks make? THE rule of the Show
     /// in People tab toggle (GH #371) — its checkmark, its add and its
-    /// removal all ask this, so they cannot disagree:
-    ///   * with the catalog (`model`): a pick RESOLVES to the record's row —
-    ///     the inverse of what the page shows (`resolveOne`: id, then path +
-    ///     size, then whole-file SHA-256, then the proven archive copy). A
-    ///     pick of video A, renamed, is never taken for video B that now sits
-    ///     at A's old path, because A's id still answers first;
-    ///   * without one: `matches` (id or whole-file SHA-256).
-    /// Each pick is resolved ONCE for all of `recs`: O(picks + recs) lookups
-    /// (≤ ~10 picks a person), plus resolveOne's rare whole-catalog digest
-    /// scan for a pick found neither by id nor by path.
+    /// removal all ask it, so they cannot disagree: a pick RESOLVES to the
+    /// record's row (`resolveOne` — what the page shows), or to a row
+    /// holding the same whole-file SHA-256. A pick of video A, renamed, is
+    /// never taken for video B that now sits at A's old path.
+    /// Each pick is resolved ONCE for all of `recs`, through
+    /// FeaturedPickCatalog: O(picks + recs) dictionary lookups, no pass over
+    /// the catalog (rule 5 — this is asked while a menu is built).
     /// (For Rick: ObjectIdentifier ≈ the object's address used as a set key.)
     @MainActor
-    static func featured(_ recs: [VideoRecord], in picks: [FeaturedVideo], model: VideoScanModel?) -> [Bool] {
-        guard let model else { return recs.map { rec in picks.contains { matches($0, rec) } } }
-        let shown = Set(picks.compactMap { resolveOne($0, in: model) }.map { ObjectIdentifier($0) })
-        return recs.map { shown.contains(ObjectIdentifier(shownRow(of: $0, in: model))) }
+    static func featured(_ recs: [VideoRecord], in picks: [FeaturedVideo], model: VideoScanModel) -> [Bool] {
+        let page = shown(by: picks, in: model)
+        return recs.map { page.holds($0, in: model) }
     }
 
     /// Add or remove `recs` in a pick list; returns how many picks changed.
-    /// Removal with the catalog is `removePicks(resolvingTo:)` on the rows
-    /// the records are shown as — never a path match (GH #371). A record
-    /// whose own id already has a pick is never added twice, even when that
-    /// pick cannot be resolved (a removed row).
+    /// Removal is `removePicks(resolvingTo:)` on the rows the records are
+    /// shown as — never a path match (GH #371). A record already on the page
+    /// (its row, or its bytes) is not added again, and neither is one whose
+    /// own id already has a pick, even when that pick cannot be resolved (a
+    /// removed row).
     @MainActor
-    static func apply(_ recs: [VideoRecord], on: Bool, to picks: inout [FeaturedVideo],
-                      in model: VideoScanModel? = nil) -> Int {
+    static func apply(_ recs: [VideoRecord], on: Bool, to picks: inout [FeaturedVideo], in model: VideoScanModel) -> Int {
         guard on else {
-            guard let model else {
-                let before = picks.count
-                picks.removeAll { pick in recs.contains { matches(pick, $0) } }
-                return before - picks.count
-            }
             return removePicks(resolvingTo: recs.map { shownRow(of: $0, in: model) }, from: &picks, in: model)
         }
-        // Each existing pick is resolved once; the two sets follow the adds.
+        // Each existing pick is resolved once; the sets follow the adds.
         var pickedIDs = Set(picks.map(\.recordID))
-        var shown = Set((model.map { m in picks.compactMap { resolveOne($0, in: m) } } ?? []).map { ObjectIdentifier($0) })
+        var page = shown(by: picks, in: model)
         var count = 0
-        for rec in recs where !pickedIDs.contains(rec.id) {
-            if let model {
-                guard shown.insert(ObjectIdentifier(shownRow(of: rec, in: model))).inserted else { continue }
-            } else if picks.contains(where: { matches($0, rec) }) {
-                continue
-            }
+        for rec in recs where !pickedIDs.contains(rec.id) && !page.holds(rec, in: model) {
             pickedIDs.insert(rec.id)
+            page.add(shownRow(of: rec, in: model))
             picks.append(FeaturedVideo(
                 recordID: rec.id, path: rec.fullPath, filename: rec.filename,
                 contentHash: rec.contentHash.isEmpty ? nil : rec.contentHash, addedAt: Date(),
@@ -150,7 +157,7 @@ enum FeaturedVideos {
 
     /// The same for a FAMILY's page (FamilyGroup.swift).
     @MainActor @discardableResult
-    static func set(_ recs: [VideoRecord], on: Bool, forFamily familyUUID: UUID, in model: VideoScanModel?) -> Bool {
+    static func set(_ recs: [VideoRecord], on: Bool, forFamily familyUUID: UUID, in model: VideoScanModel) -> Bool {
         guard var family = FamilyGroupStore.load(familyUUID) else {
             appLog.write("People tab: could not find that family — nothing changed")
             return false
@@ -172,9 +179,9 @@ enum FeaturedVideos {
     /// Add (`on`) or remove the records from the person's page. Reloads
     /// the profile from disk, mutates, saves; false (and a log line) when
     /// the profile is gone or the save failed. `model` is the catalog the
-    /// picks are resolved against (`featured`); nil only where there is none.
+    /// picks are resolved against (`featured`).
     @MainActor @discardableResult
-    static func set(_ recs: [VideoRecord], on: Bool, for profileUUID: UUID, in model: VideoScanModel?) -> Bool {
+    static func set(_ recs: [VideoRecord], on: Bool, for profileUUID: UUID, in model: VideoScanModel) -> Bool {
         guard var profile = POIProfile.listAll().first(where: { $0.uuid == profileUUID }) else {
             appLog.write("People tab: could not find that person's profile — nothing changed")
             return false
@@ -193,18 +200,20 @@ enum FeaturedVideos {
         return true
     }
 
-    /// Remove every pick that RESOLVES (`resolveOne`: id, then path + size,
-    /// then whole-file SHA-256, then the proven archive copy) to one of
-    /// `recs` — the inverse of what the page shows, so a pick of another
-    /// video that merely shares an old path is never touched (Codex round 2,
-    /// 2026-10-24). Returns how many were removed.
+    /// Remove every pick that RESOLVES (`resolveOne`) to one of `recs`, or
+    /// to a row holding the same whole-file SHA-256 as one of them (the same
+    /// video, by identity) — the inverse of what the page shows, so a pick of
+    /// another video that merely shares an old path is never touched (Codex
+    /// round 2, 2026-10-24; GH #371). Returns how many were removed.
     @MainActor @discardableResult
     static func removePicks(resolvingTo recs: [VideoRecord], from picks: inout [FeaturedVideo],
                             in model: VideoScanModel) -> Int {
         let before = picks.count
+        let rows = Set(recs.map { ObjectIdentifier($0) })
+        let digests = Set(recs.compactMap { VideoScanModel.storedFullDigest($0) })
         picks.removeAll { pick in
             guard let shown = resolveOne(pick, in: model) else { return false }
-            return recs.contains { $0 === shown }
+            return rows.contains(ObjectIdentifier(shown)) || (VideoScanModel.storedFullDigest(shown).map(digests.contains) ?? false)
         }
         return before - picks.count
     }
@@ -250,23 +259,28 @@ enum FeaturedVideos {
         return (out, missing)
     }
 
-    /// The record ONE pick shows, or nil when it can't be found: its id,
-    /// then its path when the size agrees, then its whole-file SHA-256;
-    /// then that record's proven archive copy stands in.
+    /// The record ONE pick shows, or nil when it can't be found: its id;
+    /// then the pick's own whole-file SHA-256 (never the sampled hash — it
+    /// may be another video); then its path when the size agrees AND the row
+    /// there is not proven to be other bytes (a pick that carries a digest
+    /// never binds to a row whose stored digest differs: after a rescan
+    /// another file can sit at the old path — GH #371 review). Then that
+    /// record's proven archive copy stands in. Three dictionary lookups
+    /// (FeaturedPickCatalog), found or not: no pass over the catalog.
     @MainActor
     static func resolveOne(_ pick: FeaturedVideo, in model: VideoScanModel) -> VideoRecord? {
-        var rec = model.record(forID: pick.recordID)
-        if rec == nil, let atPath = model.record(forPath: pick.path), sameSize(pick, atPath) { rec = atPath }
-        if rec == nil, let digest = pick.fullDigest, !digest.isEmpty {
-            // Rare fallback (renamed AND re-scanned): ≤ ~10 picks a person.
-            // The whole-file SHA-256 only — a sampled hash may be another video.
-            rec = model.records.first { !$0.isPurged && VideoScanModel.storedFullDigest($0) == digest }
+        let catalog = FeaturedPickCatalog.of(model)
+        let digest = pick.fullDigest.flatMap { $0.isEmpty ? nil : $0 }
+        var rec = catalog.record(id: pick.recordID)
+        if rec == nil, let digest { rec = catalog.record(digest: digest) }
+        if rec == nil, let atPath = catalog.record(path: pick.path), sameSize(pick, atPath) {
+            let there = VideoScanModel.storedFullDigest(atPath)
+            if digest == nil || there == nil || there == digest { rec = atPath }
         }
         guard let found = rec, !found.isPurged else { return nil }
         // Only a PROVEN archive copy stands in for the pick (GH #327): a
         // sampled `v1:` match may be a different video.
-        if !model.isArchiveCopy(found), let copy = model.provenArchivedCopy(of: found) { return copy }
-        return found
+        return shownRow(of: found, in: model)
     }
 }
 
@@ -275,9 +289,8 @@ enum FeaturedVideos {
 struct ShowInPeopleTabMenu: View {
     let records: [VideoRecord]
     /// The catalog the picks are resolved against (a plain reference, not
-    /// observed). nil = the caller has not handed one over: the toggle then
-    /// goes by record id and whole-file SHA-256 only (`FeaturedVideos.matches`).
-    var model: VideoScanModel?
+    /// observed).
+    let model: VideoScanModel
 
     var body: some View {
         Menu("Show in People tab") {
@@ -318,7 +331,7 @@ struct ShowInPeopleTabMenu: View {
     /// a menu item can't host a SwiftUI text field and this menu is shared
     /// by several right-click menus (no host state to wire).
     @MainActor
-    static func addToNewFamily(_ records: [VideoRecord], in model: VideoScanModel?) {
+    static func addToNewFamily(_ records: [VideoRecord], in model: VideoScanModel) {
         let alert = NSAlert()
         alert.messageText = "New Family"
         alert.informativeText = "Name the family, for example \u{201C}Hudson Family\u{201D}. "

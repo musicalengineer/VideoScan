@@ -343,7 +343,7 @@ extension ArchiveView {
                 }
                 .disabled(!VolumeReachability.isReachable(path: rec.fullPath))
                 Divider()
-                ShowInPeopleTabMenu(records: [rec])
+                ShowInPeopleTabMenu(records: [rec], model: model)
             }
             Divider()
         }

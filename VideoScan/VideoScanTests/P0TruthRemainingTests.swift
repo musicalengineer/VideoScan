@@ -148,7 +148,7 @@ struct P0TruthRemainingTests {
 
     // MARK: 4. People-tab picks — never re-found by a sampled hash
 
-    @Test("People tab picks (FeaturedVideos.resolve / matches): a pick is re-found by id, path + size, or the full SHA-256 — never by its sampled hash")
+    @Test("People tab picks (FeaturedVideos.resolve / featured): a pick is re-found by id, path + size, or the full SHA-256 — never by its sampled hash")
     func featuredPickIsNeverRefoundBySampledHash() throws {
         let catalog = try P0TruthFixtureCatalog.build("r4_featured")
         defer { catalog.cleanup() }
@@ -161,8 +161,8 @@ struct P0TruthRemainingTests {
         let lost = FeaturedVideos.resolve([stale], in: model)
         #expect(lost.videos.isEmpty, "bound to \(lost.videos.map(\.filename)) by a sampled hash")
         #expect(lost.missing == 1, "reported not found")
-        #expect(!FeaturedVideos.matches(stale, copy), "'on Donna's page' claimed for other bytes")
-        #expect(!FeaturedVideos.matches(stale, source), "a sampled hash is no identity, even for the right file")
+        #expect(FeaturedVideos.featured([copy, source], in: [stale], model: model) == [false, false],
+                "'on Donna's page' claimed by a sampled hash — no identity, even for the right file")
 
         // Path + size: a different file now at the pick's path is not the pick.
         let atPath = FeaturedVideo(recordID: UUID(), path: source.fullPath, filename: source.filename,
@@ -178,9 +178,9 @@ struct P0TruthRemainingTests {
         var digestPick = stale
         digestPick.fullDigest = VideoScanModel.storedFullDigest(source)
         #expect(FeaturedVideos.resolve([digestPick], in: model).videos.map(\.id) == [source.id])
-        #expect(FeaturedVideos.matches(digestPick, source) && !FeaturedVideos.matches(digestPick, copy))
+        #expect(FeaturedVideos.featured([source, copy], in: [digestPick], model: model) == [true, false])
         var picks: [FeaturedVideo] = []
-        _ = FeaturedVideos.apply([source], on: true, to: &picks)
+        _ = FeaturedVideos.apply([source], on: true, to: &picks, in: model)
         #expect(picks.first?.fullDigest == VideoScanModel.storedFullDigest(source) && picks.first?.sizeBytes == source.sizeBytes)
     }
 
@@ -242,7 +242,7 @@ struct P0TruthRemainingTests {
         #expect(assemble.contains { $0.contains("identicalToOriginal: xs[i].sameBytes(as:") }, "role 'copy' must ask sameBytes(as:)")
         #expect(!assemble.contains { $0.contains("probablySameBytes") })
         // Item 4 — a pick is never found by a contentHash equality.
-        for function in ["static func matches(", "static func resolve(_ picks"] {
+        for function in ["static func resolveOne(", "static func resolve(_ picks"] {
             let body = try T.body(of: function, in: "VideoScan/People/FeaturedVideos.swift")
             try #require(!body.isEmpty, "\(function) moved — update the sensor")
             #expect(!body.contains { $0.contains("contentHash") }, "\(function) reads the sampled hash: \(body)")

@@ -27074,16 +27074,20 @@
         "aRowStandsForItsSourceAndItsCopyEachOnce",
         "aSourceAndItsProvenArchiveCopyAreOneRowForTheToggle",
         "aSourceFoldedByDigestIsReachedToo",
-        "anUnresolvablePickAndNoCatalogAtAll",
+        "anUnresolvablePickIsLeftAlone",
         "anotherPersonOnTheSameVideoIsUntouched",
         "checkingTheVideoAtAReusedPathAddsItsOwnPick",
         "everyNameOnceInOrder",
         "isntInThisVideoClearsConfirmedAndRejectsAFaceMatchUnderEveryName",
+        "r371_aByteIdenticalCopyOfAPickedVideoIsOnThePage",
+        "r371_aStaleIdNeverLetsThePathBeatThePicksOwnDigest",
+        "r371_theArchiveTabMenuAgreesWithThePage",
+        "r371_theMenuBodyDoesNoWholeCatalogScan",
         "removeFromPageDropsOnlyThePick",
         "scale100kCatalogThousandSelectedInBudget",
         "scale10kTaggedVideosInBudget",
         "theCheckmarkIsWhatThePageShows",
-        "theMenusHandTheCatalogOverAndMatchesReadsNoPath",
+        "theMenusHandTheCatalogOverAndThereIsOneRule",
         "theWords",
         "uncheckingAVideoAtAReusedPathLeavesTheOtherVideosPick"
       ]
@@ -44382,7 +44386,7 @@
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         }
       ],
-      "expected_floor": 4519,
+      "expected_floor": 4523,
       "name": "unit",
       "package_expected_floor": 1417,
       "package_selectors": [
