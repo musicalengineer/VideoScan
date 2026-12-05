@@ -446,9 +446,11 @@ final class FullHashBackfillJob: @MainActor MediaFileOperationJob, MediaFileOper
 
     private func conclude(model: VideoScanModel) async {
         await persist(model: model)
-        // Hashes stored after a save failed are still on the records (they go
-        // out with the next successful save); `persist` no longer runs, so say
-        // it here — the band counts what the records hold.
+        // `unsaved` is still above zero only when a save failed: it counts
+        // the hashes that save carried (announced once already, in `persist`)
+        // and any stored since. All of them are on the records and go out
+        // with the next successful save, and `persist` will not run again —
+        // so tell the band once more here; it counts what the records hold.
         if unsaved > 0 { tellTheStatusBand(model: model) }
         // New media (DECISIONS 2026-11-27): with the hashes saved, the files
         // waiting since a scan or a manual add are decided; content the
