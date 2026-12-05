@@ -16,7 +16,9 @@
 //              were — never dropped, and never takes its neighbours with it.
 //   ISOLATION  no handler: nothing is buffered. Two streamers do not share
 //              state (stdout and stderr each keep their own partial line).
-//   SCALE      100k lines fed 7 bytes at a time arrive whole and in order.
+//   SCALE      100k lines fed 7 bytes at a time arrive whole and in order,
+//              inside a TimingBudget (quiet-machine).
+//   TRUTH      a leading byte-order mark is not part of a line (review 12/04).
 //   E2E        the real pipe: `printf` half a character, wait, the rest.
 // Media matrix and sensor do not apply (no media; no cross-codebase invariant).
 
@@ -93,6 +95,19 @@ struct ProcessRunnerLineStreamTests {
         #expect(Self.lines([bytes]) == ["before", "Latin1 \u{FFFD}", "after · ok"])
     }
 
+    /// Review of 9bee8289e (2026-12-04): the whole-read decode this replaced
+    /// swallowed a leading U+FEFF, so a parser's `hasPrefix("out_time_us=")`
+    /// matched; the lossy per-line decode kept it, and delivered a BOM-only
+    /// line as a "line".
+    @Test("a leading byte-order mark is not part of the line; a BOM-only line is blank")
+    func aLeadingByteOrderMarkIsNotPartOfTheFirstLine() {
+        let bom = Data([0xEF, 0xBB, 0xBF])
+        #expect(Self.lines([bom + Data("out_time_us=5\n".utf8)]) == ["out_time_us=5"])
+        #expect(Self.lines([bom + Data("\n".utf8), Data("next\n".utf8)]) == ["next"], "a BOM-only line is not delivered")
+        #expect(Self.lines([bom.prefix(2), bom.suffix(1) + Data("split\n".utf8)]) == ["split"], "the mark itself cut by a read")
+        #expect(Self.lines([Data("a\u{FEFF}b\n".utf8)]) == ["a\u{FEFF}b"], "inside a line it is the child's text, kept")
+    }
+
     @Test("finish delivers an unterminated tail once; a second finish delivers nothing")
     func finishFlushesTheTailOnce() {
         let box = LinesBox()
@@ -119,7 +134,7 @@ struct ProcessRunnerLineStreamTests {
         #expect(a.pendingByteCount == 0 && b.pendingByteCount == 0, "a delivered line leaves nothing behind")
     }
 
-    @Test("100k lines fed 7 bytes at a time arrive whole and in order")
+    @Test("100k lines fed 7 bytes at a time arrive whole and in order, inside a budget", .tags(.quietMachine))
     func oneHundredThousandLinesInSevenByteReads() {
         let count = 100_000
         var bytes = Data()
@@ -128,13 +143,19 @@ struct ProcessRunnerLineStreamTests {
         let streamer = ProcessRunner.LineStreamer(lineHandler: { box.append($0) })
         var offset = 0
         var mostPending = 0
-        while offset < bytes.count {
-            let end = min(offset + 7, bytes.count)
-            streamer.append(bytes.subdata(in: offset..<end))
-            mostPending = max(mostPending, streamer.pendingByteCount)
-            offset = end
+        let loadBefore = TimingBudget.sampleLoad()
+        let took = ContinuousClock().measure {
+            while offset < bytes.count {
+                let end = min(offset + 7, bytes.count)
+                streamer.append(bytes.subdata(in: offset..<end))
+                mostPending = max(mostPending, streamer.pendingByteCount)
+                offset = end
+            }
+            streamer.finish()
         }
-        streamer.finish()
+        // ~1.7 MB in ~243k reads: 0.12 s in Debug on the dev Mac (30 cores, 2026-12-04). A buffer that rescans or
+        // recopies what it already holds on every read is quadratic and lands far outside this.
+        expectWithinTimingBudget("LineStreamer: 100k lines in 7-byte reads", measured: took, budget: .seconds(5), loadBefore: loadBefore)
         let got = box.lines
         #expect(got.count == count)
         #expect(got.first == "clip 0 · é" && got.last == "clip \(count - 1) · é")

@@ -942,6 +942,7 @@ public enum ProcessRunner {
     /// Internal, not private, for ProcessRunnerLineStreamTests.
     final class LineStreamer: @unchecked Sendable {
         private static let newline: UInt8 = 0x0A
+        private static let byteOrderMark: [UInt8] = [0xEF, 0xBB, 0xBF]
         private let lock = NSLock()
         private let lineHandler: (@Sendable (String) -> Void)?
         private var pending = Data()
@@ -981,10 +982,13 @@ public enum ProcessRunner {
         }
 
         /// One line's bytes → text (lossy: U+FFFD for bytes that are not UTF-8), trimmed; blank lines are not delivered.
+        /// A leading byte-order mark (EF BB BF) is not text: `String(data:encoding:)`, which this replaced, swallowed
+        /// it, and a caller's `hasPrefix("out_time_us=")` must still match (review 2026-12-04). Inside a line it is kept.
         private static func deliver(_ bytes: Data, to lineHandler: @Sendable (String) -> Void) {
+            let text = bytes.starts(with: byteOrderMark) ? bytes.dropFirst(byteOrderMark.count) : bytes
             // Lossy on purpose: the failable initializer is what dropped lines (GH #261).
             // swiftlint:disable:next optional_data_string_conversion
-            let trimmed = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmed = String(decoding: text, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty { lineHandler(trimmed) }
         }
     }
