@@ -245,9 +245,30 @@ final class HallieListenerStartup: @unchecked Sendable {
     }
 }
 
+/// The bytes of one file response, a chunk at a time: the seam between the
+/// stream and the disk, so a test can hand the server a slow or counting
+/// reader. `read` returns up to `count` bytes at `offset` (empty = no more);
+/// `close` releases the file. (C++: a two-function vtable passed by value.)
+struct HallieStreamSource: Sendable {
+    var read: @Sendable (_ offset: Int64, _ count: Int) throws -> Data
+    var close: @Sendable () -> Void
+
+    /// The real file, opened for reading; nil when it cannot be opened.
+    static func file(_ url: URL) -> HallieStreamSource? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        return HallieStreamSource(
+            read: { offset, count in
+                try handle.seek(toOffset: UInt64(offset))
+                return try handle.read(upToCount: count) ?? Data()
+            },
+            close: { try? handle.close() })
+    }
+}
+
 /// The listener. Each connection: read one request, hand it to `handle`,
 /// write the response, close. `handle` runs on the main actor because the
-/// coordinator does; media streaming reads the file on a background queue.
+/// coordinator does; media streaming reads the file on a utility queue of
+/// its own (`HallieFileStream`), never on the listener's queue.
 final class HallieWebServer: @unchecked Sendable {
     typealias Handler = @MainActor @Sendable (HallieHTTPRequest, _ peer: String) async -> HallieHTTPResponse
 
@@ -270,13 +291,17 @@ final class HallieWebServer: @unchecked Sendable {
     // queue never reads it.
     private var listener: NWListener?
     private let handler: Handler
+    private let openSource: @Sendable (URL) -> HallieStreamSource?
     // `port` is written on the listener queue (every `.ready`) and read by
     // callers, so it lives behind a lock.
     private let portLock = NSLock()
     private var boundPort: UInt16 = 0
     var port: UInt16 { portLock.withLock { boundPort } }
 
-    init(handler: @escaping Handler) {
+    /// `openSource` is the test seam for the file reader (default: the file).
+    init(openSource: @escaping @Sendable (URL) -> HallieStreamSource? = { HallieStreamSource.file($0) },
+         handler: @escaping Handler) {
+        self.openSource = openSource
         self.handler = handler
     }
 
@@ -386,39 +411,156 @@ final class HallieWebServer: @unchecked Sendable {
                     connection.cancel()
                 })
             case .file(let url, let range, _):
-                Self.stream(url: url, range: range, on: connection)
+                self.stream(url: url, range: range, on: connection)
             }
         }
     }
 
-    /// 1 MiB chunks read lazily, so a 4 GB file costs 1 MiB of memory.
-    private static func stream(url: URL, range: Range<Int64>, on connection: NWConnection) {
-        guard let handle = try? FileHandle(forReadingFrom: url) else {
-            connection.cancel(); return
-        }
-        let chunk = 1 << 20
-        // The offset travels as a parameter of each step (no shared `var`
-        // for the @Sendable send completions to race on).
-        @Sendable func next(offset: Int64) {
-            guard offset < range.upperBound else {
-                try? handle.close()
-                connection.cancel()
-                return
+    /// Hand a file response to a `HallieFileStream` (GH #380). This queue —
+    /// the server's only one — never opens or reads the file: the stream
+    /// does both on a utility queue of its own and comes back here only to
+    /// send, so a slow disk (a drive spinning up, a 1 MiB read off a NAS)
+    /// delays that one response and no other request.
+    private func stream(url: URL, range: Range<Int64>, on connection: NWConnection) {
+        let openSource = self.openSource
+        let stream = HallieFileStream(
+            open: { openSource(url) },
+            range: range,
+            // Serial, one per response: a response's reads stay in order
+            // and its file is closed on the queue that reads it; two
+            // responses never wait on each other's disk.
+            readQueue: DispatchQueue(label: "Rick-Breen.VideoScan.HallieWeb.read", qos: .utility),
+            sendQueue: queue,
+            sink: HallieFileStream.Sink(
+                send: { data, done in
+                    connection.send(content: data, completion: .contentProcessed { error in done(error == nil) })
+                },
+                finish: { connection.cancel() }))
+        // A connection that fails or is cancelled while a chunk is being
+        // read tells the stream at once (a failed send already does).
+        // Weak: the stream is kept alive by its own step in flight, never
+        // by the connection it sends on.
+        connection.stateUpdateHandler = { [weak stream] state in
+            switch state {
+            case .failed, .cancelled: stream?.cancel()
+            default: break
             }
-            let count = Int(min(Int64(chunk), range.upperBound - offset))
-            do {
-                try handle.seek(toOffset: UInt64(offset))
-                let data = try handle.read(upToCount: count) ?? Data()
-                guard !data.isEmpty else { try? handle.close(); connection.cancel(); return }
-                let nextOffset = offset + Int64(data.count)
-                connection.send(content: data, completion: .contentProcessed { error in
-                    if error != nil { try? handle.close(); connection.cancel() } else { next(offset: nextOffset) }
-                })
-            } catch {
-                try? handle.close()
-                connection.cancel()
-            }
         }
-        next(offset: range.lowerBound)
+        stream.start()
+    }
+}
+
+/// One file response on its way out: read a chunk, send it, and only when
+/// the connection has taken it read the next (GH #380).
+///
+/// Who touches what — the whole design:
+/// - the FILE (`open`, `read`, `close`) only on `readQueue`, a serial
+///   utility queue. So reads are in order, the file is never closed under a
+///   read in flight, and nothing here can stall the server's queue;
+/// - the CONNECTION (`sink`) only on `sendQueue`, the server's queue;
+/// - `ended`, the one shared flag, behind a lock. Whoever sets it first
+///   (end of range, a short or failed read, a failed send, `cancel()` from
+///   the connection) schedules the one close and the one finish; every
+///   later step sees it and does nothing. So: no read begins after the
+///   connection closed, and the file is closed exactly once.
+///
+/// MEMORY, worst case: ONE chunk (1 MiB) per response — either being read
+/// or in the connection's hands, never both, because the next read is
+/// scheduled by the completion of the send before it. A 4 GB file costs
+/// 1 MiB. N responses at once cost N MiB and N utility threads when every
+/// one of them is blocked in a read; N is the number of open media
+/// requests on the home network (a handful).
+///
+/// (For Rick: two single-threaded executors and a std::atomic<bool>; each
+/// step posts the next step to the other executor. `@unchecked Sendable` ≈
+/// "this class does its own locking": `source` is confined to `readQueue`.)
+final class HallieFileStream: @unchecked Sendable {
+    /// The connection, as the stream needs it. Called on `sendQueue` only.
+    struct Sink: Sendable {
+        /// Hand one chunk over. `done(true)` once the connection has taken
+        /// it, `done(false)` when it failed; exactly one of them, once.
+        var send: @Sendable (Data, _ done: @escaping @Sendable (Bool) -> Void) -> Void
+        /// The response is over — complete, failed or cancelled. Called once.
+        var finish: @Sendable () -> Void
+    }
+
+    static let defaultChunkSize = 1 << 20
+
+    private let open: @Sendable () -> HallieStreamSource?
+    private let range: Range<Int64>
+    private let chunkSize: Int
+    private let readQueue: DispatchQueue
+    private let sendQueue: DispatchQueue
+    private let sink: Sink
+    private let ended = OSAllocatedUnfairLock(initialState: false)
+    /// `readQueue` only.
+    private var source: HallieStreamSource?
+
+    init(open: @escaping @Sendable () -> HallieStreamSource?, range: Range<Int64>,
+         chunkSize: Int = HallieFileStream.defaultChunkSize,
+         readQueue: DispatchQueue, sendQueue: DispatchQueue, sink: Sink) {
+        self.open = open
+        self.range = range
+        self.chunkSize = max(1, chunkSize)
+        self.readQueue = readQueue
+        self.sendQueue = sendQueue
+        self.sink = sink
+    }
+
+    /// Open the file and send the range. Call once.
+    func start() {
+        readQueue.async {
+            guard !self.hasEnded else { return }
+            guard let source = self.open() else { self.end(); return }
+            self.source = source
+            self.read(from: self.range.lowerBound)
+        }
+    }
+
+    /// The connection closed: read no more, close the file, finish. Safe
+    /// from any thread, any number of times, before or after `start()`.
+    func cancel() {
+        end()
+    }
+
+    private var hasEnded: Bool { ended.withLock { $0 } }
+
+    /// `readQueue`: one chunk, then over to the send queue.
+    private func read(from offset: Int64) {
+        guard !hasEnded, let source else { return }
+        guard offset < range.upperBound else { end(); return }
+        let count = Int(min(Int64(chunkSize), range.upperBound - offset))
+        // A read that throws and a file shorter than its range end the
+        // response the same way: the connection closes short of its
+        // Content-Length, which is how the client learns.
+        guard let data = try? source.read(offset, count), !data.isEmpty else { end(); return }
+        let next = offset + Int64(data.count)
+        sendQueue.async { self.send(data, thenReadFrom: next) }
+    }
+
+    /// `sendQueue`: one chunk to the connection; its completion schedules
+    /// the next read. A chunk read while the connection was closing is
+    /// dropped here.
+    private func send(_ data: Data, thenReadFrom next: Int64) {
+        guard !hasEnded else { return }
+        sink.send(data) { delivered in
+            guard delivered else { self.end(); return }
+            self.readQueue.async { self.read(from: next) }
+        }
+    }
+
+    /// Any thread. The first caller wins; the close waits its turn behind a
+    /// read in flight (same serial queue), so it is never under one.
+    private func end() {
+        let first = ended.withLock { ended -> Bool in
+            defer { ended = true }
+            return !ended
+        }
+        guard first else { return }
+        readQueue.async {
+            self.source?.close()
+            self.source = nil
+        }
+        sendQueue.async { self.sink.finish() }
     }
 }
