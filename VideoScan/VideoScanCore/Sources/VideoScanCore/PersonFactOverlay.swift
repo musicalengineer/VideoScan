@@ -138,19 +138,35 @@ public struct PersonFactOverlay: Codable, Equatable, Sendable {
         return (before, entry)
     }
 
-    /// FamilySearch IDs whose entry is OLDER than a full pull installed at
-    /// `pullDate` — the pull is the fresher snapshot and wins.
+    /// The KEYS (FamilySearch IDs) of the entries OLDER than a full pull
+    /// installed at `pullDate` — the pull is the fresher snapshot and wins.
+    /// By key, as apply, undo and retire all work: the entry's own
+    /// `familySearchID` field is for humans and can be mistyped in a
+    /// hand-edited file; it never decides which entry is meant (#460).
     public func superseded(byPullAt pullDate: Date) -> [String] {
-        entries.values.filter { $0.appliedAt < pullDate }.map(\.familySearchID).sorted()
+        supersededEntries(byPullAt: pullDate).map(\.key)
     }
 
-    /// Move entries to `retired` (kept for the record, never applied).
+    /// The same entries with their keys, in key order.
+    func supersededEntries(byPullAt pullDate: Date) -> [(key: String, value: Entry)] {
+        entries.filter { $0.value.appliedAt < pullDate }.sorted { $0.key < $1.key }
+    }
+
+    /// Move entries (by KEY) to `retired`: kept in the same file for the
+    /// record — name, apply date, every fact with its value and its
+    /// `before` — and never applied. Nothing reads `retired` back; putting
+    /// one back is a hand edit. NOT kept: the entry's undo `history`, and
+    /// anything past the newest `retiredLimit` retirees. When the entry's
+    /// own `familySearchID` field differs from its key, the reason says so,
+    /// so the mistyped value is not lost either.
     public mutating func retire(_ ids: [String], at date: Date, reason: String) {
         for fsid in ids {
             guard let entry = entries.removeValue(forKey: fsid) else { continue }
+            let said = entry.familySearchID == fsid ? reason
+                : "\(reason); filed under \(fsid), the entry named itself \(entry.familySearchID)"
             retired.append(RetiredEntry(familySearchID: fsid, displayName: entry.displayName,
                                         appliedAt: entry.appliedAt, facts: entry.facts,
-                                        retiredAt: date, reason: reason))
+                                        retiredAt: date, reason: said))
         }
         if retired.count > Self.retiredLimit {
             retired.removeFirst(retired.count - Self.retiredLimit)
@@ -511,24 +527,17 @@ public struct PersonFactOverlayStore: Sendable {
     public func effective(newestPullAt: Date?, canWrite: Bool, now: Date = Date()) -> PersonFactOverlay {
         var overlay = load()
         guard let newestPullAt else { return overlay }
-        let stale = overlay.superseded(byPullAt: newestPullAt)
+        // (key, entry) pairs: the entry judged is the one filed under the
+        // key, so there is nothing to look up and nothing that can be nil
+        // (#460; this was `overlay.entries[fsid]!` on the entry's FIELD).
+        let stale = overlay.supersededEntries(byPullAt: newestPullAt)
         guard !stale.isEmpty else { return overlay }
-        for fsid in stale {
-            // `stale` holds each entry's familySearchID FIELD; the lookup is
-            // by dictionary KEY. `record` keeps them equal, but the file can
-            // be edited and the decoder does not compare them. An entry
-            // filed under another key is said and left as found — `retire`
-            // below skips the same ID the same way (#460: this was a `!`).
-            guard let entry = overlay.entries[fsid] else {
-                log("[fs-refresh] \(Self.fileName) has no entry filed under \(fsid), which an entry older than the "
-                    + "full pull dated \(Self.iso(newestPullAt)) names as its FamilySearch ID; that entry was not retired")
-                continue
-            }
+        for (fsid, entry) in stale {
             log("[fs-refresh] retired overlay for \(entry.displayName) (\(fsid)): applied "
                 + "\(Self.iso(entry.appliedAt)), superseded by a full pull dated \(Self.iso(newestPullAt)); "
                 + "fields were \(entry.facts.keys.sorted().joined(separator: ", "))")
         }
-        overlay.retire(stale, at: now, reason: "superseded by a full pull dated \(Self.iso(newestPullAt))")
+        overlay.retire(stale.map(\.key), at: now, reason: "superseded by a full pull dated \(Self.iso(newestPullAt))")
         if canWrite {
             do { try save(overlay) } catch {
                 log("[fs-refresh] could not record the retirement in \(Self.fileName): \(error.localizedDescription) "

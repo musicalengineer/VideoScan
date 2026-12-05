@@ -3713,10 +3713,14 @@
       "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/PersonFactOverlayKeyLookupTests.swift",
       "stage": "unit",
       "suites": [
-        "PersonFactOverlayKeyLookupTests"
+        "PersonFactOverlayKeyLookupTests",
+        "PersonFactOverlaySupersedeByKeyTests"
       ],
       "tests": [
+        "aFreshEntryIsNotRetiredBecauseAnotherEntryNamesItsID",
+        "aRetiredEntryKeepsEveryFactValueForValueInTheFile",
         "aSupersededEntryIsLoggedWithItsFieldsAndRetired",
+        "aSupersededEntryWhoseFieldWasMistypedIsNotApplied",
         "anEntryFiledUnderAnotherKeyDoesNotCrashTheSupersedeLog",
         "applyUsesTheEntryFiledUnderEachKeyInKeyOrder",
         "eachKeyAppliesItsOwnFactAndANilValueIsAClear"

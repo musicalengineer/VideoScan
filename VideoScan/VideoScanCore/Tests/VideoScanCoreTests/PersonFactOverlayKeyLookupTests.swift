@@ -110,11 +110,10 @@ struct PersonFactOverlayKeyLookupTests {
 
     /// RED before #460: overlay.json holds an entry filed under a key that
     /// is not its `familySearchID` (hand-edited: lower case). `superseded`
-    /// names the FIELD, `entries[field]!` was nil, and the tree load
-    /// crashed. Now: no crash; the well-formed superseded entry beside it
-    /// is still logged and retired; the misfiled one is said in one line
-    /// and left where it is — exactly what `retire` already did with an ID
-    /// it cannot find (`continue`).
+    /// named the FIELD, `entries[field]!` was nil, and the tree load
+    /// crashed. Now the entry filed under each key is the one judged: both
+    /// are older than the pull, both are logged under their keys and
+    /// retired, and the misfiled one's reason records what it called itself.
     @Test func anEntryFiledUnderAnotherKeyDoesNotCrashTheSupersedeLog() throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("person-overlay-key-misfiled-\(UUID().uuidString)", isDirectory: true)
@@ -131,15 +130,123 @@ struct PersonFactOverlayKeyLookupTests {
 
         let effective = store.effective(newestPullAt: Date(timeIntervalSince1970: 200), canWrite: true,
                                         now: Date(timeIntervalSince1970: 300))
-        #expect(effective.retired.map(\.familySearchID) == ["WWWW-111"])
-        #expect(Array(effective.entries.keys) == ["mmmm-222"], "the misfiled entry is left as found, not dropped")
+        #expect(effective.entries.isEmpty)
+        #expect(effective.retired.map(\.familySearchID) == ["WWWW-111", "mmmm-222"])
+        #expect(effective.retired.map(\.reason) == [
+            "superseded by a full pull dated 1970-01-01T00:03:20Z",
+            "superseded by a full pull dated 1970-01-01T00:03:20Z; filed under mmmm-222, the entry named itself MMMM-222",
+        ])
         #expect(log.lines.count == 2)
-        #expect(log.lines.contains { $0.hasPrefix("[fs-refresh] retired overlay for Person WWWW-111 (WWWW-111)") })
-        #expect(log.lines.contains {
-            $0 == "[fs-refresh] overlay.json has no entry filed under MMMM-222, which an entry older than the "
-                + "full pull dated 1970-01-01T00:03:20Z names as its FamilySearch ID; that entry was not retired"
-        })
+        #expect(log.lines.first?.hasPrefix("[fs-refresh] retired overlay for Person WWWW-111 (WWWW-111)") == true)
+        #expect(log.lines.last?.hasPrefix("[fs-refresh] retired overlay for Person MMMM-222 (mmmm-222)") == true)
         // What was recorded on disk is what was returned.
         #expect(store.load() == effective)
+    }
+
+    /// What "retired" does to a curated entry, on disk: it leaves `entries`
+    /// and is appended to `retired` in the SAME overlay.json with its name,
+    /// its apply date and every fact — value and `before` — unchanged,
+    /// plus when and why. A cleared fact (nil value) stays a cleared fact.
+    /// Read back from the file's bytes, not from the returned value.
+    /// Not kept, by the existing design: the entry's undo history.
+    @Test func aRetiredEntryKeepsEveryFactValueForValueInTheFile() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("person-overlay-retired-kept-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = PersonFactOverlayStore(directory: dir)
+        let facts: [String: PersonFactOverlay.Fact] = [
+            "birthDate": .init(value: "12 MAR 1929", before: "1928"),
+            "birthPlace": .init(value: "Cork, Ireland", before: "Boston"),
+            "deathPlace": .init(value: nil, before: "Pittsfield"),
+            "marriageDate:MMMM-222": .init(value: "1951", before: "1950"),
+            "surname": .init(value: "Dünn", before: nil),
+        ]
+        var overlay = PersonFactOverlay()
+        overlay.entries["WWWW-111"] = .init(familySearchID: "WWWW-111", displayName: "Walter Dunn",
+                                            appliedAt: Date(timeIntervalSince1970: 100), facts: facts)
+        overlay.entries["VVVV-777"] = .init(familySearchID: "VVVV-777", displayName: "Vera Kent",
+                                            appliedAt: Date(timeIntervalSince1970: 250),
+                                            facts: ["birthDate": .init(value: "1930", before: nil)])
+        try overlay.encoded().write(to: store.fileURL)
+
+        _ = store.effective(newestPullAt: Date(timeIntervalSince1970: 200), canWrite: true,
+                            now: Date(timeIntervalSince1970: 300))
+        let onDisk = try PersonFactOverlay.decode(Data(contentsOf: store.fileURL))
+        #expect(onDisk.entries == ["VVVV-777": overlay.entries["VVVV-777"]], "the newer entry is untouched")
+        #expect(onDisk.retired == [PersonFactOverlay.RetiredEntry(
+            familySearchID: "WWWW-111", displayName: "Walter Dunn",
+            appliedAt: Date(timeIntervalSince1970: 100), facts: facts,
+            retiredAt: Date(timeIntervalSince1970: 300),
+            reason: "superseded by a full pull dated 1970-01-01T00:03:20Z")])
+        // A viewer (cannot write) applies none of it and leaves the file alone.
+        try overlay.encoded().write(to: store.fileURL)
+        let before = try Data(contentsOf: store.fileURL)
+        let viewed = store.effective(newestPullAt: Date(timeIntervalSince1970: 200), canWrite: false)
+        #expect(Array(viewed.entries.keys) == ["VVVV-777"])
+        #expect(try Data(contentsOf: store.fileURL) == before)
+    }
+}
+
+// MARK: - Superseded is decided by KEY (review of 054bcc0ca, 2026-12-04)
+//
+// The reviewer's two red tests, adopted as written. They pin
+// `superseded(byPullAt:)` against the file's own contract ("an overlay can
+// never fight a fresh pull"; "entries older than that pull are superseded:
+// never applied"): the entry filed under a key is the one judged, by its own
+// date, whatever its `familySearchID` field says.
+
+struct PersonFactOverlaySupersedeByKeyTests {
+
+    private func store() throws -> (PersonFactOverlayStore, URL) {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("reviewer-night-h-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return (PersonFactOverlayStore(directory: dir), dir)
+    }
+
+    /// An entry filed under Walter's KEY whose `familySearchID` field was
+    /// mistyped by hand, applied BEFORE the newest full pull. It is
+    /// superseded, so the tree must show the pull's birth place (Boston).
+    /// On 054bcc0ca it is left in `entries` and still applied (Cork).
+    @Test func aSupersededEntryWhoseFieldWasMistypedIsNotApplied() throws {
+        let (store, dir) = try store()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var overlay = PersonFactOverlay()
+        overlay.entries["WWWW-111"] = .init(familySearchID: "WWWW-11", displayName: "Walter Dunn",
+                                            appliedAt: Date(timeIntervalSince1970: 100),
+                                            facts: ["birthPlace": .init(value: "Cork", before: "Boston")])
+        try overlay.encoded().write(to: store.fileURL)
+
+        let effective = store.effective(newestPullAt: Date(timeIntervalSince1970: 200), canWrite: true,
+                                        now: Date(timeIntervalSince1970: 300))
+        let (graph, report) = C.graph.applyingFactOverlay(effective)
+        #expect(graph.person(familySearchID: "WWWW-111")?.birthPlace == "Boston",
+                "a fact older than the newest full pull is still laid over the tree")
+        #expect(report.fieldsChanged == 0)
+        #expect(effective.entries.isEmpty, "the superseded entry was not retired")
+    }
+
+    /// Two entries name the same ID in their FIELD; only the misfiled one is
+    /// older than the pull. `superseded` returns the field, so the FRESH
+    /// entry filed under that key is the one retired (and the log line says
+    /// an entry applied AFTER the pull was superseded by it).
+    @Test func aFreshEntryIsNotRetiredBecauseAnotherEntryNamesItsID() throws {
+        let (store, dir) = try store()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var overlay = PersonFactOverlay()
+        overlay.entries["WWWW-111"] = .init(familySearchID: "WWWW-111", displayName: "Walter Dunn",
+                                            appliedAt: Date(timeIntervalSince1970: 300),      // newer than the pull
+                                            facts: ["birthPlace": .init(value: "Cork", before: "Boston")])
+        overlay.entries["wwww-111"] = .init(familySearchID: "WWWW-111", displayName: "Walter Dunn (old)",
+                                            appliedAt: Date(timeIntervalSince1970: 100),      // older than the pull
+                                            facts: ["birthPlace": .init(value: "Lee", before: "Boston")])
+        try overlay.encoded().write(to: store.fileURL)
+
+        let effective = store.effective(newestPullAt: Date(timeIntervalSince1970: 200), canWrite: true,
+                                        now: Date(timeIntervalSince1970: 400))
+        #expect(effective.entries["WWWW-111"]?.facts["birthPlace"]?.value == "Cork",
+                "an entry applied after the newest pull was retired")
+        #expect(effective.entries["wwww-111"] == nil, "the entry older than the pull was kept")
     }
 }
