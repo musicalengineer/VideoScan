@@ -27077,8 +27077,13 @@
         "anUnresolvablePickIsLeftAlone",
         "anotherPersonOnTheSameVideoIsUntouched",
         "checkingTheVideoAtAReusedPathAddsItsOwnPick",
+        "cx_untickingACopyOfOtherBytesNeverRemovesThePick",
+        "cx_untickingARehashedSourceNeverRemovesItsArchiveCopysPick",
         "everyNameOnceInOrder",
         "isntInThisVideoClearsConfirmedAndRejectsAFaceMatchUnderEveryName",
+        "r2_aPickWhoseOwnRowWasRemovedIsStillItsContent",
+        "r2_aSavedEditThatMovesNoPickFactCostsNoPassInTheMenu",
+        "r2_anIdWhoseBytesChangedIsNotThePick",
         "r371_aByteIdenticalCopyOfAPickedVideoIsOnThePage",
         "r371_aStaleIdNeverLetsThePathBeatThePicksOwnDigest",
         "r371_theArchiveTabMenuAgreesWithThePage",
@@ -44388,7 +44393,7 @@
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         }
       ],
-      "expected_floor": 4525,
+      "expected_floor": 4530,
       "name": "unit",
       "package_expected_floor": 1417,
       "package_selectors": [

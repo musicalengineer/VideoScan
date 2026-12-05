@@ -12,25 +12,33 @@
 // it was asked. Here a miss is a dictionary miss.
 //
 // WHEN IT REBUILDS. Lazily, on the first lookup after the catalog can have
-// changed what a pick resolves to:
-//   * the records array changed (`VideoScanModel.catalogMutationRevision`,
-//     bumped by `records.didSet` — a same-count swap included), or
+// changed what a pick resolves to — the two signals ArchivedContentIndex
+// uses, and no other:
+//   * the records array was replaced or appended (`invalidate()`, called
+//     from `VideoScanModel.records.didSet`), or
 //   * a row's path, size, removal marker or either fixity changed in place
 //     (`VideoRecord.archiveFactsGeneration`; the rebuild marks every row it
 //     reads `tracksArchiveFacts`, the same contract ArchivedContentIndex uses).
-// A menu opened on an unchanged catalog does no pass at all. Every hit is
-// re-checked against the row as it is now (path still equal, digest still
-// equal, not removed): a stale entry answers "not found", never another video.
+// A saved edit that moves none of those — a star, a note, a scan-target
+// republish (`catalogMutationRevision`) — costs nothing here. While Full
+// Hashes or a promote is writing fixities the generation moves per file, so
+// the first lookup after such a write pays one pass.
+// Every hit is re-checked against the row as it is now (path still equal,
+// digest still equal, not removed): a stale entry answers "not found", never
+// another video.
 //
-// WHERE IT LIVES. One instance for the app's one catalog, held here (a
-// regenerable cache, nothing persisted, nothing the model has to own): the
-// slot remembers its model weakly and is replaced when another model asks
-// (tests). Nothing extends VideoScanModel (rule 12).
+// THE FIRST BUILD is lazy, like ArchivedContentIndex (which has no
+// build-ahead pattern either): the first lookup after a change pays the one
+// pass wherever it is asked from — a menu body included.
+//
+// WHERE IT LIVES. `VideoScanModel.featuredPickCatalog`, a stored `let` on
+// the model class beside `archivedContentIndex` (not an extension, rule 12;
+// a regenerable cache, nothing persisted). It is freed with its model.
 //
 // COST. Rebuild: one O(records) pass, three dictionary inserts a row.
 // Lookup: O(1). MEMORY (worst case, 100k rows): three dictionaries of
 // references — id (~3 MB), path (keys share the records' strings; ~5 MB of
-// buckets) and digest (~5 MB) — about 13 MB, freed with the model.
+// buckets) and digest (~5 MB) — about 13 MB, for the model's lifetime.
 //
 // (For Rick: three `std::unordered_map<Key, Record*>` behind a generation
 // stamp — check the stamp, rebuild if it moved, then plain finds.)
@@ -41,65 +49,46 @@ import VideoScanCore
 @MainActor
 final class FeaturedPickCatalog {
 
-    /// What the index was built against. Any difference ⇒ rebuild.
-    private struct Stamp: Equatable {
-        let records: UInt64
-        let facts: UInt64
-    }
-
-    private weak var model: VideoScanModel?
-    private var builtFor: Stamp?
+    /// The archive-facts generation the index was built against; nil ⇒ rebuild.
+    private var builtFor: UInt64?
     private var byID: [UUID: VideoRecord] = [:]
     private var byPath: [String: VideoRecord] = [:]
     private var byDigest: [String: VideoRecord] = [:]
     /// Whole-catalog passes so far — the "a menu build does none" probe.
     private(set) var rebuildCount = 0
 
-    private static var slot: FeaturedPickCatalog?
-
-    /// The index for `model` (the app has one model; a different one
-    /// replaces the slot).
-    static func of(_ model: VideoScanModel) -> FeaturedPickCatalog {
-        if let slot, slot.model === model { return slot }
-        let fresh = FeaturedPickCatalog(model: model)
-        slot = fresh
-        return fresh
-    }
-
-    private init(model: VideoScanModel) {
-        self.model = model
-    }
+    /// The records array changed (append, replace, remove): rebuild on the
+    /// next lookup. O(1). Called from `VideoScanModel.records.didSet`.
+    func invalidate() { builtFor = nil }
 
     /// The row with this id, removed or not (the caller decides).
-    func record(id: UUID) -> VideoRecord? {
-        rebuildIfNeeded()
+    func record(id: UUID, in records: [VideoRecord]) -> VideoRecord? {
+        rebuildIfNeeded(records)
         return byID[id]
     }
 
     /// The row at this path now.
-    func record(path: String) -> VideoRecord? {
-        rebuildIfNeeded()
+    func record(path: String, in records: [VideoRecord]) -> VideoRecord? {
+        rebuildIfNeeded(records)
         guard let hit = byPath[path], hit.fullPath == path else { return nil }
         return hit
     }
 
     /// The first live row (catalog order) holding this whole-file SHA-256.
-    func record(digest: String) -> VideoRecord? {
-        rebuildIfNeeded()
+    func record(digest: String, in records: [VideoRecord]) -> VideoRecord? {
+        rebuildIfNeeded(records)
         guard let hit = byDigest[digest], !hit.isPurged, VideoScanModel.storedFullDigest(hit) == digest else { return nil }
         return hit
     }
 
-    private func rebuildIfNeeded() {
-        guard let model else { return }
-        let stamp = Stamp(records: model.catalogMutationRevision, facts: VideoRecord.archiveFactsGeneration)
-        guard builtFor != stamp else { return }
+    private func rebuildIfNeeded(_ records: [VideoRecord]) {
+        guard builtFor != VideoRecord.archiveFactsGeneration else { return }
         var ids: [UUID: VideoRecord] = [:]
         var paths: [String: VideoRecord] = [:]
         var digests: [String: VideoRecord] = [:]
-        ids.reserveCapacity(model.records.count)
-        paths.reserveCapacity(model.records.count)
-        for rec in model.records {
+        ids.reserveCapacity(records.count)
+        paths.reserveCapacity(records.count)
+        for rec in records {
             // Every row an answer reads is tracked, so its in-place path /
             // removal / fixity writes move the generation this is stamped with.
             rec.tracksArchiveFacts = true
@@ -111,9 +100,9 @@ final class FeaturedPickCatalog {
         byID = ids
         byPath = paths
         byDigest = digests
-        // Read again: marking rows tracked moves nothing, but a stamp taken
-        // after the pass can never be older than what was read.
-        builtFor = Stamp(records: model.catalogMutationRevision, facts: VideoRecord.archiveFactsGeneration)
+        // Read after the pass: marking rows tracked moves nothing, and a stamp
+        // taken now can never be older than what was read.
+        builtFor = VideoRecord.archiveFactsGeneration
         rebuildCount += 1
     }
 }

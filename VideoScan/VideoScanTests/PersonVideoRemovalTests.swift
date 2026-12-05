@@ -375,12 +375,20 @@ struct PersonVideoRemovalTests {
         #expect(!source.contains("static func matches("), "no catalog-free second rule")
         #expect(source.contains("removePicks(resolvingTo: recs.map { shownRow(of: $0, in: model) }"),
                 "the toggle's removal is removePicks(resolvingTo:)")
-        let resolve = try #require(source.range(of: "static func resolveOne("))
+        // (the legs of a pick that carries a digest; a digestless pick has only id and path)
+        let resolve = try #require(source.range(of: "let idDigest ="))
         let body = source[resolve.upperBound...]
         let byDigest = try #require(body.range(of: "catalog.record(digest:"))
         let byPath = try #require(body.range(of: "catalog.record(path:"))
         #expect(byDigest.lowerBound < byPath.lowerBound, "the pick's own SHA-256 is asked before its path")
-        #expect(!source.contains("model.records"), "no pick lookup walks the catalog (rule 5)")
+        for walk in ["model.record(for", "model.records.", "in model.records", "records.first", "records.filter"] {
+            #expect(!source.contains(walk), "no pick lookup walks the catalog (rule 5): \(walk)")
+        }
+        #expect(source.contains("model.featuredPickCatalog"), "every pick lookup goes through the model's one index")
+        let index = try SourceTree.strippingComments(SourceTree.appSource(named: "FeaturedPickCatalog.swift"))
+        #expect(!index.contains("static var") && !index.contains("catalogMutationRevision"),
+                "the index is the model's (no process-global slot) and is not stamped by the every-save revision")
+        #expect(try SourceTree.appSource(named: "VideoScanModel.swift").contains("featuredPickCatalog.invalidate()"), "records.didSet un-latches it")
     }
 
     // MARK: - Review of fix/night-f, 2026-12-04 (each seen red on 92f28d41c)
@@ -477,20 +485,115 @@ struct PersonVideoRemovalTests {
         let lost = (0..<10).map { FeaturedVideo(recordID: UUID(), path: "/Volumes/Gone/rv_lost\($0).mov", filename: "rv_lost\($0).mov",
                                                  contentHash: nil, addedAt: Date(), fullDigest: hex(9_000_000 + $0), sizeBytes: 4_096) }
         _ = FeaturedVideos.featured([recs[0]], in: [lost[0]], model: m)      // the index, built once (no picks, no lookup)
-        let passes = FeaturedPickCatalog.of(m).rebuildCount
+        let passes = m.featuredPickCatalog.rebuildCount
         #expect(passes == 1, "one pass builds the index")
         let one = ContinuousClock().measure { _ = FeaturedVideos.featured([recs[0]], in: [], model: m) }
         let withLost = ContinuousClock().measure {
             for _ in 0..<50 { #expect(FeaturedVideos.featured([recs[0]], in: lost, model: m) == [false]) }
         }
-        #expect(FeaturedPickCatalog.of(m).rebuildCount == passes, "50 menu builds with 10 lost picks each: no pass over the catalog")
+        #expect(m.featuredPickCatalog.rebuildCount == passes, "50 menu builds with 10 lost picks each: no pass over the catalog")
         #expect(withLost < one * 200 * 50 + .milliseconds(5), "50 toggles with 10 lost picks: \(withLost) vs \(one) for one without (20k-row catalog)")
         // …and it is rebuilt (once) when the catalog changes what a pick resolves to.
         let found = rec("rv_found.mov", digest: hex(9_000_000))
         m.records.append(found)
         #expect(FeaturedVideos.resolve(lost, in: m).videos.map(\.id) == [found.id])
-        #expect(FeaturedPickCatalog.of(m).rebuildCount == passes + 1)
+        #expect(m.featuredPickCatalog.rebuildCount == passes + 1)
         found.removal = .removedFromCatalog(at: Date(), reason: .userRemoved)      // an in-place fact
         #expect(FeaturedVideos.resolve(lost, in: m).videos.isEmpty, "a removed row is no longer shown")
+    }
+
+    // MARK: - Round 2 (reviewer r2_, Codex cx_), 2026-12-04 (each seen red on e965386d0)
+
+    /// Pins FeaturedVideos.swift:274-280. The id leg answers with the pick's
+    /// own row even when that row carries a removal marker, so `rec != nil`
+    /// skips the digest leg and the guard returns nil. Rows are never deleted
+    /// (rule 2), so every pruned excess copy that was the picked row loses
+    /// the pick although the same bytes are live in the catalog.
+    @Test func r2_aPickWhoseOwnRowWasRemovedIsStillItsContent() {
+        let d = hex(0xD1)
+        let a = rec("r2_pruned_a.mov", digest: d), twin = rec("r2_kept_b.mov", digest: d)
+        let m = model([a, twin])
+        var picks: [FeaturedVideo] = []
+        #expect(FeaturedVideos.apply([a], on: true, to: &picks, in: m) == 1)
+        a.removal = .removedFromCatalog(at: Date(), reason: .userRemoved)      // the excess copy was let go
+        let page = FeaturedVideos.resolve(picks, in: m)
+        #expect(page.videos.map(\.id) == [twin.id], "the picked content is still in the catalog: the page shows it")
+        #expect(page.missing == 0, "and it is not reported missing")
+        #expect(FeaturedVideos.featured([twin], in: picks, model: m) == [true], "the surviving copy is checked")
+        #expect(FeaturedVideos.apply([twin], on: true, to: &picks, in: m) == 0, "no second pick of the same content")
+    }
+
+    /// Pins FeaturedVideos.swift:274. The id leg trusts the id: a row whose
+    /// stored whole-file SHA-256 is no longer the pick's is shown as the pick.
+    /// The path leg (line 278) refuses exactly this; the id leg does not.
+    @Test func r2_anIdWhoseBytesChangedIsNotThePick() {
+        let dA = hex(0xAA), dB = hex(0xBB)
+        let a = rec("r2_inplace.mov", digest: dA)
+        let m = model([a])
+        var picks: [FeaturedVideo] = []
+        #expect(FeaturedVideos.apply([a], on: true, to: &picks, in: m) == 1)
+        #expect(picks.first?.fullDigest == dA, "precondition")
+        // Replaced in place and re-hashed by Full Hashes: same record, other bytes.
+        a.contentFixity = ContentFixity(digest: dB, byteCount: 4_096, stamp: FileIdentityStamp(device: 1, inode: 2, size: 4_096, mtimeNs: 9))
+        #expect(FeaturedVideos.resolve(picks, in: m).videos.isEmpty, "a row proven to be other bytes is not the pick")
+        #expect(FeaturedVideos.featured([a], in: picks, model: m) == [false])
+        // …and when the picked bytes are elsewhere in the catalog, they are the pick.
+        let moved = rec("r2_moved_A.mov", digest: dA)
+        m.records.append(moved)
+        #expect(FeaturedVideos.resolve(picks, in: m).videos.map(\.id) == [moved.id], "the pick's own SHA-256 beats a stale id")
+        #expect(FeaturedVideos.featured([a, moved], in: picks, model: m) == [false, true])
+    }
+
+    /// Pins FeaturedPickCatalog.swift:95. The stamp is catalogMutationRevision,
+    /// which every saved in-place edit bumps (VideoScanModel.noteCatalogMutated:
+    /// a star, a note, a scan-target republish) — not only "the records array
+    /// changed" as the header says. The next menu build then walks the catalog
+    /// inside ShowInPeopleTabMenu.body.
+    @Test func r2_aSavedEditThatMovesNoPickFactCostsNoPassInTheMenu() {
+        let recs = (0..<20_000).map { rec("r2_s\($0).mov", digest: hex(2_000_000 + $0)) }
+        let m = model(recs)
+        var picks: [FeaturedVideo] = []
+        #expect(FeaturedVideos.apply([recs[0]], on: true, to: &picks, in: m) == 1)
+        _ = FeaturedVideos.featured([recs[1]], in: picks, model: m)
+        let passes = m.featuredPickCatalog.rebuildCount
+        recs[5].starRating = 4
+        m.noteCatalogMutated()                         // what saveCatalogDebounced() does for that star
+        _ = FeaturedVideos.featured([recs[1]], in: picks, model: m)       // the menu body
+        #expect(m.featuredPickCatalog.rebuildCount == passes,
+                "a star edit changes no id, path or digest: the menu must not walk 20k rows")
+    }
+
+    /// Codex P1-1 (a): the archive copy is picked; its working source is later
+    /// re-hashed as OTHER bytes under the same record id. The promote link
+    /// still joins the two rows — unticking the source must not follow it.
+    @Test func cx_untickingARehashedSourceNeverRemovesItsArchiveCopysPick() {
+        let dA = hex(0xA1), dB = hex(0xB1)
+        let source = rec("cx_source.mov", digest: dA)
+        let copy = rec("1990-xx-xx_cx_copy.mov")
+        copy.sizeBytes = 4_096
+        copy.derivedFrom = source.id
+        copy.derivationKind = ArchivePromotion.derivationKind
+        copy.archiveFixity = ArchiveFixity(digest: dA, verifiedAt: Date(), sizeBytes: 4_096)
+        let m = model([source, copy])
+        var picks: [FeaturedVideo] = []
+        #expect(FeaturedVideos.apply([copy], on: true, to: &picks, in: m) == 1)
+        source.contentFixity = ContentFixity(digest: dB, byteCount: 4_096, stamp: FileIdentityStamp(device: 1, inode: 2, size: 4_096, mtimeNs: 9))
+        #expect(FeaturedVideos.featured([source], in: picks, model: m) == [false])
+        #expect(FeaturedVideos.apply([source], on: false, to: &picks, in: m) == 0)
+        #expect(picks.count == 1 && picks.first?.fullDigest == dA)
+    }
+
+    /// Codex P1-1 (b): the pick carries digest A; its record now stores B.
+    /// Unticking a separate copy of B is not an act on A's pick.
+    @Test func cx_untickingACopyOfOtherBytesNeverRemovesThePick() {
+        let dA = hex(0xA2), dB = hex(0xB2)
+        let a = rec("cx_a.mov", digest: dA), other = rec("cx_other.mov", digest: dB)
+        let m = model([a, other])
+        var picks: [FeaturedVideo] = []
+        #expect(FeaturedVideos.apply([a], on: true, to: &picks, in: m) == 1)
+        a.contentFixity = ContentFixity(digest: dB, byteCount: 4_096, stamp: FileIdentityStamp(device: 1, inode: 2, size: 4_096, mtimeNs: 9))
+        #expect(FeaturedVideos.featured([other], in: picks, model: m) == [false])
+        #expect(FeaturedVideos.apply([other], on: false, to: &picks, in: m) == 0)
+        #expect(picks.count == 1 && picks.first?.fullDigest == dA)
     }
 }

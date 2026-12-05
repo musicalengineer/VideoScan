@@ -74,16 +74,26 @@ enum FeaturedVideos {
         pick.sizeBytes.map { $0 == rec.sizeBytes } ?? true
     }
 
+    /// The pick's own whole-file SHA-256, when it carries one.
+    static func digest(of pick: FeaturedVideo) -> String? {
+        pick.fullDigest.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
     /// The row a record is SHOWN as on a page: its proven archive copy when
     /// it has one, else itself (`resolveOne`'s last step). O(1).
+    /// A promote link is not followed when both rows have a stored digest
+    /// and they differ: a working source re-hashed as other bytes is no
+    /// longer the video its archive copy holds (Codex 2026-12-04, P1-1).
     @MainActor
     static func shownRow(of rec: VideoRecord, in model: VideoScanModel) -> VideoRecord {
-        if !model.isArchiveCopy(rec), let copy = model.provenArchivedCopy(of: rec) { return copy }
-        return rec
+        guard !model.isArchiveCopy(rec), let copy = model.provenArchivedCopy(of: rec) else { return rec }
+        if let mine = VideoScanModel.storedFullDigest(rec), let theirs = VideoScanModel.storedFullDigest(copy), mine != theirs { return rec }
+        return copy
     }
 
     /// What a pick list puts on a page, as two sets: the rows its picks
-    /// resolve to, and the whole-file SHA-256 of each of those rows.
+    /// resolve to, and each pick's content — its own whole-file SHA-256,
+    /// or, for a pick made before its file was hashed, its row's.
     @MainActor
     private struct Shown {
         var rows: Set<ObjectIdentifier> = []
@@ -97,9 +107,9 @@ enum FeaturedVideos {
             return VideoScanModel.storedFullDigest(rec).map(digests.contains) ?? false
         }
 
-        mutating func add(_ row: VideoRecord) {
+        mutating func add(_ row: VideoRecord, content: String?) {
             rows.insert(ObjectIdentifier(row))
-            if let digest = VideoScanModel.storedFullDigest(row) { digests.insert(digest) }
+            if let digest = content ?? VideoScanModel.storedFullDigest(row) { digests.insert(digest) }
         }
     }
 
@@ -107,7 +117,7 @@ enum FeaturedVideos {
     private static func shown(by picks: [FeaturedVideo], in model: VideoScanModel) -> Shown {
         var out = Shown()
         for pick in picks {
-            if let row = resolveOne(pick, in: model) { out.add(row) }
+            if let row = resolveOne(pick, in: model) { out.add(row, content: digest(of: pick)) }
         }
         return out
     }
@@ -132,20 +142,23 @@ enum FeaturedVideos {
     /// Removal is `removePicks(resolvingTo:)` on the rows the records are
     /// shown as — never a path match (GH #371). A record already on the page
     /// (its row, or its bytes) is not added again, and neither is one whose
-    /// own id already has a pick, even when that pick cannot be resolved (a
-    /// removed row).
+    /// own id already has a pick — unless that pick is proven to be OTHER
+    /// bytes (it carries a digest and the row stores a different one).
     @MainActor
     static func apply(_ recs: [VideoRecord], on: Bool, to picks: inout [FeaturedVideo], in model: VideoScanModel) -> Int {
         guard on else {
             return removePicks(resolvingTo: recs.map { shownRow(of: $0, in: model) }, from: &picks, in: model)
         }
         // Each existing pick is resolved once; the sets follow the adds.
-        var pickedIDs = Set(picks.map(\.recordID))
+        var pickedIDs: [UUID: [String?]] = [:]
+        for pick in picks { pickedIDs[pick.recordID, default: []].append(digest(of: pick)) }
         var page = shown(by: picks, in: model)
         var count = 0
-        for rec in recs where !pickedIDs.contains(rec.id) && !page.holds(rec, in: model) {
-            pickedIDs.insert(rec.id)
-            page.add(shownRow(of: rec, in: model))
+        for rec in recs where !page.holds(rec, in: model) {
+            let mine = VideoScanModel.storedFullDigest(rec)
+            if pickedIDs[rec.id]?.contains(where: { $0 == nil || mine == nil || $0 == mine }) ?? false { continue }
+            pickedIDs[rec.id, default: []].append(mine)
+            page.add(shownRow(of: rec, in: model), content: mine)
             picks.append(FeaturedVideo(
                 recordID: rec.id, path: rec.fullPath, filename: rec.filename,
                 contentHash: rec.contentHash.isEmpty ? nil : rec.contentHash, addedAt: Date(),
@@ -200,11 +213,17 @@ enum FeaturedVideos {
         return true
     }
 
-    /// Remove every pick that RESOLVES (`resolveOne`) to one of `recs`, or
-    /// to a row holding the same whole-file SHA-256 as one of them (the same
-    /// video, by identity) — the inverse of what the page shows, so a pick of
-    /// another video that merely shares an old path is never touched (Codex
-    /// round 2, 2026-10-24; GH #371). Returns how many were removed.
+    /// Remove the picks of the videos `recs` ARE — the strictest of the
+    /// toggle's three uses (Codex 2026-12-04, P1-1). A pick goes when
+    ///   * its CONTENT is one of the rows' stored whole-file SHA-256 — the
+    ///     pick's own digest; only a pick made before its file was hashed
+    ///     borrows the digest of the row it resolves to — or
+    ///   * it resolves (`resolveOne`) to exactly one of the rows.
+    /// `resolveOne` never binds a pick that carries a digest to a row storing
+    /// another one, by id, path or promote link, so a pick of digest A is
+    /// never removed by acting on bytes B — whatever id, path or archive link
+    /// the two share (Codex round 2, 2026-10-24; GH #371). Returns how many
+    /// were removed.
     @MainActor @discardableResult
     static func removePicks(resolvingTo recs: [VideoRecord], from picks: inout [FeaturedVideo],
                             in model: VideoScanModel) -> Int {
@@ -212,8 +231,9 @@ enum FeaturedVideos {
         let rows = Set(recs.map { ObjectIdentifier($0) })
         let digests = Set(recs.compactMap { VideoScanModel.storedFullDigest($0) })
         picks.removeAll { pick in
-            guard let shown = resolveOne(pick, in: model) else { return false }
-            return rows.contains(ObjectIdentifier(shown)) || (VideoScanModel.storedFullDigest(shown).map(digests.contains) ?? false)
+            let shown = resolveOne(pick, in: model)
+            if let content = digest(of: pick) ?? shown.flatMap({ VideoScanModel.storedFullDigest($0) }), digests.contains(content) { return true }
+            return shown.map { rows.contains(ObjectIdentifier($0)) } ?? false
         }
         return before - picks.count
     }
@@ -259,28 +279,52 @@ enum FeaturedVideos {
         return (out, missing)
     }
 
-    /// The record ONE pick shows, or nil when it can't be found: its id;
-    /// then the pick's own whole-file SHA-256 (never the sampled hash — it
-    /// may be another video); then its path when the size agrees AND the row
-    /// there is not proven to be other bytes (a pick that carries a digest
-    /// never binds to a row whose stored digest differs: after a rescan
-    /// another file can sit at the old path — GH #371 review). Then that
-    /// record's proven archive copy stands in. Three dictionary lookups
-    /// (FeaturedPickCatalog), found or not: no pass over the catalog.
+    /// The record ONE pick shows, or nil when it can't be found. A row IS
+    /// the pick only when it is live (no removal marker — rows are never
+    /// deleted, so a pruned copy keeps its row) and is not proven to be
+    /// other bytes (a pick that carries a digest never binds to a row whose
+    /// stored digest differs). In order:
+    ///   1. the row with the pick's id, when its stored digest IS the pick's
+    ///      (or the pick predates digests);
+    ///   2. the pick's own whole-file SHA-256, wherever it lives now (never
+    ///      the sampled hash — it may be another video);
+    ///   3. the row with the pick's id when it has no stored digest and the
+    ///      size agrees (not proven either way);
+    ///   4. the row at the pick's path, on the same terms (after a rescan
+    ///      another file can sit there — GH #371 review).
+    /// Then that row's proven archive copy stands in, unless the copy stores
+    /// a digest that is not the pick's. Dictionary lookups only
+    /// (`VideoScanModel.featuredPickCatalog`), found or not.
     @MainActor
     static func resolveOne(_ pick: FeaturedVideo, in model: VideoScanModel) -> VideoRecord? {
-        let catalog = FeaturedPickCatalog.of(model)
-        let digest = pick.fullDigest.flatMap { $0.isEmpty ? nil : $0 }
-        var rec = catalog.record(id: pick.recordID)
-        if rec == nil, let digest { rec = catalog.record(digest: digest) }
-        if rec == nil, let atPath = catalog.record(path: pick.path), sameSize(pick, atPath) {
-            let there = VideoScanModel.storedFullDigest(atPath)
-            if digest == nil || there == nil || there == digest { rec = atPath }
-        }
-        guard let found = rec, !found.isPurged else { return nil }
+        let content = digest(of: pick)
+        guard let row = ownRow(of: pick, content: content, in: model) else { return nil }
         // Only a PROVEN archive copy stands in for the pick (GH #327): a
         // sampled `v1:` match may be a different video.
-        return shownRow(of: found, in: model)
+        let shown = shownRow(of: row, in: model)
+        if let content, let there = VideoScanModel.storedFullDigest(shown), there != content { return row }
+        return shown
+    }
+
+    @MainActor
+    private static func ownRow(of pick: FeaturedVideo, content: String?, in model: VideoScanModel) -> VideoRecord? {
+        let catalog = model.featuredPickCatalog
+        let records = model.records
+        let byID = catalog.record(id: pick.recordID, in: records).flatMap { $0.isPurged ? nil : $0 }
+        guard let content else {
+            if let byID { return byID }
+            let atPath = catalog.record(path: pick.path, in: records)
+            return atPath.flatMap { !$0.isPurged && sameSize(pick, $0) ? $0 : nil }
+        }
+        let idDigest = byID.flatMap { VideoScanModel.storedFullDigest($0) }
+        if let byID, idDigest == content { return byID }
+        if let byDigest = catalog.record(digest: content, in: records) { return byDigest }
+        if let byID, idDigest == nil, sameSize(pick, byID) { return byID }
+        if let atPath = catalog.record(path: pick.path, in: records), !atPath.isPurged, sameSize(pick, atPath) {
+            let there = VideoScanModel.storedFullDigest(atPath)
+            if there == nil || there == content { return atPath }
+        }
+        return nil
     }
 }
 

@@ -32,6 +32,8 @@ final class VideoScanModel: ObservableObject {
             recordPathIndex.invalidate()
             // GH #528: the date seam's twin leg (digest → live archived copy).
             archivedContentIndex.invalidate()
+            // GH #371: the People-tab pick lookups (id / path / digest).
+            featuredPickCatalog.invalidate()
             // Hallie's filename memo too (codex #1020 item 1): a row
             // replaced by a PREBUILT record (`records[i] = decoded`) keeps
             // the buffer, the version and the identity generation — no
@@ -1739,6 +1741,12 @@ final class VideoScanModel: ObservableObject {
     /// lookups; rebuilt lazily when the records array or any row's archive
     /// facts change. See ArchivedContentIndex.swift.
     let archivedContentIndex = ArchivedContentIndex()
+
+    /// GH #371: record id / path / whole-file digest → row, for resolving a
+    /// hand-picked People-tab video without walking the catalog. Same
+    /// ownership and invalidation as `archivedContentIndex` (records array,
+    /// archive facts). See FeaturedPickCatalog.swift.
+    let featuredPickCatalog = FeaturedPickCatalog()
 
     /// GH #190: sha256 digests landed or landing in a Master Archive during
     /// THIS process, per normalized archive root → digest → archive-relative
