@@ -116,6 +116,11 @@ struct JobSupervisorFailFastTests {
     }
 }
 
+/// A Mac where ffmpeg is installed and ffprobe is not.
+final class OnlyFFmpegFileManager: FileManager, @unchecked Sendable {
+    override func isExecutableFile(atPath path: String) -> Bool { (path as NSString).lastPathComponent == "ffmpeg" }
+}
+
 @Suite("EraJob — what can stop it, and a Mac with no ffmpeg", .serialized, .scratchCleanup)
 struct EraJobFailFastTests {
 
@@ -162,15 +167,33 @@ struct EraJobFailFastTests {
         let none = NoExecutablesFileManager()
         let words = try #require(EraFixture.missingMediaTools(inheriting: EraEnvironmentFixture.launchd, fileManager: none))
         #expect(words.hasPrefix("ffmpeg is not on this Mac") && words.contains("VS_FFMPEG_PATH (unset)") && words.contains("brew install ffmpeg"), "\(words)")
-        // The skip condition and the production door cannot disagree about this Mac.
-        let door = try? SubprocessEnvironment.mediaTools(inheriting: ProcessInfo.processInfo.environment)
-        #expect((EraFixture.missingMediaTools() == nil) == (door != nil))
         let fixture = try await EraFixture.catalog([])
         defer { fixture.remove() }
         let setup = EraFixture.setup(fixture, root: try EraFixture.stateRoot(), inheriting: EraEnvironmentFixture.launchd, fileManager: none)
         #expect(setup.worker.environment == EraEnvironmentFixture.launchd, "no tool found: the inherited environment, as it was")
         // …and that environment is refused by the job at START, in words — the failure the skip stands in for.
         #expect(throws: Refusal.self) { _ = try EraCanary.ffmpeg(onPathOf: setup.worker.environment ?? [:]) }
+    }
+
+    /// Review of ee7e28676 (2026-12-04): `.needsMediaTools` skipped whenever the
+    /// production door refused for ANY reason — a bad VS_FFMPEG_PATH, a
+    /// shadowed folder, a regression in SubprocessEnvironment itself — with the
+    /// words "not on this Mac", false on a Mac that has both tools, and turned
+    /// 20 era tests (this file's regression test among them) into skips. The
+    /// skip is for an ABSENT tool only; a door that refuses with both tools
+    /// present is a failure to show, in the door's own words.
+    @Test func theSkipFiresOnlyWhenAToolIsAbsent() throws {
+        let present = FFmpegLocator.firstExecutable(in: FFmpegLocator.ffmpegCandidates) != nil
+            && FFmpegLocator.firstExecutable(in: FFmpegLocator.ffprobeCandidates) != nil
+        try #require(present, "needs a Mac with ffmpeg and ffprobe")
+        var environment = EraEnvironmentFixture.launchd
+        environment[FFmpegLocator.ffmpegEnvVar] = "/bin/sh"         // executable, not ffmpeg: the door refuses
+        #expect(throws: Refusal.self) { _ = try SubprocessEnvironment.mediaTools(inheriting: environment) }
+        let words = EraFixture.missingMediaTools(inheriting: environment)
+        #expect(words == nil, "both tools are on this Mac; the door refused for another reason — a failure to show, not a skip: \(words ?? "")")
+        // …and each tool alone decides it: ffprobe absent is a skip that names ffprobe, not ffmpeg.
+        let onlyFFmpeg = EraFixture.missingMediaTools(inheriting: EraEnvironmentFixture.launchd, fileManager: OnlyFFmpegFileManager())
+        #expect(onlyFFmpeg?.hasPrefix("ffprobe is not on this Mac") == true, "\(onlyFFmpeg ?? "nil")")
     }
 
     /// A factory that builds the era job exactly as DefaultJobFactory does,

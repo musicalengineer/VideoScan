@@ -14,6 +14,8 @@ extension Trait where Self == ConditionTrait {
     /// with these words instead of failing — a missing tool is the test
     /// environment, not a regression, so a red run means code (GH #488). The
     /// skip is counted and printed by every lane; it never reads as a pass.
+    /// Only an ABSENT tool skips: tools that are here but refused by the
+    /// production door make the test run and fail (EraFixture.missingMediaTools).
     /// (C++: GoogleTest's `GTEST_SKIP() << "ffmpeg not installed"` in SetUp.)
     static var needsMediaTools: Self {
         .enabled(Comment(rawValue: "ffmpeg/ffprobe are not on this Mac (looked at VS_FFMPEG_PATH / VS_FFPROBE_PATH and FFmpegLocator's "
@@ -163,19 +165,25 @@ enum EraFixture {
 
     static func stateRoot() throws -> URL { try BackgroundFixtures.scratch("era") }
 
-    /// Why a test that builds a real EraJob cannot run on this Mac, in the
-    /// production refusal's own words (the tool, every place looked, how to
-    /// install it); nil when ffmpeg and ffprobe are found the way the job
-    /// finds them (SubprocessEnvironment.mediaTools → FFmpegLocator). The PATH
-    /// the test process was started with does not decide it (GH #488).
+    /// The tool a test that builds a real EraJob cannot run without and this
+    /// Mac does not have, in words (the tool, every place looked, how to
+    /// install it); nil when ffmpeg and ffprobe are both found by
+    /// FFmpegLocator — the one locator the job uses. ABSENCE only (review
+    /// 2026-12-04): when both tools are here and the production door
+    /// (SubprocessEnvironment.mediaTools) refuses for another reason — an
+    /// override that is not the tool, a shadowed folder, a regression in the
+    /// door — this is nil, the test RUNS and fails with the door's own words.
+    /// The PATH the test process was started with does not decide it (GH #488).
     static func missingMediaTools(inheriting base: [String: String] = ProcessInfo.processInfo.environment,
                                   fileManager: FileManager = .default) -> String? {
-        do {
-            _ = try SubprocessEnvironment.mediaTools(inheriting: base, fileManager: fileManager)
-            return nil
-        } catch {
-            return (error as? Refusal)?.words ?? "\(error)"
+        for (name, envVar, candidates) in [("ffmpeg", FFmpegLocator.ffmpegEnvVar, FFmpegLocator.ffmpegCandidates),
+                                           ("ffprobe", FFmpegLocator.ffprobeEnvVar, FFmpegLocator.ffprobeCandidates)]
+        where FFmpegLocator.locate(envVar: envVar, candidates: candidates, environment: base, fileManager: fileManager) == nil {
+            let override = base[envVar].map { "\(envVar)=\($0) (not executable)" } ?? "\(envVar) (unset)"
+            return "\(name) is not on this Mac — looked at \(override), \(candidates.joined(separator: ", ")); "
+                + "install it with `brew install ffmpeg` (the repo's Brewfile) or set \(envVar)"
         }
+        return nil
     }
 
     /// The worker's environment is built through the production door
