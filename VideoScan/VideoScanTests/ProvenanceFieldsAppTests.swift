@@ -1065,6 +1065,132 @@ struct ProvenanceFieldsRound2AppTests {
         }
     }
 
+    // MARK: Round 3 (Codex round 2), 2026-12-04 (each seen red on 255d257e9)
+
+    /// Codex round 2, P1-3: D is offered; quit without answering; relaunch;
+    /// a rescan re-sees the unchanged bytes with a moved stamp (the hash is
+    /// cleared) BEFORE any evaluation; Full Hashes proves D again. D was
+    /// never answered: it must be offered, not settled as "known content".
+    @Test func cx2_relaunchThenRescanKeepsAnUnansweredNotice() throws {
+        let folder = try makeTempDir("cx2relaunch"); defer { try? FileManager.default.removeItem(at: folder) }
+        let d = hex(0x5341)
+        let a = file("/V/cx2_a.mov", d)
+        let store = NewMediaProvenanceStore()
+        store.attach(folder: folder)
+        store.register([a.id], why: "scan of test")
+        store.evaluate(records: [a])
+        #expect(store.notice?.count == 1, "precondition")
+        let relaunched = NewMediaProvenanceStore()
+        relaunched.attach(folder: folder)
+        let a2 = rescan(relaunched, a)
+        #expect(!relaunched.known.contains(d), "an unanswered digest is never known content")
+        a2.contentFixity = a.contentFixity
+        relaunched.evaluate(records: [a2])
+        #expect(relaunched.notice?.contents == [.init(digest: d, recordIDs: [a2.id])], "never answered: offered again")
+    }
+
+    /// Codex round 2, P1-4: the sheet shows D and E; while it is open a
+    /// rescan re-sees D without its hash (D waits again, E keeps the banner).
+    /// Done answers what the sheet SHOWED — D too. After a relaunch and a
+    /// rehash D is not offered again.
+    @Test func cx2_doneAnswersAShownContentWithdrawnWhileTheSheetWasOpen() throws {
+        let folder = try makeTempDir("cx2done"); defer { try? FileManager.default.removeItem(at: folder) }
+        let d = hex(0x5342), e = hex(0x5343)
+        let a = file("/V/cx2_d.mov", d), b = file("/V/cx2_e.mov", e)
+        let store = NewMediaProvenanceStore()
+        store.attach(folder: folder)
+        store.register([a.id, b.id], why: "scan of test")
+        store.evaluate(records: [a, b])
+        let shown = Set(store.withdrawUnproven { _, _ in true }.map(\.digest))
+        #expect(shown == [d, e], "precondition: the sheet shows both")
+        let a2 = rescan(store, a)
+        store.reviewed(shown, saved: 0)                     // Done
+        #expect(store.offered == [d, e], "Done answered exactly what the sheet showed")
+        #expect(store.notice == nil)
+        let relaunched = NewMediaProvenanceStore()
+        relaunched.attach(folder: folder)
+        a2.contentFixity = a.contentFixity
+        relaunched.evaluate(records: [a2, b])
+        #expect(relaunched.notice == nil, "an answered content is never offered again")
+        #expect(relaunched.pending.isEmpty, "and its file is settled")
+    }
+
+    /// MODEL-BASED (400 seeded sequences): 2 contents × 2–3 copies; any
+    /// interleaving of rescan-without-hash, rehash + evaluate, Review…
+    /// (captures the shown set), Done (on the captured set), Skip, and
+    /// relaunch (persist + reload). ORACLE, kept by this test:
+    ///   1. a content never answered is, after a rehash + evaluate of one of
+    ///      its copies, in the notice or the waiting queue;
+    ///   2. a content answered — Done on a sheet that showed it, or Skip — is
+    ///      never in a later notice;
+    ///   3. Done answers exactly what its sheet showed (`offered` is exactly
+    ///      the test's own list of answers).
+    @Test func mb_onlyAnAnswerClosesAnOfferedContent() throws {
+        let folder = try makeTempDir("mb533"); defer { try? FileManager.default.removeItem(at: folder) }
+        var seed: UInt64 = 0x533
+        func next(_ n: Int) -> Int {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return Int((seed >> 33) % UInt64(n))
+        }
+        for round in 0..<400 {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(NewMediaProvenanceStore.fileName))
+            let digests = [hex(0x60_0000 + round * 2), hex(0x60_0001 + round * 2)]
+            let copies = 2 + next(2)
+            var recs: [[VideoRecord]] = digests.indices.map { c in (0..<copies).map { file("/V\($0)/mb\(round)_\(c).mov", digests[c]) } }
+            var store = NewMediaProvenanceStore()
+            store.attach(folder: folder)
+            store.register(recs.flatMap { $0 }.map(\.id), why: "scan of test")
+            store.evaluate(records: recs.flatMap { $0 })
+            var answered = Set<String>()
+            var sheet: Set<String>?
+            var trace: [String] = []
+            func fail(_ what: String) { Issue.record("round \(round): \(what) after \(trace)") }
+            func open() -> Set<String> { Set(store.notice?.contents.map(\.digest) ?? []) }
+            for _ in 0..<(4 + next(12)) {
+                let c = next(2), i = next(copies)
+                switch next(8) {
+                case 0, 1:
+                    recs[c][i] = rescan(store, recs[c][i]); trace.append("scan\(c).\(i)")
+                case 2, 3, 4:
+                    if CatalogCommit.digest(of: recs[c][i]) == nil {
+                        recs[c][i].contentFixity = ContentFixity(digest: digests[c], byteCount: 64, stamp: FileIdentityStamp(device: 1, inode: 1, size: 64, mtimeNs: 1))
+                    }
+                    store.evaluate(records: recs.flatMap { $0 }); trace.append("hash\(c).\(i)")
+                    if !answered.contains(digests[c]) {
+                        let queued = recs[c].contains { store.pending.contains($0.id) }
+                        guard open().contains(digests[c]) || queued else { fail("unanswered content \(c) is in neither notice nor queue"); return }
+                        guard open().contains(digests[c]) else { fail("unanswered content \(c) has a hashed copy and is not offered"); return }
+                    }
+                case 5:
+                    guard sheet == nil else { continue }
+                    let all = recs.flatMap { $0 }
+                    let shown = store.withdrawUnproven { id, digest in all.first { $0.id == id }.map { CatalogCommit.digest(of: $0) == digest } ?? false }
+                    if !shown.isEmpty { sheet = Set(shown.map(\.digest)) }
+                    trace.append("review")
+                case 6:
+                    if let shown = sheet {
+                        store.reviewed(shown, saved: 0); answered.formUnion(shown); sheet = nil; trace.append("done")
+                    } else {
+                        answered.formUnion(open()); store.skip(); trace.append("skip")
+                    }
+                default:
+                    store = NewMediaProvenanceStore()
+                    store.attach(folder: folder)
+                    sheet = nil; trace.append("relaunch")
+                }
+                guard open().isDisjoint(with: answered) else { fail("an answered content is offered again"); return }
+                guard store.offered == answered else { fail("offered \(store.offered.count) is not the \(answered.count) answer(s) given"); return }
+            }
+            for c in digests.indices {
+                for r in recs[c] where CatalogCommit.digest(of: r) == nil {
+                    r.contentFixity = ContentFixity(digest: digests[c], byteCount: 64, stamp: FileIdentityStamp(device: 1, inode: 1, size: 64, mtimeNs: 1))
+                }
+            }
+            store.evaluate(records: recs.flatMap { $0 })
+            guard open() == Set(digests).subtracting(answered) else { fail("at the end the notice is not exactly the unanswered contents"); return }
+        }
+    }
+
     @Test("P2 same path, new bytes: a known file replaced in place is offered once Full Hashes shows content never seen; an untouched one is not")
     func newBytesAtAKnownPath() async throws {
         let dir = try makeTempDir("samepath"); defer { try? FileManager.default.removeItem(at: dir) }

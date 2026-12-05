@@ -38284,6 +38284,8 @@
         "archivedContentKeepsItsDate",
         "clearAfterCorrectionNeverResurrects",
         "clearOfConfirmedVHSReachesEveryReader",
+        "cx2_doneAnswersAShownContentWithdrawnWhileTheSheetWasOpen",
+        "cx2_relaunchThenRescanKeepsAnUnansweredNotice",
         "cx_aRehashBetweenTwoRescansNeverLosesTheNotice",
         "cx_doneAnswersOnlyWhatTheSheetShowed",
         "cx_unansweredContentIsAlwaysInTheNoticeOrTheQueue",
@@ -38294,6 +38296,7 @@
         "inspectorTruth",
         "isolation",
         "manualAdd",
+        "mb_onlyAnAnswerClosesAnOfferedContent",
         "newBytesAtAKnownPath",
         "newVersusReseenVersusMoved",
         "noticeFollowsReplacements",
@@ -44551,7 +44554,7 @@
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         }
       ],
-      "expected_floor": 4555,
+      "expected_floor": 4558,
       "name": "unit",
       "package_expected_floor": 1437,
       "package_selectors": [
