@@ -1173,7 +1173,7 @@ struct TriageView: View {
         model.focusedMediaIDs = model.focusSet(for: id)
         model.pendingCatalogSelection = id
         model.pendingCatalogPairMode = false
-        selectedTab = 1
+        selectedTab = MainTab.catalog.rawValue
     }
 
     /// The toolbar's "Archive": the one Promote engine, exactly as the

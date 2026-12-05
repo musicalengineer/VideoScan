@@ -24,7 +24,7 @@ extension PersonFinderView {
         case .noTree:
             ftHighlightID = ""
             ftHighlight = profile.name
-            selectedTab = 5
+            selectedTab = MainTab.familyTree.rawValue
         case .pinned(let candidate):
             focusFamilyTree(profileName: profile.name, candidate: candidate, banner: .pinned)
         case .derived(let candidate, let reason):
@@ -59,6 +59,6 @@ extension PersonFinderView {
         identityCenter.showBanner(banner, profileName: profileName, candidate: candidate)
         ftHighlight = profileName
         ftHighlightID = candidate.personID
-        selectedTab = 5
+        selectedTab = MainTab.familyTree.rawValue
     }
 }

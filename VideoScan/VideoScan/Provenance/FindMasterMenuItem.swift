@@ -39,7 +39,7 @@ struct FindMasterMenuItem: View {
                                },
                                reveal: { [weak model] id in
                                    guard let model, model.canNavigateToRecord(id: id) else { return }
-                                   UserDefaults.standard.set(1, forKey: "selectedTab")
+                                   UserDefaults.standard.set(MainTab.catalog.rawValue, forKey: "selectedTab")
                                    model.pendingCatalogSelection = id
                                    MainWindowHelper.shared.openMainWindow()
                                })

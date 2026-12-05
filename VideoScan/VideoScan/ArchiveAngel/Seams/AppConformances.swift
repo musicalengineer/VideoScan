@@ -81,7 +81,7 @@ extension VideoScanModel: AngelCatalog, AngelNavigator, AngelArchive, AngelLedge
         focusedMediaIDs = focusSet(for: id)
         pendingCatalogSelection = id
         pendingCatalogPairMode = false
-        UserDefaults.standard.set(1, forKey: "selectedTab")
+        UserDefaults.standard.set(MainTab.catalog.rawValue, forKey: "selectedTab")
         MainWindowHelper.shared.openMainWindow()
     }
 
@@ -92,7 +92,7 @@ extension VideoScanModel: AngelCatalog, AngelNavigator, AngelArchive, AngelLedge
         pendingFocusLabel = label
         pendingCatalogSelection = nil
         pendingCatalogPairMode = false
-        UserDefaults.standard.set(1, forKey: "selectedTab")
+        UserDefaults.standard.set(MainTab.catalog.rawValue, forKey: "selectedTab")
         MainWindowHelper.shared.openMainWindow()
     }
 }

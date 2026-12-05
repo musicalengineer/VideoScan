@@ -370,7 +370,7 @@ extension PersonFinderView {
     private func showInCatalog(path: String) {
         guard let rec = catalogModel.records.first(where: { $0.fullPath == path }) else { return }
         catalogModel.pendingCatalogSelection = rec.id
-        selectedTab = 1
+        selectedTab = MainTab.catalog.rawValue
     }
 
     // MARK: Inspector

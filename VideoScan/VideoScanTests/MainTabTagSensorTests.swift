@@ -43,6 +43,85 @@ struct MainTabTagSensorTests {
     func showInArchiveUsesTheName() {
         #expect(Self.contentView.contains("selectedTab = MainTab.archive.rawValue"))
     }
+
+    // MARK: GH #334 — no bare tab number anywhere in the app
+
+    /// Every app source file, as (path relative to the app folder, text).
+    /// Worst case memory: the whole app source tree held at once, ~1,200
+    /// files / ~20 MB of UTF-8 (measured 2026-12-04), for one test's life.
+    private static var appSources: [(path: String, text: String)] {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("VideoScan")
+        guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) else { return [] }
+        var out: [(String, String)] = []
+        for case let url as URL in walker where url.pathExtension == "swift" {
+            guard let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
+            out.append((String(url.path.dropFirst(root.path.count + 1)), text))
+        }
+        return out.sorted { $0.0 < $1.0 }
+    }
+
+    /// `file:line` of every bare integer assigned to `selectedTab` or stored
+    /// under the "selectedTab" key. Comment lines are skipped; `==` and the
+    /// `@AppStorage … : Int = 0` declarations do not match.
+    static func bareTabNumberSites(in sources: [(path: String, text: String)]) -> [String] {
+        let patterns = [#"\bselectedTab\s*=\s*-?\d"#,
+                        #"\.set\(\s*-?\d+\s*,\s*forKey:\s*"selectedTab""#]
+        let regexes = patterns.compactMap { try? NSRegularExpression(pattern: $0) }
+        var sites: [String] = []
+        for (path, text) in sources {
+            for (index, line) in text.components(separatedBy: "\n").enumerated() {
+                if line.trimmingCharacters(in: .whitespaces).hasPrefix("//") { continue }
+                let range = NSRange(line.startIndex..., in: line)
+                if regexes.contains(where: { $0.firstMatch(in: line, range: range) != nil }) {
+                    sites.append("\(path):\(index + 1)")
+                }
+            }
+        }
+        return sites
+    }
+
+    @Test("the sensor's patterns catch both bare forms and pass the named ones")
+    func bareTabNumberPatterns() {
+        // Spelled in two pieces so TestDefaultsWriteSensorTests does not read
+        // these fixtures as a test writing the app's real preferences.
+        let std = "UserDefaults" + ".standard"
+        let bad = "selectedTab = 1\n    \(std).set(5, forKey: \"selectedTab\")\nselectedTab=4"
+        let good = """
+            selectedTab = MainTab.catalog.rawValue
+            \(std).set(MainTab.familyTree.rawValue, forKey: "selectedTab")
+            @AppStorage("selectedTab") private var selectedTab: Int = 0
+            if selectedTab == 1 { }
+            // selectedTab = 1
+            defaults.set(destination.selectedTab, forKey: "selectedTab")
+            """
+        #expect(Self.bareTabNumberSites(in: [("bad.swift", bad)]) == ["bad.swift:1", "bad.swift:2", "bad.swift:3"])
+        #expect(Self.bareTabNumberSites(in: [("good.swift", good)]).isEmpty)
+    }
+
+    @Test("no bare integer is assigned to selectedTab or stored under its key, in any app source")
+    func noBareTabNumberIsAssigned() {
+        let sources = Self.appSources
+        #expect(sources.count > 500, "the walk found only \(sources.count) app sources — wrong root?")
+        let sites = Self.bareTabNumberSites(in: sources)
+        #expect(sites.isEmpty, "\(sites.count) bare tab number site(s): \(sites.joined(separator: ", "))")
+    }
+
+    @Test("Hallie's tab destinations are the named tags, and her table holds no bare number")
+    func hallieDestinationsUseTheNames() {
+        typealias Destination = HallieAppNavigation.Destination
+        #expect(Destination.people.selectedTab == MainTab.people.rawValue)
+        #expect(Destination.catalog.selectedTab == MainTab.catalog.rawValue)
+        #expect(Destination.triage.selectedTab == MainTab.triage.rawValue)
+        #expect(Destination.archive.selectedTab == MainTab.archive.rawValue)
+        #expect(Destination.familyTree.selectedTab == MainTab.familyTree.rawValue)
+        #expect(Destination.storage.selectedTab == MainTab.storage.rawValue)
+        let text = Self.appSources.first { $0.path == "Hallie/HallieAppNavigation.swift" }?.text ?? ""
+        #expect(!text.isEmpty)
+        let bare = (try? NSRegularExpression(pattern: #"case \.\w+: return \d"#))?
+            .numberOfMatches(in: text, range: NSRange(text.startIndex..., in: text)) ?? -1
+        #expect(bare == 0, "\(bare) bare tab number(s) in HallieAppNavigation.Destination.selectedTab")
+    }
 }
 
 @Suite("Archive search — the same search as the Catalog")

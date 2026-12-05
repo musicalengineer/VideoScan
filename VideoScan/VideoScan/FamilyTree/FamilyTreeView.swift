@@ -2221,7 +2221,7 @@ struct FamilyTreeView: View, Equatable {
     /// Drop a hint to the People tab and switch over to it.
     private func showInPeopleTab(named name: String) {
         UserDefaults.standard.set(name, forKey: "peopleHighlightedPOIName")
-        selectedTab = 0
+        selectedTab = MainTab.people.rawValue
     }
 
     // MARK: Documents (2026-09-20)

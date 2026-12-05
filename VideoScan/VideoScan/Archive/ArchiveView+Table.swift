@@ -431,7 +431,7 @@ extension ArchiveView {
         model.focusedMediaIDs = model.focusSet(for: rec.id)
         model.pendingCatalogSelection = rec.id
         model.pendingCatalogPairMode = false
-        selectedTab = 1
+        selectedTab = MainTab.catalog.rawValue
         MainWindowHelper.shared.openMainWindow()
     }
 
@@ -442,7 +442,7 @@ extension ArchiveView {
         model.focusedMediaIDs = ids.reduce(into: Set<UUID>()) { $0.formUnion(model.focusSet(for: $1)) }
         model.pendingCatalogSelection = first
         model.pendingCatalogPairMode = false
-        selectedTab = 1
+        selectedTab = MainTab.catalog.rawValue
         MainWindowHelper.shared.openMainWindow()
     }
 
@@ -450,7 +450,7 @@ extension ArchiveView {
         model.focusedMediaIDs = model.focusSet(for: rec.id)
         model.pendingCatalogSelection = rec.id
         model.pendingCatalogPairMode = true
-        selectedTab = 1
+        selectedTab = MainTab.catalog.rawValue
         MainWindowHelper.shared.openMainWindow()
     }
 }
