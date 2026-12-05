@@ -89,9 +89,9 @@ struct AVSyncAgreedLevelTests {
         #expect(report.sentence == "in sync: sound within 21 ms of the picture across 4 of 4 windows", "\(report.sentence)")
     }
 
-    @Test("a rule change bumps the analyzer version (a stored result judged by an older one is re-measured): 3 = GH #540, 4 = GH #541")
+    @Test("a rule change bumps the analyzer version (a stored result judged by an older one is re-measured): 3 = GH #540, 4 = GH #541, 5 = #540 review R2")
     func analyzerVersionBumped() {
-        #expect(AVSyncReport.currentAnalyzerVersion == 4)
+        #expect(AVSyncReport.currentAnalyzerVersion == 5)
     }
 
     // MARK: GH #540 — set-aside windows beyond the band, spread through the file
@@ -128,6 +128,24 @@ struct AVSyncAgreedLevelTests {
         let report = Self.judged([-10, -45, -10, -45, -10, -45, -10])
         #expect(report.sentence
                 == "in sync: sound within 10 ms of the picture across 4 of 7 windows (3 set aside as out of line with the rest)")
+    }
+
+    @Test("R2 (review of #540): windows beyond the band — kept as scatter plus set aside — share ONE bound")
+    func scatterAndSetAsideShareOneBound() {
+        let five = Self.judged([-50, -66, -50, -150, -50])
+        #expect(!five.verdict.isInSync, "2 of 5 windows read beyond the band: \(five.sentence)")
+        // The spread said reaches the furthest window that gave a shift, set aside or not.
+        #expect(five.verdict == .couldNotMeasure(.windowsDisagree(spreadMs: 100)), "\(five.sentence)")
+        var thirty = [Double](repeating: -50, count: 30)
+        for i in [3, 9] { thirty[i] = -66 }
+        for i in [14, 20, 26] { thirty[i] = -150 }
+        let r = Self.judged(thirty)
+        #expect(!r.verdict.isInSync, "5 of 30 (17 %) beyond the band, the bound is 10 %: \(r.sentence)")
+        // At the bound: 2 scatter + 1 set aside of 30 is 10 % — still in sync, both said.
+        thirty[20] = -50; thirty[26] = -50
+        #expect(Self.judged(thirty).sentence == "in sync: sound within 50 ms of the picture across 27 of 30 windows"
+                + " (2 more read up to 66 ms late, within the scatter around the rest; 1 set aside as out of line with the rest)",
+                "\(Self.judged(thirty).sentence)")
     }
 
     @Test("#540: a tuned share is judged by its own number")

@@ -182,7 +182,8 @@ public struct AVSyncReport: Codable, Sendable, Equatable {
     /// 2 (2026-11-28, GH #539): in sync judges the agreed level, not the worst window.
     /// 3 (2026-12-04, GH #540): too many windows set aside beyond the band is never in sync.
     /// 4 (2026-12-04, GH #541): a drift quotes the line only where windows measured it.
-    public static let currentAnalyzerVersion = 4
+    /// 5 (2026-12-04, #540 review): scatter and set-aside windows beyond the band share one bound.
+    public static let currentAnalyzerVersion = 5
 
     public var analyzerVersion: Int
     public var policyIdentity: String

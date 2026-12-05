@@ -498,7 +498,7 @@ about **+45 ms** (sound early) and **−125 ms** (sound late), acceptability at 
 
 | verdict | rule (the measured windows, after outlier rejection) |
 |---|---|
-| in sync | −60 ms ≤ s ≤ +30 ms in every kept window — or all but a bounded scatter (GH #539: at most 1 window below 10, else 10 %; each within 20 ms of the in-band level; never two in a row; said in a note) — drift < 20 ms over the file — and no more than that same share of the windows set aside beyond the band, wherever they sit (GH #540, analyzer v3). A level in band whose windows fail that reads "the windows disagree"; a run beyond the band reads as a local shift |
+| in sync | −60 ms ≤ s ≤ +30 ms in every kept window — or all but a bounded scatter (GH #539: at most 1 window below 10, else 10 %; each within 20 ms of the in-band level; never two in a row; said in a note) — drift < 20 ms over the file — and the windows beyond the band, scatter and set aside together wherever they sit, no more than that one share of all the windows that gave a shift (GH #540, analyzer v5). A level in band whose windows fail that reads "the windows disagree"; a run beyond the band reads as a local shift |
 | offset / drift / jump (flag for review) | outside that band — said in words, with the time and size |
 | could not measure | fewer than 3 measured windows, or < 30 % of the file measurable |
 

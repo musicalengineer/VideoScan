@@ -40461,6 +40461,7 @@
         "offsetIsNotALocalRun",
         "offsetWithTwoDistantOutliersIsStillAnOffset",
         "oneScatteredWindowIsInSync",
+        "scatterAndSetAsideShareOneBound",
         "scatterBothSides",
         "scatterInALongFile",
         "scatterRounding",
@@ -44390,7 +44391,7 @@
       ],
       "expected_floor": 4508,
       "name": "unit",
-      "package_expected_floor": 1434,
+      "package_expected_floor": 1435,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",
