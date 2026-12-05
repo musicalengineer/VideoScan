@@ -203,6 +203,21 @@ struct StewardCaseBuilderLogicTests {
                 "with no policy handed in, no working copy is counted")
     }
 
+    /// Review 12/04 (poisoned state): two keepers in one set. The calculator
+    /// and the Delete selection (`keepersByGroupID`) take the LAST; the
+    /// "Show these in the Catalog" list took the FIRST, so the card said one
+    /// copy and listed none.
+    @Test func theDriveCardsListMatchesItsCountWithTwoKeepers() throws {
+        let g = UUID()
+        let working = extra("/Volumes/SanDisk/working.mov", g)
+        let inputs = [keeper("/Volumes/X9/k1.mov", g), keeper("/Volumes/LaCie/k2.mov", g), working]
+        let q = build(inputs, crossMode: true, policy: DuplicateKeeperPolicy(precedence: ["LaCie", "SanDisk"], facts: [:]))
+        let drive = try #require(q.cases.first { $0.kind == .reclaimDrive }, "fixture: SanDisk has a drive card")
+        #expect(drive.estimate?.copies == 1)
+        #expect(drive.recordIDs == [working.id],
+                "the card says \(drive.estimate?.copies ?? -1) cop(ies); Show these in the Catalog lists \(drive.recordIDs.count)")
+    }
+
     @Test func aSetWithNoKeeperOrOnlyReviewRowsProposesNothing() {
         let g = UUID(), h = UUID()
         let q = build([

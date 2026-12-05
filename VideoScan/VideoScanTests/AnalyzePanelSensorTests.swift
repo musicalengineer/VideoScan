@@ -115,8 +115,10 @@ struct AnalyzePanelSensorTests {
         #expect(src.contains("let workingCopyPolicy = crossMode ? model.duplicateKeeperPolicy() : .unconfigured"),
                 "the planner's policy is built once, on the main actor")
         #expect(src.contains("workingCopyPolicy: workingCopyPolicy)"), "…and handed to the calculator")
-        #expect(src.contains(".onChange(of: model.duplicateKeeperSettings.volumePrecedence) { _, _ in recompute() }"),
-                "a re-ordered drive list recomputes the card")
+        #expect(src.contains(".onChange(of: Self.workingCopyRuleKey(model)) { _, _ in recompute() }"),
+                "the card recomputes when anything the planner's cross-drive rule reads changes — the toggle, the drive order, any drive's facts")
+        #expect(src.contains("return \"on;\" + model.duplicateKeeperPolicy().electionDescriptor"),
+                "…and that key is the policy's own descriptor, not a second list of facts")
         #expect(src.contains("StorageReclaimableCard(volumePath: target.searchPath"))
         // The projection must be inside recompute(), not in `body`.
         let bodyRange = try #require(src.range(of: "var body: some View {"))

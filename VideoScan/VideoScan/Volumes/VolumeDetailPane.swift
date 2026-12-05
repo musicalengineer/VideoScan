@@ -102,11 +102,24 @@ struct VolumeDetailPane: View {
         }
         .onChange(of: model.volumeAggregatesRevision) { _, _ in recompute() }
         .onChange(of: target.isReachable) { _, _ in recompute() }
-        .onChange(of: model.duplicateKeeperSettings.alsoCleanUpWorkingCopies) { _, _ in recompute() }
-        // The count of working copies follows the drive order too (GH #263
-        // item 2): a re-ordered list changes which keepers outrank this drive.
-        .onChange(of: model.duplicateKeeperSettings.volumePrecedence) { _, _ in recompute() }
+        // Everything the count of working copies reads besides the records
+        // (GH #263 item 2): the toggle, the drive order, and EVERY drive's
+        // connected / retired / role / Master Archive facts — the keeper's
+        // drive going away changes this card's number.
+        .onChange(of: Self.workingCopyRuleKey(model)) { _, _ in recompute() }
         .onDisappear { computeTask?.cancel() }
+    }
+
+    /// One value that moves whenever the Delete planner's cross-drive rule
+    /// could answer differently for ANY drive: off while the toggle is off,
+    /// else the policy's own `electionDescriptor` (the drive order, and each
+    /// scan target's role, connected, retired and Master Archive facts — the
+    /// whole input of `crossVolumeVerdict`). Read in `body`: O(scan targets),
+    /// tens of short strings, never the records.
+    /// (For Rick: a cache key — recompute when the key changes.)
+    static func workingCopyRuleKey(_ model: VideoScanModel) -> String {
+        guard model.duplicateKeeperSettings.alsoCleanUpWorkingCopies else { return "off" }
+        return "on;" + model.duplicateKeeperPolicy().electionDescriptor
     }
 
     /// Live statfs capacity when mounted, else the editor's TB figure.

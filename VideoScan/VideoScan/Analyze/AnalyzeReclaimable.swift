@@ -13,8 +13,10 @@
 // refreshed on catalog mutation (the VolumeDashboard pattern).
 //
 // What counts as a copy here: an `extraCopy` row on THIS volume whose
-// group's elected keeper is on this same volume (the Delete flow's default
-// scope), or — only when "Also clean up working copies" is ON — whose
+// group's elected keeper is inside the path the card is drawn for (the
+// Delete flow's default scope, by its own predicate
+// `VideoScanModel.duplicateKeeperIsOnVolume` — a scan target can be a
+// folder of a drive, and a keeper elsewhere on that drive is not "here"), or — only when "Also clean up working copies" is ON — whose
 // keeper is on another drive AND the Delete planner's own cross-drive rule
 // would take it (GH #263 item 2): `DuplicateKeeperPolicy.crossVolumeVerdict`,
 // asked exactly as `duplicateDeletionSelection(onVolume:)` asks it — the
@@ -147,8 +149,9 @@ struct ReclaimableEstimate: Sendable, Equatable {
 
 // MARK: - Which copies the Delete step would consider on one drive
 
-/// The Delete flow's scope for ONE drive's card: a copy whose keeper is on
-/// this drive, or — with "Also clean up working copies" on — a copy whose
+/// The Delete flow's scope for ONE drive's card: a copy whose keeper is
+/// inside the card's path (`VideoScanModel.duplicateKeeperIsOnVolume`, the
+/// one predicate the selection and the steward use), or — with "Also clean up working copies" on — a copy whose
 /// keeper's drive the planner's cross-drive rule accepts (GH #263 item 2).
 /// The verdict is asked as `duplicateDeletionSelection(onVolume:)` asks it
 /// and kept per keeper drive: every copy here shares "this drive", so the
@@ -169,7 +172,12 @@ struct ReclaimableScope {
     }
 
     mutating func takes(keeperRoot: String, keeperPath: String) -> Bool {
-        if keeperRoot == hereRoot { return true }
+        // The selection's own same-drive test: the keeper sits INSIDE the
+        // path the card is drawn for (a scan target can be a folder of a
+        // drive). A keeper elsewhere on the same drive is not "here": the
+        // run on this target leaves the copy, and so does the rule below
+        // (`.sameVolume` is not eligible).
+        if VideoScanModel.duplicateKeeperIsOnVolume(keeperPath: keeperPath, volumePath: scanRoot) { return true }
         guard alsoCleanUpWorkingCopies else { return false }
         if let known = verdicts[keeperRoot] { return known }
         let taken = policy.crossVolumeVerdict(extraPath: scanRoot, volumeRoot: hereRoot,

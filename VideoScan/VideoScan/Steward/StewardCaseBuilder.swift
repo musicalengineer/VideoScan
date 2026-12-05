@@ -395,7 +395,10 @@ enum StewardCaseBuilder {
         var idsByDrive: [String: [UUID]] = [:]
         var rule = WorkingCopyRule(policy: workingCopyPolicy)
         for members in groups.values {
-            guard let keeper = members.first(where: { inputs[$0].isKeeper }) else { continue }
+            // A set with two keepers (poisoned state): the LAST one, as the
+            // calculator below and the Delete selection (`keepersByGroupID`)
+            // take it — so the list is the copies the number counts.
+            guard let keeper = members.last(where: { inputs[$0].isKeeper }) else { continue }
             for i in members where inputs[i].isExtraCopy && !inputs[i].protection.isProtected {
                 let taken = VideoScanModel.duplicateKeeperIsOnVolume(keeperPath: inputs[keeper].fullPath, volumePath: roots[i])
                     || rule.verdict(copyRoot: roots[i], keeperRoot: roots[keeper], keeperPath: inputs[keeper].fullPath,

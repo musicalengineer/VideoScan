@@ -6116,6 +6116,8 @@
         "AnalyzeReclaimableScaleTests"
       ],
       "tests": [
+        "aFolderTargetsCardCountsWhatTheSelectionTakes",
+        "aKeeperDriveGoingAwayReachesTheCard",
         "aRowWithItsOwnDigestDoesNotCountItself",
         "crossDriveKeeperCountsOnlyWithTheWorkingCopiesToggle",
         "eachRefusalOfTheRuleCountsNothing",
@@ -6131,7 +6133,8 @@
         "sameDriveCopiesDoNotConsultThePolicy",
         "sameDriveExtraCopiesCountWithBytesAndVerifiedFloor",
         "survivalRuleQuotesDeletionTierDecision",
-        "theCardCountsWhatTheDeleteSelectionTakes"
+        "theCardCountsWhatTheDeleteSelectionTakes",
+        "theRecomputeKeyFollowsEveryFactTheRuleReads"
       ]
     },
     {
@@ -30780,6 +30783,7 @@
         "theBestDateIsThePersonsThenTheInferredThenTheFilesThenTheFileSystems",
         "theCatalogDoorAddsOnePerFootageAndKeepsTheOtherFilters",
         "theDriveCardCountsOnlyWorkingCopiesThePlannerWouldTake",
+        "theDriveCardsListMatchesItsCountWithTwoKeepers",
         "theEventsCoverageLineSaysHowManyClipsCanBePlaced",
         "theHousekeepingLanesFollowInOrderEachInItsOwn",
         "theKeeperReasonIsTheFirstThingItWonOn",
@@ -44418,7 +44422,7 @@
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         }
       ],
-      "expected_floor": 4514,
+      "expected_floor": 4517,
       "name": "unit",
       "package_expected_floor": 1417,
       "package_selectors": [

@@ -238,6 +238,127 @@ struct AnalyzeReclaimableWorkingCopyRuleTests {
         #expect(e.copies == 1 && e.bytes == 1 * GB, "only the same-drive row counts: \(e.copies) copies, \(e.bytes) bytes")
     }
 
+    // MARK: Review 12/04 — the card against a live model
+
+    @MainActor private func liveModel(crossMode: Bool, precedence: [String]) -> VideoScanModel {
+        let model = VideoScanModel()
+        model.catalogStore = CatalogStore(directory: TestScratch.reserved("test_reclaimable_"))
+        model.scanTargets.removeAll()
+        model.duplicateKeeperSettings.alsoCleanUpWorkingCopies = crossMode
+        model.duplicateKeeperSettings.volumePrecedence = precedence
+        return model
+    }
+
+    @MainActor private func liveRecord(_ path: String, _ g: UUID, _ d: DuplicateDisposition, size: Int64 = 10) -> VideoRecord {
+        let r = VideoRecord()
+        r.fullPath = path
+        r.filename = (path as NSString).lastPathComponent
+        r.directory = (path as NSString).deletingLastPathComponent
+        r.sizeBytes = size
+        r.duplicateGroupID = g
+        r.duplicateDisposition = d
+        r.duplicateConfidence = .high
+        return r
+    }
+
+    /// Exactly what VolumeDetailPane.recompute() hands the calculator.
+    @MainActor private func card(_ model: VideoScanModel, volume: String, mounted: Set<String>) -> ReclaimableEstimate {
+        let hold = model.duplicateDeletionHoldRule()
+        let crossMode = model.duplicateKeeperSettings.alsoCleanUpWorkingCopies
+        return ReclaimableCalculator.compute(
+            inputs: ReclaimableCalculator.project(model.records, leftAlone: { hold($0) != nil }),
+            volumeRoot: volume, mountedRoots: mounted, alsoCleanUpWorkingCopies: crossMode,
+            workingCopyPolicy: crossMode ? model.duplicateKeeperPolicy() : .unconfigured)
+    }
+
+    /// TRUTH (reviewer's red test): the card is drawn for a scan target's
+    /// path, which can be a FOLDER of a drive. "Same drive" by root equality
+    /// counted a copy whose keeper is elsewhere on that drive; the selection
+    /// (keeper INSIDE the chosen path) does not take it, in either mode.
+    @Test(.scratchCleanup, arguments: [false, true])
+    @MainActor func aFolderTargetsCardCountsWhatTheSelectionTakes(crossMode: Bool) {
+        let model = liveModel(crossMode: crossMode, precedence: ["test_X"])
+        let g = UUID(), h = UUID()
+        model.records = [liveRecord("/Volumes/test_X/Other/keep.mov", g, .keep),
+                         liveRecord("/Volumes/test_X/Sub/copy.mov", g, .extraCopy),
+                         liveRecord("/Volumes/test_X/Sub/deep/keep2.mov", h, .keep, size: 7),
+                         liveRecord("/Volumes/test_X/Sub/copy2.mov", h, .extraCopy, size: 7)]
+        let volume = "/Volumes/test_X/Sub"
+        let selection = model.duplicateDeletionSelection(onVolume: volume)
+        #expect(selection.targets.map(\.filename) == ["copy2.mov"], "fixture: only the copy whose keeper is inside the folder")
+        let e = card(model, volume: volume, mounted: ["/", "/Volumes/test_X"])
+        #expect(e.copies == selection.targets.count,
+                "working-copy mode \(crossMode): the card says \(e.copies) cop(ies) / \(e.bytes) bytes; Delete Duplicates on \(volume) selects \(selection.targets.count)")
+        #expect(e.bytes == 7)
+    }
+
+    /// TRUTH (reviewer's red test, made a behaviour test): the card's count
+    /// reads OTHER drives' facts. When the keeper's drive goes away the
+    /// number changes (1 → 0), so the value the pane recomputes on must
+    /// move — and the pane must be listening to it.
+    @Test(.scratchCleanup) @MainActor func aKeeperDriveGoingAwayReachesTheCard() throws {
+        let model = liveModel(crossMode: true, precedence: ["test_Listed", "test_Working"])
+        let listed = CatalogScanTarget(searchPath: "/Volumes/test_Listed")
+        let working = CatalogScanTarget(searchPath: "/Volumes/test_Working")
+        model.scanTargets = [listed, working]
+        listed.isReachable = true
+        working.isReachable = true
+        let g = UUID()
+        model.records = [liveRecord("/Volumes/test_Listed/a.mov", g, .keep),
+                         liveRecord("/Volumes/test_Working/a.mov", g, .extraCopy)]
+        let volume = "/Volumes/test_Working"
+        let mounted: Set<String> = ["/", volume, "/Volumes/test_Listed"]
+        #expect(card(model, volume: volume, mounted: mounted).copies == 1, "fixture: one working copy the planner takes")
+        let before = VolumeDetailPane.workingCopyRuleKey(model)
+
+        // What eject / an unmount notification does.
+        listed.isReachable = false
+        model.notifyTargetsChanged()
+        #expect(!listed.isReachable, "fixture: the notification did not put the drive back")
+        #expect(model.duplicateDeletionSelection(onVolume: volume).targets.isEmpty, "fixture: the run now takes nothing")
+        #expect(card(model, volume: volume, mounted: mounted).copies == 0, "fixture: a fresh estimate agrees")
+        #expect(VolumeDetailPane.workingCopyRuleKey(model) != before,
+                "the keeper's drive went away and the card's number changed (1 → 0), but the value the pane recomputes on did not move")
+
+        let pane = try SourceTree.appSource(named: "VolumeDetailPane.swift")
+        #expect(pane.contains(".onChange(of: Self.workingCopyRuleKey(model)) { _, _ in recompute() }"),
+                "the pane does not recompute on that value — the card would keep the old number")
+    }
+
+    /// The key moves for each thing the planner's rule reads, and only then.
+    @Test(.scratchCleanup) @MainActor func theRecomputeKeyFollowsEveryFactTheRuleReads() {
+        let model = liveModel(crossMode: true, precedence: ["test_A", "test_B"])
+        let a = CatalogScanTarget(searchPath: "/Volumes/test_A"), b = CatalogScanTarget(searchPath: "/Volumes/test_B")
+        model.scanTargets = [a, b]
+        // Assigning the targets re-reads reachability (these paths do not
+        // exist); the fixture says "both connected" afterwards.
+        a.isReachable = true
+        b.isReachable = true
+        var last = VolumeDetailPane.workingCopyRuleKey(model)
+        func moved(_ what: String, _ change: () -> Void) {
+            change()
+            let now = VolumeDetailPane.workingCopyRuleKey(model)
+            #expect(now != last, "\(what) did not move the key")
+            last = now
+        }
+        moved("another drive disconnecting") { a.isReachable = false }
+        moved("another drive retired") { a.retiredAt = Date(timeIntervalSince1970: 1) }
+        moved("another drive's role") { b.role = .backup }
+        moved("the drive order") { model.duplicateKeeperSettings.volumePrecedence = ["test_B", "test_A"] }
+        moved("a drive added") { model.scanTargets.append(CatalogScanTarget(searchPath: "/Volumes/test_C")) }
+        #expect(VolumeDetailPane.workingCopyRuleKey(model) == last, "nothing changed: the key is stable")
+        // The Master Archive designation is in the same descriptor.
+        let plain = DuplicateKeeperPolicy(precedence: [], facts: ["/Volumes/test_A": .init()])
+        let archive = DuplicateKeeperPolicy(precedence: [], facts: ["/Volumes/test_A": .init(isMasterArchive: true)])
+        #expect(plain.electionDescriptor != archive.electionDescriptor)
+        // Toggle off: no other drive's fact can change the number, so none moves the key.
+        model.duplicateKeeperSettings.alsoCleanUpWorkingCopies = false
+        let off = VolumeDetailPane.workingCopyRuleKey(model)
+        #expect(off != last)
+        b.isReachable = false
+        #expect(VolumeDetailPane.workingCopyRuleKey(model) == off)
+    }
+
     /// TRUTH: the number on the card is the number of rows the Delete step
     /// selects on that drive — the same model, the same settings.
     @Test(.scratchCleanup) @MainActor func theCardCountsWhatTheDeleteSelectionTakes() {
