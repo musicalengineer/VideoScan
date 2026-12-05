@@ -4,7 +4,7 @@
   "ccn": 15,
   "nloc": 80
  },
- "entry_count": 350,
+ "entry_count": 349,
  "entries": {
   "VideoScan/VideoScan/Analyze/AnalyzeCoverage.swift::AnalyzeCoverageCalculator.compute": {
    "ccn": 17,
@@ -15,7 +15,7 @@
    "nloc": 45
   },
   "VideoScan/VideoScan/Analyze/AnalyzeReclaimable.swift::ReclaimableCalculator.compute": {
-   "ccn": 18,
+   "ccn": 17,
    "nloc": 43
   },
   "VideoScan/VideoScan/App/BundleImporter.swift::BundleImporter.installPOIs": {
@@ -976,11 +976,7 @@
   },
   "VideoScan/VideoScan/MediaOps/VideoScanModel+Combine.swift::VideoScanModel.combineAllPairsInternal": {
    "ccn": 19,
-   "nloc": 112
-  },
-  "VideoScan/VideoScan/MediaOps/VideoScanModel+Combine.swift::VideoScanModel.runMuxAndVerify": {
-   "ccn": 14,
-   "nloc": 86
+   "nloc": 111
   },
   "VideoScan/VideoScan/MediaOps/VideoScanModel+DuplicateEnrichment.swift::VideoScanModel.applyEnrichmentInheritance": {
    "ccn": 17,
@@ -1155,8 +1151,8 @@
    "nloc": 55
   },
   "VideoScan/VideoScan/Volumes/VideoScanModel+ScanExecution.swift::VideoScanModel.finalizeSingleTargetScan": {
-   "ccn": 17,
-   "nloc": 96
+   "ccn": 16,
+   "nloc": 95
   },
   "VideoScan/VideoScan/Volumes/VideoScanModel+ScanExecution.swift::VideoScanModel.resumeTarget": {
    "ccn": 13,
