@@ -190,7 +190,7 @@ struct CatalogAuditSheet: View {
             model.pendingCatalogSelection = nil
             model.pendingFocusLabel = label
             model.focusedMediaIDs = Set(ids)
-            selectedTab = 1                      // Catalog
+            selectedTab = MainTab.catalog.rawValue
             MainWindowHelper.shared.openMainWindow()
         case .selectVolume(let path):
             if let t = model.scanTargets.first(where: { $0.searchPath == path }) {

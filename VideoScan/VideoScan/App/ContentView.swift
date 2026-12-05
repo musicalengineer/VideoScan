@@ -89,7 +89,7 @@ struct ContentView: View {
                 HStack(spacing: 16) {
                     // Owns its own GlassEffectContainer (lens + hover bubble).
                     GlassTabStrip(selection: $selectedTab, items: tabs, fontSize: tabFontSize) { tag in
-                        if tag == 5 {
+                        if tag == MainTab.familyTree.rawValue {
                             FamilySearchPullStatusDot(status: pullCenter.status)
                         }
                     }

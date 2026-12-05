@@ -393,7 +393,7 @@ struct StewardPaneView: View {
                 // old one would hide the very rows this is meant to show.
                 model.focusedMediaIDs = []
                 model.pendingCatalogSelection = nil
-                selectedTab = 1
+                selectedTab = MainTab.catalog.rawValue
             },
             reviewBelow: {
                 note(.acted, c, action: "Review these below")

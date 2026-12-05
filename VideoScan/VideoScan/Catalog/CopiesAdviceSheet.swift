@@ -227,7 +227,7 @@ struct CopiesAdviceSheet: View {
     private func showInCatalog(_ id: UUID) {
         model.pendingCatalogPairMode = false
         model.pendingCatalogSelection = id
-        selectedTab = 1
+        selectedTab = MainTab.catalog.rawValue
         dismiss()
     }
 

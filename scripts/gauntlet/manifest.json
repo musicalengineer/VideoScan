@@ -24294,8 +24294,11 @@
       "tests": [
         "archiveTag",
         "archiveUsesTheSharedIndex",
+        "bareTabNumberPatterns",
         "catalogTag",
         "familyTreeTag",
+        "hallieDestinationsUseTheNames",
+        "noBareTabNumberIsAssigned",
         "showInArchiveUsesTheName",
         "timelineHidesNonMatch",
         "timelineShowsIndexedMatch",

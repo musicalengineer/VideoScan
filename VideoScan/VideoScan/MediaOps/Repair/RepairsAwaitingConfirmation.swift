@@ -218,7 +218,7 @@ struct RepairsAwaitingConfirmationSection: View {
             store.refresh(from: model.records)
             return
         }
-        UserDefaults.standard.set(1, forKey: "selectedTab")
+        UserDefaults.standard.set(MainTab.catalog.rawValue, forKey: "selectedTab")
         model.pendingCatalogSelection = id
         MainWindowHelper.shared.openMainWindow()
     }
