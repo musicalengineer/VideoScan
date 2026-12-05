@@ -132,7 +132,9 @@ extension VideoScanModel {
             folderLabel: folderLabel(forPath: r.fullPath), isArchiveFile: isArchiveFile, isArchived: isArchived,
             codec: codecGeneration(video: r.videoCodec, audio: r.audioCodec),
             frameHeight: frameHeight(fromResolution: r.resolution), bitRate: bitRate(from: r.totalBitrate),
-            year: date.year)
+            year: date.year,
+            // The same sources that make a day reliable stand behind a year-only date.
+            yearIsReliable: date.year != nil && (date.source == .you || (date.source == .camera && date.trusted)))
     }
 
     /// What a sound-print STAMP says was audible (GH #327 case 5), read

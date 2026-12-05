@@ -213,7 +213,8 @@ struct CompareMediaView: View {
     static func bandForeground(_ band: RelatedBand) -> Color {
         switch band {
         case .clipFromSameEvent, .differentCapture: return Color.black.opacity(0.85)
-        default: return .white
+        // No `default` (review 12/04): a new band must choose its text colour here.
+        case .sameEvent, .differentEvents, .noConnectionEstablished, .occasionUnresolved, .notEnoughEvidence: return .white
         }
     }
     static func lineColor(_ kind: RelatedLine.Kind) -> Color {

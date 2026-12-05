@@ -231,7 +231,7 @@ struct RelatedLadderTests {
         let undatedB = Side(sizeBytes: 20, durationSeconds: 60, people: ["Donna", "Timmy"], folderLabel: "Tape 14")
         let e = RelatedEvidence(a: undatedA, b: undatedB)
         let v = RelatedLadder.judge(e)
-        #expect(v.band != .differentEvents && v.band.word == "Date unknown; occasion unresolved")
+        #expect(v.band == .occasionUnresolved(dateUnknown: true) && v.band.word == "Date unknown; occasion unresolved")
         #expect(v.headline == "Date unknown; occasion unresolved.")
         #expect(!v.headline.contains("Different occasions"))
         #expect(v.rung == .related && has(v, .supports, "Donna seen in both"))
@@ -242,9 +242,65 @@ struct RelatedLadderTests {
         let folder = RelatedLadder.judge(RelatedEvidence(a: Side(sizeBytes: 10, durationSeconds: 60, folderLabel: "Tape 14"),
                                                          b: Side(sizeBytes: 20, durationSeconds: 60, folderLabel: "Tape 14")))
         #expect(folder.band.word == "Date unknown; occasion unresolved")
+        // A date IS known here (one reliable, one a file date): unresolved, but never "Date unknown".
         var oneReliable = undatedA; oneReliable.day = day(1984, 6, 10); oneReliable.dayIsReliable = true
         var fileDate = undatedB; fileDate.day = day(2006, 1, 9)
-        #expect(RelatedLadder.judge(RelatedEvidence(a: oneReliable, b: fileDate)).band.word == "Date unknown; occasion unresolved")
+        let dated = RelatedLadder.judge(RelatedEvidence(a: oneReliable, b: fileDate))
+        #expect(dated.band == .occasionUnresolved(dateUnknown: false) && dated.band.word == "Occasion unresolved")
+    }
+
+    // Reviewer's red test (review of 59eabaef6, 12/04), adopted verbatim, then extended.
+    @Test("#325 truth: two sides that each carry a YEAR are never worded 'Date unknown' / 'No date on either file'")
+    func aKnownYearIsNotDateUnknown() {
+        let a = Side(sizeBytes: 10, durationSeconds: 60, people: ["Donna", "Mark"], folderLabel: "Summer Reels", year: 1984)
+        let b = Side(sizeBytes: 20, durationSeconds: 60, people: ["Donna", "Timmy"], folderLabel: "Tape 14", year: 1996)
+        let v = RelatedLadder.judge(RelatedEvidence(a: a, b: b))
+        #expect(!v.headline.contains("Date unknown"), "both sides carry a year (1984, 1996): \(v.headline)")
+        #expect(!v.lines.contains { $0.words == "No date on either file." }, "\(v.lines.map(\.words))")
+        // The band's own word is the page's biggest text: it must not say it either.
+        #expect(!v.band.word.contains("Date unknown") && v.band == .occasionUnresolved(dateUnknown: false))
+        #expect(has(v, .nonClue, "Years differ (1984 vs 1996)"), "\(v.lines.map(\.words))")
+        // One side with a year, one with nothing: only the side without is "No date".
+        let none = Side(sizeBytes: 20, durationSeconds: 60, people: ["Donna"], folderLabel: "Tape 14")
+        let half = RelatedLadder.judge(RelatedEvidence(a: a, b: none))
+        #expect(has(half, .missing, "No date on the second file.") && !half.band.word.contains("Date unknown"))
+    }
+
+    @Test("#325: two RELIABLE years that differ are a date conflict even with no day — 'Different occasions that share people', as before the fix")
+    func reliableYearsThatDifferAreAConflict() {
+        let a = Side(sizeBytes: 10, durationSeconds: 60, people: ["Donna", "Mark"], folderLabel: "Summer Reels", year: 1984, yearIsReliable: true)
+        let b = Side(sizeBytes: 20, durationSeconds: 60, people: ["Donna", "Timmy"], folderLabel: "Tape 14", year: 1996, yearIsReliable: true)
+        let v = RelatedLadder.judge(RelatedEvidence(a: a, b: b))
+        #expect(v.rung == .related && v.band == .differentEvents && v.headline == "Different occasions that share people.")
+        #expect(has(v, .contradicts, "Years disagree: 1984 vs 1996."))
+        // A reliable DAY against a reliable year-only date in another year is the same conflict.
+        var dayA = a; dayA.day = day(1984, 6, 10); dayA.dayIsReliable = true; dayA.yearIsReliable = false
+        #expect(RelatedLadder.judge(RelatedEvidence(a: dayA, b: b)).band == .differentEvents)
+        // With nothing shared and nothing else known, the conflict alone is an answer (not "not enough evidence").
+        let bare = RelatedLadder.judge(RelatedEvidence(a: Side(sizeBytes: 1, durationSeconds: 1, year: 1984, yearIsReliable: true),
+                                                       b: Side(sizeBytes: 2, durationSeconds: 1, year: 1996, yearIsReliable: true)))
+        #expect(bare.band == .differentEvents)
+        // The same reliable year is not the same day: unresolved, and no conflict.
+        var same = b; same.year = 1984
+        let sameYear = RelatedLadder.judge(RelatedEvidence(a: a, b: same))
+        #expect(sameYear.band == .occasionUnresolved(dateUnknown: false) && has(sameYear, .nonClue, "Same year (1984)"))
+        // One reliable, one not: never a conflict.
+        var unreliable = b; unreliable.yearIsReliable = false
+        #expect(RelatedLadder.judge(RelatedEvidence(a: a, b: unreliable)).band == .occasionUnresolved(dateUnknown: false))
+    }
+
+    // Reviewer's second test (12/04). Today the answer is "Different events": the ladder lets a
+    // different-sound verdict stand as a reliable contradiction even on the same reliable day.
+    // Whether sound alone may do that is Rick's ruling, so this is pinned as a known issue.
+    @Test("#325: the same RELIABLE day is not overruled into 'do not represent the same event in any way' by a 'different sound' answer")
+    func sameReliableDayIsNotDifferentEventsOnSoundAlone() {
+        let d = EventDay(year: 1996, month: 4, day: 22)
+        let a = Side(sizeBytes: 10, durationSeconds: 600, audibleSeconds: 6, day: d, dayIsReliable: true, folderLabel: "Summer Reels")
+        let b = Side(sizeBytes: 20, durationSeconds: 600, audibleSeconds: 500, day: d, dayIsReliable: true, folderLabel: "Tape 14")
+        let v = RelatedLadder.judge(RelatedEvidence(a: a, b: b, audio: .different))
+        withKnownIssue("awaits Rick's ruling, #325") {
+            #expect(v.band != .differentEvents, "\(v.headline) — \(v.lines.map(\.words))")
+        }
     }
 
     @Test("GH #325: shared context with a RELIABLE contradiction keeps 'Different occasions that share …' (red band)")

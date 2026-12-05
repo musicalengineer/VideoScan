@@ -4235,6 +4235,7 @@
         "RelatedLadderTests"
       ],
       "tests": [
+        "aKnownYearIsNotDateUnknown",
         "betterTransferOrder",
         "clipOfMaster",
         "differentIsAnAnswer",
@@ -4251,9 +4252,11 @@
         "overlapTooShort",
         "relatedAndNone",
         "reliableDateConflictIsStillDifferentEvents",
+        "reliableYearsThatDifferAreAConflict",
         "sameMoment",
         "sameOccasion",
         "sameRecordingOtherTransfer",
+        "sameReliableDayIsNotDifferentEventsOnSoundAlone",
         "sameReliableDayNothingSharedIsNoConnection",
         "sharedContextWithReliableContradictionIsStillDifferentOccasions",
         "sharedContextWithUnknownDateIsUnresolved",

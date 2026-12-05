@@ -32,7 +32,8 @@
 // the sound compared as different with enough audible seconds on both
 // sides). Without one, the absence of shared context is not evidence:
 //   rung 1  → NO CONNECTION ESTABLISHED
-//   rung 2  → DATE UNKNOWN; OCCASION UNRESOLVED
+//   rung 2  → OCCASION UNRESOLVED ("Date unknown; …" only when neither
+//             side carries any date, not even a year)
 //
 // (For Rick: everything here is a value type; `judge` is a function of its
 // argument and nothing else, so the truth table in RelatedLadderTests is the
@@ -106,13 +107,23 @@ public struct RelatedEvidence: Sendable, Equatable {
             set { yearHint = newValue }
         }
         private var yearHint: Int?
+        /// A person or a trusted camera stands behind the YEAR even when the
+        /// day is not known ("1988" typed by Rick). A reliable day makes its
+        /// own year reliable; see `reliableYear`.
+        public var yearIsReliable: Bool
+        /// The year a reliable source stands behind: a reliable day's year,
+        /// else a reliable year-only date; nil when neither.
+        public var reliableYear: Int? {
+            if let day, dayIsReliable { return day.year }
+            return yearIsReliable ? year : nil
+        }
 
         public init(digest: String? = nil, sizeBytes: Int64 = 0, durationSeconds: Double = 0,
                     audibleSeconds: Double? = nil, day: EventDay? = nil, dayIsReliable: Bool = false,
                     people: Set<String> = [], namesSaid: Set<String> = [], occasionWords: Set<String> = [],
                     folderLabel: String? = nil, isArchiveFile: Bool = false, isArchived: Bool = false,
                     codec: CodecGeneration = .unknown, frameHeight: Int? = nil, bitRate: Int64? = nil,
-                    isOnDisk: Bool? = nil, year: Int? = nil) {
+                    isOnDisk: Bool? = nil, year: Int? = nil, yearIsReliable: Bool = false) {
             // An empty digest is no digest (codex 10/15 F3: "" == "" must never be identity).
             self.digest = digest.flatMap { $0.isEmpty ? nil : $0.lowercased() }
             self.sizeBytes = sizeBytes
@@ -131,6 +142,7 @@ public struct RelatedEvidence: Sendable, Equatable {
             self.bitRate = bitRate
             self.isOnDisk = isOnDisk
             self.yearHint = year
+            self.yearIsReliable = yearIsReliable
         }
 
         public var hasFingerprint: Bool { audibleSeconds != nil }
@@ -182,7 +194,9 @@ public enum RelatedBand: Sendable, Equatable {
     case noConnectionEstablished
     /// Grey (GH #325): people, names or a folder in common, but no reliable
     /// date (and no reliable contradiction) to say whether it is one occasion.
-    case occasionUnresolved
+    /// `dateUnknown`: neither side carries any date, not even a year — the
+    /// only case worded "Date unknown" (review 12/04: a known year is a date).
+    case occasionUnresolved(dateUnknown: Bool)
     /// Grey.
     case notEnoughEvidence
 
@@ -193,7 +207,7 @@ public enum RelatedBand: Sendable, Equatable {
         case .differentCapture: return "Same event · different capture"
         case .differentEvents: return "Different events"
         case .noConnectionEstablished: return "No connection established"
-        case .occasionUnresolved: return "Date unknown; occasion unresolved"
+        case .occasionUnresolved(let dateUnknown): return dateUnknown ? "Date unknown; occasion unresolved" : "Occasion unresolved"
         case .notEnoughEvidence: return "Not enough evidence"
         }
     }
@@ -424,7 +438,7 @@ public enum RelatedLadder {
         }
         guard apart else {
             // Not the same reliable day and not reliably apart: the date relation is unknown.
-            let band = RelatedBand.occasionUnresolved
+            let band = RelatedBand.occasionUnresolved(dateUnknown: e.a.year == nil && e.b.year == nil)
             return RelatedVerdict(rung: .related, band: band, headline: band.word + ".", lines: lines, better: nil)
         }
         let what = people.isEmpty ? (names.isEmpty ? "a folder" : "names") : "people"
@@ -460,12 +474,10 @@ public enum RelatedLadder {
 
     /// Both days reliable: the same day (within tolerance) or a conflict.
     /// Anything else is unknown — and said so, as a non-clue, when one side
-    /// has only an unreliable date.
+    /// has only an unreliable date. A side without a day may still carry a
+    /// year (`yearsWithoutADay`).
     static func dateRelation(_ e: RelatedEvidence, into lines: inout [RelatedLine]) -> DateRelation {
-        guard let da = e.a.day, let db = e.b.day else {
-            if e.a.day == nil && e.b.day == nil { lines.append(.init(.missing, "No date on either file.")) }
-            return .unknown
-        }
+        guard let da = e.a.day, let db = e.b.day else { return yearsWithoutADay(e, into: &lines) }
         let both = e.a.dayIsReliable && e.b.dayIsReliable
         let gap = abs(daysBetween(da, db))
         if both {
@@ -480,6 +492,31 @@ public enum RelatedLadder {
             lines.append(.init(.nonClue, "Same day on the file (\(words(da))), but one date is not reliable."))
         } else {
             lines.append(.init(.nonClue, "File dates differ (\(words(da)) vs \(words(db))) — one is a file date, not the event's."))
+        }
+        return .unknown
+    }
+
+    /// A day is missing on at least one side (review 12/04): what the YEARS
+    /// say. Two reliable years that differ are a conflict, like two reliable
+    /// days apart; the same year is not "the same day", so it stays unknown.
+    /// "No date" is said only of a side that carries no year at all.
+    static func yearsWithoutADay(_ e: RelatedEvidence, into lines: inout [RelatedLine]) -> DateRelation {
+        guard let ya = e.a.year, let yb = e.b.year else {
+            switch (e.a.year == nil, e.b.year == nil) {
+            case (true, true): lines.append(.init(.missing, "No date on either file."))
+            case (true, false): lines.append(.init(.missing, "No date on the first file."))
+            default: lines.append(.init(.missing, "No date on the second file."))
+            }
+            return .unknown
+        }
+        if let ra = e.a.reliableYear, let rb = e.b.reliableYear, ra != rb {
+            lines.append(.init(.contradicts, "Years disagree: \(ra) vs \(rb)."))
+            return .conflict
+        }
+        if ya == yb {
+            lines.append(.init(.nonClue, "Same year (\(ya)); the day is not known."))
+        } else {
+            lines.append(.init(.nonClue, "Years differ (\(ya) vs \(yb)), but one date is not reliable."))
         }
         return .unknown
     }
@@ -526,6 +563,8 @@ public enum RelatedLadder {
         if let v = e.audio { if case .inconclusive = v { } else { return true } }
         if e.video != nil { return true }
         if e.a.dayIsReliable, e.b.dayIsReliable, e.a.day != nil, e.b.day != nil { return true }
+        // Two reliable years that differ are a contradiction even with no day (review 12/04).
+        if let ya = e.a.reliableYear, let yb = e.b.reliableYear, ya != yb { return true }
         if !e.a.people.isEmpty, !e.b.people.isEmpty { return true }
         if e.a.folderLabel != nil, e.b.folderLabel != nil { return true }
         return false

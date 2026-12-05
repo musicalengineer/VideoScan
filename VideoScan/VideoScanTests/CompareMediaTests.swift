@@ -131,6 +131,10 @@ struct CompareMediaTests {
         let r = VideoRecord(); r.fullPath = "/Volumes/X/a.mov"; r.filename = "a.mov"; r.userDate = "1988"; r.durationSeconds = 2100
         let s = VideoScanModel.relatedSide(r, isArchiveFile: false, isArchived: false, now: Date())
         #expect(s.year == 1988 && s.day == nil, "\(String(describing: s.year)) \(String(describing: s.day))")
+        // Review 12/04 (#325): Rick's own year is a reliable year; a year read from a file name is not.
+        #expect(s.yearIsReliable && s.reliableYear == 1988)
+        let named = VideoRecord(); named.fullPath = "/Volumes/X/1996 party.mov"; named.filename = "1996 party.mov"
+        #expect(!VideoScanModel.relatedSide(named, isArchiveFile: false, isArchived: false, now: Date()).yearIsReliable)
     }
 
     @Test("codex r2 F3: a non-finite or negative duration never traps the strip — the map's length wins")
