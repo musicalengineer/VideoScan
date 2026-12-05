@@ -1,9 +1,9 @@
 {
  "schemaVersion": 1,
- "ts": "2026-12-04T05:40:19Z",
- "sha": "e546ca74",
+ "ts": "2026-12-05T13:56:33Z",
+ "sha": "71ef90b2",
  "formula_version": 1,
- "files_scored": 928,
+ "files_scored": 930,
  "rows": [
   {
    "file": "VideoScan/VideoScan/App/ContentView.swift",
@@ -39,28 +39,6 @@
    "score": 39.2
   },
   {
-   "file": "VideoScan/VideoScan/App/VideoScanApp.swift",
-   "offenders": 2,
-   "worst_ccn": 18,
-   "new_or_worse": 1,
-   "lines": 1494,
-   "could_be_private": 12,
-   "widened_for_split": 0,
-   "churn_7d": 4,
-   "score": 34.3
-  },
-  {
-   "file": "VideoScan/VideoScan/Volumes/VideoScanModel+ScanMerge.swift",
-   "offenders": 0,
-   "worst_ccn": 0,
-   "new_or_worse": 1,
-   "lines": 1115,
-   "could_be_private": 24,
-   "widened_for_split": 1,
-   "churn_7d": 4,
-   "score": 33.9
-  },
-  {
    "file": "VideoScan/VideoScan/Hallie/HallieTurnExecutor+Conversation.swift",
    "offenders": 7,
    "worst_ccn": 29,
@@ -72,15 +50,59 @@
    "score": 31.4
   },
   {
+   "file": "VideoScan/VideoScan/Hallie/ArchivistChatWindow.swift",
+   "offenders": 3,
+   "worst_ccn": 23,
+   "new_or_worse": 1,
+   "lines": 2715,
+   "could_be_private": 7,
+   "widened_for_split": 0,
+   "churn_7d": 1,
+   "score": 30.8
+  },
+  {
+   "file": "VideoScan/VideoScan/App/VideoScanApp.swift",
+   "offenders": 2,
+   "worst_ccn": 18,
+   "new_or_worse": 1,
+   "lines": 1494,
+   "could_be_private": 12,
+   "widened_for_split": 0,
+   "churn_7d": 3,
+   "score": 30.5
+  },
+  {
    "file": "VideoScan/VideoScan/Catalog/CatalogHelpers.swift",
    "offenders": 1,
    "worst_ccn": 11,
    "new_or_worse": 1,
-   "lines": 1981,
+   "lines": 2006,
    "could_be_private": 4,
    "widened_for_split": 1,
-   "churn_7d": 5,
-   "score": 30.3
+   "churn_7d": 4,
+   "score": 27.5
+  },
+  {
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/Store/GRDBCatalogRepository.swift",
+   "offenders": 0,
+   "worst_ccn": 0,
+   "new_or_worse": 1,
+   "lines": 1963,
+   "could_be_private": 11,
+   "widened_for_split": 0,
+   "churn_7d": 3,
+   "score": 26.1
+  },
+  {
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/AVSync/AVSyncAnalyzer.swift",
+   "offenders": 0,
+   "worst_ccn": 0,
+   "new_or_worse": 0,
+   "lines": 530,
+   "could_be_private": 18,
+   "widened_for_split": 0,
+   "churn_7d": 9,
+   "score": 25.2
   },
   {
    "file": "VideoScan/VideoScan/Catalog/VideoScanModel+DateInference.swift",
@@ -90,29 +112,7 @@
    "lines": 1511,
    "could_be_private": 31,
    "widened_for_split": 4,
-   "churn_7d": 1,
-   "score": 29.6
-  },
-  {
-   "file": "VideoScan/VideoScan/Hallie/ArchivistChatWindow.swift",
-   "offenders": 3,
-   "worst_ccn": 23,
-   "new_or_worse": 1,
-   "lines": 2715,
-   "could_be_private": 7,
-   "widened_for_split": 0,
    "churn_7d": 0,
-   "score": 25.7
-  },
-  {
-   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/Store/GRDBCatalogRepository.swift",
-   "offenders": 0,
-   "worst_ccn": 0,
-   "new_or_worse": 1,
-   "lines": 1923,
-   "could_be_private": 14,
-   "widened_for_split": 0,
-   "churn_7d": 2,
    "score": 24.7
   },
   {
@@ -127,6 +127,17 @@
    "score": 24.0
   },
   {
+   "file": "VideoScan/VideoScan/FamilyTree/FamilyTreeView.swift",
+   "offenders": 3,
+   "worst_ccn": 17,
+   "new_or_worse": 1,
+   "lines": 2355,
+   "could_be_private": 0,
+   "widened_for_split": 0,
+   "churn_7d": 1,
+   "score": 23.0
+  },
+  {
    "file": "VideoScan/VideoScan/ArchiveAngel/Prepare/ArchiveAngelJob+Evidence.swift",
    "offenders": 0,
    "worst_ccn": 0,
@@ -136,17 +147,6 @@
    "widened_for_split": 0,
    "churn_7d": 1,
    "score": 22.8
-  },
-  {
-   "file": "VideoScan/VideoScan/Model/VideoScanModel.swift",
-   "offenders": 0,
-   "worst_ccn": 0,
-   "new_or_worse": 0,
-   "lines": 1990,
-   "could_be_private": 6,
-   "widened_for_split": 27,
-   "churn_7d": 2,
-   "score": 22.0
   },
   {
    "file": "VideoScan/VideoScan/Hallie/Shell/HallieShellCLI.swift",

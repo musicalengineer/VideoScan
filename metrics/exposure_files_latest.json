@@ -1,7 +1,7 @@
 {
  "schemaVersion": 1,
- "ts": "2026-12-04T05:40:12Z",
- "sha": "e546ca74",
+ "ts": "2026-12-05T13:56:26Z",
+ "sha": "71ef90b2",
  "files": {
   "VideoScan/VideoScan/Analyze/AnalysisResultsSheet.swift": {
    "lines": 288,
@@ -65,9 +65,11 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/Analyze/AnalyzeReclaimable.swift": {
-   "lines": 237,
-   "decls": 21,
-   "could_be_private": [],
+   "lines": 295,
+   "decls": 27,
+   "could_be_private": [
+    "ReclaimableScope.init"
+   ],
    "widened_for_split": []
   },
   "VideoScan/VideoScan/Analyze/AnalyzeRunner.swift": {
@@ -404,8 +406,8 @@
    ]
   },
   "VideoScan/VideoScan/App/DashboardState.swift": {
-   "lines": 639,
-   "decls": 101,
+   "lines": 743,
+   "decls": 113,
    "could_be_private": [
     "DashboardState.startSystemMetrics",
     "DashboardState.stopSystemMetrics"
@@ -2004,8 +2006,8 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/Catalog/CatalogAuthorityFlip.swift": {
-   "lines": 572,
-   "decls": 22,
+   "lines": 606,
+   "decls": 23,
    "could_be_private": [
     "CatalogAuthority.viewerReadOnlyWords",
     "CatalogAuthority.noLatchWords",
@@ -2197,7 +2199,7 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/Catalog/CatalogHelpers.swift": {
-   "lines": 1981,
+   "lines": 2006,
    "decls": 77,
    "could_be_private": [
     "CatalogContent.MusicTriagePayload",
@@ -2349,7 +2351,7 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/Catalog/CatalogRowContextMenu+Media.swift": {
-   "lines": 163,
+   "lines": 164,
    "decls": 4,
    "could_be_private": [
     "CatalogContent.soundCopyHooks"
@@ -4557,7 +4559,7 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/Hallie/ArchivistConversationCommand.swift": {
-   "lines": 850,
+   "lines": 899,
    "decls": 16,
    "could_be_private": [
     "ArchivistConversationCommand.HelpTopic",
@@ -4877,7 +4879,7 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/Hallie/HallieAppNavigation.swift": {
-   "lines": 140,
+   "lines": 141,
    "decls": 8,
    "could_be_private": [],
    "widened_for_split": []
@@ -6388,12 +6390,13 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/Hallie/Web/HallieWebServer.swift": {
-   "lines": 424,
-   "decls": 23,
+   "lines": 607,
+   "decls": 29,
    "could_be_private": [
     "HallieHTTPRequest.maximumBodyBytes",
     "HallieHTTPRequest.ParseState",
-    "HallieHTTPResponse.reasonPhrase"
+    "HallieHTTPResponse.reasonPhrase",
+    "HallieFileStream.defaultChunkSize"
    ],
    "widened_for_split": []
   },
@@ -6825,8 +6828,7 @@
    "lines": 479,
    "decls": 48,
    "could_be_private": [
-    "MediaStreamResolver.Configuration.EndpointError",
-    "MediaStreamClient.PrepareResult"
+    "MediaStreamResolver.Configuration.EndpointError"
    ],
    "widened_for_split": []
   },
@@ -6928,6 +6930,12 @@
     "PreviewService.previewHelperCoordinator"
    ]
   },
+  "VideoScan/VideoScan/Media/PreviewStreamStart.swift": {
+   "lines": 122,
+   "decls": 4,
+   "could_be_private": [],
+   "widened_for_split": []
+  },
   "VideoScan/VideoScan/Media/PreviewSweepAdapters.swift": {
    "lines": 81,
    "decls": 1,
@@ -7016,25 +7024,15 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/Media/VideoScanModel+ProbeEngine.swift": {
-   "lines": 1079,
+   "lines": 1106,
    "decls": 35,
    "could_be_private": [
-    "VideoScanModel.notAccessibleOutcome",
     "VideoScanModel.saveNetworkWalkCheckpoint",
-    "VideoScanModel.runProbeChild",
-    "VideoScanModel.ProbeDrainContext",
-    "VideoScanModel.ProbeDrainContext.gatedLog",
-    "VideoScanModel.ProbeDrainState",
-    "VideoScanModel.handleProbeOutcome",
     "VideoScanModel.resetAbortStreakIfVolumeRecovered",
-    "VideoScanModel.recordGatedOutcome",
-    "VideoScanModel.cancelledProbeOutcome",
     "VideoScanModel.prefetchIfNeeded",
     "VideoScanModel.prefetchHeader"
    ],
    "widened_for_split": [
-    "VideoScanModel.ProbeDrainContext.abortAfter",
-    "VideoScanModel.ProbeDrainState.consecutiveNotAccessible",
     "VideoScanModel.runResumedProbeGroup",
     "VideoScanModel.probeFileWithTimeoutOutcome"
    ]
@@ -7393,8 +7391,8 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/MediaOps/CheckMedia/CheckMediaRules+SoundPresence.swift": {
-   "lines": 131,
-   "decls": 9,
+   "lines": 140,
+   "decls": 10,
    "could_be_private": [],
    "widened_for_split": []
   },
@@ -7428,11 +7426,9 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/MediaOps/CheckMedia/DiagnosticBanner.swift": {
-   "lines": 168,
-   "decls": 21,
+   "lines": 191,
+   "decls": 22,
    "could_be_private": [
-    "DiagnosticBanner.noSoundID",
-    "DiagnosticBanner.noSoundUnknownStep",
     "DiagnosticBanner.pairedSoundHeadline",
     "DiagnosticBanner.pairedSoundSymbol",
     "DiagnosticBanner.noSoundStep",
@@ -7458,7 +7454,7 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/MediaOps/CheckMedia/MediaInfoSheet.swift": {
-   "lines": 484,
+   "lines": 512,
    "decls": 18,
    "could_be_private": [],
    "widened_for_split": []
@@ -8054,7 +8050,7 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/MediaOps/FullHashBackfillJob.swift": {
-   "lines": 537,
+   "lines": 559,
    "decls": 23,
    "could_be_private": [],
    "widened_for_split": []
@@ -8163,8 +8159,8 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/MediaOps/MediaFileOperations.swift": {
-   "lines": 1793,
-   "decls": 118,
+   "lines": 1808,
+   "decls": 119,
    "could_be_private": [
     "MediaFileOperationsCenter.removeJobs",
     "MediaFileOperationsCenter.startAnalyzeOne"
@@ -8178,7 +8174,7 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/MediaOps/MediaFileOperationsWindow.swift": {
-   "lines": 1180,
+   "lines": 1181,
    "decls": 31,
    "could_be_private": [
     "DeleteDuplicatesResumeBanner.onPutBack",
@@ -8445,8 +8441,8 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/MediaOps/Repair/MediaRepairAddSound.swift": {
-   "lines": 141,
-   "decls": 11,
+   "lines": 172,
+   "decls": 13,
    "could_be_private": [],
    "widened_for_split": []
   },
@@ -8510,12 +8506,10 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/MediaOps/Repair/MediaRepairPlan.swift": {
-   "lines": 255,
-   "decls": 19,
+   "lines": 283,
+   "decls": 20,
    "could_be_private": [
-    "MediaRepairFix.needsSoundPass",
-    "MediaRepairSoundFacts.canBalance",
-    "MediaRepairSoundFacts.canRebuild"
+    "MediaRepairFix.needsSoundPass"
    ],
    "widened_for_split": []
   },
@@ -8551,7 +8545,7 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/MediaOps/Repair/MediaRepairSheet.swift": {
-   "lines": 578,
+   "lines": 590,
    "decls": 15,
    "could_be_private": [
     "MediaRepairSheet.PictureLoad"
@@ -8839,14 +8833,13 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/MediaOps/VideoScanModel+Combine.swift": {
-   "lines": 886,
+   "lines": 903,
    "decls": 27,
    "could_be_private": [
     "VideoScanModel.mountCombineRAMDisk",
     "VideoScanModel.bufferCombineSource",
     "VideoScanModel.CombineOutputIndex",
     "VideoScanModel.sweepStaleCombinePartials",
-    "VideoScanModel.updateJobPhase",
     "VideoScanModel.buildCombinedRecord",
     "VideoScanModel.waitForJobPause",
     "VideoScanModel.logCombineSummary",
@@ -10461,7 +10454,7 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/Steward/StewardCaseBuilder.swift": {
-   "lines": 885,
+   "lines": 895,
    "decls": 61,
    "could_be_private": [
     "StewardCaseBuilder.minJunkCluster",
@@ -10543,8 +10536,8 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/Volumes/DiscoveryAudit.swift": {
-   "lines": 313,
-   "decls": 56,
+   "lines": 346,
+   "decls": 62,
    "could_be_private": [
     "DiscoveryAudit.nonRegularEntryPaths"
    ],
@@ -10757,8 +10750,8 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/Volumes/ScanTileTally.swift": {
-   "lines": 57,
-   "decls": 8,
+   "lines": 76,
+   "decls": 9,
    "could_be_private": [],
    "widened_for_split": []
   },
@@ -10826,11 +10819,9 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/Volumes/VideoScanModel+ScanExecution.swift": {
-   "lines": 772,
+   "lines": 801,
    "decls": 7,
-   "could_be_private": [
-    "VideoScanModel.probeFailureLine"
-   ],
+   "could_be_private": [],
    "widened_for_split": [
     "VideoScanModel.processTargetProbeResult",
     "VideoScanModel.runScanForTarget"
@@ -11017,8 +11008,8 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/Volumes/VolumeDetailPane.swift": {
-   "lines": 410,
-   "decls": 12,
+   "lines": 431,
+   "decls": 13,
    "could_be_private": [],
    "widened_for_split": []
   },
@@ -11099,8 +11090,8 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScanCore/Sources/VideoScanCore/AVSync/AVSyncAnalyzer.swift": {
-   "lines": 473,
-   "decls": 25,
+   "lines": 530,
+   "decls": 28,
    "could_be_private": [
     "AVSyncAnalyzer.motionSmoothRadius",
     "AVSyncAnalyzer.motionHighPassRadius",
@@ -11112,6 +11103,9 @@
     "AVSyncAnalyzer.Prepared.processedSoundActivity",
     "AVSyncAnalyzer.Prepared.init",
     "AVSyncAnalyzer.Lags",
+    "AVSyncAnalyzer.quotedDrift",
+    "AVSyncAnalyzer.allowedBeyondBand",
+    "AVSyncAnalyzer.setAsideBeyondBand",
     "AVSyncAnalyzer.localEvent",
     "AVSyncAnalyzer.localRun",
     "AVSyncAnalyzer.markOutliers",
@@ -11129,13 +11123,15 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScanCore/Sources/VideoScanCore/AVSync/AVSyncPolicy.swift": {
-   "lines": 127,
-   "decls": 0,
-   "could_be_private": [],
+   "lines": 231,
+   "decls": 1,
+   "could_be_private": [
+    "AVSyncPolicy.unusable"
+   ],
    "widened_for_split": []
   },
   "VideoScan/VideoScanCore/Sources/VideoScanCore/AVSync/AVSyncReport.swift": {
-   "lines": 286,
+   "lines": 294,
    "decls": 6,
    "could_be_private": [],
    "widened_for_split": []
@@ -11445,6 +11441,16 @@
    "lines": 137,
    "decls": 1,
    "could_be_private": [],
+   "widened_for_split": []
+  },
+  "VideoScan/VideoScanCore/Sources/VideoScanCore/Background/XPCConnectionLog.swift": {
+   "lines": 144,
+   "decls": 5,
+   "could_be_private": [
+    "XPCConnectionLog.Connection.init",
+    "XPCConnectionLog.Connection.markServed",
+    "XPCConnectionLog.Connection.endsUnserved"
+   ],
    "widened_for_split": []
   },
   "VideoScan/VideoScanCore/Sources/VideoScanCore/BackupAttestation.swift": {
@@ -11807,7 +11813,6 @@
     "EventLabeler.weakWords",
     "EventLabeler.wordLengths",
     "EventLabeler.firstLetters",
-    "EventLabeler.folderWords",
     "EventLabeler.stemWords",
     "EventLabeler.lexiconWord",
     "EventLabeler.withBytes",
@@ -12933,9 +12938,10 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScanCore/Sources/VideoScanCore/PersonFactOverlay.swift": {
-   "lines": 547,
-   "decls": 14,
+   "lines": 568,
+   "decls": 15,
    "could_be_private": [
+    "PersonFactOverlay.supersededEntries",
     "GedcomFamilyGraph.FactOverlayEdit.setMarriageDate",
     "GedcomFamilyGraph.TreeIndex.replacingLifeYears",
     "PersonFactOverlayStore.isNoSuchFile"
@@ -13115,8 +13121,8 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScanCore/Sources/VideoScanCore/ProcessRunner.swift": {
-   "lines": 1012,
-   "decls": 4,
+   "lines": 1052,
+   "decls": 9,
    "could_be_private": [
     "ProcessControl.lastResumedAt"
    ],
@@ -13345,9 +13351,10 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundPresencePolicy.swift": {
-   "lines": 273,
-   "decls": 1,
+   "lines": 433,
+   "decls": 2,
    "could_be_private": [
+    "SoundPresencePolicy.staleNoTrackVerdict",
     "SoundPresencePolicy.relaxedSilentTrackVerdict"
    ],
    "widened_for_split": []
@@ -13719,16 +13726,13 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScanCore/Sources/VideoScanCore/Store/GRDBCatalogRepository.swift": {
-   "lines": 1923,
-   "decls": 52,
+   "lines": 1963,
+   "decls": 57,
    "could_be_private": [
     "GRDBCatalogRepository.unverifiedWords",
     "GRDBCatalogRepository.leftAsFoundWords",
     "GRDBCatalogRepository.changedDuringOpenWords",
     "GRDBCatalogRepository.hotJournal",
-    "GRDBCatalogRepository.OpenVerdict",
-    "GRDBCatalogRepository.OpenVerdict.init",
-    "GRDBCatalogRepository.OpenVerdict.setCloseProtection",
     "GRDBCatalogRepository.walSidecarRefusal",
     "WriteGate.State.readOnlyReason",
     "WriteGate.State.crashBeforeCommit",
@@ -13984,7 +13988,7 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScanCore/Sources/VideoScanCore/VideoRecord+ProbeOutcome.swift": {
-   "lines": 173,
+   "lines": 181,
    "decls": 0,
    "could_be_private": [],
    "widened_for_split": []
