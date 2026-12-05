@@ -3710,6 +3710,30 @@
     {
       "blocked_reason": "package adapter needs separate component build/count extraction and confinement audit",
       "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/PersonFactOverlayKeyLookupTests.swift",
+      "stage": "unit",
+      "suites": [
+        "PersonFactOverlayKeyLookupTests",
+        "PersonFactOverlaySupersedeByKeyTests",
+        "PersonFactOverlayCodex429Tests"
+      ],
+      "tests": [
+        "aCorrectionNewerThanThePullSurvivesWholeWhateverOtherEntriesNameIt",
+        "aFreshEntryIsNotRetiredBecauseAnotherEntryNamesItsID",
+        "aRetiredEntryKeepsEveryFactValueForValueInTheFile",
+        "aRetiredEntrysUndoHistoryIsStillInTheFile",
+        "aStaleMisfiledEntryIsNotAppliedWritableOrNot",
+        "aSupersededEntryIsLoggedWithItsFieldsAndRetired",
+        "aSupersededEntryWhoseFieldWasMistypedIsNotApplied",
+        "anEntryFiledUnderAnotherKeyDoesNotCrashTheSupersedeLog",
+        "applyUsesTheEntryFiledUnderEachKeyInKeyOrder",
+        "eachKeyAppliesItsOwnFactAndANilValueIsAClear",
+        "twoMisfiledOldEntriesAreEachRetiredUnderTheirOwnKey"
+      ]
+    },
+    {
+      "blocked_reason": "package adapter needs separate component build/count extraction and confinement audit",
+      "kind": "package",
       "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/PersonFactRefreshTests.swift",
       "stage": "unit",
       "suites": [
@@ -4996,8 +5020,11 @@
         "aBrieflyLockedCatalogIsWaitedFor",
         "aForeignKeyViolationAfterTheChecksIsRefused",
         "aMalformedSchemaCrashImageIsRefusedWithItsFramesInTheirWAL",
+        "aPublishedSessionsWriterHasItsCloseProtectionLifted",
         "aRefusedOpenLeavesCommittedFramesInTheirWAL",
-        "foreignSidecarsSurviveARefusal"
+        "aSessionPublishedReadOnlyOnAReadWritePoolIsLiftedToo",
+        "foreignSidecarsSurviveARefusal",
+        "theCloseProtectionSwitchIsReadBackFromTheEngine"
       ]
     },
     {
@@ -22849,6 +22876,27 @@
         "readyReportedBeforeTheWaitIsReturned",
         "theFirstOutcomeWins",
         "theTimeoutErrorNamesThePortTheWaitAndTheLastState"
+      ]
+    },
+    {
+      "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/HallieWebStreamTests.swift",
+      "stage": "hallie",
+      "suites": [
+        "HallieWebStreamLoopbackTests",
+        "HallieFileStreamTests"
+      ],
+      "tests": [
+        "aCloseDuringAReadWaitsForItThenDropsItsBytes",
+        "aConnectionClosedMidFileReadsNoMoreAndClosesTheFileOnce",
+        "aFailedSendReadsNoMoreAndClosesTheFileOnce",
+        "aFileThatWillNotOpenLeavesALineInTheServersLog",
+        "aMultiChunkFileArrivesByteForByte",
+        "aRangeIsReadAndSentChunkByChunkInOrder",
+        "aSourceThatOverDeliversCannotOverrunTheRange",
+        "aStuckReadOfOneResponseDoesNotDelayASecondRequest",
+        "everyOtherEndingFinishesOnceAndClosesWhatItOpened",
+        "theNextChunkIsNotReadUntilTheConnectionTookTheLast"
       ]
     },
     {
@@ -42137,6 +42185,10 @@
           "reason": "package adapter needs separate component build/count extraction and confinement audit"
         },
         {
+          "name": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/PersonFactOverlayKeyLookupTests.swift",
+          "reason": "package adapter needs separate component build/count extraction and confinement audit"
+        },
+        {
           "name": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/PersonFactRefreshTests.swift",
           "reason": "package adapter needs separate component build/count extraction and confinement audit"
         },
@@ -46005,7 +46057,7 @@
       ],
       "expected_floor": 1300,
       "name": "regression",
-      "package_expected_floor": 449,
+      "package_expected_floor": 452,
       "package_selectors": [
         "VideoScanCoreTests.GRDBCatalogRepositoryTests",
         "VideoScanCoreTests.GRDBCatalogRepositoryLedgerTests",
@@ -46916,7 +46968,7 @@
           "reason": "python adapter needs separate component build/count extraction and confinement audit"
         }
       ],
-      "expected_floor": 1116,
+      "expected_floor": 1126,
       "modes": [
         {
           "name": "strict",
@@ -47089,6 +47141,8 @@
         "VideoScanTests/HallieVitalsRouteWiringTests",
         "VideoScanTests/HallieWebPageTests",
         "VideoScanTests/HallieWebServerStartupTests",
+        "VideoScanTests/HallieWebStreamLoopbackTests",
+        "VideoScanTests/HallieFileStreamTests",
         "VideoScanTests/HallieWhichOneReplyDiscriminatorTests"
       ]
     },
