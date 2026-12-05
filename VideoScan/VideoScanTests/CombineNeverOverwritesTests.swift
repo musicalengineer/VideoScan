@@ -129,7 +129,7 @@ struct CombineNeverOverwritesTests {
     /// Register a dashboard job so processCombinePair reads the expected
     /// duration (verify compares against it) and the technique.
     static func addJob(_ model: VideoScanModel, pair: Pair, outputFolder: URL,
-                       expectedDuration: Double) -> Int {
+                       expectedDuration: Double) -> UUID {
         let idx = model.dashboard.combineJobs.count
         let base = URL(fileURLWithPath: pair.video.fullPath).deletingPathExtension().lastPathComponent
         model.dashboard.combineTotal += 1
@@ -144,7 +144,8 @@ struct CombineNeverOverwritesTests {
             videoOnline: true, audioOnline: true,
             technique: .streamCopy
         ))
-        return idx
+        // The row's id: a pair reports to its row by id, never by position.
+        return model.dashboard.combineJobs[idx].id
     }
 
     static func run(_ model: VideoScanModel, _ pair: Pair, into out: URL,
@@ -156,7 +157,7 @@ struct CombineNeverOverwritesTests {
         return await model.processCombinePair(
             video: pair.video, audio: pair.audio, outputFolder: out,
             tempBase: FileManager.default.temporaryDirectory, hasRAMDisk: false,
-            jobIndex: job,
+            jobID: job,
             priorOutputPath: pair.video.pairGroupID.flatMap { index.byGroup[$0] },
             existingOutputOwners: index.ownerByPath
         )
@@ -263,9 +264,9 @@ struct CombineNeverOverwritesTests {
         let jobB = Self.addJob(model, pair: pairB, outputFolder: out, expectedDuration: 4)
         let tmp = FileManager.default.temporaryDirectory
         async let okA = model.processCombinePair(video: pairA.video, audio: pairA.audio, outputFolder: out,
-                                                 tempBase: tmp, hasRAMDisk: false, jobIndex: jobA)
+                                                 tempBase: tmp, hasRAMDisk: false, jobID: jobA)
         async let okB = model.processCombinePair(video: pairB.video, audio: pairB.audio, outputFolder: out,
-                                                 tempBase: tmp, hasRAMDisk: false, jobIndex: jobB)
+                                                 tempBase: tmp, hasRAMDisk: false, jobID: jobB)
         let results = await [okA, okB]
         #expect(results == [true, true])
 
@@ -407,7 +408,7 @@ struct CombineNeverOverwritesTests {
         let ok = await model.processCombinePair(
             video: pair.video, audio: pair.audio, outputFolder: out,
             tempBase: FileManager.default.temporaryDirectory, hasRAMDisk: false,
-            jobIndex: job, priorOutputPath: priorPath)
+            jobID: job, priorOutputPath: priorPath)
         #expect(ok)
         #expect(model.dashboard.combineSkipped == 1)
         #expect(Self.names(in: out) == ["test_clip_combined.mov"])
@@ -430,7 +431,7 @@ struct CombineNeverOverwritesTests {
         if legacyRecord { model.records.last?.combinedFromPairID = nil }
         let prior = VideoScanModel.priorCombinedOutputs(records: model.records, outputFolder: out)
         let job = Self.addJob(model, pair: pair, outputFolder: out, expectedDuration: 2)
-        _ = await model.processCombinePair(video: pair.video, audio: pair.audio, outputFolder: out, tempBase: FileManager.default.temporaryDirectory, hasRAMDisk: false, jobIndex: job, priorOutputPath: pair.video.pairGroupID.flatMap { prior[$0] })
+        _ = await model.processCombinePair(video: pair.video, audio: pair.audio, outputFolder: out, tempBase: FileManager.default.temporaryDirectory, hasRAMDisk: false, jobID: job, priorOutputPath: pair.video.pairGroupID.flatMap { prior[$0] })
         #expect(Self.names(in: out) == ["test_clip_combined.mov"], "re-run duplicated: \(Self.names(in: out))")
     }
 

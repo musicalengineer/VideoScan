@@ -24555,6 +24555,7 @@
       ],
       "tests": [
         "aPausedJobIsNotACatalogWriter",
+        "aReportForAClearedCombineRowIsDroppedNotRepointed",
         "activeStates",
         "adaptiveButtonFlagsFlipAcrossPauseAll",
         "allPinsEveryKindInDeclarationOrder",
@@ -24569,6 +24570,8 @@
         "cancellingJobTicksLive",
         "capDoesNotEvictActiveJobs",
         "cleanupJobStampsFinishedAtOnFailure",
+        "clearFinishedAfterStopDoesNotRepointThePairStillInFlight",
+        "clearFinishedCombineJobsReportsHowManyWereFailed",
         "clearFinishedDropsEveryTerminalCombineRowAndTheFinishedJobsTogether",
         "clearFinishedHandlesAHundredThousandCombineRows",
         "clearFinishedIsNoOpWhenAllActive",

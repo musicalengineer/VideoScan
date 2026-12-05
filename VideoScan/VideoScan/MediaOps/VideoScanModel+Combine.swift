@@ -189,13 +189,13 @@ extension VideoScanModel {
         outputFolder: URL,
         tempBase: URL,
         hasRAMDisk: Bool,
-        jobIndex: Int,
+        jobID: UUID,
         priorOutputPath: String? = nil,
         existingOutputOwners: [String: UUID] = [:]
     ) async -> Bool {
         if Task.isCancelled { return false }
         await combinePauseGate.waitIfPaused()
-        await waitForJobPause(jobIndex)
+        await waitForJobPause(jobID)
         if Task.isCancelled { return false }
 
         let videoPath = video.fullPath
@@ -211,7 +211,7 @@ extension VideoScanModel {
             await MainActor.run {
                 self.dashboard.combineCompleted += 1
                 self.dashboard.combineFailed += 1
-                self.updateJobPhase(jobIndex, .failed)
+                self.updateJobPhase(jobID, .failed)
                 self.log("  [\(self.dashboard.combineCompleted)/\(self.dashboard.combineTotal)] \(outName) — media offline, skipping")
             }
             return false
@@ -233,17 +233,17 @@ extension VideoScanModel {
             await MainActor.run {
                 self.dashboard.combineCompleted += 1
                 self.dashboard.combineSkipped += 1
-                self.updateJobPhase(jobIndex, .skipped)
+                self.updateJobPhase(jobID, .skipped)
                 self.log("  [\(self.dashboard.combineCompleted)/\(self.dashboard.combineTotal)] \(message)")
             }
             return true
         }
 
-        let technique = await resolveCombineTechnique(video: video, audio: audio, jobIndex: jobIndex)
+        let technique = await resolveCombineTechnique(video: video, audio: audio, jobID: jobID)
 
         await MainActor.run {
             self.dashboard.combineCurrentFile = outName
-            self.updateJobPhase(jobIndex, .buffering)
+            self.updateJobPhase(jobID, .buffering)
             self.log("  [\(self.dashboard.combineCompleted + 1)/\(self.dashboard.combineTotal)] \(outName) (\(technique.rawValue))")
             self.log("    Video: \(videoPath)")
             self.log("    Audio: \(audioPath)")
@@ -261,14 +261,14 @@ extension VideoScanModel {
                 self.log("    ERROR buffering: \(error.localizedDescription)")
                 self.dashboard.combineCompleted += 1
                 self.dashboard.combineFailed += 1
-                self.updateJobPhase(jobIndex, .failed)
+                self.updateJobPhase(jobID, .failed)
             }
             return false
         }
 
         return await runMuxAndVerify(
             staged: staged, outURL: outURL, outName: outName,
-            technique: technique, video: video, audio: audio, jobIndex: jobIndex
+            technique: technique, video: video, audio: audio, jobID: jobID
         )
     }
 
@@ -277,30 +277,30 @@ extension VideoScanModel {
         outURL: URL, outName: String,
         technique: CombineJobStatus.CombineTechnique,
         video: VideoRecordSnapshot, audio: VideoRecordSnapshot,
-        jobIndex: Int
+        jobID: UUID
     ) async -> Bool {
-        await MainActor.run { self.updateJobPhase(jobIndex, .muxing) }
+        await MainActor.run { self.updateJobPhase(jobID, .muxing) }
 
         let duration = await MainActor.run {
-            guard jobIndex < self.dashboard.combineJobs.count else { return 0.0 }
-            return self.dashboard.combineJobs[jobIndex].totalDurationSeconds
+            self.dashboard.combineJob(jobID)?.totalDurationSeconds ?? 0.0
         }
 
         let logFn: @Sendable (String) -> Void = { [weak self] msg in
             DispatchQueue.main.async { self?.log(msg) }
         }
-        let jobIdx = jobIndex
+        // A progress tick for a row that has left the list is dropped
+        // silently (the phase reports say so once; a tick would say it
+        // twice a second).
         let progressFn: @Sendable (Double) -> Void = { [weak self] frac in
             DispatchQueue.main.async {
-                guard let self, jobIdx < self.dashboard.combineJobs.count else { return }
-                self.dashboard.combineJobs[jobIdx].progressFraction = frac
+                self?.dashboard.updateCombineJob(jobID) { $0.progressFraction = frac }
             }
         }
 
         // ffmpeg never writes the final name: it writes a partial reserved
         // (O_EXCL) beside it, and only a verified partial is published.
         guard let partialURL = await reserveCombinePartial(
-            for: outURL, outName: outName, tempDir: staged.tempDir, jobIndex: jobIndex
+            for: outURL, outName: outName, tempDir: staged.tempDir, jobID: jobID
         ) else { return false }
 
         CombineTestSeams.beforeMux?(outURL, partialURL)
@@ -318,12 +318,12 @@ extension VideoScanModel {
         removeCombineTempDir(staged.tempDir)
         if !result.success || Task.isCancelled {
             removeCombinePartial(partialURL)
-            await failCombineJob(jobIndex, muxFailureLine(result, outName: outName))
+            await failCombineJob(jobID, muxFailureLine(result, outName: outName))
             return false
         }
 
         await MainActor.run {
-            self.updateJobPhase(jobIndex, .verifying)
+            self.updateJobPhase(jobID, .verifying)
             self.log("    Verifying output…")
         }
         let verified = await CombineVerifier.verifyCombineOutput(
@@ -332,14 +332,14 @@ extension VideoScanModel {
         )
         if !verified.ok || Task.isCancelled {
             removeCombinePartial(partialURL)
-            await failCombineJob(jobIndex, verified.ok
+            await failCombineJob(jobID, verified.ok
                                  ? "    ✗ STOPPED: \(outName) — not published"
                                  : "    ✗ VERIFY FAILED: \(outName) — \(verified.reason)")
             return false
         }
 
         guard let publishedURL = await publishCombineOutput(
-            partial: partialURL, as: outURL, outName: outName, jobIndex: jobIndex
+            partial: partialURL, as: outURL, outName: outName, jobID: jobID
         ) else { return false }
 
         // Build the Sendable spec off-actor; construct + stamp the
@@ -350,17 +350,15 @@ extension VideoScanModel {
         await MainActor.run {
             self.dashboard.combineCompleted += 1
             self.dashboard.combineSucceeded += 1
-            self.updateJobPhase(jobIndex, .done)
-            if jobIndex < self.dashboard.combineJobs.count {
-                self.dashboard.combineJobs[jobIndex].progressFraction = 1.0
+            self.updateJobPhase(jobID, .done)
+            self.dashboard.updateCombineJob(jobID) { job in
+                job.progressFraction = 1.0
                 // The name actually published (may be "… 2.mov").
-                self.dashboard.combineJobs[jobIndex].outputFilename = publishedURL.lastPathComponent
-                self.dashboard.combineJobs[jobIndex].outputPath = publishedURL.path
-                if let warning = verified.warning {
-                    self.dashboard.combineJobs[jobIndex].warningMessage = warning
-                    self.log("    ⚠ \(warning)")
-                }
+                job.outputFilename = publishedURL.lastPathComponent
+                job.outputPath = publishedURL.path
+                if let warning = verified.warning { job.warningMessage = warning }
             }
+            if let warning = verified.warning { self.log("    ⚠ \(warning)") }
             self.log("    ✓ Verified: \(publishedURL.path) (\(verified.summary))")
             if let spec = combinedSpec {
                 let rec = VideoRecord()
@@ -389,12 +387,12 @@ extension VideoScanModel {
     /// Reserve this run's partial beside `outURL` (O_EXCL). On failure the
     /// staging dir is removed and the job counted failed; returns nil.
     private func reserveCombinePartial(for outURL: URL, outName: String,
-                                       tempDir: URL?, jobIndex: Int) async -> URL? {
+                                       tempDir: URL?, jobID: UUID) async -> URL? {
         do {
             return try CombineOutputPublish.reservePartial(for: outURL)
         } catch {
             removeCombineTempDir(tempDir)
-            await failCombineJob(jobIndex, "    ✗ FAILED: \(outName) — \(error.localizedDescription)")
+            await failCombineJob(jobID, "    ✗ FAILED: \(outName) — \(error.localizedDescription)")
             return nil
         }
     }
@@ -404,7 +402,7 @@ extension VideoScanModel {
     /// the URL actually published, or nil after counting the job failed
     /// (the partial is removed; nothing else is touched).
     private func publishCombineOutput(partial: URL, as outURL: URL,
-                                      outName: String, jobIndex: Int) async -> URL? {
+                                      outName: String, jobID: UUID) async -> URL? {
         let outcome: CombineOutputPublish.Outcome
         do {
             outcome = try CombineOutputPublish.publish(partial: partial.path, as: outURL)
@@ -413,7 +411,7 @@ extension VideoScanModel {
             // be hours of work. Keep it and say exactly where it is.
             let kept = CombineOutputPublish.keepUnpublished(partial)
             appLog.write("combine: \(outName) finished but not published (\(error.localizedDescription)) — output kept at \(kept.path)")
-            await failCombineJob(jobIndex, "    ✗ \(outName) — finished but not published: \(error.localizedDescription) — output kept at \(kept.path)")
+            await failCombineJob(jobID, "    ✗ \(outName) — finished but not published: \(error.localizedDescription) — output kept at \(kept.path)")
             return nil
         }
         if case .publishedBeside(let beside, let kept, let reason) = outcome {
@@ -442,11 +440,11 @@ extension VideoScanModel {
     }
 
     /// Count a pair as failed and say why (one line in the dashboard log).
-    private func failCombineJob(_ jobIndex: Int, _ message: String) async {
+    private func failCombineJob(_ jobID: UUID, _ message: String) async {
         await MainActor.run {
             self.dashboard.combineCompleted += 1
             self.dashboard.combineFailed += 1
-            self.updateJobPhase(jobIndex, .failed)
+            self.updateJobPhase(jobID, .failed)
             self.log(message)
         }
     }
@@ -472,22 +470,29 @@ extension VideoScanModel {
         }
     }
 
+    /// A pair reports its phase to ITS row, found by the row's id (never
+    /// by array position — see DashboardState, "A Combine row, by id"). A
+    /// report for a row that is no longer in the list (cleared, or replaced
+    /// by a new batch) is dropped and logged; it never lands on another row.
     @MainActor
-    func updateJobPhase(_ index: Int, _ phase: CombineJobStatus.CombinePhase) {
-        guard index < dashboard.combineJobs.count else { return }
-        if phase == .buffering || phase == .muxing {
-            dashboard.combineJobs[index].startTime = dashboard.combineJobs[index].startTime ?? Date()
+    func updateJobPhase(_ id: UUID, _ phase: CombineJobStatus.CombinePhase) {
+        let found = dashboard.updateCombineJob(id) { job in
+            if phase == .buffering || phase == .muxing {
+                job.startTime = job.startTime ?? Date()
+            }
+            if phase.isTerminal {
+                job.endTime = Date()
+            }
+            job.phase = phase
         }
-        if phase == .done || phase == .failed || phase == .skipped {
-            dashboard.combineJobs[index].endTime = Date()
+        if !found {
+            log("  combine: a pair reported \"\(phase.rawValue)\" for a row no longer in the list — report dropped")
         }
-        dashboard.combineJobs[index].phase = phase
     }
 
-    private func resolveCombineTechnique(video: VideoRecordSnapshot, audio: VideoRecordSnapshot, jobIndex: Int) async -> CombineJobStatus.CombineTechnique {
+    private func resolveCombineTechnique(video: VideoRecordSnapshot, audio: VideoRecordSnapshot, jobID: UUID) async -> CombineJobStatus.CombineTechnique {
         var technique = await MainActor.run {
-            guard jobIndex < self.dashboard.combineJobs.count else { return CombineJobStatus.CombineTechnique.streamCopy }
-            return self.dashboard.combineJobs[jobIndex].technique
+            self.dashboard.combineJob(jobID)?.technique ?? CombineJobStatus.CombineTechnique.streamCopy
         }
 
         if technique == .streamCopy {
@@ -498,9 +503,9 @@ extension VideoScanModel {
             if !check.streamCopySafe {
                 technique = .reencodeProRes
                 await MainActor.run {
-                    if jobIndex < self.dashboard.combineJobs.count {
-                        self.dashboard.combineJobs[jobIndex].technique = technique
-                        self.dashboard.combineJobs[jobIndex].warningMessage = check.warning
+                    self.dashboard.updateCombineJob(jobID) { job in
+                        job.technique = technique
+                        job.warningMessage = check.warning
                     }
                     self.log("    ⚠ \(check.warning ?? "Codec incompatible") — auto-switching to ProRes re-encode")
                 }
@@ -510,9 +515,8 @@ extension VideoScanModel {
     }
 
     @MainActor
-    func toggleJobPause(_ index: Int) {
-        guard index < dashboard.combineJobs.count else { return }
-        dashboard.combineJobs[index].isPaused.toggle()
+    func toggleJobPause(_ id: UUID) {
+        dashboard.updateCombineJob(id) { $0.isPaused.toggle() }
     }
 
     /// Build the Sendable spec for a successfully combined output file.
@@ -593,9 +597,9 @@ extension VideoScanModel {
         return spec
     }
 
-    func waitForJobPause(_ index: Int) async {
+    func waitForJobPause(_ id: UUID) async {
         while await MainActor.run(body: {
-            index < dashboard.combineJobs.count && dashboard.combineJobs[index].isPaused
+            dashboard.combineJob(id)?.isPaused == true
         }) {
             try? await Task.sleep(nanoseconds: 200_000_000)
             if Task.isCancelled { return }
@@ -708,6 +712,10 @@ extension VideoScanModel {
             ))
         }
 
+        // Each task carries its row's id (the rows just appended, in pair
+        // order) — never a position, which a removal would shift.
+        let jobIDs = dashboard.combineJobs.suffix(filteredPairs.count).map(\.id)
+
         log("""
 
         ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -733,7 +741,7 @@ extension VideoScanModel {
             await withTaskGroup(of: Bool.self) { group in
                 for (i, (video, audio)) in snapshotPairs.enumerated() {
                     if Task.isCancelled { break }
-                    let jobIndex = jobOffset + i
+                    let jobID = jobIDs[i]
                     let priorOutputPath = video.pairGroupID.flatMap { outputIndex.byGroup[$0] }
                     group.addTask { [self] in
                         do {
@@ -742,7 +750,7 @@ extension VideoScanModel {
                                     video: video, audio: audio,
                                     outputFolder: outputFolder,
                                     tempBase: tempBase, hasRAMDisk: hasRAMDisk,
-                                    jobIndex: jobIndex,
+                                    jobID: jobID,
                                     priorOutputPath: priorOutputPath,
                                     existingOutputOwners: outputIndex.ownerByPath
                                 )

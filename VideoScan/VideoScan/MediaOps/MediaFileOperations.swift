@@ -1198,8 +1198,7 @@ final class MediaFileOperationsCenter: ObservableObject {
     /// `DashboardState.clearFinishedCombineJobs`.
     func clearFinished(combine dashboard: DashboardState, isCombining: Bool) {
         clearFinished()
-        let combined = dashboard.clearFinishedCombineJobs(isCombining: isCombining)
-        if combined > 0 { fileOpsLog.info("cleared \(combined) finished Combine row(s)") }
+        dashboard.clearFinishedCombineJobs(isCombining: isCombining)   // logs its own line (dashboard.log)
     }
 
     /// Remove specific jobs from the list regardless of state, releasing

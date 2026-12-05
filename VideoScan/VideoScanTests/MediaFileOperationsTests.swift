@@ -174,10 +174,9 @@ struct MediaFileOperationsCenterTests {
         #expect(center.jobs.map(\.id) == [running.id])
     }
 
-    /// A running Combine is untouched. The batch addresses its rows by
-    /// POSITION (`jobIndex`), so while it runs no row may leave the list —
-    /// its finished rows are cleared once the batch has ended — and the
-    /// button is not offered on their account, or it would do nothing.
+    /// A running Combine is untouched: the rows of a batch in progress stay
+    /// together until it ends, and the button is not offered on their
+    /// account, or it would do nothing.
     @Test func clearFinishedLeavesARunningCombineBatchAlone() {
         let center = MediaFileOperationsCenter()
         let dash = DashboardState()
@@ -201,6 +200,76 @@ struct MediaFileOperationsCenterTests {
         #expect(dash.combineJobs.map(\.id) == [stuck])
         #expect(!center.offersClearFinished(combine: dash, isCombining: false),
                 "nothing finished is left, so the button goes")
+    }
+
+    /// Review of GH #373 (2026-12-04): `!isCombining` is not "nothing
+    /// addresses these rows". Stop All sets the flag false at once while the
+    /// pair in flight still reports afterwards. Stop All, then Clear
+    /// Finished, then that report: it must land on ITS row.
+    @Test func clearFinishedAfterStopDoesNotRepointThePairStillInFlight() {
+        let model = VideoScanModel()
+        let center = MediaFileOperationsCenter()
+        model.dashboard.combineJobs = [combineRow(0, .done), combineRow(1, .verifying), combineRow(2, .queued)]
+        let inFlight = model.dashboard.combineJobs[1].id
+        let neverRan = model.dashboard.combineJobs[2].id
+        model.isCombining = true
+
+        model.stopCombine()                      // flag false now; pair 1 is still verifying
+        #expect(!model.isCombining)
+        if center.offersClearFinished(combine: model.dashboard, isCombining: model.isCombining) {
+            center.clearFinished(combine: model.dashboard, isCombining: model.isCombining)
+        }
+        // Pair 1's task now reports as failCombineJob does. Seen RED as the
+        // reviewer wrote it, `updateJobPhase(1, .failed)` by array position:
+        // the report missed its own row and marked the queued neighbour
+        // Failed. A task now holds its row's id, so that is what it reports by.
+        model.updateJobPhase(inFlight, .failed)
+
+        let rows = model.dashboard.combineJobs
+        #expect(rows.first { $0.id == inFlight }?.phase == .failed,
+                "the stopped pair's own row carries its outcome")
+        #expect(rows.first { $0.id == neverRan }?.phase == .queued,
+                "a pair that never ran is not marked Failed by its neighbour's report")
+    }
+
+    /// A report for a row that has LEFT the list is dropped: no row changes,
+    /// no row is added, and the id-keyed pause finds nothing to toggle.
+    @Test func aReportForAClearedCombineRowIsDroppedNotRepointed() {
+        let model = VideoScanModel()
+        model.dashboard.combineJobs = [combineRow(0, .done), combineRow(1, .queued)]
+        let cleared = model.dashboard.combineJobs[0].id
+        let kept = model.dashboard.combineJobs[1].id
+        model.dashboard.clearFinishedCombineJobs(isCombining: false)
+
+        model.updateJobPhase(cleared, .failed)
+        model.toggleJobPause(cleared)
+        #expect(model.dashboard.combineJobs.map(\.id) == [kept])
+        #expect(model.dashboard.combineJobs[0].phase == .queued)
+        #expect(!model.dashboard.combineJobs[0].isPaused)
+        #expect(!model.dashboard.updateCombineJob(cleared) { $0.progressFraction = 1 })
+
+        // The row still there is reached by its id whatever its position now.
+        model.toggleJobPause(kept)
+        model.updateJobPhase(kept, .muxing)
+        #expect(model.dashboard.combineJob(kept)?.isPaused == true)
+        #expect(model.dashboard.combineJob(kept)?.phase == .muxing)
+        #expect(model.dashboard.combineJob(kept)?.startTime != nil)
+    }
+
+    /// The clear says what it removed, Failed rows counted apart — the line
+    /// that goes through dashboard.log.
+    @Test func clearFinishedCombineJobsReportsHowManyWereFailed() {
+        let dash = DashboardState()
+        dash.combineJobs = [combineRow(0, .done), combineRow(1, .failed), combineRow(2, .skipped),
+                            combineRow(3, .failed), combineRow(4, .queued)]
+        let cleared = dash.clearFinishedCombineJobs(isCombining: false)
+        #expect(cleared == DashboardState.ClearedCombineJobs(removed: 4, failed: 2))
+        #expect(cleared.logLine == "Clear Finished: cleared 4 Combine rows (2 Failed)")
+        #expect(DashboardState.ClearedCombineJobs(removed: 1, failed: 0).logLine
+                == "Clear Finished: cleared 1 Combine row (0 Failed)")
+        // Nothing removed: no line (a click that did nothing is not an event).
+        #expect(dash.clearFinishedCombineJobs(isCombining: false).logLine == nil)
+        #expect(dash.clearFinishedCombineJobs(isCombining: true) == DashboardState.ClearedCombineJobs())
     }
 
     /// Negative: with no Combine rows the verb is exactly the old one.
