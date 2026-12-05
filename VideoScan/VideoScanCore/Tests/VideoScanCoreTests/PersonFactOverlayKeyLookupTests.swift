@@ -250,3 +250,125 @@ struct PersonFactOverlaySupersedeByKeyTests {
         #expect(effective.entries["wwww-111"] == nil, "the entry older than the pull was kept")
     }
 }
+
+// MARK: - Codex #429 on 054bcc0ca (2026-12-04): its two P1 inputs
+//
+// Same root cause as the reviewer's tests above (superseded by FIELD). The
+// first three were RED on 054bcc0ca. The last is a KNOWN ISSUE, older than
+// this branch: `RetiredEntry` has no slot for an entry's undo history, and
+// one ID slot where a misfiled entry has two (its key and its field), so a
+// retired entry is not recorded whole. Closing it changes overlay.json's
+// stored format, which is Rick's to approve.
+
+struct PersonFactOverlayCodex429Tests {
+
+    private func store(_ tag: String) throws -> PersonFactOverlayStore {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("person-overlay-codex429-\(tag)-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return PersonFactOverlayStore(directory: dir)
+    }
+
+    private func entry(_ field: String, at seconds: TimeInterval, _ facts: [String: String],
+                       history: [PersonFactOverlay.Snapshot] = []) -> PersonFactOverlay.Entry {
+        .init(familySearchID: field, displayName: "Person \(field)", appliedAt: Date(timeIntervalSince1970: seconds),
+              facts: facts.mapValues { .init(value: $0, before: nil) }, history: history)
+    }
+
+    /// P1-1: an entry NEWER than the pull is never retired, whatever another
+    /// entry's field says — after a save and a reload it equals its original
+    /// value, undo history included. The two older entries are retired
+    /// under their own keys.
+    @Test func aCorrectionNewerThanThePullSurvivesWholeWhateverOtherEntriesNameIt() throws {
+        let store = try store("fresh")
+        defer { try? FileManager.default.removeItem(at: store.directory) }
+        let earlier = PersonFactOverlay.Snapshot(appliedAt: Date(timeIntervalSince1970: 250),
+                                                 facts: ["birthDate": .init(value: "1930", before: "1882")])
+        let fresh = entry("MMMM-222", at: 300, ["birthDate": "1931"], history: [earlier])
+        var overlay = PersonFactOverlay()
+        overlay.entries["WWWW-111"] = entry("MMMM-222", at: 100, ["birthDate": "1900"])
+        overlay.entries["MMMM-222"] = fresh
+        overlay.entries["vvvv-777"] = entry("VVVV-777", at: 100, ["birthDate": "1920"])
+        try overlay.encoded().write(to: store.fileURL)
+
+        let effective = store.effective(newestPullAt: Date(timeIntervalSince1970: 200), canWrite: true,
+                                        now: Date(timeIntervalSince1970: 400))
+        let reloaded = store.load()
+        #expect(reloaded.entries == ["MMMM-222": fresh], "the correction newer than the pull changed on disk")
+        #expect(effective.entries == ["MMMM-222": fresh])
+        #expect(reloaded.retired.map(\.familySearchID) == ["WWWW-111", "vvvv-777"])
+    }
+
+    /// P1-1, two-entry variant: both older than the pull, each naming
+    /// another ID in its field. Each is retired under ITS OWN key with its
+    /// own name, date and facts; neither is recorded under the other's.
+    @Test func twoMisfiledOldEntriesAreEachRetiredUnderTheirOwnKey() throws {
+        let store = try store("two")
+        defer { try? FileManager.default.removeItem(at: store.directory) }
+        var overlay = PersonFactOverlay()
+        overlay.entries["WWWW-111"] = entry("MMMM-222", at: 100, ["birthDate": "1900"])
+        overlay.entries["MMMM-222"] = entry("VVVV-777", at: 100, ["birthDate": "1931"])
+        try overlay.encoded().write(to: store.fileURL)
+
+        _ = store.effective(newestPullAt: Date(timeIntervalSince1970: 200), canWrite: true,
+                            now: Date(timeIntervalSince1970: 400))
+        let reloaded = store.load()
+        #expect(reloaded.entries.isEmpty)
+        let reason = "superseded by a full pull dated 1970-01-01T00:03:20Z"
+        #expect(reloaded.retired == [
+            .init(familySearchID: "MMMM-222", displayName: "Person VVVV-777", appliedAt: Date(timeIntervalSince1970: 100),
+                  facts: ["birthDate": .init(value: "1931", before: nil)], retiredAt: Date(timeIntervalSince1970: 400),
+                  reason: reason + "; filed under MMMM-222, the entry named itself VVVV-777"),
+            .init(familySearchID: "WWWW-111", displayName: "Person MMMM-222", appliedAt: Date(timeIntervalSince1970: 100),
+                  facts: ["birthDate": .init(value: "1900", before: nil)], retiredAt: Date(timeIntervalSince1970: 400),
+                  reason: reason + "; filed under WWWW-111, the entry named itself MMMM-222"),
+        ])
+    }
+
+    /// P1-2: a stale entry filed under Walter's key (its field names Mae)
+    /// is not APPLIED — with a writable store, and with one that cannot
+    /// write, where the file is also left byte for byte as it was.
+    @Test func aStaleMisfiledEntryIsNotAppliedWritableOrNot() throws {
+        for canWrite in [true, false] {
+            let store = try store("stale-\(canWrite)")
+            defer { try? FileManager.default.removeItem(at: store.directory) }
+            var overlay = PersonFactOverlay()
+            overlay.entries["WWWW-111"] = entry("MMMM-222", at: 100, ["birthPlace": "Cork"])
+            try overlay.encoded().write(to: store.fileURL)
+            let before = try Data(contentsOf: store.fileURL)
+
+            let effective = store.effective(newestPullAt: Date(timeIntervalSince1970: 200), canWrite: canWrite,
+                                            now: Date(timeIntervalSince1970: 400))
+            let (graph, report) = OverlayCharacterizationFixtures.graph.applyingFactOverlay(effective)
+            #expect(graph.person(familySearchID: "WWWW-111")?.birthPlace == "Boston", "canWrite \(canWrite)")
+            #expect(report.fieldsChanged == 0, "canWrite \(canWrite)")
+            if !canWrite {
+                #expect(try Data(contentsOf: store.fileURL) == before, "a store that cannot write changed the file")
+            }
+        }
+    }
+
+    /// KNOWN ISSUE (older than this branch; needs a format change Rick
+    /// approves): a retired entry is not recorded WHOLE. Its facts, name
+    /// and apply date are kept; its undo history has nowhere to go and is
+    /// gone from the file after the save. When `RetiredEntry` can hold it,
+    /// this test starts passing and the `withKnownIssue` comes off.
+    @Test func aRetiredEntrysUndoHistoryIsStillInTheFile() throws {
+        let store = try store("history")
+        defer { try? FileManager.default.removeItem(at: store.directory) }
+        let earlier = PersonFactOverlay.Snapshot(appliedAt: Date(timeIntervalSince1970: 50),
+                                                 facts: ["birthPlace": .init(value: "ONLY-IN-HISTORY", before: "Boston")])
+        var overlay = PersonFactOverlay()
+        overlay.entries["WWWW-111"] = entry("WWWW-111", at: 100, ["birthPlace": "Cork"], history: [earlier])
+        try overlay.encoded().write(to: store.fileURL)
+        #expect(try String(contentsOf: store.fileURL, encoding: .utf8).contains("ONLY-IN-HISTORY"))
+
+        _ = store.effective(newestPullAt: Date(timeIntervalSince1970: 200), canWrite: true,
+                            now: Date(timeIntervalSince1970: 400))
+        let saved = try String(contentsOf: store.fileURL, encoding: .utf8)
+        #expect(saved.contains("Cork"), "the retired entry's fact is kept")
+        withKnownIssue("RetiredEntry has no slot for an entry's undo history (format change: Rick's)") {
+            #expect(saved.contains("ONLY-IN-HISTORY"))
+        }
+    }
+}

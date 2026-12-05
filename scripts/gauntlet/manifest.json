@@ -3714,16 +3714,21 @@
       "stage": "unit",
       "suites": [
         "PersonFactOverlayKeyLookupTests",
-        "PersonFactOverlaySupersedeByKeyTests"
+        "PersonFactOverlaySupersedeByKeyTests",
+        "PersonFactOverlayCodex429Tests"
       ],
       "tests": [
+        "aCorrectionNewerThanThePullSurvivesWholeWhateverOtherEntriesNameIt",
         "aFreshEntryIsNotRetiredBecauseAnotherEntryNamesItsID",
         "aRetiredEntryKeepsEveryFactValueForValueInTheFile",
+        "aRetiredEntrysUndoHistoryIsStillInTheFile",
+        "aStaleMisfiledEntryIsNotAppliedWritableOrNot",
         "aSupersededEntryIsLoggedWithItsFieldsAndRetired",
         "aSupersededEntryWhoseFieldWasMistypedIsNotApplied",
         "anEntryFiledUnderAnotherKeyDoesNotCrashTheSupersedeLog",
         "applyUsesTheEntryFiledUnderEachKeyInKeyOrder",
-        "eachKeyAppliesItsOwnFactAndANilValueIsAClear"
+        "eachKeyAppliesItsOwnFactAndANilValueIsAClear",
+        "twoMisfiledOldEntriesAreEachRetiredUnderTheirOwnKey"
       ]
     },
     {
