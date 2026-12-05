@@ -1078,9 +1078,8 @@ struct VerifyCatalogJobTests {
     func eventFactsFromTheDecisionSnapshot() {
         let live = EventRecord(name: "Christmas", categories: [])
         let gone = EventRecord(name: "Dup", categories: [])
-        // The merge first: the snapshot keys a membership by the effective
-        // event AT APPLY TIME (EventsDecisionSnapshot.apply), so a member
-        // recorded before its event was merged stays under the old key.
+        // The merge is written first here; since GH #329 the order no longer
+        // matters (the snapshot folds every merge before the memberships).
         let snapshot = EventsDecisionSnapshot(events: [live, gone], decisions: [
             .merged(from: gone.id, into: live.id),
             .member(eventID: live.id, range: ContentRange(contentKey: sha), verdict: .accepted),

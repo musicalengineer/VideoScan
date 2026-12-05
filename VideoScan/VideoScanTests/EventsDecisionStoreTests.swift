@@ -160,6 +160,116 @@ struct EventsDecisionStoreTests {
         #expect(gone.confirmed[0].members.map(\.filename).sorted() == ["(not in the catalog now)", "cake.mov"])
     }
 
+    // MARK: - GH #329: a membership recorded before its event was merged
+
+    private func keys(_ s: EventsDecisionSnapshot, _ id: UUID) -> [String] { s.members(of: id).map(\.contentKey).sorted() }
+
+    /// THE regression (red before the fix): members(of: survivor) missed the
+    /// merged-away folder's members. Through the store's own writers, then
+    /// saved and read back by a fresh store (the relaunch).
+    @Test("GH #329: a membership recorded BEFORE its event was merged belongs to the survivor — and still does after a save and a reload")
+    func membershipRecordedBeforeTheMergeBelongsToTheSurvivor() async throws {
+        let store = try await store("merge-before")
+        let gone = try #require(store.confirm(name: "Synthetic Dup", categories: [], members: [ContentRange(contentKey: "sha-x")]))
+        let live = try #require(store.confirm(name: "Synthetic Christmas", categories: [], members: [ContentRange(contentKey: "sha-y")]))
+        #expect(store.merge(gone.id, into: live.id))
+
+        func check(_ s: EventsDecisionStore, _ when: String) {
+            let snap = s.snapshot()
+            #expect(keys(snap, live.id) == ["sha-x", "sha-y"], "\(when): the survivor holds both")
+            #expect(keys(snap, gone.id) == ["sha-x", "sha-y"], "\(when): the merged-away id answers for the survivor")
+            #expect(snap.folders(containing: "sha-x") == [live.id], "\(when): 'In folders:' names the survivor")
+            #expect(snap.isSettled("sha-x"), "\(when): settled, out of the suggestion queue")
+            #expect(snap.liveEvents.map(\.id) == [live.id], "\(when)")
+            #expect(Set(snap.accepted.keys) == [live.id], "\(when): nothing is left keyed under the merged-away event")
+        }
+        check(store, "in memory")
+        // Nothing is rewritten or dropped: the folder row is kept (dismissed,
+        // with its note) and the stream still holds the original decision.
+        #expect(store.event(id: gone.id)?.state == .dismissed)
+        #expect(store.decisions.contains(.member(eventID: gone.id, range: ContentRange(contentKey: "sha-x"), verdict: .accepted)))
+        #expect(await store.save())
+        let relaunched = EventsDecisionStore(directory: store.directory)
+        #expect(await relaunched.load() == .loaded)
+        #expect(relaunched.decisions == store.decisions, "the stream is read back whole, in order")
+        check(relaunched, "after the reload")
+    }
+
+    /// TRUTH: the app's fold and Core's (the catalog import and its
+    /// verification) read ONE saved stream to the same members.
+    @Test("GH #329 TRUTH: the app's fold of the saved file equals Core's foldedMembers of the same bytes")
+    func theAppFoldEqualsCoresFoldOfTheSameFile() async throws {
+        let store = try await store("merge-truth")
+        let a = try #require(store.confirm(name: "Synthetic A", categories: [], members: [ContentRange(contentKey: "sha-1"), ContentRange(contentKey: "sha-2")]))
+        let b = try #require(store.confirm(name: "Synthetic B", categories: [], members: [ContentRange(contentKey: "sha-3")]))
+        let c = try #require(store.confirm(name: "Synthetic C", categories: [], members: [ContentRange(contentKey: "sha-4")]))
+        #expect(store.removeMembers([ContentRange(contentKey: "sha-2")], from: a.id))
+        #expect(store.merge(a.id, into: b.id))
+        #expect(store.merge(b.id, into: c.id))
+        #expect(store.addMembers([ContentRange(contentKey: "sha-5")], to: a.id), "a late add under the merged-away id")
+        #expect(await store.save())
+
+        let core = try JSONDecoder().decode(EventsDecisionsJSON.self, from: Data(contentsOf: store.fileURL))
+        let coreFold = Set(core.foldedMembers().map { "\($0.eventID.lowercased())|\($0.contentKey)" })
+        let snap = store.snapshot()
+        var appFold = Set<String>()
+        for id in [a.id, b.id, c.id] where snap.effectiveEvent(id) == id {
+            for r in snap.members(of: id) { appFold.insert("\(id.uuidString.lowercased())|\(r.contentKey)") }
+        }
+        #expect(appFold == coreFold)
+        #expect(keys(snap, c.id) == ["sha-1", "sha-3", "sha-4", "sha-5"], "the chain A → B → C lands in C, without the removed sha-2")
+    }
+
+    @Test("GH #329 LOGIC: the last verdict on a range in the surviving event stands, whichever folder it was said in, before or after the merge")
+    func verdictOrderAcrossAMerge() {
+        let from = EventRecord(name: "Synthetic From", categories: []), into = EventRecord(name: "Synthetic Into", categories: [])
+        let other = EventRecord(name: "Synthetic Other", categories: [])
+        let x = ContentRange(contentKey: "sha-x"), y = ContentRange(contentKey: "sha-y"), z = ContentRange(contentKey: "sha-z")
+        func fold(_ d: [EventDecision]) -> EventsDecisionSnapshot { EventsDecisionSnapshot(events: [from, into, other], decisions: d) }
+        let merge = EventDecision.merged(from: from.id, into: into.id)
+
+        // Rejected from the survivor AFTER it was accepted in the other: out.
+        var s = fold([.member(eventID: from.id, range: x, verdict: .accepted), .member(eventID: into.id, range: x, verdict: .rejected), merge])
+        #expect(keys(s, into.id).isEmpty)
+        // Accepted in the other AFTER the survivor's rejection: in.
+        s = fold([.member(eventID: into.id, range: x, verdict: .rejected), .member(eventID: from.id, range: x, verdict: .accepted), merge])
+        #expect(keys(s, into.id) == ["sha-x"])
+        // A removal said before the merge still removes; one said after it, under either id, does too.
+        s = fold([.member(eventID: from.id, range: x, verdict: .accepted), .member(eventID: from.id, range: y, verdict: .accepted),
+                  .member(eventID: from.id, range: y, verdict: .rejected), merge,
+                  .member(eventID: into.id, range: z, verdict: .accepted), .member(eventID: from.id, range: z, verdict: .rejected)])
+        #expect(keys(s, into.id) == ["sha-x"])
+        #expect(s.rejected[into.id]?.contains(y) == true, "the rejection is carried too: the planner does not suggest it again")
+        // ISOLATION: a folder that is no part of the merge is untouched, and a merge into itself is nothing.
+        s = fold([.member(eventID: other.id, range: x, verdict: .accepted), .member(eventID: from.id, range: y, verdict: .accepted),
+                  merge, .merged(from: other.id, into: other.id)])
+        #expect(keys(s, other.id) == ["sha-x"] && keys(s, into.id) == ["sha-y"])
+        #expect(Set(s.folders(containing: "sha-x")) == [other.id])
+        // A merge whose survivor was itself merged away earlier or later lands at the end of the chain.
+        s = fold([.member(eventID: from.id, range: x, verdict: .accepted), .merged(from: into.id, into: other.id), merge])
+        #expect(keys(s, other.id) == ["sha-x"] && s.liveEvents.map(\.id) == [other.id])
+        // A merge cycle (never written by the store) ends, and loses no accepted range.
+        s = fold([.member(eventID: from.id, range: x, verdict: .accepted), merge, .merged(from: into.id, into: from.id)])
+        #expect(Set([from.id, into.id].flatMap { keys(s, $0) }) == ["sha-x"])
+    }
+
+    @Test("GH #329 SCALE: 100k membership decisions over 1,000 folders, half of them merged afterwards, fold in budget")
+    func mergeFoldAtScale() {
+        let events = (0..<1_000).map { EventRecord(name: "Synthetic \($0)", categories: []) }
+        var decisions: [EventDecision] = []
+        decisions.reserveCapacity(100_500)
+        for i in 0..<100_000 {
+            decisions.append(.member(eventID: events[i % 1_000].id, range: ContentRange(contentKey: "sha-\(i)"), verdict: .accepted))
+        }
+        for i in 0..<500 { decisions.append(.merged(from: events[i].id, into: events[i + 500].id)) }
+        var snap = EventsDecisionSnapshot.empty
+        let took = ContinuousClock().measure { snap = EventsDecisionSnapshot(events: events, decisions: decisions) }
+        #expect(snap.liveEvents.count == 500)
+        #expect(snap.members(of: events[500].id).count == 200, "each survivor holds its own 100 and the merged-away folder's 100")
+        #expect(snap.liveEvents.reduce(0) { $0 + snap.members(of: $1.id).count } == 100_000, "no membership is invisible")
+        #expect(took < .seconds(4), "100k decisions folded in \(took) (Debug budget 4 s)")
+    }
+
     @Test("a file from a newer VideoScan loads what it holds and refuses every write — never treated as empty")
     func newerStoreVersionIsReadOnlyNotEmpty() async throws {
         let store = try await store("newer")

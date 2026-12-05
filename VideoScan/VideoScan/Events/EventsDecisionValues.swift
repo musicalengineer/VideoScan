@@ -244,6 +244,14 @@ struct EventsDecisionFile: Codable, Sendable, Equatable {
 /// Rick's decisions folded into O(1) lookups, built on the main actor and
 /// handed to the planner as a value. Merges are followed to the surviving
 /// event; a dismissed event frees its members.
+///
+/// The fold is TWO passes over the stream (GH #329): every merge first, then
+/// the rest in order — so a membership is keyed by the event that survives
+/// ALL merges, whether it was recorded before or after its event was merged
+/// away, and the last verdict on a range in the surviving event stands. The
+/// same rule as Core's `EventsDecisionsJSON.foldedMembers` (the import and its
+/// verification), so the app and the catalog fold one stream one way. The
+/// stream itself is never rewritten.
 struct EventsDecisionSnapshot: Sendable, Equatable {
     private(set) var events: [UUID: EventRecord] = [:]
     private(set) var mergedInto: [UUID: UUID] = [:]
@@ -264,6 +272,9 @@ struct EventsDecisionSnapshot: Sendable, Equatable {
 
     init(events: [EventRecord], decisions: [EventDecision]) {
         for e in events { self.events[e.id] = e }
+        for d in decisions {
+            if case .merged(let from, let into) = d, from != into { mergedInto[from] = into }
+        }
         for d in decisions { apply(d) }
         let live = liveEvents.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         for e in live {
@@ -276,8 +287,6 @@ struct EventsDecisionSnapshot: Sendable, Equatable {
 
     private mutating func apply(_ d: EventDecision) {
         switch d {
-        case .merged(let from, let into) where from != into:
-            mergedInto[from] = into
         case .member(let eventID, let range, let verdict):
             let e = effectiveEvent(eventID)
             if verdict == .accepted {

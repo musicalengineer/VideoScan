@@ -14,6 +14,10 @@
 //   READ-ONLY   — a read-only (viewer) session refuses folder edits with
 //                 words and imports nothing;
 //   BACKUP      — Back Up Catalog's sealed copy carries the folders.
+//   MERGE       — GH #329: a member recorded before its folder was merged is
+//                 the survivor's, in memory, in `event_members` and after a
+//                 relaunch; a merge refused by a write hold or a viewer
+//                 changes nothing, and lands once the session may write.
 // Scale lives in FolderLabelsScaleTests; media matrix: N/A (no media).
 // Synthetic names only.
 //
@@ -27,6 +31,8 @@ import VideoScanCore
 
 private final class ReadOnlyBox {
     var words: String?
+    /// A job holding catalog writes (MOPS-16), in its words.
+    var hold: String?
 }
 
 @MainActor
@@ -70,7 +76,7 @@ private struct FolderScene {
         let box = readOnly
         let lines = self.lines
         committer = CatalogCommitter(repository: repository, storedDesignationJSON: nil, input: {
-            CatalogCommitter.Input(records: [], designation: nil, clearAuthorized: false, holdReason: nil, holdOwner: nil,
+            CatalogCommitter.Input(records: [], designation: nil, clearAuthorized: false, holdReason: box.hold, holdOwner: nil,
                                    readOnlyReason: box.words)
         }, sink: { lines.lines.append($0) })
     }
@@ -271,6 +277,69 @@ struct EventsCatalogBackingTests {
         #expect(edits == [.renamed, .kindChanged, .deleted], "the stream keeps the label's history")
         #expect(try Data(contentsOf: scene.jsonURL) == bytes, "the JSON file is frozen")
         #expect(!FileManager.default.fileExists(atPath: scene.jsonURL.path + ".prev"), "and never rewritten")
+        await scene.close()
+    }
+
+    // MARK: - Merge (GH #329)
+
+    /// The `event_members` rows of one folder, straight from the file.
+    private func memberDigests(_ scene: FolderScene, _ id: UUID) throws -> [String] {
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(scene.databaseURL.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+            sqlite3_close(db)
+            throw FolderSceneFailure(words: "sqlite3_open_v2 failed")
+        }
+        defer { sqlite3_close(db) }
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT digest FROM event_members WHERE event_id = ? ORDER BY digest", -1, &stmt, nil) == SQLITE_OK else {
+            throw FolderSceneFailure(words: "prepare: \(String(cString: sqlite3_errmsg(db)))")
+        }
+        defer { sqlite3_finalize(stmt) }
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        sqlite3_bind_text(stmt, 1, id.uuidString, -1, transient)
+        var out: [String] = []
+        while sqlite3_step(stmt) == SQLITE_ROW { out.append(String(cString: sqlite3_column_text(stmt, 0))) }
+        return out
+    }
+
+    @Test("MERGE (GH #329): a member recorded before its folder was merged is the survivor's — in memory, in event_members, and after a relaunch; a held or viewer session's merge changes nothing")
+    func aMergeCarriesEarlierMembersToTheSurvivor() async throws {
+        let scene = try await S.make("merge329")
+        let (store, _) = await scene.attachedStore()
+        let gone = try #require(store.confirm(name: "Synthetic Dup", categories: [], members: [ContentRange(contentKey: S.shaA)]))
+        let live = try #require(store.confirm(name: "Synthetic Christmas", categories: [], members: [ContentRange(contentKey: S.shaB)]))
+        let before = try #require(await scene.read()).counts
+
+        // WRITE HOLD, then ROLE FLIP: refused in words, nothing written.
+        scene.readOnly.hold = "test job holds catalog writes"
+        #expect(!store.merge(gone.id, into: live.id))
+        #expect(store.writeRefusal?.contains("held") == true)
+        scene.readOnly.hold = nil
+        scene.readOnly.words = CatalogReadOnlyFacts(viewerRole: true).readOnlyWords
+        #expect(!store.merge(gone.id, into: live.id))
+        #expect(try #require(await scene.read()).counts == before, "a refused merge writes nothing")
+        #expect(try memberDigests(scene, gone.id) == [S.shaA] && store.snapshot().members(of: live.id).map(\.contentKey) == [S.shaB])
+        scene.readOnly.words = nil
+
+        #expect(store.merge(gone.id, into: live.id), "master again: the merge lands")
+        #expect(store.snapshot().members(of: live.id).map(\.contentKey).sorted() == [S.shaA, S.shaB])
+        #expect(try memberDigests(scene, live.id) == [S.shaA, S.shaB], "event_members holds both under the survivor")
+        #expect(try memberDigests(scene, gone.id).isEmpty, "and none under the merged-away folder")
+        let after = try #require(await scene.read())
+        #expect(after.counts.members == before.members, "no membership went missing in the merge")
+        #expect(after.counts.events == before.events, "the merged-away folder's row is kept (dismissed), never deleted")
+        #expect(after.decisions.contains(.member(eventID: gone.id, range: ContentRange(contentKey: S.shaA), verdict: .accepted)),
+                "the stream keeps the original decision")
+
+        // RELAUNCH: a fresh store on the same catalog.
+        let (fresh, loaded) = await scene.attachedStore()
+        #expect(loaded == .loaded)
+        #expect(fresh.snapshot().members(of: live.id).map(\.contentKey).sorted() == [S.shaA, S.shaB])
+        #expect(fresh.snapshot().folders(containing: S.shaA) == [live.id])
+        #expect(fresh.event(id: gone.id)?.state == .dismissed)
+        // An edit after the relaunch, under the merged-away id, lands in the survivor's fold.
+        #expect(fresh.addMembers([ContentRange(contentKey: S.shaC)], to: gone.id))
+        #expect(fresh.snapshot().members(of: live.id).count == 3)
         await scene.close()
     }
 

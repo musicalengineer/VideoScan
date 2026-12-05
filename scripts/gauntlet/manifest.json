@@ -16215,6 +16215,7 @@
         "EventsCatalogBackingTests"
       ],
       "tests": [
+        "aMergeCarriesEarlierMembersToTheSurvivor",
         "aSealedBackupContainsTheFolders",
         "changedFileIsReconciled",
         "editsPersistToTheCatalogOnly",
@@ -16236,10 +16237,14 @@
         "decisionsKeyedByContentSurviveRescanPathChange",
         "differentOccasionsSurvivesRerun",
         "dismissedComesBackOnlyWhenFactsChange",
+        "membershipRecordedBeforeTheMergeBelongsToTheSurvivor",
+        "mergeFoldAtScale",
         "newerStoreVersionIsReadOnlyNotEmpty",
         "rejectCategoryIsNotRejectMembership",
         "savesAreCoalesced",
+        "theAppFoldEqualsCoresFoldOfTheSameFile",
         "unknownDecisionKindIsPreservedOnSave",
+        "verdictOrderAcrossAMerge",
         "writeBeforeLoadIsRefused"
       ]
     },
@@ -44393,7 +44398,7 @@
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         }
       ],
-      "expected_floor": 4508,
+      "expected_floor": 4513,
       "name": "unit",
       "package_expected_floor": 1417,
       "package_selectors": [
