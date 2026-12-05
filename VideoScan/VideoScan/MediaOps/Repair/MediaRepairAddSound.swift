@@ -58,15 +58,22 @@ enum MediaRepairSoundSource: Equatable, Sendable {
         return nil
     }
 
+    /// Said ONLY while a lookup will answer: the sheet looks exactly when
+    /// `soundExpected` (GH #552 — "Repair never says Looking when it will
+    /// not look").
     static let notLookedForReason = "Looking for its sound file\u{2026}"
+    /// No lookup runs for a file that is not missing sound it should have
+    /// (silent film before 1980, a pair half whose card never flagged it).
+    static let notExpectedReason = "Not looked for \u{2014} this file is not flagged as missing its sound."
     static let notFoundReason =
         "No sound file in the same folder or footage group matches this picture's length."
 
     /// Why the add-sound step can't run; nil = it can (a measured match).
-    /// `source` nil = not looked for yet.
-    static func unavailableReason(_ source: MediaRepairSoundSource?) -> String? {
+    /// `source` nil = not looked for: "Looking…" when `soundExpected` (the
+    /// sheet's lookup is on its way), else that nothing is looking.
+    static func unavailableReason(_ source: MediaRepairSoundSource?, soundExpected: Bool) -> String? {
         switch source {
-        case nil: return notLookedForReason
+        case nil: return soundExpected ? notLookedForReason : notExpectedReason
         case .notFound?: return notFoundReason
         case .maybe(let p)?:
             return "Its sound may be \(p.audio.filename) (\(p.shortReason)) \u{2014} run a full Verify first, so this picture's length can be measured."
@@ -75,10 +82,34 @@ enum MediaRepairSoundSource: Equatable, Sendable {
     }
 
     /// "More repairs": a file that has sound, or no picture, never gets it.
-    static func moreRepairsReason(_ source: MediaRepairSoundSource?, hasPicture: Bool, hasSound: Bool) -> String? {
+    static func moreRepairsReason(_ source: MediaRepairSoundSource?, soundExpected: Bool,
+                                  hasPicture: Bool, hasSound: Bool) -> String? {
         guard hasPicture else { return "This file has no picture." }
         guard !hasSound else { return "This file already has sound." }
-        return unavailableReason(source)
+        return unavailableReason(source, soundExpected: soundExpected)
+    }
+}
+
+// MARK: - "Does this file lack sound it should have?" for Repair (GH #552)
+
+extension MediaRepairPlan {
+
+    /// THE value Repair's three readers take — the sheet's lookup gate, the
+    /// plan (offers / allOffers) and the row menu (menuState): the Core rule
+    /// Get Info's banner asks (SoundPresencePolicy.lacksExpectedSound; Rick
+    /// 2026-11-25: the live assessment decides, the card row stays evidence).
+    /// Repair has no probe, so its live answer is the catalog's: today's
+    /// date and pairing, the stored stream type and silence measurement. A
+    /// catalog field never overrules the card's row about the streams — only
+    /// the date does (silent film before 1980: nothing to look for); a pair
+    /// half is answered by its card's row (Repair still offers to combine).
+    /// `card` is the record's CURRENT card (stale = none). O(card rows).
+    /// (For Rick: one free function three call sites share, instead of three
+    /// copies of an expression that can drift.)
+    @MainActor
+    static func soundExpected(for record: VideoRecord) -> Bool {
+        let card = record.mediaReportCard.flatMap { $0.isCurrent(forSizeBytes: record.sizeBytes) ? $0 : nil }
+        return SoundPresencePolicy.lacksExpectedSound(card: card, live: .fromCatalog(record.measuredSoundPresence))
     }
 }
 

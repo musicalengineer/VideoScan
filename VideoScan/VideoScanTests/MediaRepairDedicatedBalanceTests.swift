@@ -44,7 +44,7 @@ private func soundWarningCard() -> MediaReportCard {
 
 private func selection(for diagnosis: AudioVerifyDiagnosis) -> MediaRepairSelection {
     MediaRepairSelection(offers: MediaRepairPlan.allOffers(
-        for: soundWarningCard(), sound: MediaRepairSoundFacts(diagnosis: diagnosis),
+        for: soundWarningCard(), sound: MediaRepairSoundFacts(diagnosis: diagnosis), soundExpected: false,
         hasPicture: true, hasSound: true))
 }
 
@@ -117,7 +117,7 @@ private func selection(for diagnosis: AudioVerifyDiagnosis) -> MediaRepairSelect
         let d = rawDVRightOnlyDiagnosis()
         let state = MediaRepairPlan.menuState(card: soundWarningCard(), fileSizeBytes: 1,
                                               sound: MediaRepairSoundFacts(diagnosis: d),
-                                              reachable: true, selectionCount: 1)
+                                              soundExpected: false, reachable: true, selectionCount: 1)
         #expect(state == .ready(count: 1))
     }
 
@@ -214,6 +214,7 @@ private func selection(for diagnosis: AudioVerifyDiagnosis) -> MediaRepairSelect
                 let rec = Self.record(c, f)
                 let menu = MediaRepairPlan.menuState(card: rec.mediaReportCard, fileSizeBytes: rec.sizeBytes,
                                                      sound: MediaRepairSoundFacts(diagnosis: d),
+                                                     soundExpected: MediaRepairPlan.soundExpected(for: rec),
                                                      reachable: true, selectionCount: 1)
                 guard case .ready(let n) = menu, n > 0 else { continue }
                 cells += 1

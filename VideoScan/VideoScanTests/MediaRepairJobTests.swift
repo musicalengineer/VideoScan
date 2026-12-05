@@ -232,7 +232,8 @@ struct MediaRepairJobTests {
     @Test func moreRepairsListsEveryFix_withHonestAvailability() {
         let clean = MediaReportCard(tier: .quick, checkedAt: Date(), fileSizeBytes: 1, headline: "",
                                     checks: [MediaCheck(kind: .layout, verdict: .ok, sentence: "fine")])
-        let all = MediaRepairPlan.allOffers(for: clean, sound: MediaRepairSoundFacts(), hasPicture: true, hasSound: true)
+        let all = MediaRepairPlan.allOffers(for: clean, sound: MediaRepairSoundFacts(), soundExpected: false,
+                                            hasPicture: true, hasSound: true)
         #expect(Set(all.map(\.fix)) == Set(MediaRepairFix.allCases))
         let byFix = Dictionary(uniqueKeysWithValues: all.map { ($0.fix, $0) })
         #expect(byFix[.remux]?.isAvailable == true)
@@ -240,7 +241,8 @@ struct MediaRepairJobTests {
         #expect(byFix[.balanceAudio]?.unavailableReason?.contains("measures each sound channel") == true)
         #expect(byFix[.removeRepeatedFrames]?.unavailableReason?.contains("real still") == true)
         #expect(MediaRepairSelection(offers: all).chosen.isEmpty, "nothing earned, nothing ticked")
-        let silent = MediaRepairPlan.allOffers(for: nil, sound: MediaRepairSoundFacts(), hasPicture: true, hasSound: false)
+        let silent = MediaRepairPlan.allOffers(for: nil, sound: MediaRepairSoundFacts(), soundExpected: true,
+                                               hasPicture: true, hasSound: false)
         #expect(silent.first { $0.fix == .rebuildAudio }?.unavailableReason == "This file has no sound.")
     }
 

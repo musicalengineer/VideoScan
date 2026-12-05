@@ -15455,7 +15455,8 @@
         "DiagnosticBannerNoSoundTests",
         "NoSoundSummaryTests",
         "MediaRepairAddSoundPlanTests",
-        "GetInfoLiveSoundVerdictTests"
+        "GetInfoLiveSoundVerdictTests",
+        "RepairSoundExpectedTests"
       ],
       "tests": [
         "aCatalogFieldNeverOverrulesACardThatMeasuredSound",
@@ -15471,17 +15472,21 @@
         "aPairedPictureWhoseCardNeverSaidNoSoundKeepsTheQuietNote",
         "aProblemAndAnAgreementAreLeftAlone",
         "aQuickCardRedatedToSilentFilmIsNotASolidGreenTick",
+        "aRedatedFileDoesNotOpenRepairWithAddSoundTicked",
         "aRedatedRecordFollowsItsCurrentDate",
         "aRedatedSilentFilmFollowsTheLiveAssessment",
         "addSoundIsItsOwnPass",
         "anUnreachableSoundFileIsRefusedBeforeAnyWrite",
         "anotherWarningSurvivesTheRedate",
         "countsOnlyCheckedFilesWithTheNoSoundRow",
+        "getInfoAndRepairAgreeOnARedatedSilentFilm",
         "getInfoPassesTheLiveAssessment",
         "moreRepairsNeverAddsSoundToAFileThatHasIt",
         "noSoundIsAYellowWarningWithTheSymbolHeadlineAndRepair",
         "nothingFoundOrNotLookedForCannotRun",
         "pairHalfAndPre1980GetNoBanner",
+        "repairChangesOnlyForARedatedSilentFilm",
+        "repairNeverSaysLookingWhenItWillNotLook",
         "singularAndNone",
         "theFreeSpaceCheckCountsTheSoundFile",
         "theLiveAssessmentWinsOverAStaleCard",
@@ -15491,6 +15496,7 @@
         "theShownBannerHasALookupBehindIt",
         "theSoundNoteAsksThePolicy",
         "theSoundNoteIsNotPrintedTwice",
+        "theThreeReadersTakeTheOneValue",
         "verdictsMapToSeverities",
         "withNoProbeTheCardIsNotCalledStale"
       ]
@@ -44653,7 +44659,7 @@
           "reason": "python adapter needs separate component build/count extraction and confinement audit"
         }
       ],
-      "expected_floor": 4540,
+      "expected_floor": 4545,
       "name": "unit",
       "package_expected_floor": 1448,
       "package_selectors": [
@@ -45050,6 +45056,7 @@
         "VideoScanTests/DetectResumableTargetTests",
         "VideoScanTests/DiagnosticBannerNoSoundTests",
         "VideoScanTests/GetInfoLiveSoundVerdictTests",
+        "VideoScanTests/RepairSoundExpectedTests",
         "VideoScanTests/DispositionTests",
         "VideoScanTests/DispositionThresholdTests",
         "VideoScanTests/DossierBackfillEquivalenceTests",

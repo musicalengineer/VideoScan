@@ -545,8 +545,8 @@ struct MediaRepairAddSoundPlanTests {
     typealias F = DiagnosticBannerFixtures
 
     private func offer(_ source: MediaRepairSoundSource?) -> MediaRepairOffer? {
-        MediaRepairPlan.offers(for: F.card(F.noSound2009), sound: MediaRepairSoundFacts(), originalProtected: false,
-                               soundSource: source).first { $0.fix == .addSound }
+        MediaRepairPlan.offers(for: F.card(F.noSound2009), sound: MediaRepairSoundFacts(), soundExpected: true,
+                               originalProtected: false, soundSource: source).first { $0.fix == .addSound }
     }
 
     @Test func aMeasuredCandidateIsTickedAndBecomesTheRecipe() throws {
@@ -599,8 +599,8 @@ struct MediaRepairAddSoundPlanTests {
     }
 
     @Test func moreRepairsNeverAddsSoundToAFileThatHasIt() {
-        let r = MediaRepairPlan.allOffers(for: nil, sound: MediaRepairSoundFacts(), hasPicture: true, hasSound: true,
-                                          soundSource: .measured(F.pair(delta: 0)))
+        let r = MediaRepairPlan.allOffers(for: nil, sound: MediaRepairSoundFacts(), soundExpected: false,
+                                          hasPicture: true, hasSound: true, soundSource: .measured(F.pair(delta: 0)))
         #expect(r.first { $0.fix == .addSound }?.unavailableReason == "This file already has sound.")
     }
 
@@ -649,5 +649,397 @@ struct MediaRepairAddSoundPlanTests {
                 Issue.record("must fail: \(bad)")
             }
         }
+    }
+}
+
+// MARK: - Repair takes ONE soundExpected value (GH #552)
+
+/// Repair as it read the stored card before GH #552 — the sheet's gate, the
+/// plan and the row menu, copied VERBATIM from c8bce72ba so the table below
+/// compares real old behaviour with new, not a restatement of the new rule.
+enum RepairBefore552 {
+
+    static func needsSound(_ rec: VideoRecord, card: MediaReportCard?) -> Bool {
+        rec.measuredSoundPresence.isWarning || (card.map(CheckMediaRules.hasNoSoundRow) ?? false)
+    }
+
+    static func unavailableReason(_ source: MediaRepairSoundSource?) -> String? {
+        switch source {
+        case nil: return MediaRepairSoundSource.notLookedForReason
+        case .notFound?: return MediaRepairSoundSource.notFoundReason
+        case .maybe(let p)?:
+            return "Its sound may be \(p.audio.filename) (\(p.shortReason)) \u{2014} run a full Verify first, so this picture's length can be measured."
+        case .measured?: return nil
+        }
+    }
+
+    static func offers(for card: MediaReportCard, sound: MediaRepairSoundFacts,
+                       originalProtected: Bool, soundSource: MediaRepairSoundSource? = nil) -> [MediaRepairOffer] {
+        var offers = card.checks.compactMap {
+            offer(for: $0, sound: sound, originalProtected: originalProtected, soundSource: soundSource)
+        }
+        if !offers.contains(where: { $0.fix == .remux }) {
+            offers.append(MediaRepairOffer(fix: .remux, answers: nil, unavailableReason: nil))
+        }
+        return offers
+    }
+
+    static func offer(for check: MediaCheck, sound: MediaRepairSoundFacts,
+                      originalProtected: Bool, soundSource: MediaRepairSoundSource? = nil) -> MediaRepairOffer? {
+        switch (check.kind, check.verdict) {
+        case (.sound, .warning) where CheckMediaRules.isNoSoundRow(check):
+            return MediaRepairOffer(fix: .addSound, answers: .sound,
+                                    unavailableReason: unavailableReason(soundSource)
+                                        ?? (originalProtected ? MediaRepairPlan.protectedSoundReason : nil))
+        case (.layout, .problem), (.layout, .warning):
+            return MediaRepairOffer(fix: .remux, answers: .layout, unavailableReason: nil)
+        case (.distinctFrames, .problem):
+            return MediaRepairOffer(fix: .removeRepeatedFrames, answers: .distinctFrames, unavailableReason: nil)
+        case (.sound, .problem) where sound.canRebuild || !sound.measured:
+            return soundOffer(.rebuildAudio, originalProtected: originalProtected)
+        case (.sound, .notRun) where sound.canRebuild
+                || (!sound.measured && CheckMediaRules.isSoundNotDecodedRow(check)):
+            return soundOffer(.rebuildAudio, originalProtected: originalProtected)
+        case (.sound, .warning) where sound.canBalance:
+            return soundOffer(.balanceAudio, originalProtected: originalProtected)
+        default:
+            return nil
+        }
+    }
+
+    private static func soundOffer(_ fix: MediaRepairFix, originalProtected: Bool) -> MediaRepairOffer {
+        MediaRepairOffer(fix: fix, answers: .sound,
+                         unavailableReason: originalProtected ? MediaRepairPlan.protectedSoundReason : nil)
+    }
+
+    static func allOffers(for card: MediaReportCard?, sound: MediaRepairSoundFacts,
+                          hasPicture: Bool, hasSound: Bool,
+                          soundSource: MediaRepairSoundSource? = nil) -> [MediaRepairOffer] {
+        let earned = card.map { offers(for: $0, sound: sound, originalProtected: false, soundSource: soundSource) }
+            ?? [MediaRepairOffer(fix: .remux, answers: nil, unavailableReason: nil)]
+        let present = Set(earned.map(\.fix))
+        let more = MediaRepairRecipe.order.filter { !present.contains($0) }.map {
+            MediaRepairOffer(fix: $0, answers: nil,
+                             unavailableReason: moreRepairsReason($0, card: card, sound: sound,
+                                                                  hasPicture: hasPicture, hasSound: hasSound,
+                                                                  soundSource: soundSource))
+        }
+        return earned + more
+    }
+
+    static func moreRepairsReason(_ fix: MediaRepairFix, card: MediaReportCard?, sound: MediaRepairSoundFacts,
+                                  hasPicture: Bool, hasSound: Bool,
+                                  soundSource: MediaRepairSoundSource? = nil) -> String? {
+        switch fix {
+        case .remux: return nil
+        case .removeRepeatedFrames:
+            guard hasPicture else { return "This file has no picture." }
+            return card == nil
+                ? "Verify the file first — only Verify can tell repeated frames from real stills."
+                : "Verify didn't find repeated frames; removing them from this file would cut real still moments."
+        case .rebuildAudio:
+            return hasSound ? nil : "This file has no sound."
+        case .balanceAudio:
+            guard hasSound else { return "This file has no sound." }
+            return sound.canBalance ? nil : "Needs a full Verify that measures each sound channel first."
+        case .addSound:
+            guard hasPicture else { return "This file has no picture." }
+            guard !hasSound else { return "This file already has sound." }
+            return unavailableReason(soundSource)
+        }
+    }
+
+    static func menuState(card: MediaReportCard?, fileSizeBytes: Int64, sound: MediaRepairSoundFacts,
+                          reachable: Bool, selectionCount: Int, lifecycle: Bool = false) -> MediaRepairMenuState {
+        guard selectionCount == 1 else {
+            return .disabled(help: "Repair works on one file at a time — select a single file.")
+        }
+        guard reachable else {
+            return .disabled(help: "The file's drive isn't connected.")
+        }
+        guard let card, card.isCurrent(forSizeBytes: fileSizeBytes) else { return .verifyFirst }
+        let fixes = offers(for: card, sound: sound, originalProtected: false).filter { $0.answers != nil }
+        if fixes.isEmpty {
+            return lifecycle ? .ready(count: 0)
+                : .disabled(help: "The last Verify found nothing to repair — the file plays properly. Run a full Verify to look deeper.")
+        }
+        return .ready(count: fixes.count)
+    }
+}
+
+/// GH #552 (Rick 2026-11-25: the LIVE sound assessment decides, not the
+/// stored Verify card). Repair read the card's no-sound row in three places —
+/// the sheet's lookup gate, the plan, the row menu — so a silent film
+/// re-dated before 1980 read "Silent (normal for film before 1980)" in Get
+/// Info while Repair looked for, offered and advertised its missing sound.
+/// All three now take ONE value, MediaRepairPlan.soundExpected(for:).
+///
+/// LOGIC + ISOLATION: the old-vs-new table (cards and live answers that
+/// contradict each other in every combination). TRUTH: Get Info and Repair
+/// agree; nothing says "Looking" unless a lookup runs. SENSOR: the three
+/// readers call the one function. Scale / media matrix: N/A (O(card rows) on
+/// one record, no decode; the plan's real-file run is
+/// DiagnosticBannerVerifySensorTests).
+@MainActor
+@Suite("Repair — the sheet, the plan and the row menu take one soundExpected value (GH #552)")
+struct RepairSoundExpectedTests {
+
+    typealias F = DiagnosticBannerFixtures
+    typealias G = GetInfoLiveSoundVerdictTests
+
+    /// What MediaRepairSheet.init builds for a request (and what stays on
+    /// screen when its lookup does not run).
+    static func sheetOffers(_ r: VideoRecord, source: MediaRepairSoundSource? = nil) -> [MediaRepairOffer] {
+        let request = MediaRepairSheetRequest(record: r, audioDiagnosis: nil, onVerify: {}, soundSource: source)
+        return MediaRepairSheet.offers(for: request, soundSource: request.soundSource)
+    }
+
+    static func menu(_ r: VideoRecord, sound: MediaRepairSoundFacts = MediaRepairSoundFacts()) -> MediaRepairMenuState {
+        MediaRepairPlan.menuState(card: r.mediaReportCard, fileSizeBytes: r.sizeBytes, sound: sound,
+                                  soundExpected: MediaRepairPlan.soundExpected(for: r),
+                                  reachable: true, selectionCount: 1)
+    }
+
+    struct Shape: Equatable {
+        let fix: MediaRepairFix
+        let answers: MediaCheckKind?
+        let available: Bool
+        init(_ o: MediaRepairOffer) { fix = o.fix; answers = o.answers; available = o.isAvailable }
+    }
+
+    // MARK: (1) Old against new, every caller
+
+    @Test("RED #552: old vs new over stream type x date x pair x card shape x caller — Repair changes ONLY for a re-dated silent film, only towards offering less, and there the sheet, the plan and the menu agree")
+    func repairChangesOnlyForARedatedSilentFilm() throws {
+        let partner = VideoRecord()
+        partner.filename = "test_reel.wav"
+        partner.streamTypeRaw = StreamType.audioOnly.rawValue
+        let timing = MediaCheck(kind: .timestamps, verdict: .warning, sentence: "The timing jumps in 3 places.")
+        let cut = MediaCheck(kind: .truncation, verdict: .problem, sentence: "The file is cut short.")
+        let apart = MediaCheck(kind: .layout, verdict: .problem, sentence: "Sound and picture are stored apart.")
+        var silentTrack = G.verified(nil)
+        silentTrack.soundMeasuredSilent = true
+        let cards: [(String, MediaReportCard?)] = [
+            ("no card", nil), ("sound fine", G.verified(nil)), ("silent film row", G.verified(G.film1975)),
+            ("pair row", G.verified(.videoHalfOfPair(soundFile: "test_reel.wav"))),
+            ("no-sound row", G.verified(G.noSound1990)), ("no-sound row, quick", G.verified(G.noSound1990, tier: .quick)),
+            ("no-sound row + warning", G.verified(G.noSound1990, extra: [timing])),
+            ("no-sound row + problem", G.verified(G.noSound1990, extra: [cut])),
+            ("no-sound row + layout problem", G.verified(G.noSound1990, extra: [apart])),
+            ("measured silent track", silentTrack),
+        ]
+        let sources: [(String, MediaRepairSoundSource?)] = [("not looked for", nil), ("measured prefill", .measured(F.pair(delta: 0.03)))]
+        let facts: [(String, MediaRepairSoundFacts)] = [("no diagnosis", MediaRepairSoundFacts()),
+                                                        ("measured, can balance and rebuild", MediaRepairSoundFacts(canBalance: true, canRebuild: true, measured: true))]
+        var seen = Set<String>(), filmCells = Set<String>(), wordsOnly = Set<String>(), cells = 0
+        for stream in [StreamType.videoOnly, .videoAndAudio, .audioOnly, .ffprobeFailed, .noStreams] {
+            for year in ["1975", "1990", ""] {
+                for paired in [false, true] {
+                    for (label, card) in cards {
+                        let r = G.pictureOnly(year: year, streamType: stream)
+                        if paired { r.pairedWith = partner }
+                        r.mediaReportCard = card
+                        let live = r.measuredSoundPresence
+                        seen.insert(String(describing: live).prefix { $0 != "(" }.description)
+                        let cell = "\(stream.rawValue) / \(year.isEmpty ? "undated" : year) / \(paired ? "paired" : "alone") / \(label)"
+                        cells += 1
+                        let hasRow = card.map(CheckMediaRules.hasNoSoundRow) ?? false
+                        var isFilm = false
+                        if case .silentFilmEra = live { isFilm = hasRow }
+                        if isFilm { filmCells.insert(cell) }
+                        let hasPicture = stream == .videoAndAudio || stream == .videoOnly
+                        let hasSound = stream == .videoAndAudio || stream == .audioOnly
+
+                        // Caller 1 — the sheet's lookup gate.
+                        let lookedBefore = RepairBefore552.needsSound(r, card: card), looksNow = MediaRepairPlan.soundExpected(for: r)
+                        #expect(looksNow == (isFilm ? false : lookedBefore), "gate: \(cell)")
+                        if isFilm { #expect(lookedBefore, "fixture: Repair used to look here: \(cell)") }
+
+                        for (factLabel, sound) in facts {
+                            // Caller 3 — the row menu.
+                            let menuBefore = RepairBefore552.menuState(card: card, fileSizeBytes: r.sizeBytes, sound: sound,
+                                                                       reachable: true, selectionCount: 1)
+                            let menuNow = Self.menu(r, sound: sound)
+                            if isFilm, case .ready(let n) = menuBefore {
+                                // One fix fewer — the sound one; nothing left = disabled, like any clean card.
+                                #expect(n >= 1 && (n > 1 ? menuNow == .ready(count: n - 1) : !menuNow.isEnabled),
+                                        "menu: \(cell) / \(factLabel): \(menuBefore) -> \(menuNow)")
+                            } else {
+                                #expect(!isFilm, "fixture: the menu used to count Add sound: \(cell)")
+                                #expect(menuNow == menuBefore, "menu: \(cell) / \(factLabel): \(menuBefore) -> \(menuNow)")
+                            }
+                            for (sourceLabel, source) in sources {
+                                // Caller 2a — the plan's earned offers.
+                                guard let card else { continue }
+                                let before = RepairBefore552.offers(for: card, sound: sound, originalProtected: false, soundSource: source)
+                                let now = MediaRepairPlan.offers(for: card, sound: sound, soundExpected: looksNow,
+                                                                 originalProtected: false, soundSource: source)
+                                if isFilm {
+                                    #expect(before.contains { $0.fix == .addSound && $0.answers == .sound }, "fixture: \(cell)")
+                                    #expect(now == before.filter { $0.fix != .addSound },
+                                            "offers: only Add sound goes, nothing takes its place: \(cell) / \(factLabel) / \(sourceLabel)")
+                                } else {
+                                    #expect(now == before, "offers: \(cell) / \(factLabel) / \(sourceLabel)")
+                                }
+                            }
+                        }
+                        for (sourceLabel, source) in sources {
+                            // Caller 2b — allOffers as the sheet builds it (earned + More repairs).
+                            let before = RepairBefore552.allOffers(for: card, sound: MediaRepairSoundFacts(), hasPicture: hasPicture,
+                                                                   hasSound: hasSound, soundSource: source)
+                            let now = Self.sheetOffers(r, source: source)
+                            let where_ = "\(cell) / \(sourceLabel)"
+                            #expect(Set(now.map(\.fix)) == Set(MediaRepairFix.allCases) && now.count == before.count, "sheet: \(where_)")
+                            for o in now {
+                                let old = try #require(before.first { $0.fix == o.fix })
+                                // "Looking" is on screen only while the sheet's lookup will run.
+                                if o.unavailableReason == MediaRepairSoundSource.notLookedForReason {
+                                    #expect(looksNow && source == nil, "says Looking, nothing looks: \(where_)")
+                                }
+                                if isFilm, o.fix == .addSound {
+                                    #expect(old.answers == .sound && o.answers == nil, "sheet: no longer a fix this card earned: \(where_)")
+                                    #expect(!MediaRepairSelection(offers: now).chosen.contains(.addSound), "sheet: not ticked: \(where_)")
+                                    #expect(o.isAvailable == (source != nil), "a measured match can still be ticked by hand: \(where_)")
+                                    continue
+                                }
+                                #expect(Shape(o) == Shape(old), "sheet: \(o.fix.rawValue) in \(where_)")
+                                guard o.unavailableReason != old.unavailableReason else { continue }
+                                // Words only, same offer: the old line said Looking and nothing looked, before or now.
+                                #expect(o.fix == .addSound && old.unavailableReason == MediaRepairSoundSource.notLookedForReason
+                                            && o.unavailableReason == MediaRepairSoundSource.notExpectedReason
+                                            && !lookedBefore && !looksNow, "sheet words: \(where_): \(o.unavailableReason ?? "nil")")
+                                wordsOnly.insert(cell)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        #expect(cells == 300)
+        #expect(seen == ["notApplicable", "videoHalfOfPair", "silentFilmEra", "noSound", "silentTrack"],
+                "the table reaches every live answer: \(seen.sorted())")
+        // videoOnly x 1975 x alone x the five cards that carry the row.
+        #expect(filmCells.count == 5 && filmCells.allSatisfy { $0.hasPrefix("\(StreamType.videoOnly.rawValue) / 1975 / alone / no-sound row") },
+                "\(filmCells.sorted())")
+        // Cells where only the More-repairs line changed: picture-only files Repair never looked for
+        // (silent film or a pair half whose card has no no-sound row, or no card) used to say "Looking".
+        // Picture only x (dated 1975, or paired at any date) x the five cards WITHOUT the row = (2 + 1 + 1) x 5.
+        #expect(wordsOnly.count == 20 && wordsOnly.allSatisfy { $0.hasPrefix(StreamType.videoOnly.rawValue) },
+                "\(wordsOnly.count): \(wordsOnly.sorted())")
+        #expect(wordsOnly.isDisjoint(with: filmCells))
+    }
+
+    // MARK: (2) The reviewer's test (round 2 of #370), adopted
+
+    @Test("RED #552: when Repair will not look for sound (re-dated silent film), its plan does not list Add sound as 'Looking for its sound file…' and the menu does not count it",
+          arguments: [MediaReportCard.Tier.full, .quick])
+    func repairNeverSaysLookingWhenItWillNotLook(tier: MediaReportCard.Tier) throws {
+        let r = G.pictureOnly(year: "1975")
+        let card = G.verified(G.noSound1990, tier: tier)
+        r.mediaReportCard = card
+        try #require(CheckMediaRules.hasNoSoundRow(card) && card.isCurrent(forSizeBytes: r.sizeBytes))
+        #expect(!MediaRepairPlan.soundExpected(for: r), "one of the changed cells: the sheet does not look")
+
+        // Exactly what the sheet's init builds, and what stays on screen
+        // because loadSoundSource() returns at its guard.
+        let addSound = try #require(Self.sheetOffers(r).first { $0.fix == .addSound })
+        #expect(addSound.unavailableReason != MediaRepairSoundSource.notLookedForReason,
+                "the sheet says '\(MediaRepairSoundSource.notLookedForReason)' and no lookup will ever run")
+        #expect(addSound.unavailableReason == MediaRepairSoundSource.notExpectedReason)
+        #expect(addSound.answers == nil,
+                "Get Info says silent film is normal; the plan still lists Add sound as a fix this card earned")
+
+        // The row menu's help: "Show this file's report card and the fixes it offers."
+        #expect(Self.menu(r) != .ready(count: 1), "the menu counts Add sound as a fix for a file Get Info calls a normal silent film")
+        #expect(!Self.menu(r).isEnabled)
+
+        // Control: dated 1990 the same card looks, says so, and the menu counts it.
+        r.userDate = "1990"
+        #expect(MediaRepairPlan.soundExpected(for: r))
+        let looking = try #require(Self.sheetOffers(r).first { $0.fix == .addSound })
+        #expect(looking.unavailableReason == MediaRepairSoundSource.notLookedForReason && looking.answers == .sound)
+        #expect(Self.menu(r) == .ready(count: 1))
+    }
+
+    // MARK: (3) Get Info and Repair agree
+
+    // Since fe3b4cf5a Get Info said "Silent (normal for film before 1980)"
+    // and Repair still went looking for this file's missing sound.
+    @Test("RED #552 TRUTH: Get Info and Repair answer 'does this file lack sound it should have' the same way for a re-dated silent film — the sheet's gate, the plan and the menu")
+    func getInfoAndRepairAgreeOnARedatedSilentFilm() throws {
+        let r = G.pictureOnly(year: "1990")
+        let card = G.verified(G.noSound1990)
+        r.mediaReportCard = card
+        func getInfoFlags() -> Bool {
+            G.box(card, CheckMediaRules.getInfoLiveSound(record: r, probed: nil)).banner?.id == DiagnosticBanner.noSoundID
+        }
+        func repairEarnsSound() -> Bool { Self.sheetOffers(r).contains { $0.fix == .addSound && $0.answers != nil } }
+        try #require(getInfoFlags() && MediaRepairPlan.soundExpected(for: r) && repairEarnsSound() && Self.menu(r) == .ready(count: 1),
+                     "fixture: dated 1990, both flag it and Repair looks for its sound")
+        r.userDate = "1975"
+        let live = CheckMediaRules.getInfoLiveSound(record: r, probed: nil)
+        try #require(live.presence == G.film1975)
+        #expect(!getInfoFlags())
+        let said = "Get Info: \(SoundPresencePolicy.display(card: card, live: live).headline)"
+        #expect(MediaRepairPlan.soundExpected(for: r) == getInfoFlags(), "\(said) — Repair: looks for sound")
+        #expect(repairEarnsSound() == getInfoFlags(), "\(said) — Repair: Add sound is a fix this card earned")
+        #expect(Self.menu(r).isEnabled == getInfoFlags(), "\(said) — Repair…: \(Self.menu(r))")
+        // Get Info's own Recommended-action box asks with the same live answer it drew the banner from.
+        let recommended = MediaRepairPlan.offers(for: card, sound: MediaRepairSoundFacts(),
+                                                 soundExpected: SoundPresencePolicy.lacksExpectedSound(card: card, live: live),
+                                                 originalProtected: false)
+        #expect(!recommended.contains { $0.fix == .addSound })
+        // A pair half is unchanged: the card's row decides, Repair still offers to combine.
+        let partner = VideoRecord()
+        partner.filename = "test_reel.wav"
+        partner.streamTypeRaw = StreamType.audioOnly.rawValue
+        r.pairedWith = partner
+        #expect(MediaRepairPlan.soundExpected(for: r) && repairEarnsSound() && Self.menu(r) == .ready(count: 1),
+                "a pair half dated 1975 with the no-sound row: still Add sound")
+    }
+
+    // MARK: (4) The prefill
+
+    @Test("RED #552: a file re-dated to 1975 while its Verify row is still up does not open Repair with Add sound ticked — the row's measured match stays available under More repairs")
+    func aRedatedFileDoesNotOpenRepairWithAddSoundTicked() throws {
+        let r = G.pictureOnly(year: "1990")
+        let card = G.verified(G.noSound1990)
+        r.mediaReportCard = card
+        // The Verify job's row: its banner is built from the card alone and carries the measured match.
+        let item = CheckMediaItem(id: r.id, filename: r.filename, outcome: .checked(card), soundAdvice: .combine(F.pair(delta: 0.03)))
+        guard case .repair(let prefill)? = item.banner?.action, prefill.soundSource?.measured != nil else {
+            Issue.record("fixture: the row's banner carries a measured prefill: \(String(describing: item.banner))"); return
+        }
+        // MediaRepairLaunchHost.open -> MediaRepairSheet.init.
+        func opened() -> MediaRepairSelection { MediaRepairSelection(offers: Self.sheetOffers(r, source: prefill.soundSource)) }
+        try #require(opened().chosen == [.addSound], "fixture: dated 1990 the prefill opens Repair with Add sound ticked")
+        r.userDate = "1975"
+        let sel = opened()
+        #expect(!sel.chosen.contains(.addSound), "Get Info says silent film is normal; Repair opens with Add sound ticked")
+        #expect(sel.chosen.isEmpty && sel.isRecommendation, "nothing is recommended: \(sel.chosen)")
+        let add = try #require(sel.offers.first { $0.fix == .addSound })
+        #expect(add.answers == nil && add.isAvailable, "the measured match is still there for a person who knows better")
+        r.userDate = "1990"
+        #expect(opened().chosen == [.addSound], "and back: the date decides in both directions")
+    }
+
+    // MARK: SENSOR
+
+    @Test("SENSOR: Repair's three readers call the one function; none of them reads the card's no-sound row itself")
+    func theThreeReadersTakeTheOneValue() throws {
+        let sheet = try SourceTree.appCode(named: "MediaRepairSheet.swift")
+        #expect(sheet.contains("guard soundSource == nil, MediaRepairPlan.soundExpected(for: record) else { return }"))
+        #expect(sheet.contains("soundExpected: MediaRepairPlan.soundExpected(for: r),"))
+        let menu = try SourceTree.appCode(named: "CatalogRowContextMenu+Media.swift")
+        #expect(menu.contains("soundExpected: MediaRepairPlan.soundExpected(for: rec),"))
+        let info = try SourceTree.appCode(named: "MediaInfoSheet.swift")
+        #expect(info.contains("soundExpected: SoundPresencePolicy.lacksExpectedSound(card: card, live: live),"))
+        let plan = try SourceTree.appCode(named: "MediaRepairPlan.swift")
+        for own in ["hasNoSoundRow", "measuredSoundPresence", "lacksExpectedSound", "soundExpected: Bool = "] {
+            #expect(!plan.contains(own) && !sheet.contains(own), "Repair decides soundExpected a second time: \(own)")
+        }
+        let bridge = try SourceTree.appCode(named: "MediaRepairAddSound.swift")
+        #expect(bridge.contains("SoundPresencePolicy.lacksExpectedSound(card: card, live: .fromCatalog(record.measuredSoundPresence))"))
+        #expect(bridge.components(separatedBy: "lacksExpectedSound(").count - 1 == 1)
     }
 }

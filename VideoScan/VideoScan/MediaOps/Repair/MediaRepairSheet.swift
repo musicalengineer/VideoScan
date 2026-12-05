@@ -99,6 +99,7 @@ struct MediaRepairSheet: View {
         let r = request.record
         let card = r.mediaReportCard.flatMap { $0.isCurrent(forSizeBytes: r.sizeBytes) ? $0 : nil }
         return MediaRepairPlan.allOffers(for: card, sound: MediaRepairSoundFacts(diagnosis: request.audioDiagnosis),
+                                         soundExpected: MediaRepairPlan.soundExpected(for: r),
                                          hasPicture: r.streamType == .videoAndAudio || r.streamType == .videoOnly,
                                          hasSound: r.streamType == .videoAndAudio || r.streamType == .audioOnly,
                                          soundSource: soundSource)
@@ -356,24 +357,19 @@ struct MediaRepairSheet: View {
 
     // MARK: The sound file for a picture with none (Rick 2026-10-10)
 
-    /// Only for a picture the policy flags (its card's Sound track row, else
-    /// the catalog's stream type) and only when the caller didn't already
-    /// look: one catalog pass on main, the decision off it
-    /// (SoundCopyFinder.loadSoundSource). The plan is rebuilt with the
-    /// answer — ticked only on a measured length match.
+    /// Only for a file that lacks sound it should have — the SAME value the
+    /// plan above was built with (MediaRepairPlan.soundExpected, GH #552), so
+    /// "Looking for its sound file…" is on screen exactly when this runs —
+    /// and only when the caller didn't already look: one catalog pass on
+    /// main, the decision off it (SoundCopyFinder.loadSoundSource). The plan
+    /// is rebuilt with the answer — ticked only on a measured length match.
+    /// A present card never hides the live answer (Codex round 3,
+    /// 2026-10-24): a verified silent track by today's date is looked for too.
     private func loadSoundSource() async {
-        guard soundSource == nil, Self.needsSound(record, card: card) else { return }
+        guard soundSource == nil, MediaRepairPlan.soundExpected(for: record) else { return }
         let found = await SoundCopyFinder.loadSoundSource(recordID: record.id, model: model)
         soundSource = found
         selection = MediaRepairSelection(offers: Self.offers(for: request, soundSource: found))
-    }
-
-    /// Look for sound when the live answer says the file should have it
-    /// (no track, or a verified silent track, by today's date) or the card
-    /// carries the no-track row. A present card never hides the live
-    /// answer (Codex round 3, 2026-10-24).
-    static func needsSound(_ rec: VideoRecord, card: MediaReportCard?) -> Bool {
-        rec.measuredSoundPresence.isWarning || (card.map(CheckMediaRules.hasNoSoundRow) ?? false)
     }
 
     // MARK: The picture plan (header only, off the main actor)

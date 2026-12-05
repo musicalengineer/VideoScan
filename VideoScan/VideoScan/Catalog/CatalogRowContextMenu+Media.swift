@@ -41,6 +41,7 @@ extension CatalogContent {
         let state = MediaRepairPlan.menuState(
             card: rec.mediaReportCard, fileSizeBytes: rec.sizeBytes,
             sound: MediaRepairSoundFacts(diagnosis: fileOpsCenter.verifyDiagnosis(forRecordID: rec.id)),
+            soundExpected: MediaRepairPlan.soundExpected(for: rec),   // the sheet's own value (GH #552)
             reachable: VolumeReachability.isReachable(path: rec.fullPath),
             selectionCount: activeRecs.count,
             lifecycle: hasRepairLifecycleAction(rec))

@@ -163,8 +163,9 @@ struct DiagnosticBannerVerifySensorTests {
 
         // What the Repair sheet does with it: the plan ticks Add sound…
         let card = try #require(pic.mediaReportCard)
-        let offers = MediaRepairPlan.allOffers(for: card, sound: MediaRepairSoundFacts(), hasPicture: true, hasSound: false,
-                                               soundSource: prefill.soundSource)
+        let offers = MediaRepairPlan.allOffers(for: card, sound: MediaRepairSoundFacts(),
+                                               soundExpected: MediaRepairPlan.soundExpected(for: pic),
+                                               hasPicture: true, hasSound: false, soundSource: prefill.soundSource)
         let sel = MediaRepairSelection(offers: offers)
         #expect(sel.chosen == [.addSound], "\(sel.chosen)")
         // …and the center's request runs it (the sheet's Repair Now).

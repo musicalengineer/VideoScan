@@ -160,7 +160,7 @@ struct VerifyAudioTroubleWordsTests {
         let headline = CheckMediaRules.headline(checks: [rebuild], quick: quick, tier: .full)
         #expect(!headline.lowercased().contains("damaged"), "\(headline)")
         let offer = MediaRepairPlan.offer(for: rebuild, sound: MediaRepairSoundFacts(diagnosis: needsRebuild()),
-                                          originalProtected: false)
+                                          soundExpected: false, originalProtected: false)
         #expect(offer?.fix == .rebuildAudio)
 
         let reference = CheckMediaRules.checkSound(.success(referenceMovie()), facts: quick.facts)
