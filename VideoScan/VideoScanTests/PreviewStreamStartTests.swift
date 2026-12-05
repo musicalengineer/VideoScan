@@ -303,7 +303,7 @@ struct PreviewStreamStartTests {
     @Test func aCancelledStartReleasesAnOwnerItsClosuresHold() async {
         let stubborn = StubbornPrepare()
         var pane: OwningPane? = OwningPane()
-        weak var stillAlive = pane
+        weak let stillAlive = pane
         pane?.selected = rowA
         let waiting = pane?.starter.begin(
             rowID: rowA,
@@ -323,7 +323,7 @@ struct PreviewStreamStartTests {
     @Test func anAbandonedStartLetsGoOfItsOwnerWhenPrepareReturns() async {
         let stubborn = StubbornPrepare()
         var pane: OwningPane? = OwningPane()
-        weak var stillAlive = pane
+        weak let stillAlive = pane
         pane?.selected = rowB                        // the row is no longer rowA
         let waiting = pane?.starter.begin(
             rowID: rowA,
