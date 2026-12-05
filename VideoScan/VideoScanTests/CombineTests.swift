@@ -661,7 +661,6 @@ struct DashboardCombineCounterTests {
         dash.combineCompleted = 10
         dash.combineCurrentFile = "foo.mov"
         dash.combineJobs = [CombineJobStatus(
-            pairIndex: 0,
             videoFilename: "v.mxf", audioFilename: "a.mxf",
             outputFilename: "out.mov", outputPath: "/tmp/out.mov",
             videoSizeBytes: 100, audioSizeBytes: 50,
@@ -1055,7 +1054,7 @@ struct CatalogNavigationTests {
     // regression: #41 — Combine technique selected by user (re-encode) is preserved on the job, not lost
     @Test func techniqueSetAtJobCreation() {
         let job = CombineJobStatus(
-            pairIndex: 0, videoFilename: "v.mxf", audioFilename: "a.mxf",
+            videoFilename: "v.mxf", audioFilename: "a.mxf",
             outputFilename: "out.mov", outputPath: "/tmp/out.mov",
             videoSizeBytes: 1000, audioSizeBytes: 500,
             totalDurationSeconds: 10.0, videoOnline: true, audioOnline: true,
@@ -1067,7 +1066,7 @@ struct CatalogNavigationTests {
     // regression: #41 — Combine dialog H.264 selection round-trips into the job
     @Test func techniqueH264SetAtJobCreation() {
         let job = CombineJobStatus(
-            pairIndex: 0, videoFilename: "v.mxf", audioFilename: "a.mxf",
+            videoFilename: "v.mxf", audioFilename: "a.mxf",
             outputFilename: "out.mov", outputPath: "/tmp/out.mov",
             videoSizeBytes: 1000, audioSizeBytes: 500,
             totalDurationSeconds: 10.0, videoOnline: true, audioOnline: true,
@@ -1078,7 +1077,7 @@ struct CatalogNavigationTests {
 
     @Test func techniqueDefaultsToStreamCopy() {
         let job = CombineJobStatus(
-            pairIndex: 0, videoFilename: "v.mxf", audioFilename: "a.mxf",
+            videoFilename: "v.mxf", audioFilename: "a.mxf",
             outputFilename: "out.mov", outputPath: "/tmp/out.mov",
             videoSizeBytes: 1000, audioSizeBytes: 500,
             totalDurationSeconds: 10.0, videoOnline: true, audioOnline: true
@@ -1093,7 +1092,7 @@ struct CatalogNavigationTests {
         dash.combineFailed = 1
         dash.combineSkipped = 1
         dash.combineJobs = [CombineJobStatus(
-            pairIndex: 0, videoFilename: "v.mxf", audioFilename: "a.mxf",
+            videoFilename: "v.mxf", audioFilename: "a.mxf",
             outputFilename: "out.mov", outputPath: "/tmp/out.mov",
             videoSizeBytes: 1000, audioSizeBytes: 500,
             totalDurationSeconds: 10.0, videoOnline: true, audioOnline: true
@@ -1113,7 +1112,7 @@ struct CatalogNavigationTests {
         dash.resetForCombine(total: 3)
         for i in 0..<3 {
             dash.combineJobs.append(CombineJobStatus(
-                pairIndex: i, videoFilename: "v\(i).mxf", audioFilename: "a\(i).mxf",
+                videoFilename: "v\(i).mxf", audioFilename: "a\(i).mxf",
                 outputFilename: "out\(i).mov", outputPath: "/tmp/out\(i).mov",
                 videoSizeBytes: 1000, audioSizeBytes: 500,
                 totalDurationSeconds: 10.0, videoOnline: true, audioOnline: true,
