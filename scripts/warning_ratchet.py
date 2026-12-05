@@ -34,7 +34,7 @@ that had warnings, still exists, and emits none now must appear in the logs'
 COMPILE EVIDENCE — xcodebuild's `SwiftCompile … Compiling\\ X.swift …` lines
 (absolute paths; they cover the app, its tests and VideoScanCore's sources,
 which the app builds as a package), or `Compile X.swift` lines from
-`swift build -vv` (bare file names; the only source for VideoScanCore's test
+`swift build -v` / `-vv` (bare file names; the only source for VideoScanCore's test
 target). Otherwise the update is refused (pass --force for Rick's override).
 It also refuses to raise a count.
 
@@ -46,7 +46,10 @@ The baseline is taken from the same configuration the sensor lane builds
 (Debug, `build-for-testing`, the lane's flags) so Debug-only warnings are in it.
 
 The sensor lane (scripts/sensor_lane.py) calls `check` on its two logs, so
-the ratchet runs before every merge without a separate step.
+the ratchet runs before every merge without a separate step. Because a file
+that was NOT recompiled is not judged, the lane touches every Swift file the
+branch changed before it builds, and is RED if one of them is then missing
+from the compile evidence (GH #553).
 """
 from __future__ import annotations
 
@@ -156,6 +159,16 @@ def compiled_files(paths: Iterable[Path]) -> Tuple[Set[str], Set[str]]:
     return rels, names
 
 
+SWIFTPM_COMPILE_LINE_RE = re.compile(r"^Compile (\S+\.swift)\s*$", re.M)
+
+
+def swiftpm_compile_counts(paths: Iterable[Path]) -> Dict[str, int]:
+    """{bare file name: how many `Compile X.swift` lines} in `swift build -v` logs. A count, not a
+    set: the name is all SwiftPM prints, and the package has several files of one name (main.swift),
+    so the sensor lane asks for one line per changed file of that name (GH #553)."""
+    return dict(Counter(n for text in _read(paths) for n in SWIFTPM_COMPILE_LINE_RE.findall(text)))
+
+
 def counts_of(diags: Set[Diag]) -> Dict[Key, int]:
     return dict(Counter((d[0], category(d[3])) for d in diags))
 
@@ -191,8 +204,9 @@ def write_baseline(counts: Dict[Key, int], meta: Dict[str, str], path: Path = BA
 
 
 def check(logs: List[Path], baseline: Path = BASELINE) -> Tuple[List[str], int, int]:
-    """(red lines, warnings seen, files seen). Red = a (file, category) above
-    its baseline, or no baseline at all (one line, not one per file)."""
+    """(red lines, warnings seen, files WITH warnings). Red = a (file, category) above
+    its baseline, or no baseline at all (one line, not one per file). The third number is
+    not "files compiled": a build that compiled 15 clean files reports 0 (GH #553)."""
     if not baseline.exists():
         return [f"baseline {baseline} is missing — commit one from clean builds: "
                 "warning_ratchet.py update <xcodebuild log> <swift build -vv log> --clean"], 0, 0
@@ -296,7 +310,7 @@ def main(argv=None) -> int:
 
     if a.cmd == "check":
         red, n, files = check(a.logs, a.baseline)
-        print(f"warning ratchet: {n} warning(s) in {files} compiled file(s) with warnings; baseline {a.baseline.name}")
+        print(f"warning ratchet: {n} warning(s) in {files} file(s); baseline {a.baseline.name}")
         if red:
             print("WARNING RATCHET RED — more warnings than the baseline allows:", file=sys.stderr)
             for r in red:

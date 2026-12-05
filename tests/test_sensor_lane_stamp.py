@@ -100,6 +100,8 @@ if "--help" in sys.argv or "-h" in sys.argv:
     print("usage: sensor_lane.py run [-h] [--app-only]"); sys.exit(0)
 if mode == "green":
     print("sensor lane: 2 app + 1 core sensors (Debug)"); print("sensor lane GREEN (3 tests)"); sys.exit(0)
+if mode == "partial":
+    print("sensor lane PARTIAL (3 tests; --app-only: the Core half did not run) — not the pre-merge gate, no stamp"); sys.exit(0)
 if mode == "zero":
     print("sensor lane GREEN (0 tests)"); sys.exit(0)
 if mode == "silent":
@@ -144,11 +146,40 @@ class RunSensorsStamp(unittest.TestCase):
 
     def test_a_green_run_with_its_count_stamps_and_streams_its_output(self):
         with tempfile.TemporaryDirectory() as d:
-            out, stamp = self.lane(Path(d), "green", "--app-only")
+            out, stamp = self.lane(Path(d), "green", "--derived-data", str(Path(d) / "dd"))
             self.assertEqual(out.returncode, 0, out.stderr)
             self.assertIn("sensor lane GREEN (3 tests)", out.stdout)
             self.assertIn("sensor lane stamp: tree ", out.stdout)
             self.assertTrue(stamp.exists())
+
+    # ── GH #553 item 2 (2026-12-04): `run_sensors.sh --app-only` printed the GREEN count and
+    # stamped the WHOLE tree though the Core sensors never ran; the pre-push hook then accepted
+    # that tree. A narrowed run is PARTIAL: exit 0, its own line, never a stamp.
+    def test_a_partial_run_is_not_green_and_never_stamps(self):
+        for flag in ("--app-only", "--core-only"):
+            with tempfile.TemporaryDirectory() as d:
+                out, stamp = self.lane(Path(d), "partial", flag)
+                self.assertEqual(out.returncode, 0, f"{flag}: a partial pass is not an error: {out.stderr}")
+                self.assertIn("sensor lane PARTIAL (3 tests", out.stdout, flag)
+                self.assertNotIn("sensor lane GREEN", out.stdout + out.stderr, flag)
+                self.assertNotIn("sensor lane stamp: tree", out.stdout, flag)
+                self.assertFalse(stamp.exists(), f"{flag}: half the sensors never ran — no stamp for the hook")
+
+    def test_a_narrowing_flag_never_stamps_even_if_the_lane_says_green(self):
+        """Second lock, in the wrapper itself: whatever the lane prints, a run asked to skip a
+        half is not the gate. (The real lane prints PARTIAL; this is the wrapper not trusting it.)"""
+        for flag in ("--app-only", "--core-only", "--app", "--core-on"):
+            with tempfile.TemporaryDirectory() as d:
+                out, stamp = self.lane(Path(d), "green", flag)
+                self.assertFalse(stamp.exists(), flag)
+                self.assertNotEqual(out.returncode, 0, f"{flag}: GREEN from a narrowed run is a contradiction, so red")
+                self.assertIn("NOT recorded", out.stderr, flag)
+
+    def test_a_partial_line_without_a_narrowing_flag_never_stamps(self):
+        with tempfile.TemporaryDirectory() as d:
+            out, stamp = self.lane(Path(d), "partial")
+            self.assertFalse(stamp.exists())
+            self.assertNotIn("sensor lane stamp: tree", out.stdout)
 
 
 if __name__ == "__main__":

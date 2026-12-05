@@ -180,6 +180,32 @@ class Check(unittest.TestCase):
             self.assertIn("absent.tsv", red[0])
 
 
+class Label(unittest.TestCase):
+    def test_the_second_number_is_files_with_warnings_and_is_not_called_compiled(self):
+        """GH #553: a build that recompiled 15 clean files printed "0 warning(s) in 0 compiled file(s)"."""
+        import contextlib
+        import io
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            b = baseline(d, {(A_REL, "deprecated"): 1})
+            p = d / "log"
+            p.write_text(log(compiled(A, B), warn(A, 10, DEPRECATED)))
+            self.assertEqual(ratchet.check([p], b), ([], 1, 1), "B was compiled too; it has no warning, so it is not counted")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(ratchet.main(["--baseline", str(b), "check", str(p)]), 0)
+            self.assertIn("warning ratchet: 1 warning(s) in 1 file(s); baseline baseline.tsv", out.getvalue())
+            self.assertNotIn("compiled file(s)", out.getvalue())
+
+    def test_swiftpm_compile_lines_are_counted_per_name(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "log"
+            p.write_text(log("Compile main.swift", "    builtin-SwiftPerFileCompile main.swift", "Compiling main.swift",
+                             "Compile main.swift", "Compile RollCallTests.swift",
+                             "Discovering Swift tasks after 'Compiling RollCallTests.swift'"))
+            self.assertEqual(ratchet.swiftpm_compile_counts([p, Path(d) / "absent"]), {"main.swift": 2, "RollCallTests.swift": 1})
+
+
 class Update(unittest.TestCase):
     def test_fewer_warnings_is_green_and_update_lowers(self):
         with tempfile.TemporaryDirectory() as d:

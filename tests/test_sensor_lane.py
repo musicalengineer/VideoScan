@@ -23,6 +23,19 @@ sl = importlib.util.module_from_spec(spec)
 sys.modules["sensor_lane"] = sl
 spec.loader.exec_module(sl)
 
+# GH #553: a lane run asks git which Swift files the branch changed and TOUCHES them. A unit test
+# that calls sl.main() must do neither to this checkout, so every test gets "nothing changed";
+# the tests of the real functions use the originals kept here.
+REAL_CHANGED = getattr(sl, "changed_swift_files", None)
+REAL_FORCE = getattr(sl, "force_recompile", None)
+
+
+@pytest.fixture(autouse=True)
+def _a_unit_test_never_touches_this_checkouts_sources(monkeypatch):
+    monkeypatch.setattr(sl, "changed_swift_files", lambda *a, **k: ([], "0" * 40, None), raising=False)
+    monkeypatch.setattr(sl, "force_recompile", lambda *a, **k: None, raising=False)
+
+
 APP = sl.discover(sl.APP_TESTS, "VideoScanTests")
 CORE = sl.discover(sl.CORE_TESTS, "VideoScanCoreTests")
 APP_IDS = {s.xcode_id for s in APP}
@@ -464,3 +477,274 @@ def test_derived_data_on_an_external_volume_is_refused_gh510(monkeypatch, tmp_pa
     err = capsys.readouterr().err
     assert "REFUSED" in err and "#510" in err and not ran
     assert not sl.external_volume(Path.home() / "Library" / "Caches" / "x")
+
+
+# ---- GH #553 item 2: a run that skips a half is PARTIAL, never GREEN ---------
+
+def _green_halves(monkeypatch):
+    monkeypatch.setattr(sl, "manifest_check", lambda *a, **k: ([], 0.0))
+    monkeypatch.setattr(sl, "run_app", lambda *a, **k: (700, 0, [], 0, 1.0))
+    monkeypatch.setattr(sl, "run_core", lambda *a, **k: (3, 0, [], 0, 1.0))
+
+
+def test_a_narrowed_run_is_partial_never_green_gh553(monkeypatch, tmp_path, capsys):
+    """RED first (2026-12-04): `--app-only` printed "sensor lane GREEN (700 tests)" — the line
+    run_sensors.sh stamps the whole tree on — though the Core sensors never ran."""
+    _green_halves(monkeypatch)
+    for flag, n, skipped in (("--app-only", 700, "Core"), ("--core-only", 3, "app")):
+        assert sl.main(["run", flag, "--log-dir", str(tmp_path)]) == 0
+        out = capsys.readouterr().out
+        assert "sensor lane GREEN" not in out, flag
+        assert f"sensor lane PARTIAL ({n} tests; {flag}: the {skipped} half did not run)" in out, out
+    assert sl.main(["run", "--log-dir", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "sensor lane GREEN (703 tests)" in out and "PARTIAL" not in out
+
+
+def test_a_red_narrowed_run_is_still_red(monkeypatch, tmp_path, capsys):
+    _green_halves(monkeypatch)
+    monkeypatch.setattr(sl, "run_app", lambda *a, **k: (699, 1, ["x()"], 65, 1.0))
+    assert sl.main(["run", "--app-only", "--log-dir", str(tmp_path)]) == 1
+    io = capsys.readouterr()
+    assert "SENSOR LANE RED" in io.err and "PARTIAL" not in io.out and "GREEN" not in io.out
+
+
+def test_flags_that_would_skip_everything_or_are_abbreviated_are_refused(monkeypatch, tmp_path, capsys):
+    """`--app-only --core-only` ran neither half; argparse also took `--app` for `--app-only`,
+    a spelling run_sensors.sh could not see."""
+    _green_halves(monkeypatch)
+    for argv in (["--app-only", "--core-only"], ["--app"], ["--core"], ["--derived", "/tmp/x"]):
+        with pytest.raises(SystemExit) as e:
+            sl.main(["run", *argv, "--log-dir", str(tmp_path)])
+        assert e.value.code == 2, argv
+    assert "sensor lane" not in capsys.readouterr().out
+
+
+def test_zero_core_sensors_discovered_is_red_not_a_silently_skipped_half(monkeypatch, tmp_path, capsys):
+    """The Core half was skipped without a word when discovery found nothing there, and the
+    app half alone printed GREEN: the same hole as --app-only, with no flag."""
+    _green_halves(monkeypatch)
+    real = sl.discover
+    monkeypatch.setattr(sl, "discover", lambda root, target: [] if target == "VideoScanCoreTests" else real(root, target))
+    assert sl.main(["run", "--log-dir", str(tmp_path)]) == 1
+    io = capsys.readouterr()
+    assert "ZERO core sensors" in io.err and "sensor lane GREEN" not in io.out
+
+
+# ---- GH #553 item 1: the branch's own Swift files are recompiled and judged ----
+# Reproduced 2026-12-04: `weak var` (never mutated) added to PreviewStreamStartTests.swift, the
+# suite built into the lane's DerivedData, then the lane: 0 files compiled, "0 warning(s) in 0
+# compiled file(s), green", GREEN and stamped. After `touch`: RED. (No build in these tests: the
+# halves are fakes that write the log a build would.)
+
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def _branch_repo(tmp_path: Path) -> Path:
+    """main: a, b, gone, gone_unstaged, keep, old_name (.swift), notes.txt. origin/main then moves on
+    (keep.swift changes THERE); the branch forks before that."""
+    r = tmp_path / "repo"
+    r.mkdir()
+    _git(r, "init", "-q", "-b", "main")
+    _git(r, "config", "user.email", "t@t"); _git(r, "config", "user.name", "t")
+    for n in ("a.swift", "b.swift", "gone.swift", "gone_unstaged.swift", "keep.swift", "old_name.swift", "notes.txt"):
+        (r / n).write_text(f"// {n}\nlet x = 1\nlet y = 2\nlet z = 3\n")
+    (r / ".gitignore").write_text("ignored.swift\n.dd/\n")
+    _git(r, "add", "-A"); _git(r, "commit", "-qm", "base")
+    _git(r, "checkout", "-q", "-b", "fix/branch")
+    _git(r, "checkout", "-q", "main")
+    (r / "keep.swift").write_text("// changed on main after the fork\n")
+    _git(r, "commit", "-qam", "main moves on")
+    _git(r, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _git(r, "checkout", "-q", "fix/branch")
+    return r
+
+
+def test_the_changed_set_is_the_merge_base_diff_plus_uncommitted_swift_only_without_deleted(tmp_path):
+    r = _branch_repo(tmp_path)
+    # committed on the branch: an edit, a new file, a rename, a deletion, a non-Swift edit
+    (r / "a.swift").write_text("// a, edited\n")
+    (r / "committed.swift").write_text("// new\n")
+    _git(r, "mv", "old_name.swift", "new_name.swift")
+    _git(r, "rm", "-q", "gone.swift")
+    (r / "notes.txt").write_text("edited\n")
+    _git(r, "add", "-A"); _git(r, "commit", "-qm", "branch work")
+    # uncommitted: staged new, unstaged edit, unstaged delete, untracked (one in a folder with a space),
+    # an ignored file, build output, untracked non-Swift
+    (r / "staged.swift").write_text("// staged\n"); _git(r, "add", "staged.swift")
+    (r / "b.swift").write_text("// b, edited, not staged\n")
+    (r / "gone_unstaged.swift").unlink()
+    (r / "untracked.swift").write_text("// untracked\n")
+    (r / "Dir With Space").mkdir(); (r / "Dir With Space" / "c.swift").write_text("// c\n")
+    (r / "ignored.swift").write_text("// ignored\n")
+    (r / ".dd").mkdir(); (r / ".dd" / "Generated.swift").write_text("// build product\n")
+    (r / "untracked.txt").write_text("x\n")
+    files, base, error = REAL_CHANGED(r)
+    assert error is None
+    assert base == _git(r, "merge-base", "HEAD", "origin/main") != _git(r, "rev-parse", "origin/main")
+    assert files == sorted(["a.swift", "committed.swift", "new_name.swift", "staged.swift", "b.swift",
+                            "untracked.swift", "Dir With Space/c.swift"])
+    # keep.swift changed only on main AFTER the fork: the merge-base, not origin/main's tip, is the base
+    assert "keep.swift" not in files
+
+
+def test_a_tree_identical_to_origin_main_has_no_changed_files(tmp_path):
+    r = _branch_repo(tmp_path)
+    _git(r, "checkout", "-q", "main")
+    assert REAL_CHANGED(r)[::2] == ([], None)
+
+
+def test_a_base_that_cannot_be_found_is_an_error_not_nothing_changed(tmp_path):
+    r = _branch_repo(tmp_path)
+    (r / "a.swift").write_text("// edited\n")
+    _git(r, "update-ref", "-d", "refs/remotes/origin/main")
+    files, base, error = REAL_CHANGED(r)
+    assert files == [] and error and "origin/main" in error and "merge-base" in error
+    (tmp_path / "not-a-repo").mkdir()
+    assert REAL_CHANGED(tmp_path / "not-a-repo")[2]
+
+
+def test_which_half_builds_a_file():
+    core = "VideoScan/VideoScanCore/"
+    assert sl.lane_halves("VideoScan/VideoScanTests/PreviewStreamStartTests.swift") == {"app"}
+    assert sl.lane_halves("VideoScan/VideoScan/Media/PreviewStreamStart.swift") == {"app"}
+    assert sl.lane_halves("VideoScan/VideoScanBackground/XPCServer.swift") == {"app"}
+    assert sl.lane_halves("VideoScan/VideoScanUITests/SmokeUITests.swift") == {"app"}
+    assert sl.lane_halves(core + "Sources/VideoScanCore/Background/XPCConnectionLog.swift") == {"app", "core"}
+    assert sl.lane_halves(core + "Sources/videoscan-tree-ingest/main.swift") == {"core"}
+    assert sl.lane_halves(core + "Tests/VideoScanCoreTests/RollCallTests.swift") == {"core"}
+    # no lane build compiles these: counted as changed, not as judged
+    for rel in (core + "Package.swift", core + "Tests/VideoScanCoreTests/Fixtures/Sample.swift",
+                "scripts/gauntlet/inventory.swift", "TestDriver/Sources/TestDriver/main.swift", "tools/html_to_pdf.swift"):
+        assert sl.lane_halves(rel) == set(), rel
+    # unknown places under the project or the package are ASSUMED built: red if they are not, never silent
+    assert sl.lane_halves("VideoScan/SomeNewTarget/New.swift") == {"app"}
+    assert sl.lane_halves(core + "Plugins/Gen/plugin.swift") == {"core"}
+    # the real tree: every tracked Swift file under the four app folders and the package is classified as built
+    tracked = _git(ROOT, "ls-files", "VideoScan/*.swift").splitlines()
+    assert len(tracked) > 3000
+    assert [t for t in tracked if not sl.lane_halves(t)] == [core + "Package.swift"]
+
+
+def test_touching_is_what_forces_the_recompile_and_a_missing_file_is_not_fatal(tmp_path):
+    import os
+    f = tmp_path / "A.swift"
+    f.write_text("let a = 1\n")
+    os.utime(f, (1_000_000, 1_000_000))
+    REAL_FORCE(tmp_path, ["A.swift", "Gone.swift"])
+    assert f.stat().st_mtime > 1_700_000_000 and f.read_text() == "let a = 1\n"
+
+
+X_TESTS = "VideoScan/VideoScanTests/GH553ThrowawayXTests.swift"
+Y_TESTS = "VideoScan/VideoScanTests/GH553ThrowawayYTests.swift"
+CORE_SRC = "VideoScan/VideoScanCore/Sources/VideoScanCore/GH553Throwaway.swift"
+CORE_TEST = "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/GH553ThrowawayCoreTests.swift"
+SCRIPT_SWIFT = "scripts/gauntlet/gh553_throwaway.swift"
+
+
+def _xc_compile(*rels: str) -> str:
+    names = ",\\ ".join(Path(r).name for r in rels)
+    return (f"SwiftCompile normal arm64 Compiling\\ {names} " + " ".join(str(ROOT / r) for r in rels)
+            + " (in target 'VideoScanTests' from project 'VideoScan')\n")
+
+
+def _lane_with_logs(monkeypatch, changed, app_log: str, core_log: str, error=None):
+    """main() with fake halves that write the given build logs; returns the order of events."""
+    events = []
+    monkeypatch.setattr(sl, "manifest_check", lambda *a, **k: ([], 0.0))
+    monkeypatch.setattr(sl, "changed_swift_files", lambda *a, **k: (list(changed), "abcdef0123456789", error))
+    monkeypatch.setattr(sl, "force_recompile", lambda repo, rels: events.append(("touch", sorted(rels))))
+
+    def app(sensors, log_dir, dd):
+        events.append(("app",))
+        (log_dir / "sensor-lane-app.log").write_text(app_log)
+        return 700, 0, [], 0, 1.0
+
+    def core(sensors, log_dir):
+        events.append(("core",))
+        (log_dir / "sensor-lane-core.log").write_text(core_log)
+        return 3, 0, [], 0, 1.0
+    monkeypatch.setattr(sl, "run_app", app)
+    monkeypatch.setattr(sl, "run_core", core)
+    return events
+
+
+def test_a_changed_file_the_build_did_not_compile_is_red_gh553(monkeypatch, tmp_path, capsys):
+    """RED first: the lane was GREEN whatever its build compiled — a changed file with a new
+    warning, already built by the touched-suite run, was never in the lane's log."""
+    changed = [X_TESTS, Y_TESTS, CORE_SRC, CORE_TEST, SCRIPT_SWIFT]
+    events = _lane_with_logs(monkeypatch, changed, app_log=_xc_compile(X_TESTS),
+                             core_log="Compile GH553ThrowawayCoreTests.swift\n")
+    assert sl.main(["run", "--log-dir", str(tmp_path)]) == 1
+    io = capsys.readouterr()
+    assert events[0] == ("touch", sorted([X_TESTS, Y_TESTS, CORE_SRC, CORE_TEST])), "touched BEFORE either build; not the script"
+    assert f"changed but not compiled: {Y_TESTS} (app half" in io.err
+    assert f"changed but not compiled: {CORE_SRC} (app half" in io.err
+    assert f"changed but not compiled: {CORE_SRC} (core half" in io.err
+    assert X_TESTS + " (" not in io.err and CORE_TEST + " (" not in io.err and SCRIPT_SWIFT not in io.err
+    assert "0 warning(s) in 0 file(s); 2 changed file(s) judged, RED against the baseline" in io.out
+    assert "sensor lane GREEN" not in io.out
+    assert "changed Swift files (vs merge-base abcdef012 with origin/main, + uncommitted): 5, 4 in a target" in io.out
+
+
+def test_every_changed_file_compiled_and_clean_is_green_and_the_label_is_true(monkeypatch, tmp_path, capsys):
+    changed = [X_TESTS, Y_TESTS, CORE_SRC, CORE_TEST, SCRIPT_SWIFT]
+    _lane_with_logs(monkeypatch, changed, app_log=_xc_compile(X_TESTS, Y_TESTS) + _xc_compile(CORE_SRC),
+                    core_log="Compile GH553Throwaway.swift\nCompile GH553ThrowawayCoreTests.swift\n")
+    assert sl.main(["run", "--log-dir", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "warning ratchet:                 0 warning(s) in 0 file(s); 4 changed file(s) judged, green against the baseline" in out
+    assert "compiled file(s)" not in out, "the second number is files WITH warnings; it was labelled 'compiled file(s)'"
+    assert "sensor lane GREEN (703 tests)" in out
+
+
+def test_a_new_warning_in_a_changed_file_is_red_once_the_file_is_compiled(monkeypatch, tmp_path, capsys):
+    """What the reproduction shows end to end, without the build: compiled -> the warning is in
+    this run's log -> the ratchet judges it."""
+    warning = (f"{ROOT / X_TESTS}:306:18: warning: weak variable 'stillAlive' was never mutated; "
+               "consider changing to 'let' constant [#VariableNeverMutated::WeakMutability]\n")
+    _lane_with_logs(monkeypatch, [X_TESTS], app_log=_xc_compile(X_TESTS) + warning, core_log="")
+    assert sl.main(["run", "--log-dir", str(tmp_path)]) == 1
+    io = capsys.readouterr()
+    assert f"warning ratchet: {X_TESTS} [other]: 1 warning(s), baseline 0 (+1)" in io.err
+    assert "1 warning(s) in 1 file(s); 1 changed file(s) judged, RED against the baseline" in io.out
+
+
+def test_two_changed_files_of_one_name_need_two_core_compile_lines(tmp_path):
+    a = "VideoScan/VideoScanCore/Sources/videoscan-tree-ingest/main.swift"
+    b = "VideoScan/VideoScanCore/Sources/videoscan-audio-match/main.swift"
+    log = tmp_path / "core.log"
+    log.write_text("Compile main.swift\n    builtin-SwiftPerFileCompile main.swift\nCompiling main.swift\n")
+    expected = {a: {"core"}, b: {"core"}}
+    assert [rel for rel, _ in sl.not_compiled(expected, None, log)] == [a], "one line proves one file"
+    log.write_text("Compile main.swift\nCompile main.swift\n")
+    assert sl.not_compiled(expected, None, log) == []
+    # a log that is not there proves nothing
+    assert len(sl.not_compiled(expected, None, tmp_path / "absent.log")) == 2
+    assert len(sl.not_compiled({X_TESTS: {"app"}}, tmp_path / "absent.log", None)) == 1
+
+
+def test_a_partial_run_asks_only_the_half_it_ran(monkeypatch, tmp_path, capsys):
+    changed = [X_TESTS, CORE_SRC, CORE_TEST]
+    events = _lane_with_logs(monkeypatch, changed, app_log=_xc_compile(X_TESTS, CORE_SRC), core_log="")
+    assert sl.main(["run", "--app-only", "--log-dir", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert events == [("touch", sorted([X_TESTS, CORE_SRC])), ("app",)]
+    assert "2 changed file(s) judged" in out and "sensor lane PARTIAL (700 tests; --app-only" in out
+
+
+def test_not_knowing_what_changed_is_red(monkeypatch, tmp_path, capsys):
+    _lane_with_logs(monkeypatch, [], app_log="", core_log="",
+                    error="cannot tell which Swift files this branch changed: `git merge-base HEAD origin/main` failed (x)")
+    assert sl.main(["run", "--log-dir", str(tmp_path)]) == 1
+    io = capsys.readouterr()
+    assert "changed files: cannot tell which Swift files this branch changed" in io.err
+    assert "sensor lane GREEN" not in io.out
+
+
+def test_the_core_build_names_the_files_it_compiles(monkeypatch, tmp_path):
+    """Plain `swift build` prints "[3 / 7] VideoScanCore" and no file name: no compile evidence."""
+    calls = _capture_runs(monkeypatch)
+    sl.run_core(CORE[:1], tmp_path)
+    assert "-v" in calls[0] and calls[0][:3] == ["swift", "build", "--build-tests"]

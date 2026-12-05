@@ -24,7 +24,7 @@ Usage (Debug, from any checkout or worktree; paths are absolute):
 
   python3 scripts/sensor_lane.py list               # what the lane runs
   python3 scripts/sensor_lane.py run                # build + run; exit 1 on a red sensor
-  python3 scripts/sensor_lane.py run --app-only     # skip the VideoScanCore half
+  python3 scripts/sensor_lane.py run --app-only     # skip the VideoScanCore half: PARTIAL, never GREEN
   scripts/run_sensors.sh                            # the same `run`, as a shell entry
 
 `run` uses `xcodebuild test -only-testing:…` for the app target (Debug, its own
@@ -47,8 +47,19 @@ DerivedData under /Volumes is refused (GH #510: unattended, the app test host hu
 (`manifest_check`, GH #400): a stale scripts/gauntlet/manifest.json is RED here,
 at the desk, instead of BLOCKING every stage of the M4 gauntlet.
 
+A run that skips a half (`--app-only`, `--core-only`) is PARTIAL (GH #553): it prints
+"sensor lane PARTIAL (N tests; …)", never the GREEN line, and run_sensors.sh records no
+stamp for it — half the sensors did not run, so it is not the gate.
+
+Every Swift file the branch changed is judged by the warning ratchet (GH #553): the files
+changed against `git merge-base HEAD origin/main`, plus uncommitted and untracked ones, are
+touched before the build so THIS build recompiles them (a file the touched-suite run compiled
+a minute ago printed its warning there, not here), and afterwards each must appear in the
+build log's compile evidence — "changed but not compiled: <file>" is RED. Still incremental:
+only the branch's own files are forced.
+
 Memory: one test file's text at a time; the discovered list is a few thousand
-short strings.
+short strings; the two build logs are read whole (a few MB after a full build).
 """
 from __future__ import annotations
 
@@ -66,6 +77,7 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))      # scripts/ — also when loaded by importlib (tests)
+import warning_ratchet                                         # noqa: E402
 from warning_ratchet import check as ratchet_check            # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
@@ -684,8 +696,10 @@ def _remove_bundle(bundle: Path) -> None:
 def run_core(sensors: List[Sensor], log_dir: Path) -> Tuple[int, int, List[str], int, float]:
     # Two steps: the build under the real home (SwiftPM's caches, GRDB's checkout), then the tests alone
     # in the sealed home — `swift test --skip-build` compiles nothing, so its home is only the tests'.
+    # -v (GH #553): without it `swift build` names no file it compiles ("[3 / 7] VideoScanCore"), and the
+    # lane could not prove a changed Core file was recompiled. With it: one "Compile X.swift" line per file.
     pattern = "|".join(s.core_filter for s in sensors)
-    build = ["swift", "build", "--build-tests", "--package-path", str(CORE_PKG)]
+    build = ["swift", "build", "--build-tests", "-v", "--package-path", str(CORE_PKG)]
     test = ["swift", "test", "--skip-build", "--package-path", str(CORE_PKG), "--filter", pattern]
     return _run([build, sealed(test, plain=True)], log_dir / "sensor-lane-core.log")
 
@@ -721,6 +735,120 @@ def _run(cmds: List[List[str]], log_path: Path, expected: Optional[Sequence[str]
 def external_volume(dd: Path) -> bool:
     """GH #510: DerivedData on a volume under /Volumes (the internal data volume's /Volumes alias resolves to /)."""
     return dd.resolve().parts[1:2] == ("Volumes",)
+
+
+# ---------------------------------------------------------------- the branch's own files are judged (GH #553)
+#
+# 2026-12-04: two `weak var … was never mutated` warnings in PreviewStreamStartTests.swift reached
+# main (39f5cd671) under a GREEN lane and a push stamp. Reproduced the same night: add the warning,
+# build the touched suite into the lane's DerivedData (what a worker does before the lane), run the
+# lane — the lane's own build compiles nothing, its log holds no warning, the ratchet has nothing to
+# judge: GREEN. `touch` the file, run again: RED. The ratchet is per file by design and stays so;
+# what was missing is that the lane's build must be the one that compiles the files under review.
+
+BASE_REF = "origin/main"
+CORE_REL = "VideoScan/VideoScanCore/"
+# The four synchronized groups of VideoScan.xcodeproj; the VideoScan scheme's test action builds all four.
+APP_TARGET_DIRS = ("VideoScan/VideoScan/", "VideoScan/VideoScanTests/", "VideoScan/VideoScanUITests/",
+                   "VideoScan/VideoScanBackground/")
+
+
+def _git(repo: Path, *args: str) -> Tuple[int, str, str]:
+    try:
+        p = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True,
+                           stdin=subprocess.DEVNULL, timeout=120)
+        return p.returncode, p.stdout, p.stderr
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return -1, "", str(exc)
+
+
+def changed_swift_files(repo: Path = REPO, base: str = BASE_REF) -> Tuple[List[str], str, Optional[str]]:
+    """(repo-relative .swift files this branch changed, the merge-base, error).
+
+    Changed = differs between `git merge-base HEAD <base>` and the WORKING TREE (so committed, staged
+    and unstaged edits alike; a rename counts under its new name), plus untracked files git does not
+    ignore (a new test file is compiled the moment it exists: the targets are synchronized folders).
+    Deleted files are left out — there is nothing to compile. On `main` itself, ahead of origin/main,
+    that is exactly the merged-but-unpushed work.
+    A base that cannot be found is an ERROR, never an empty list: "could not ask" must not read as
+    "nothing changed". Memory: the list of changed paths."""
+    rc, out, err = _git(repo, "merge-base", "HEAD", base)
+    mb = out.strip()
+    if rc != 0 or not mb:
+        detail = " ".join(err.split())[-200:] or f"rc={rc}"
+        return [], "", (f"cannot tell which Swift files this branch changed: `git merge-base HEAD {base}` failed "
+                        f"({detail}) — fetch {base} (git fetch origin main) and run the lane again")
+    names: Set[str] = set()
+    for args in (("diff", "--name-only", "-z", "--diff-filter=d", mb, "--"),
+                 ("ls-files", "-z", "--others", "--exclude-standard")):
+        rc, out, err = _git(repo, *args)
+        if rc != 0:
+            detail = " ".join(err.split())[-200:] or f"rc={rc}"
+            return [], mb, f"cannot tell which Swift files this branch changed: `git {' '.join(args)}` failed ({detail})"
+        names.update(n for n in out.split("\0") if n)
+    return sorted(n for n in names if n.endswith(".swift") and (Path(repo) / n).is_file()), mb, None
+
+
+def lane_halves(rel: str) -> Set[str]:
+    """Which halves of the lane compile this repo-relative Swift file: "app" (xcodebuild, scheme
+    VideoScan: the app, its tests, UI tests, the background helper, and VideoScanCore's library as a
+    package) and/or "core" (swift build --build-tests: every target of the VideoScanCore package).
+    Empty = no lane build compiles it (scripts/, tools/, TestDriver/, the package manifest, test
+    Fixtures the package excludes), so the ratchet cannot judge it and says so in its count.
+    An unknown place under VideoScan/ is ASSUMED built (app; under the package: core): if it is not,
+    the lane goes RED with "changed but not compiled" and a person looks — never silently unjudged."""
+    if rel.startswith(CORE_REL):
+        tail = rel[len(CORE_REL):]
+        if tail == "Package.swift" or (tail.startswith("Tests/") and "Fixtures" in Path(tail).parts):
+            return set()
+        if tail.startswith("Sources/VideoScanCore/"):
+            return {"app", "core"}
+        return {"core"}
+    if rel.startswith("VideoScan/"):
+        return {"app"}
+    return set()
+
+
+def force_recompile(repo: Path, rels: Iterable[str]) -> None:
+    """Touch each file (mtime = now; content, and so the tree hash the stamp records, unchanged).
+    Why a touch: both builds decide per file by modification time — measured 2026-12-04 on Xcode 27 /
+    Swift 6.4.2, a touched file is recompiled alone by xcodebuild (1 SwiftCompile line, 947 sensors
+    in 194 s) and by `swift build` — so the lane stays incremental. Deleting build products instead
+    would reach into DerivedData's layout. A file that cannot be touched is not an error HERE: it
+    will not be recompiled, and not_compiled() then names it RED.
+    (C++: `touch foo.cpp && make` — the same trick, for the same reason.)"""
+    for rel in rels:
+        try:
+            os.utime(Path(repo) / rel, None)
+        except OSError:
+            pass
+
+
+def not_compiled(expected: Dict[str, Set[str]], app_log: Optional[Path],
+                 core_log: Optional[Path]) -> List[Tuple[str, str]]:
+    """One (file, why) per (changed file, half) whose build log does not show the file compiled.
+    `expected`: file -> the halves that ran and build it. App half: the file's full path on an
+    xcodebuild SwiftCompile line. Core half: `swift build -v` prints bare names ("Compile X.swift"),
+    so N changed files of one name (the package has four main.swift) need N such lines.
+    A missing log proves nothing: every file expected in that half is listed."""
+    app_rels: Set[str] = set()
+    core_names: Dict[str, int] = {}
+    if app_log is not None:
+        app_rels, _ = warning_ratchet.compiled_files([app_log])
+    if core_log is not None:
+        core_names = warning_ratchet.swiftpm_compile_counts([core_log])
+    out: List[Tuple[str, str]] = []
+    need: Dict[str, int] = {}
+    for rel in sorted(expected):
+        halves = expected[rel]
+        if "app" in halves and rel not in app_rels:
+            out.append((rel, "app half: no SwiftCompile line names it"))
+        if "core" in halves:
+            name = Path(rel).name
+            need[name] = need.get(name, 0) + 1
+            if core_names.get(name, 0) < need[name]:
+                out.append((rel, f"core half: no `Compile {name}` line for it"))
+    return out
 
 
 # ---------------------------------------------------------------- gauntlet manifest (GH #400)
@@ -769,9 +897,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     ls = sub.add_parser("list", help="print the sensors the lane runs")
     ls.add_argument("--ids", action="store_true", help="one identifier per line, nothing else")
-    rn = sub.add_parser("run", help="build (Debug) and run the lane")
-    rn.add_argument("--app-only", action="store_true")
-    rn.add_argument("--core-only", action="store_true")
+    # allow_abbrev=False (GH #553): argparse took `--app` for `--app-only`; a flag that narrows the run
+    # has one spelling, the one run_sensors.sh also refuses to stamp.
+    rn = sub.add_parser("run", help="build (Debug) and run the lane", allow_abbrev=False)
+    only = rn.add_mutually_exclusive_group()          # both together ran neither half
+    only.add_argument("--app-only", action="store_true",
+                      help="skip the VideoScanCore half — the result is PARTIAL: never GREEN, never stamped")
+    only.add_argument("--core-only", action="store_true",
+                      help="skip the app half — the result is PARTIAL: never GREEN, never stamped")
     rn.add_argument("--derived-data", default=None,
                     help="DerivedData for the app half (default: ~/Library/Caches/videoscan-sensor-dd/<checkout>)")
     rn.add_argument("--log-dir", default=None, help="where the two logs go (default: a temp dir, printed)")
@@ -788,6 +921,11 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if not app and not a.core_only:
         print("SENSOR LANE FAILED: discovered ZERO app sensors — the discovery broke, not a green run", file=sys.stderr)
+        return 1
+    if not core and not a.app_only:
+        # GH #553: with no core sensors the Core half was skipped without a word and the app half
+        # alone printed GREEN — the --app-only hole with no flag.
+        print("SENSOR LANE FAILED: discovered ZERO core sensors — the discovery broke, not a green run", file=sys.stderr)
         return 1
     log_dir = Path(a.log_dir).expanduser() if a.log_dir else Path(os.environ.get("TMPDIR", "/tmp")) / f"sensor-lane-{checkout_key()}"
     log_dir.mkdir(parents=True, exist_ok=True)
@@ -816,6 +954,17 @@ def main(argv: Optional[List[str]] = None) -> int:
     quiet_errors = core_lane.check_tags(CORE_TESTS)
     print(f"  quiet-machine mark (core_lane.py check): {len(quiet_errors)} unmarked test(s)", flush=True)
     red += [f"quiet-machine mark: {e}" for e in quiet_errors]
+    # GH #553: the branch's own Swift files are recompiled by THIS build, so the ratchet judges them.
+    halves_run = {"app", "core"} - ({"app"} if a.core_only else set()) - ({"core"} if a.app_only else set())
+    changed, merge_base, change_error = changed_swift_files(REPO)
+    if change_error:
+        red.append(f"changed files: {change_error}")
+    expected = {rel: lane_halves(rel) & halves_run for rel in changed}
+    expected = {rel: halves for rel, halves in expected.items() if halves}
+    force_recompile(REPO, sorted(expected))
+    print(f"  changed Swift files (vs merge-base {merge_base[:9] or '?'} with {BASE_REF}, + uncommitted): "
+          f"{len(changed)}, {len(expected)} in a target this run builds"
+          + (" — touched, so this build recompiles them" if expected else ""), flush=True)
     produced: List[Path] = []          # this run's logs, for the warning ratchet
     if not a.core_only:
         p, f, names, rc, el = run_app(app, log_dir, dd)
@@ -824,7 +973,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"  app  (xcodebuild -only-testing): {p} passed, {f} failed, rc={rc}, {el:.0f}s", flush=True)
         if f or rc != 0 or p == 0:
             red += [f"VideoScanTests: {n}" for n in names] or [f"VideoScanTests: rc={rc}, {p} passed — see {log_dir}/sensor-lane-app.log"]
-    if not a.app_only and core:
+    if not a.app_only:
         p, f, names, rc, el = run_core(core, log_dir)
         produced.append(log_dir / "sensor-lane-core.log")
         ran_total += p + f
@@ -837,9 +986,18 @@ def main(argv: Optional[List[str]] = None) -> int:
     # build is enough; only a clean build rewrites the baseline
     # (`warning_ratchet.py update --clean`). A missing baseline is one red line.
     ratchet_red, n_warn, n_files = ratchet_check(produced)
-    print(f"  warning ratchet:                 {n_warn} warning(s) in {n_files} compiled file(s), "
-          f"{'RED' if ratchet_red else 'green'} against the baseline", flush=True)
+    # GH #553: every changed file a half of this run builds must be IN that half's log as compiled —
+    # a lane that cannot see a changed file must not be green. (The old label called the second
+    # number "compiled file(s)"; it is, and always was, the number of files WITH warnings.)
+    unseen = not_compiled(expected,
+                          log_dir / "sensor-lane-app.log" if "app" in halves_run else None,
+                          log_dir / "sensor-lane-core.log" if "core" in halves_run else None)
+    judged = len(expected) - len({rel for rel, _ in unseen})
+    print(f"  warning ratchet:                 {n_warn} warning(s) in {n_files} file(s); "
+          f"{judged} changed file(s) judged, "
+          f"{'RED' if ratchet_red or unseen else 'green'} against the baseline", flush=True)
     red += [f"warning ratchet: {r}" for r in ratchet_red]
+    red += [f"changed but not compiled: {rel} ({why})" for rel, why in unseen]
     if red:
         print("\nSENSOR LANE RED — fix these before merging / reporting done:", file=sys.stderr)
         for r in red:
@@ -847,6 +1005,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         if manifest_errors:
             print(f"  gauntlet manifest → {MANIFEST_HOW}", file=sys.stderr)
         return 1
+    if a.app_only or a.core_only:
+        # GH #553: this line used to be the GREEN one, and run_sensors.sh stamped the whole tree on it
+        # though half the sensors never ran; the pre-push hook then accepted that tree.
+        flag, skipped = ("--app-only", "Core") if a.app_only else ("--core-only", "app")
+        print(f"sensor lane PARTIAL ({ran_total} tests; {flag}: the {skipped} half did not run) — "
+              "not the pre-merge gate, no stamp: run it without the flag")
+        return 0
     print(f"sensor lane GREEN ({ran_total} tests)")
     return 0
 

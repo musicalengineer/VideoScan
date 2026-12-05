@@ -7,7 +7,7 @@
 # merge to main (CLAUDE.md, hard rule 9).
 #
 #   scripts/run_sensors.sh              # both halves
-#   scripts/run_sensors.sh --app-only   # just the app target
+#   scripts/run_sensors.sh --app-only   # just the app target: PARTIAL, never GREEN, never a stamp
 #   python3 scripts/sensor_lane.py list # what it runs (discovered from source)
 #
 # All the logic lives in scripts/sensor_lane.py; this is the shell entry.
@@ -22,6 +22,14 @@
 # pre-push hook refuses a push to main whose commit tree has no recorded green
 # (scripts/git-hooks/pre-push). Edit after the lane → the stamp no longer
 # matches → run the lane again. That is the point.
+#
+# 2026-12-04 (GH #553): `--app-only` printed the GREEN count and stamped the WHOLE
+# tree though the Core sensors never ran, and the hook accepted that tree. A run
+# that skips a half is PARTIAL: the lane prints "sensor lane PARTIAL (N tests; …)"
+# instead of the GREEN line, and nothing is stamped (exit 0: it passed what it
+# ran, and it is not the gate). Two locks, on purpose: the lane's line, and this
+# script's own look at its arguments — a GREEN line from a run that was asked to
+# skip a half is a contradiction, and red.
 
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -37,13 +45,27 @@ lane_out="$(mktemp "${TMPDIR:-/tmp}/run-sensors.XXXXXX")" || { echo "run_sensors
 python3 -u "$HERE/sensor_lane.py" run "$@" | tee "$lane_out"
 rc=${PIPESTATUS[0]}
 ran=$(sed -nE 's/^sensor lane GREEN \(([0-9]+) tests?\)$/\1/p' "$lane_out" | tail -n 1)
+partial=$(grep -c '^sensor lane PARTIAL ' "$lane_out")
 rm -f "$lane_out"
 asked_help=false
+narrowed=false
 for arg in "$@"; do
-    case "$arg" in -h|--help) asked_help=true ;; esac
+    case "$arg" in
+        -h|--help) asked_help=true ;;
+        --app*|--core*) narrowed=true ;;     # --app-only / --core-only, and any abbreviation of them
+    esac
 done
 if [ "$rc" -eq 0 ] && $asked_help; then
     exit 0                                   # the help screen: not a run, never a stamp
+fi
+if [ "$rc" -eq 0 ] && { $narrowed || [ "${partial:-0}" -gt 0 ]; }; then
+    if [ "${ran:-0}" -gt 0 ]; then
+        echo "sensor lane stamp NOT recorded: the lane printed GREEN for a run that skipped a half (--app-only / --core-only) — that is not the gate; run it without the flag" >&2
+        exit 1
+    fi
+    if [ "${partial:-0}" -gt 0 ]; then
+        exit 0                               # PARTIAL: passed what it ran; not the gate, never a stamp
+    fi
 fi
 if [ "$rc" -eq 0 ] && [ "${ran:-0}" -le 0 ]; then
     echo "sensor lane stamp NOT recorded: the lane exited 0 without a 'sensor lane GREEN (N tests)' line with N > 0 — a run with no number is red" >&2
