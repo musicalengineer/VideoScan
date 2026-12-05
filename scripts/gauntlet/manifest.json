@@ -40385,6 +40385,7 @@
       ],
       "tests": [
         "ambiguityAndSilence",
+        "anyMissingKeyTakesItsDefault",
         "asymmetricBand",
         "band",
         "cannotMeasure",
@@ -40392,9 +40393,11 @@
         "codable",
         "codable",
         "cuts",
+        "decodesAVersion1Policy",
         "driftAndJump",
         "earlyLate",
         "edge",
+        "everyFieldRoundTrips",
         "fftMatchesDirect",
         "filtersKeepTiming",
         "harmlessTrim",
@@ -40412,7 +40415,8 @@
         "sentences",
         "tooFewFraction",
         "tunedPolicy",
-        "windowCount"
+        "windowCount",
+        "wrongTypeIsRefused"
       ]
     },
     {
@@ -44373,7 +44377,7 @@
       ],
       "expected_floor": 4508,
       "name": "unit",
-      "package_expected_floor": 1417,
+      "package_expected_floor": 1421,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",

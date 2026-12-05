@@ -344,6 +344,66 @@ struct AVSyncPolicyTests {
         let back = try JSONDecoder().decode(AVSyncPolicy.self, from: JSONEncoder().encode(p))
         #expect(back == p && back.identity == p.identity)
     }
+
+    // MARK: GH #542 — a policy saved before a field existed still decodes
+
+    /// A policy exactly as version 1 encoded it (before GH #539 added the
+    /// three scatter fields), with one tuned value.
+    static let v1JSON = """
+        {"version":1,"earlyLimitMs":30,"lateLimitMs":60,"maxDriftMs":33,"minMeasuredWindows":3,
+         "minMeasuredFraction":0.3,"gridSeconds":0.005,"windowSeconds":20,"hopSeconds":10,"soundSearchMs":250,
+         "pictureSearchMs":1000,"soundAmbiguitySearchMs":1000,"minPeak":0.3,"maxSecondPeakRatio":0.8,
+         "minSoundActivity":0.002,"minPictureActivity":2,"outlierSigmas":4,"outlierFloorMs":20,
+         "maxWindowSpreadMs":15,"jumpJitterFactor":2,"minJumpMs":20,"jumpHoldWindows":3}
+        """
+
+    static func object(_ policy: AVSyncPolicy) throws -> [String: Any] {
+        try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(policy)) as? [String: Any])
+    }
+
+    static func decode(_ object: [String: Any]) throws -> AVSyncPolicy {
+        try JSONDecoder().decode(AVSyncPolicy.self, from: JSONSerialization.data(withJSONObject: object))
+    }
+
+    @Test("#542: a version-1 policy (no scatter fields) decodes: its own values kept, the missing ones at their defaults")
+    func decodesAVersion1Policy() throws {
+        let p = try JSONDecoder().decode(AVSyncPolicy.self, from: Data(Self.v1JSON.utf8))
+        #expect(p.version == 1 && p.maxDriftMs == 33, "what the file said is kept")
+        let d = AVSyncPolicy.default
+        #expect(p.scatterAllowanceMs == d.scatterAllowanceMs && p.maxScatterFraction == d.maxScatterFraction
+                && p.scatterSmallFileWindows == d.scatterSmallFileWindows, "what it did not say is the default")
+        #expect(p.identity != d.identity, "a tuned version-1 policy never passes for today's default")
+    }
+
+    @Test("#542: any one missing key decodes to that field's default; an empty object is the default policy")
+    func anyMissingKeyTakesItsDefault() throws {
+        let whole = try Self.object(.default)
+        #expect(whole.count == 25, "every stored field is encoded — a new field belongs in init(from:) too")
+        for key in whole.keys.sorted() {
+            var partial = whole
+            partial[key] = nil
+            #expect((try? Self.decode(partial)) == .default, "without \(key)")
+        }
+        #expect((try? Self.decode([:])) == .default, "an empty object")
+    }
+
+    @Test("#542: every field survives a round trip (none forgotten by the hand-written decoder)")
+    func everyFieldRoundTrips() throws {
+        // Every encoded number moved off its default, whatever the fields are.
+        let tuned = try Self.object(.default).mapValues { value -> Any in
+            guard let number = value as? NSNumber else { return value }
+            return NSNumber(value: number.doubleValue.rounded(.down) + 7)
+        }
+        let back = try Self.object(Self.decode(tuned))
+        #expect(NSDictionary(dictionary: back).isEqual(to: tuned), "\(back) vs \(tuned)")
+    }
+
+    @Test("#542: a present key of the wrong type is still refused, never defaulted")
+    func wrongTypeIsRefused() throws {
+        var bad = try Self.object(.default)
+        bad["lateLimitMs"] = "sixty"
+        #expect(throws: DecodingError.self) { try Self.decode(bad) }
+    }
 }
 
 struct AVSyncReportWordsTests {

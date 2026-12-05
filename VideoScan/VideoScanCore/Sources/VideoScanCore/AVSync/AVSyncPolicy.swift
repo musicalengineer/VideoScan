@@ -105,6 +105,49 @@ public struct AVSyncPolicy: Sendable, Equatable, Codable {
     public init() {}
     public static let `default` = AVSyncPolicy()
 
+    /// Decoding by hand (GH #542): the synthesized decoder throws keyNotFound
+    /// for a key the file does not have, so a policy saved before a field
+    /// existed would not load. Here a missing key keeps the default declared
+    /// above; a key that is present with the wrong type still throws. Encoding
+    /// stays synthesized. A NEW FIELD NEEDS A LINE HERE — AVSyncPolicyTests
+    /// (everyFieldRoundTrips, anyMissingKeyTakesItsDefault) is red without it.
+    ///
+    /// (For Rick: ≈ a C++ deserialiser that starts from the default-constructed
+    /// struct and overwrites only the members the file names.)
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func int(_ key: CodingKeys, _ fallback: Int) throws -> Int { try c.decodeIfPresent(Int.self, forKey: key) ?? fallback }
+        func number(_ key: CodingKeys, _ fallback: Double) throws -> Double {
+            try c.decodeIfPresent(Double.self, forKey: key) ?? fallback
+        }
+        let d = AVSyncPolicy()
+        version = try int(.version, d.version)
+        earlyLimitMs = try number(.earlyLimitMs, d.earlyLimitMs)
+        lateLimitMs = try number(.lateLimitMs, d.lateLimitMs)
+        maxDriftMs = try number(.maxDriftMs, d.maxDriftMs)
+        minMeasuredWindows = try int(.minMeasuredWindows, d.minMeasuredWindows)
+        minMeasuredFraction = try number(.minMeasuredFraction, d.minMeasuredFraction)
+        gridSeconds = try number(.gridSeconds, d.gridSeconds)
+        windowSeconds = try number(.windowSeconds, d.windowSeconds)
+        hopSeconds = try number(.hopSeconds, d.hopSeconds)
+        soundSearchMs = try number(.soundSearchMs, d.soundSearchMs)
+        pictureSearchMs = try number(.pictureSearchMs, d.pictureSearchMs)
+        soundAmbiguitySearchMs = try number(.soundAmbiguitySearchMs, d.soundAmbiguitySearchMs)
+        minPeak = try number(.minPeak, d.minPeak)
+        maxSecondPeakRatio = try number(.maxSecondPeakRatio, d.maxSecondPeakRatio)
+        minSoundActivity = try number(.minSoundActivity, d.minSoundActivity)
+        minPictureActivity = try number(.minPictureActivity, d.minPictureActivity)
+        outlierSigmas = try number(.outlierSigmas, d.outlierSigmas)
+        outlierFloorMs = try number(.outlierFloorMs, d.outlierFloorMs)
+        maxWindowSpreadMs = try number(.maxWindowSpreadMs, d.maxWindowSpreadMs)
+        jumpJitterFactor = try number(.jumpJitterFactor, d.jumpJitterFactor)
+        minJumpMs = try number(.minJumpMs, d.minJumpMs)
+        jumpHoldWindows = try int(.jumpHoldWindows, d.jumpHoldWindows)
+        scatterAllowanceMs = try number(.scatterAllowanceMs, d.scatterAllowanceMs)
+        maxScatterFraction = try number(.maxScatterFraction, d.maxScatterFraction)
+        scatterSmallFileWindows = try int(.scatterSmallFileWindows, d.scatterSmallFileWindows)
+    }
+
     /// The in-sync band (§4), inclusive.
     public func isInSync(shiftMs s: Double) -> Bool {
         s >= -lateLimitMs && s <= earlyLimitMs
