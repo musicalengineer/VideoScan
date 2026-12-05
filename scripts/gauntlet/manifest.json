@@ -15455,8 +15455,7 @@
         "DiagnosticBannerNoSoundTests",
         "NoSoundSummaryTests",
         "MediaRepairAddSoundPlanTests",
-        "GetInfoLiveSoundVerdictTests",
-        "RepairSoundExpectedTests"
+        "GetInfoLiveSoundVerdictTests"
       ],
       "tests": [
         "aCatalogFieldNeverOverrulesACardThatMeasuredSound",
@@ -15472,21 +15471,17 @@
         "aPairedPictureWhoseCardNeverSaidNoSoundKeepsTheQuietNote",
         "aProblemAndAnAgreementAreLeftAlone",
         "aQuickCardRedatedToSilentFilmIsNotASolidGreenTick",
-        "aRedatedFileDoesNotOpenRepairWithAddSoundTicked",
         "aRedatedRecordFollowsItsCurrentDate",
         "aRedatedSilentFilmFollowsTheLiveAssessment",
         "addSoundIsItsOwnPass",
         "anUnreachableSoundFileIsRefusedBeforeAnyWrite",
         "anotherWarningSurvivesTheRedate",
         "countsOnlyCheckedFilesWithTheNoSoundRow",
-        "getInfoAndRepairAgreeOnARedatedSilentFilm",
         "getInfoPassesTheLiveAssessment",
         "moreRepairsNeverAddsSoundToAFileThatHasIt",
         "noSoundIsAYellowWarningWithTheSymbolHeadlineAndRepair",
         "nothingFoundOrNotLookedForCannotRun",
         "pairHalfAndPre1980GetNoBanner",
-        "repairChangesOnlyForARedatedSilentFilm",
-        "repairNeverSaysLookingWhenItWillNotLook",
         "singularAndNone",
         "theFreeSpaceCheckCountsTheSoundFile",
         "theLiveAssessmentWinsOverAStaleCard",
@@ -15496,7 +15491,6 @@
         "theShownBannerHasALookupBehindIt",
         "theSoundNoteAsksThePolicy",
         "theSoundNoteIsNotPrintedTwice",
-        "theThreeReadersTakeTheOneValue",
         "verdictsMapToSeverities",
         "withNoProbeTheCardIsNotCalledStale"
       ]
@@ -18841,6 +18835,21 @@
         "balanceAudioJob",
         "proofOnALatePairTape",
         "rebuildAudioJob"
+      ]
+    },
+    {
+      "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/RepairSoundExpectedTests.swift",
+      "stage": "unit",
+      "suites": [
+        "RepairSoundExpectedTests"
+      ],
+      "tests": [
+        "aRedatedFileDoesNotOpenRepairWithAddSoundTicked",
+        "getInfoAndRepairAgreeOnARedatedSilentFilm",
+        "repairChangesOnlyForARedatedSilentFilm",
+        "repairNeverSaysLookingWhenItWillNotLook",
+        "theThreeReadersTakeTheOneValue"
       ]
     },
     {
