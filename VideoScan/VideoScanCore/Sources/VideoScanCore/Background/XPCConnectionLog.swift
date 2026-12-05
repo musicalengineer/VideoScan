@@ -6,51 +6,63 @@
 // put ~2,900 lines a day in the log and buried the START/OUTCOME lines.
 // The logging rule is "log a change, never a poll", so:
 //
-//   • the FIRST accepted connection from a pid   → one line (a new client)
-//   • every refusal                              → one line, always
-//   • a later accept from that pid, any close    → nothing
+//   • the FIRST accepted connection from a client → one line (a new client)
+//   • every refusal                               → one line, always
+//   • a later accept from that client, any close  → nothing
 //
 // The listener (VideoScanBackground/XPCServer.swift) owns the Security
 // framework calls and the words; the DECISION to write lives here, pure, so
 // it has a test — the same split as `PeerTrustPolicy`.
 //
-// A pid is a label for "this client process", not an identity: the kernel
-// reuses pids, so a new process that inherits a remembered pid is not
-// announced. That costs one missing "accepted" line; who may connect is
-// decided by the code-signing check on every connection, never by this set.
+// A client is the pid AND the accepted line's own words (review 12/04): the
+// kernel reuses pids, so the app's old pid can come back as the helper's CLI.
+// The line names the peer's identifier where the listener read one, so a
+// different program on a remembered pid has different words and is
+// announced. Where the line carries only the pid (the certificate tier),
+// the pid is all there is to tell clients apart. This set is a label for
+// the log, never an identity: who may connect is decided by the
+// code-signing check on every connection.
 //
-// Memory: at most `pidCapacity` Int32s (256 → about 2 KB with the set's
-// overhead). When the set is full it is emptied before the new pid goes in:
-// a client still polling is then announced once more — one extra line per
-// 256 new clients, never one per poll.
+// Memory: at most `capacity` (256) entries of a pid and one log line
+// (~100 bytes) — about 40 KB worst case. When the set is full it is emptied
+// before the new client goes in: a client still polling is then announced
+// once more — one extra line per 256 new clients, never one per poll.
 //
-// C++ reading: a mutex-guarded `std::unordered_set<pid_t>` in front of the
-// logger; `accepted()` logs only when `insert()` reports a new element.
+// C++ reading: a mutex-guarded `std::unordered_set<std::pair<pid_t,
+// std::string>>` in front of the logger; `accepted()` logs only when
+// `insert()` reports a new element.
 
 import Foundation
 
 public final class XPCConnectionLog: @unchecked Sendable {
-    /// The most pids remembered at once.
-    public static let pidCapacity = 256
+    /// The most clients remembered at once.
+    public static let capacity = 256
+
+    private struct Client: Hashable {
+        let pid: Int32
+        let words: String
+    }
 
     private let log: any BackgroundLogSink
     private let lock = NSLock()
-    /// Pids whose first accepted connection has been logged. Under `lock`.
-    private var announced: Set<Int32> = []
+    /// Clients whose first accepted connection has been logged. Under `lock`.
+    private var announced: Set<Client> = []
 
     public init(log: any BackgroundLogSink) { self.log = log }
 
     /// An accepted connection. Writes `note` (when there is one) and then
-    /// `words` the first time `pid` is seen; nothing after that.
+    /// `words` the first time this pid is seen WITH these words; nothing
+    /// after that. `words` must name the peer as far as the caller knows it.
     public func accepted(pid: Int32, words: String, note: String? = nil) {
+        let client = Client(pid: pid, words: words)
         lock.lock()
-        if announced.contains(pid) {
+        if announced.contains(client) {
             lock.unlock()
             return
         }
-        if announced.count >= Self.pidCapacity { announced.removeAll(keepingCapacity: true) }
-        announced.insert(pid)
-        // Written under the lock so a pid's note and line stay together and
+        if announced.count >= Self.capacity { announced.removeAll(keepingCapacity: true) }
+        announced.insert(client)
+        // Written under the lock so a client's note and line stay together and
         // two first-accepts keep their order; the sink takes its own lock
         // and never calls back here.
         if let note { log.write(note) }
@@ -63,8 +75,8 @@ public final class XPCConnectionLog: @unchecked Sendable {
         log.write(words)
     }
 
-    /// How many pids are remembered (for the bound's test).
-    public var trackedPIDCount: Int {
+    /// How many clients are remembered (for the bound's test).
+    public var trackedClientCount: Int {
         lock.lock(); defer { lock.unlock() }
         return announced.count
     }

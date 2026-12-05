@@ -1,10 +1,11 @@
 // XPCConnectionLogTests.swift — GH #428: the helper logged two lines for
 // every status poll (accepted, closed), ~2,900 a day. The rule: log a
-// change, never a poll — the first accepted connection from a pid and every
-// refusal; nothing for a routine accept or a close.
+// change, never a poll — the first accepted connection from a client (a pid
+// with its accepted line) and every refusal; nothing for a routine accept or
+// a close.
 //
 // Dimensions: LOGIC (first per pid, refusals, the ad-hoc note) · SCALE (100k
-// pids: the pid set stays bounded, inside a time budget) · ISOLATION (many
+// pids: the client set stays bounded, inside a time budget) · ISOLATION (many
 // threads, one pid: one line) · MEDIA N/A. The SENSOR is in the app target
 // (BackgroundServiceSensorTests.aConnectionIsNotALogLine): XPCServer.swift
 // writes no connection line of its own.
@@ -33,6 +34,23 @@ struct XPCConnectionLogTests {
         let connections = XPCConnectionLog(log: sink)
         for pid: Int32 in [10, 11, 10, 12, 11, 10] { connections.accepted(pid: pid, words: "accepted \(pid)") }
         #expect(sink.lines == ["accepted 10", "accepted 11", "accepted 12"])
+    }
+
+    // Reviewer's red test (review of 364049353, 12/04), adopted verbatim.
+    @Test("#428: a DIFFERENT client that inherits a remembered pid is still announced")
+    func aRecycledPidIsANewClient() {
+        let sink = InMemoryBackgroundLog()
+        let connections = XPCConnectionLog(log: sink)
+        connections.accepted(pid: 4_242, words: "XPC connection accepted from Rick-Breen.VideoScan pid 4242")
+        // The app quit; the kernel hands 4242 to the helper's CLI (another allowed identifier).
+        connections.accepted(pid: 4_242, words: "XPC connection accepted from Rick-Breen.VideoScan.Background pid 4242")
+        #expect(sink.lines.count == 2, "\(sink.lines)")
+        // …and each of the two keeps polling in silence.
+        for _ in 0..<10 {
+            connections.accepted(pid: 4_242, words: "XPC connection accepted from Rick-Breen.VideoScan pid 4242")
+            connections.accepted(pid: 4_242, words: "XPC connection accepted from Rick-Breen.VideoScan.Background pid 4242")
+        }
+        #expect(sink.lines.count == 2, "\(sink.lines)")
     }
 
     @Test("a refusal is logged every time — from a pid never seen and from one already accepted")
@@ -66,15 +84,15 @@ struct XPCConnectionLogTests {
         let clock = ContinuousClock()
         let start = clock.now
         for pid in Int32(1)...100_000 {
-            connections.accepted(pid: pid, words: "accepted")
-            if pid % 10_000 == 0 { #expect(connections.trackedPIDCount <= XPCConnectionLog.pidCapacity) }
+            connections.accepted(pid: pid, words: "accepted \(pid)")
+            if pid % 10_000 == 0 { #expect(connections.trackedClientCount <= XPCConnectionLog.capacity) }
         }
         let took = clock.now - start
-        #expect(connections.trackedPIDCount <= XPCConnectionLog.pidCapacity)
+        #expect(connections.trackedClientCount <= XPCConnectionLog.capacity)
         expectBudget(took, under: .seconds(5), "100k accepts took \(took)")
         // The newest pid is remembered across the reset that made room for it.
-        connections.accepted(pid: 100_000, words: "again")
-        #expect(sink.lines.last == "accepted")
+        connections.accepted(pid: 100_000, words: "accepted 100000")
+        #expect(sink.lines.filter { $0 == "accepted 100000" }.count == 1)
     }
 
     @Test("isolation: 64 threads accepting the same pid at once write exactly one line")

@@ -9,8 +9,9 @@
 // as this process. A refusal is logged with the pid and the reason.
 //
 // What is logged about connections (GH #428): the app's status poll is a new
-// connection every minute, so an accept is logged only the FIRST time its pid
-// is seen, a refusal always, a routine accept or a close never. The decision
+// connection every minute, so an accept is logged only the FIRST time its
+// client (the pid with its accepted line) is seen, a refusal always, a
+// routine accept or a close never. The decision
 // is `XPCConnectionLog` (Core, tested); this file only supplies the words.
 //
 // Peer identity, two tiers (review 2026-10-30, fix 4):
@@ -40,7 +41,7 @@ final class XPCServer: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
     private let listener: NSXPCListener
     private let supervisor: JobSupervisor
     private let log: any BackgroundLogSink
-    /// Which connections reach the log: the first accept per pid, every refusal (GH #428). Locks itself.
+    /// Which connections reach the log: the first accept per client, every refusal (GH #428). Locks itself.
     private let connections: XPCConnectionLog
     private let allowedPeers: Set<String>
     private let startedAt: Date

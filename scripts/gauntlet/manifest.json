@@ -41573,6 +41573,7 @@
         "XPCConnectionLogTests"
       ],
       "tests": [
+        "aRecycledPidIsANewClient",
         "boundedAtScale",
         "eachPidOnce",
         "noteOnlyWithTheFirstAccept",
@@ -44390,7 +44391,7 @@
       ],
       "expected_floor": 4509,
       "name": "unit",
-      "package_expected_floor": 1423,
+      "package_expected_floor": 1424,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",
