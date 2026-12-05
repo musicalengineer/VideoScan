@@ -189,10 +189,13 @@ extension VideoScanModel {
         outputFolder: URL,
         tempBase: URL,
         hasRAMDisk: Bool,
-        jobID: UUID,
+        job: CombineJobTicket,
         priorOutputPath: String? = nil,
         existingOutputOwners: [String: UUID] = [:]
     ) async -> Bool {
+        // The pair's inputs come from its ticket (fixed at enqueue); its row
+        // is only ever written to, by id.
+        let jobID = job.id
         if Task.isCancelled { return false }
         await combinePauseGate.waitIfPaused()
         await waitForJobPause(jobID)
@@ -239,7 +242,7 @@ extension VideoScanModel {
             return true
         }
 
-        let technique = await resolveCombineTechnique(video: video, audio: audio, jobID: jobID)
+        let technique = await resolveCombineTechnique(video: video, audio: audio, job: job)
 
         await MainActor.run {
             self.dashboard.combineCurrentFile = outName
@@ -268,7 +271,7 @@ extension VideoScanModel {
 
         return await runMuxAndVerify(
             staged: staged, outURL: outURL, outName: outName,
-            technique: technique, video: video, audio: audio, jobID: jobID
+            technique: technique, video: video, audio: audio, job: job
         )
     }
 
@@ -277,13 +280,17 @@ extension VideoScanModel {
         outURL: URL, outName: String,
         technique: CombineJobStatus.CombineTechnique,
         video: VideoRecordSnapshot, audio: VideoRecordSnapshot,
-        jobID: UUID
+        job: CombineJobTicket
     ) async -> Bool {
+        let jobID = job.id
         await MainActor.run { self.updateJobPhase(jobID, .muxing) }
 
-        let duration = await MainActor.run {
-            self.dashboard.combineJob(jobID)?.totalDurationSeconds ?? 0.0
-        }
+        // What verify compares the output against. From the ticket, NEVER
+        // read back from the display row (review round 2 of GH #373): a row
+        // that had left the list yielded 0 here, CombineVerifier takes 0 as
+        // "no expectation", and the output was published and catalogued
+        // without its duration check.
+        let duration = job.expectedDurationSeconds
 
         let logFn: @Sendable (String) -> Void = { [weak self] msg in
             DispatchQueue.main.async { self?.log(msg) }
@@ -485,15 +492,17 @@ extension VideoScanModel {
             }
             job.phase = phase
         }
-        if !found {
-            log("  combine: a pair reported \"\(phase.rawValue)\" for a row no longer in the list — report dropped")
+        // Said once per pair, not once per phase (it reports up to five).
+        if !found, dashboard.isFirstRowlessCombineReport(id) {
+            log("  combine: a pair still running has no row in the list any more (first report: \"\(phase.rawValue)\") — its row updates are dropped; its outcome is still logged here")
         }
     }
 
-    private func resolveCombineTechnique(video: VideoRecordSnapshot, audio: VideoRecordSnapshot, jobID: UUID) async -> CombineJobStatus.CombineTechnique {
-        var technique = await MainActor.run {
-            self.dashboard.combineJob(jobID)?.technique ?? CombineJobStatus.CombineTechnique.streamCopy
-        }
+    private func resolveCombineTechnique(video: VideoRecordSnapshot, audio: VideoRecordSnapshot, job: CombineJobTicket) async -> CombineJobStatus.CombineTechnique {
+        // The technique asked for at enqueue (the ticket), not the row's:
+        // a pair whose row is gone must not fall back to stream copy.
+        let jobID = job.id
+        var technique = job.technique
 
         if technique == .streamCopy {
             let check = CombineEngine.checkStreamCopyCompatibility(
@@ -685,8 +694,6 @@ extension VideoScanModel {
             return
         }
 
-        let jobOffset = dashboard.combineJobs.count
-
         if appending {
             dashboard.combineTotal += filteredPairs.count
         } else {
@@ -694,11 +701,10 @@ extension VideoScanModel {
             dashboard.resetForCombine(total: filteredPairs.count)
         }
 
-        for (i, pair) in filteredPairs.enumerated() {
+        for pair in filteredPairs {
             let baseName = URL(fileURLWithPath: pair.video.fullPath).deletingPathExtension().lastPathComponent
             let outName = "\(baseName)_combined.mov"
             dashboard.combineJobs.append(CombineJobStatus(
-                pairIndex: jobOffset + i,
                 videoFilename: pair.video.filename,
                 audioFilename: pair.audio.filename,
                 outputFilename: outName,
@@ -712,9 +718,12 @@ extension VideoScanModel {
             ))
         }
 
-        // Each task carries its row's id (the rows just appended, in pair
-        // order) — never a position, which a removal would shift.
-        let jobIDs = dashboard.combineJobs.suffix(filteredPairs.count).map(\.id)
+        // Each task carries a ticket for its row (the rows just appended,
+        // in pair order): the row's id — never a position, which a removal
+        // would shift — and the pair's work inputs, fixed here, so a task
+        // never reads its inputs back from a row that may be gone.
+        // 40 bytes a pair, freed when the batch's task ends.
+        let tickets = dashboard.combineJobs.suffix(filteredPairs.count).map(\.ticket)
 
         log("""
 
@@ -741,7 +750,7 @@ extension VideoScanModel {
             await withTaskGroup(of: Bool.self) { group in
                 for (i, (video, audio)) in snapshotPairs.enumerated() {
                     if Task.isCancelled { break }
-                    let jobID = jobIDs[i]
+                    let ticket = tickets[i]
                     let priorOutputPath = video.pairGroupID.flatMap { outputIndex.byGroup[$0] }
                     group.addTask { [self] in
                         do {
@@ -750,7 +759,7 @@ extension VideoScanModel {
                                     video: video, audio: audio,
                                     outputFolder: outputFolder,
                                     tempBase: tempBase, hasRAMDisk: hasRAMDisk,
-                                    jobID: jobID,
+                                    job: ticket,
                                     priorOutputPath: priorOutputPath,
                                     existingOutputOwners: outputIndex.ownerByPath
                                 )

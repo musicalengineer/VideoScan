@@ -441,7 +441,6 @@ struct CombineJobStatusTests {
 
     @Test func defaultPhaseIsQueued() {
         let job = CombineJobStatus(
-            pairIndex: 0,
             videoFilename: "v.mxf", audioFilename: "a.mxf",
             outputFilename: "out.mov", outputPath: "/tmp/out.mov",
             videoSizeBytes: 100, audioSizeBytes: 50,
@@ -455,7 +454,6 @@ struct CombineJobStatusTests {
 
     @Test func estimatedBytes() {
         let job = CombineJobStatus(
-            pairIndex: 0,
             videoFilename: "v.mxf", audioFilename: "a.mxf",
             outputFilename: "out.mov", outputPath: "/tmp/out.mov",
             videoSizeBytes: 1_000_000, audioSizeBytes: 500_000,
@@ -466,7 +464,6 @@ struct CombineJobStatusTests {
 
     @Test func bothOnlineRequiresBoth() {
         let online = CombineJobStatus(
-            pairIndex: 0,
             videoFilename: "v.mxf", audioFilename: "a.mxf",
             outputFilename: "out.mov", outputPath: "/tmp/out.mov",
             videoSizeBytes: 100, audioSizeBytes: 50,
@@ -475,7 +472,6 @@ struct CombineJobStatusTests {
         #expect(online.bothOnline == true)
 
         let partial = CombineJobStatus(
-            pairIndex: 0,
             videoFilename: "v.mxf", audioFilename: "a.mxf",
             outputFilename: "out.mov", outputPath: "/tmp/out.mov",
             videoSizeBytes: 100, audioSizeBytes: 50,
@@ -486,7 +482,6 @@ struct CombineJobStatusTests {
 
     @Test func elapsedNilWhenNotStarted() {
         let job = CombineJobStatus(
-            pairIndex: 0,
             videoFilename: "v.mxf", audioFilename: "a.mxf",
             outputFilename: "out.mov", outputPath: "/tmp/out.mov",
             videoSizeBytes: 100, audioSizeBytes: 50,
@@ -497,7 +492,6 @@ struct CombineJobStatusTests {
 
     @Test func elapsedComputesWhenStarted() {
         var job = CombineJobStatus(
-            pairIndex: 0,
             videoFilename: "v.mxf", audioFilename: "a.mxf",
             outputFilename: "out.mov", outputPath: "/tmp/out.mov",
             videoSizeBytes: 100, audioSizeBytes: 50,

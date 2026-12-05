@@ -605,6 +605,17 @@ final class DashboardState: ObservableObject {
         combineJobs.first { $0.id == id }
     }
 
+    /// Pairs already told "your row is gone" (said once a pair, not once a
+    /// phase). Only pairs that outlive their row land here — a handful; the
+    /// set is emptied at 4,096 ids (64 KB) so it cannot grow without bound.
+    private var rowlessCombinePairs: Set<UUID> = []
+
+    /// True the first time a rowless pair reports, false after.
+    func isFirstRowlessCombineReport(_ id: UUID) -> Bool {
+        if rowlessCombinePairs.count >= 4096 { rowlessCombinePairs.removeAll() }
+        return rowlessCombinePairs.insert(id).inserted
+    }
+
     /// Apply `change` to the row with this id. False when the row is no
     /// longer in the list — the caller drops the report (and says so).
     @discardableResult
@@ -664,9 +675,21 @@ final class DashboardState: ObservableObject {
 
 // MARK: - CombineJobStatus
 
+/// What a Combine task holds for its pair, fixed at enqueue: the row's id
+/// (to report to) and the pair's WORK INPUTS. A task never reads an input
+/// back from its display row — the row can leave the list while the pair
+/// runs (review round 2 of GH #373). (For Rick: a small value captured by
+/// copy, like passing a struct by value into a std::thread.)
+struct CombineJobTicket: Sendable, Equatable {
+    let id: UUID
+    /// What verify compares the output's duration against.
+    let expectedDurationSeconds: Double
+    /// The technique asked for (a codec check may still upgrade it).
+    let technique: CombineJobStatus.CombineTechnique
+}
+
 struct CombineJobStatus: Identifiable {
     let id = UUID()
-    let pairIndex: Int
     let videoFilename: String
     let audioFilename: String
     /// Predicted at enqueue; replaced with the name actually published
@@ -685,6 +708,11 @@ struct CombineJobStatus: Identifiable {
     var progressFraction: Double = 0
     var isPaused: Bool = false
     var warningMessage: String?
+
+    /// This row's ticket, as enqueued (see `CombineJobTicket`).
+    var ticket: CombineJobTicket {
+        CombineJobTicket(id: id, expectedDurationSeconds: totalDurationSeconds, technique: technique)
+    }
 
     var estimatedBytes: Int64 { videoSizeBytes + audioSizeBytes }
     var bothOnline: Bool { videoOnline && audioOnline }

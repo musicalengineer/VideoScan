@@ -141,7 +141,7 @@ struct MediaFileOperationsCenterTests {
     // MARK: Clear Finished and the Combine queue (GH #373)
 
     private func combineRow(_ index: Int, _ phase: CombineJobStatus.CombinePhase) -> CombineJobStatus {
-        CombineJobStatus(pairIndex: index, videoFilename: "v\(index).mxf", audioFilename: "a\(index).mxf",
+        CombineJobStatus(videoFilename: "v\(index).mxf", audioFilename: "a\(index).mxf",
                          outputFilename: "v\(index)_combined.mov", outputPath: "/tmp/v\(index)_combined.mov",
                          videoSizeBytes: 1000, audioSizeBytes: 500, totalDurationSeconds: 10,
                          videoOnline: true, audioOnline: true, phase: phase)
@@ -241,7 +241,11 @@ struct MediaFileOperationsCenterTests {
         let kept = model.dashboard.combineJobs[1].id
         model.dashboard.clearFinishedCombineJobs(isCombining: false)
 
+        #expect(model.dashboard.isFirstRowlessCombineReport(UUID()), "a pair nobody has reported for: first")
+        model.updateJobPhase(cleared, .muxing)      // the one "row is gone" line is said here
         model.updateJobPhase(cleared, .failed)
+        #expect(!model.dashboard.isFirstRowlessCombineReport(cleared),
+                "the rowless pair was already told once; a later phase says nothing more")
         model.toggleJobPause(cleared)
         #expect(model.dashboard.combineJobs.map(\.id) == [kept])
         #expect(model.dashboard.combineJobs[0].phase == .queued)

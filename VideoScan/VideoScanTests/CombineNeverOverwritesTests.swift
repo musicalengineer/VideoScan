@@ -126,15 +126,15 @@ struct CombineNeverOverwritesTests {
         return Pair(video: v.snapshot(), audio: a.snapshot())
     }
 
-    /// Register a dashboard job so processCombinePair reads the expected
-    /// duration (verify compares against it) and the technique.
+    /// Register a dashboard row and hand back its ticket, as the batch does
+    /// at enqueue: the row's id plus the pair's work inputs (the expected
+    /// duration verify compares against, and the technique).
     static func addJob(_ model: VideoScanModel, pair: Pair, outputFolder: URL,
-                       expectedDuration: Double) -> UUID {
+                       expectedDuration: Double) -> CombineJobTicket {
         let idx = model.dashboard.combineJobs.count
         let base = URL(fileURLWithPath: pair.video.fullPath).deletingPathExtension().lastPathComponent
         model.dashboard.combineTotal += 1
         model.dashboard.combineJobs.append(CombineJobStatus(
-            pairIndex: idx,
             videoFilename: pair.video.filename,
             audioFilename: pair.audio.filename,
             outputFilename: "\(base)_combined.mov",
@@ -144,8 +144,7 @@ struct CombineNeverOverwritesTests {
             videoOnline: true, audioOnline: true,
             technique: .streamCopy
         ))
-        // The row's id: a pair reports to its row by id, never by position.
-        return model.dashboard.combineJobs[idx].id
+        return model.dashboard.combineJobs[idx].ticket
     }
 
     static func run(_ model: VideoScanModel, _ pair: Pair, into out: URL,
@@ -157,7 +156,7 @@ struct CombineNeverOverwritesTests {
         return await model.processCombinePair(
             video: pair.video, audio: pair.audio, outputFolder: out,
             tempBase: FileManager.default.temporaryDirectory, hasRAMDisk: false,
-            jobID: job,
+            job: job,
             priorOutputPath: pair.video.pairGroupID.flatMap { index.byGroup[$0] },
             existingOutputOwners: index.ownerByPath
         )
@@ -264,9 +263,9 @@ struct CombineNeverOverwritesTests {
         let jobB = Self.addJob(model, pair: pairB, outputFolder: out, expectedDuration: 4)
         let tmp = FileManager.default.temporaryDirectory
         async let okA = model.processCombinePair(video: pairA.video, audio: pairA.audio, outputFolder: out,
-                                                 tempBase: tmp, hasRAMDisk: false, jobID: jobA)
+                                                 tempBase: tmp, hasRAMDisk: false, job: jobA)
         async let okB = model.processCombinePair(video: pairB.video, audio: pairB.audio, outputFolder: out,
-                                                 tempBase: tmp, hasRAMDisk: false, jobID: jobB)
+                                                 tempBase: tmp, hasRAMDisk: false, job: jobB)
         let results = await [okA, okB]
         #expect(results == [true, true])
 
@@ -389,6 +388,54 @@ struct CombineNeverOverwritesTests {
         #expect(!model.records.contains { $0.combinedFromPairID != nil }, "an unverified output must not be catalogued")
     }
 
+    /// Review round 2 of GH #373 (2026-12-04). A pair's WORK INPUTS (expected
+    /// duration, technique) were read back from its display row. When the row
+    /// has left the list — a new batch's resetForCombine while an appended
+    /// batch, which Stop All does not cancel, still runs — the duration read
+    /// back was 0, CombineVerifier takes 0 as "no expectation" and skips the
+    /// duration comparison, and the output was published, logged "Verified"
+    /// and catalogued on a weaker proof. Control: verifyFailure_removesOnlyThePartial
+    /// (same fixture, row present).
+    @Test func aPairWhoseRowWasReplacedStillVerifiesAgainstItsExpectedDuration() async throws {
+        try #require(Self.toolsPresent, "ffmpeg/ffprobe not found")
+        let root = try Self.makeDir("rowless_verify")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let out = root.appendingPathComponent("out")
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let pair = try Self.makePair(.movProRes, in: root, stem: "test_clip", seconds: 2)
+
+        let model = await Self.makeModel()
+        // Enqueued expecting 100 s; the mux will be 2 s, so verify must refuse it.
+        let job = Self.addJob(model, pair: pair, outputFolder: out, expectedDuration: 100)
+        // A new batch starts before this pair runs: its row is gone.
+        model.dashboard.resetForCombine(total: 1)
+
+        let ok = await model.processCombinePair(
+            video: pair.video, audio: pair.audio, outputFolder: out,
+            tempBase: FileManager.default.temporaryDirectory, hasRAMDisk: false, job: job)
+
+        #expect(!ok, "the expected duration came from a row that is gone, so verify ran without it")
+        #expect(Self.names(in: out).isEmpty, "an output that failed its duration check must not be published: \(Self.names(in: out))")
+        #expect(!model.records.contains { $0.combinedFromPairID != nil }, "nor catalogued")
+        #expect(Self.partials(in: out).isEmpty, "partial left behind: \(Self.partials(in: out))")
+    }
+
+    /// The other work input: a pair enqueued for re-encode whose row is gone
+    /// must still be re-encoded, never silently stream-copied. The ticket
+    /// carries what was asked; the row is not consulted.
+    @Test func aTicketCarriesTheWorkInputsAsEnqueued() {
+        var row = CombineJobStatus(
+            videoFilename: "v.mxf", audioFilename: "a.mxf", outputFilename: "o.mov", outputPath: "/tmp/o.mov",
+            videoSizeBytes: 1, audioSizeBytes: 1, totalDurationSeconds: 61.5,
+            videoOnline: true, audioOnline: true, technique: .reencodeProRes)
+        let ticket = row.ticket
+        #expect(ticket == CombineJobTicket(id: row.id, expectedDurationSeconds: 61.5, technique: .reencodeProRes))
+        // The row may change (or leave) afterwards; the ticket is a value.
+        row.technique = .streamCopy
+        #expect(ticket.technique == .reencodeProRes)
+        #expect(ticket.expectedDurationSeconds == 61.5)
+    }
+
     // MARK: - Re-run after Stop
 
     @Test func rerun_pairAlreadyCombinedHere_isSkipped_notDuplicated() async throws {
@@ -408,7 +455,7 @@ struct CombineNeverOverwritesTests {
         let ok = await model.processCombinePair(
             video: pair.video, audio: pair.audio, outputFolder: out,
             tempBase: FileManager.default.temporaryDirectory, hasRAMDisk: false,
-            jobID: job, priorOutputPath: priorPath)
+            job: job, priorOutputPath: priorPath)
         #expect(ok)
         #expect(model.dashboard.combineSkipped == 1)
         #expect(Self.names(in: out) == ["test_clip_combined.mov"])
@@ -431,7 +478,7 @@ struct CombineNeverOverwritesTests {
         if legacyRecord { model.records.last?.combinedFromPairID = nil }
         let prior = VideoScanModel.priorCombinedOutputs(records: model.records, outputFolder: out)
         let job = Self.addJob(model, pair: pair, outputFolder: out, expectedDuration: 2)
-        _ = await model.processCombinePair(video: pair.video, audio: pair.audio, outputFolder: out, tempBase: FileManager.default.temporaryDirectory, hasRAMDisk: false, jobID: job, priorOutputPath: pair.video.pairGroupID.flatMap { prior[$0] })
+        _ = await model.processCombinePair(video: pair.video, audio: pair.audio, outputFolder: out, tempBase: FileManager.default.temporaryDirectory, hasRAMDisk: false, job: job, priorOutputPath: pair.video.pairGroupID.flatMap { prior[$0] })
         #expect(Self.names(in: out) == ["test_clip_combined.mov"], "re-run duplicated: \(Self.names(in: out))")
     }
 
