@@ -208,6 +208,9 @@
 - Overnight code review with local big models (Rick, 2026-10-31; Codex's `attended_review.py` pilot is the seed): rules such as "review the
   module with the worst CCN grade" and "review the week's changes with their test coverage"; graded against held answers before trusting.
 
+- (idea, Rick 2026-12-04) **A bug-replay harness to grade new models as workers**: for a closed bug, the pre-fix checkout plus the issue text go to the model; it must write a red test and the fix; the oracle is our real regression test, hidden from it, and the sensor lane. Qwen4-35B-A3B is the first candidate (review and Hallie tests ran 12/04; refactoring and bug-fix tests need the agent loop). Whichever model passes takes the standing jobs: background bug closing with red/green proofs, the always-on quality engineer (with the mutation line above).
+- (idea, Rick 2026-12-04) **Profile on the M4, not the Ultra**: Instruments / dtrace runs of the Release app on the M4 during the day, a report of the real bottlenecks and their fixes; and an audit of how the fleet's compute is used (what sits idle, when).
+
 ## Docs still to write (when their subject is live)
 Catalog schema and commit model for readers (replaces `database_design.md`; carry its POI layout, bundle contents and recovery runbook) · MFO job lifecycle and how to add a job · the removal lanes today and the one-engine target · Archive Angel: what stays (after Q8) · Family Tree read model (after Q3) · splitting `VideoScanModel` (after Q11) · family viewer mode · P0 retrospective: how integrity fell off the table · final provenance design after Rick's four rulings · post-cutover stability baseline · segments decision record.
 
