@@ -39253,6 +39253,7 @@
         "CatalogShowFilterStoreTests"
       ],
       "tests": [
+        "anUnknownTokenIsNeverDroppedSilently",
         "everySubsetRoundTrips",
         "everyWriterLogs",
         "garbageText",
@@ -44567,7 +44568,7 @@
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         }
       ],
-      "expected_floor": 4531,
+      "expected_floor": 4532,
       "name": "unit",
       "package_expected_floor": 1437,
       "package_selectors": [
