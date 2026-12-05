@@ -236,8 +236,11 @@ struct AVSyncAnalyzerTests {
         guard case let .drift(from, to, over) = drift.verdict else {
             Issue.record("expected drift: \(drift.sentence)"); return
         }
-        #expect(abs(from) < 5 && abs(to + 120) < 5 && abs(over - 240) < 1, "\(drift.sentence)")
-        #expect(drift.sentence == "sound drifts from 0 to 120 ms late over 4 minutes")
+        // GH #541: the ends are the fitted line at the first and last windows'
+        // centres (0:10 and 3:50 → 5 and 115 ms late), not the line carried on
+        // to 0:00 and 4:00 (0 and 120 ms, where no window sits).
+        #expect(abs(from + 5) < 2 && abs(to + 115) < 2 && abs(over - 220) < 1, "\(drift.sentence)")
+        #expect(drift.sentence == "sound drifts from 5 to 115 ms late over 4 minutes", "\(drift.sentence)")
 
         let jump = analyze(AVSyncSyntheticSignals.pair(seconds: 240, sound: { _ in 0 },
                                                        picture: { $0 < 121 ? 0 : 200 }))
@@ -343,6 +346,121 @@ struct AVSyncPolicyTests {
         p.maxDriftMs = 33
         let back = try JSONDecoder().decode(AVSyncPolicy.self, from: JSONEncoder().encode(p))
         #expect(back == p && back.identity == p.identity)
+    }
+
+    // MARK: GH #542 — a policy saved before a field existed still decodes
+
+    /// A policy exactly as version 1 encoded it (before GH #539 added the
+    /// three scatter fields), with one tuned value.
+    static let v1JSON = """
+        {"version":1,"earlyLimitMs":30,"lateLimitMs":60,"maxDriftMs":33,"minMeasuredWindows":3,
+         "minMeasuredFraction":0.3,"gridSeconds":0.005,"windowSeconds":20,"hopSeconds":10,"soundSearchMs":250,
+         "pictureSearchMs":1000,"soundAmbiguitySearchMs":1000,"minPeak":0.3,"maxSecondPeakRatio":0.8,
+         "minSoundActivity":0.002,"minPictureActivity":2,"outlierSigmas":4,"outlierFloorMs":20,
+         "maxWindowSpreadMs":15,"jumpJitterFactor":2,"minJumpMs":20,"jumpHoldWindows":3}
+        """
+
+    static func object(_ policy: AVSyncPolicy) throws -> [String: Any] {
+        try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(policy)) as? [String: Any])
+    }
+
+    static func decode(_ object: [String: Any]) throws -> AVSyncPolicy {
+        try JSONDecoder().decode(AVSyncPolicy.self, from: JSONSerialization.data(withJSONObject: object))
+    }
+
+    @Test("#542: a version-1 policy (no scatter fields) decodes: its own values kept, the missing ones at their defaults")
+    func decodesAVersion1Policy() throws {
+        let p = try JSONDecoder().decode(AVSyncPolicy.self, from: Data(Self.v1JSON.utf8))
+        #expect(p.maxDriftMs == 33, "what the file said is kept")
+        // Review R4: filled in with today's fields it IS today's version — tuned, so "v2~…".
+        #expect(p.version == AVSyncPolicy.currentVersion && p.identity.hasPrefix("v2~"), "\(p.identity)")
+        let d = AVSyncPolicy.default
+        #expect(p.scatterAllowanceMs == d.scatterAllowanceMs && p.maxScatterFraction == d.maxScatterFraction
+                && p.scatterSmallFileWindows == d.scatterSmallFileWindows, "what it did not say is the default")
+        #expect(p.identity != d.identity, "a tuned version-1 policy never passes for today's default")
+    }
+
+    @Test("#542: any one missing key decodes to that field's default; an empty object is the default policy")
+    func anyMissingKeyTakesItsDefault() throws {
+        let whole = try Self.object(.default)
+        #expect(whole.count == 25, "every stored field is encoded — a new field belongs in init(from:) too")
+        // Review (test strength): a field that is not encoded (an Optional at nil) is seen here.
+        #expect(Mirror(reflecting: AVSyncPolicy.default).children.count == whole.count,
+                "a stored field is missing from the encoded policy")
+        for key in whole.keys.sorted() {
+            var partial = whole
+            partial[key] = nil
+            #expect((try? Self.decode(partial)) == .default, "without \(key)")
+        }
+        #expect((try? Self.decode([:])) == .default, "an empty object")
+    }
+
+    @Test("#542: every field survives a round trip (none forgotten by the hand-written decoder)")
+    func everyFieldRoundTrips() throws {
+        // Every encoded value moved off its default to a number no other key
+        // has (two keys wired to each other's fields are seen), whatever the
+        // fields are. The version stays: only today's is kept as written.
+        // The values keep the policy usable (fractions stay fractions).
+        let whole = try Self.object(.default)
+        var tuned: [String: Any] = [:]
+        for (index, key) in whole.keys.sorted().enumerated() {
+            guard let number = whole[key] as? NSNumber else {
+                Issue.record("\(key) is not a number — teach this test (and init(from:)) its type"); continue
+            }
+            let fraction = ["minMeasuredFraction", "maxScatterFraction", "minPeak", "maxSecondPeakRatio"].contains(key)
+            tuned[key] = key == "version" ? number
+                : fraction ? NSNumber(value: Double(index + 1) / 100) : NSNumber(value: 1_000 + 7 + index)
+        }
+        let values = tuned.filter { $0.key != "version" }.compactMap { ($0.value as? NSNumber)?.doubleValue }
+        #expect(Set(values).count == values.count, "every key has its own value")
+        let back = try Self.object(Self.decode(tuned))
+        #expect(NSDictionary(dictionary: back).isEqual(to: tuned), "\(back) vs \(tuned)")
+    }
+
+    // MARK: Review of #542 (R4, R5)
+
+    static func policy(_ json: String) throws -> AVSyncPolicy {
+        try JSONDecoder().decode(AVSyncPolicy.self, from: Data(json.utf8))
+    }
+
+    @Test("R4: an untuned version-1 policy filled in with today's scatter defaults is not keyed as plain v1")
+    func aFilledInPolicyIsNotKeyedAsItsOldVersion() throws {
+        let untuned = Self.v1JSON.replacingOccurrences(of: "\"maxDriftMs\":33", with: "\"maxDriftMs\":20")
+        let p = try Self.policy(untuned)
+        #expect(p.scatterAllowanceMs == 20, "it judges with a rule version 1 never had")
+        #expect(p.identity != "v1", "identity \(p.identity)")
+        #expect(p == .default && p.identity == "v2", "version 1's values plus today's scatter defaults ARE today's default")
+    }
+
+    @Test("R4b: a policy written by a NEWER build is refused, not relabelled onto this build's defaults")
+    func aNewerVersionIsRefused() {
+        #expect(throws: DecodingError.self) { try Self.policy(#"{"version":3,"someLaterLimitMs":5}"#) }
+        #expect(throws: DecodingError.self) { try Self.policy(#"{"version":3}"#) }
+    }
+
+    @Test("R5: a present key holding null is refused, never defaulted")
+    func nullIsRefused() {
+        #expect(throws: DecodingError.self) { try Self.policy(#"{"lateLimitMs":null}"#) }
+        #expect(throws: DecodingError.self) { try Self.policy(#"{"version":null}"#) }
+    }
+
+    @Test("R5b: a value the analyzer cannot run with is refused at the door",
+          arguments: [#"{"gridSeconds":0}"#, #"{"windowSeconds":-1}"#, #"{"lateLimitMs":-60}"#, #"{"hopSeconds":0}"#,
+                      #"{"gridSeconds":1e-300}"#, #"{"minMeasuredFraction":1.5}"#, #"{"minMeasuredWindows":-1}"#])
+    func unusableValuesAreRefused(json: String) {
+        #expect(throws: DecodingError.self) { try Self.policy(json) }
+    }
+
+    @Test("an unknown key is tolerated (a later build's extra field does not make the rest unreadable at the same version)")
+    func unknownKeysAreTolerated() throws {
+        #expect(try Self.policy(#"{"version":2,"somethingElse":"x","lateLimitMs":55}"#).lateLimitMs == 55)
+    }
+
+    @Test("#542: a present key of the wrong type is still refused, never defaulted")
+    func wrongTypeIsRefused() throws {
+        var bad = try Self.object(.default)
+        bad["lateLimitMs"] = "sixty"
+        #expect(throws: DecodingError.self) { try Self.decode(bad) }
     }
 }
 

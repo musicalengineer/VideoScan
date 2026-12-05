@@ -40387,7 +40387,10 @@
         "AVSyncReportWordsTests"
       ],
       "tests": [
+        "aFilledInPolicyIsNotKeyedAsItsOldVersion",
+        "aNewerVersionIsRefused",
         "ambiguityAndSilence",
+        "anyMissingKeyTakesItsDefault",
         "asymmetricBand",
         "band",
         "cannotMeasure",
@@ -40395,9 +40398,11 @@
         "codable",
         "codable",
         "cuts",
+        "decodesAVersion1Policy",
         "driftAndJump",
         "earlyLate",
         "edge",
+        "everyFieldRoundTrips",
         "fftMatchesDirect",
         "filtersKeepTiming",
         "harmlessTrim",
@@ -40406,6 +40411,7 @@
         "motionGridCutImpulse",
         "motionGridGaps",
         "motionGridVFR",
+        "nullIsRefused",
         "onsetEnvelope",
         "onsetGainInvariant",
         "outlier",
@@ -40415,7 +40421,10 @@
         "sentences",
         "tooFewFraction",
         "tunedPolicy",
-        "windowCount"
+        "unknownKeysAreTolerated",
+        "unusableValuesAreRefused",
+        "windowCount",
+        "wrongTypeIsRefused"
       ]
     },
     {
@@ -40429,15 +40438,20 @@
         "AVSyncAgreedLevelRound3Tests"
       ],
       "tests": [
+        "aDriftIsDecidedOnWhatItQuotes",
         "aGapDoesNotSplitARun",
         "adjacentOutliersStillLocal",
         "adjacentScatter",
         "allInBandUnchanged",
         "allowanceEdge",
+        "alternatingSetAsideIsNotInSync",
         "analyzerVersionBumped",
+        "cleanDriftQuotesItsEnds",
         "countBound",
         "disagreeingWindowsAreNotInSync",
         "driftAcrossTheEdgeIsStillADrift",
+        "driftNeverQuotesBeyondTheReadings",
+        "driftStopsAtTheMeasuredWindows",
         "driftWithTwoDistantOutliersIsStillADrift",
         "earlyDriftAcrossTheEdge",
         "earlyScatter",
@@ -40451,15 +40465,21 @@
         "offsetIsNotALocalRun",
         "offsetWithTwoDistantOutliersIsStillAnOffset",
         "oneScatteredWindowIsInSync",
+        "scatterAndSetAsideShareOneBound",
         "scatterBothSides",
         "scatterInALongFile",
         "scatterRounding",
+        "setAsideInsideTheBandStaysInSync",
+        "setAsideShareBound",
         "shortDriftAcrossTheEdge",
         "stepAcrossTheEdgeIsAJump",
         "sustainedExcursion",
+        "threeWindowDriftQuotesWhatWasRead",
         "threeWindows",
         "tunedScatter",
-        "twoOfFour"
+        "tunedSetAsideShare",
+        "twoOfFour",
+        "unmeasuredEndsDoNotMakeADrift"
       ]
     },
     {
@@ -44395,7 +44415,7 @@
       ],
       "expected_floor": 4508,
       "name": "unit",
-      "package_expected_floor": 1417,
+      "package_expected_floor": 1437,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",
