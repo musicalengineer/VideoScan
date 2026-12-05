@@ -18,9 +18,9 @@
 //   * and an honesty hook: enumeration errors force scanWasComplete=false,
 //     so the completion merge takes the upsert-never-prune path.
 //
-// Memory (worst case): every per-path list (seven as of GH #383) is capped
+// Memory (worst case): every per-path list (eight as of GH #435) is capped
 // at `maxRecordedPaths` (5,000) entries; at a generous ~300 bytes per path
-// that bounds the collector at ~10.5 MB regardless of volume size.
+// that bounds the collector at ~12 MB regardless of volume size.
 // Counters keep counting past the cap; `pathListsTruncated` says so.
 
 import Foundation
@@ -101,6 +101,13 @@ struct DiscoveryAudit: Codable, Equatable, Sendable {
     /// Probed files gated out of the catalog (extensionless/unknown
     /// extension + ffprobe could not identify — the 11e7ad0 junk gate).
     var probeRejected: Int = 0
+    /// Files the walk found that were gone when the probe reached them, and
+    /// whose extension can't vouch for them (so no row) — GH #435: these were
+    /// counted under `probeRejected`, "unidentified by ffprobe", though
+    /// ffprobe never opened them. Not a statement about any catalog row (the
+    /// scan never marks a row gone); the next scan looks again. Additive,
+    /// write-only sidecar field like `scopeStillOrMusicExcluded`.
+    var goneBeforeProbe: Int = 0
     /// Files still being written when probed (size or mtime changed under
     /// the probe, or mtime inside the settle window — ScanWriteInProgress,
     /// Verify Catalog bug 3 2026-10-17): skipped this scan, never a row.
@@ -124,6 +131,8 @@ struct DiscoveryAudit: Codable, Equatable, Sendable {
 
     var sniffRejectedPaths: [String] = []
     var probeRejectedPaths: [String] = []
+    /// "Where did my file go?" for a file that vanished before its probe.
+    var goneBeforeProbePaths: [String] = []
     /// "Where did my file go?" for a file skipped as still being written.
     var stillBeingWrittenPaths: [String] = []
     /// "path — error description" per unreadable directory.
@@ -248,6 +257,10 @@ final class DiscoveryAuditCollector: @unchecked Sendable {
     func probeRejected(path: String) {
         with { $0.probeRejected += 1 }
         append(path, to: \.probeRejectedPaths)
+    }
+    func goneBeforeProbe(path: String) {
+        with { $0.goneBeforeProbe += 1 }
+        append(path, to: \.goneBeforeProbePaths)
     }
     func stillBeingWritten(path: String) {
         with { $0.stillBeingWritten += 1 }
