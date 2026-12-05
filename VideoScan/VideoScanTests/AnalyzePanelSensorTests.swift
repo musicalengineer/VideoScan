@@ -110,6 +110,13 @@ struct AnalyzePanelSensorTests {
                 "projection on the main actor, once — minus the copies the Delete run leaves alone (GH #258)")
         #expect(src.contains("let hold = model.duplicateDeletionHoldRule()"), "…by the Delete planner's own rule, built once")
         #expect(src.contains("ReclaimableCalculator.compute("), "aggregation in the detached task")
+        // GH #263 item 2: working copies are counted by the Delete planner's
+        // own policy, and the card follows the drive order it depends on.
+        #expect(src.contains("let workingCopyPolicy = crossMode ? model.duplicateKeeperPolicy() : .unconfigured"),
+                "the planner's policy is built once, on the main actor")
+        #expect(src.contains("workingCopyPolicy: workingCopyPolicy)"), "…and handed to the calculator")
+        #expect(src.contains(".onChange(of: model.duplicateKeeperSettings.volumePrecedence) { _, _ in recompute() }"),
+                "a re-ordered drive list recomputes the card")
         #expect(src.contains("StorageReclaimableCard(volumePath: target.searchPath"))
         // The projection must be inside recompute(), not in `body`.
         let bodyRange = try #require(src.range(of: "var body: some View {"))

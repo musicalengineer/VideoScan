@@ -103,6 +103,9 @@ struct VolumeDetailPane: View {
         .onChange(of: model.volumeAggregatesRevision) { _, _ in recompute() }
         .onChange(of: target.isReachable) { _, _ in recompute() }
         .onChange(of: model.duplicateKeeperSettings.alsoCleanUpWorkingCopies) { _, _ in recompute() }
+        // The count of working copies follows the drive order too (GH #263
+        // item 2): a re-ordered list changes which keepers outrank this drive.
+        .onChange(of: model.duplicateKeeperSettings.volumePrecedence) { _, _ in recompute() }
         .onDisappear { computeTask?.cancel() }
     }
 
@@ -129,6 +132,10 @@ struct VolumeDetailPane: View {
         let hold = model.duplicateDeletionHoldRule()
         let reclaimInputs = ReclaimableCalculator.project(model.records, leftAlone: { hold($0) != nil })
         let crossMode = model.duplicateKeeperSettings.alsoCleanUpWorkingCopies
+        // GH #263 item 2: the Delete planner's own policy (a Sendable value,
+        // built here on the main actor), so a working copy is counted only
+        // when the planner's cross-drive rule would take it.
+        let workingCopyPolicy = crossMode ? model.duplicateKeeperPolicy() : .unconfigured
         let probeFree = target.isReachable && !target.isRetired
         computeTask = Task {
             let (result, reclaim, free, cap) = await Task.detached(priority: .userInitiated) {
@@ -137,7 +144,8 @@ struct VolumeDetailPane: View {
                 let r = ReclaimableCalculator.compute(inputs: reclaimInputs,
                                                       volumeRoot: root,
                                                       mountedRoots: VolumeReachability.currentMountedRoots(),
-                                                      alsoCleanUpWorkingCopies: crossMode)
+                                                      alsoCleanUpWorkingCopies: crossMode,
+                                                      workingCopyPolicy: workingCopyPolicy)
                 var f: Int64? = nil
                 var c: Int64? = nil
                 if probeFree {

@@ -6112,19 +6112,26 @@
       "stage": "unit",
       "suites": [
         "AnalyzeReclaimableLogicTests",
+        "AnalyzeReclaimableWorkingCopyRuleTests",
         "AnalyzeReclaimableScaleTests"
       ],
       "tests": [
         "aRowWithItsOwnDigestDoesNotCountItself",
         "crossDriveKeeperCountsOnlyWithTheWorkingCopiesToggle",
+        "eachRefusalOfTheRuleCountsNothing",
         "groupsWithoutAKeeperAreNotOffered",
         "hiddenRowsAreNotInTheProjection",
+        "hundredThousandRowsOfWorkingCopiesUnderBudget",
         "hundredThousandRowsUnderBudget",
         "internalFolderTargetIsItsOwnDrive",
         "knowledgeLineWords",
         "offlineSiblingsAreNotVerifiedAndAreReported",
+        "onlyTheCopiesThePlannersRuleTakesAreCounted",
+        "poisonedGroupsNeitherTrapNorOvercount",
+        "sameDriveCopiesDoNotConsultThePolicy",
         "sameDriveExtraCopiesCountWithBytesAndVerifiedFloor",
-        "survivalRuleQuotesDeletionTierDecision"
+        "survivalRuleQuotesDeletionTierDecision",
+        "theCardCountsWhatTheDeleteSelectionTakes"
       ]
     },
     {
@@ -30772,6 +30779,7 @@
         "skippingTheFirstTwentyFiveSetsBringsTheNextOnesForward",
         "theBestDateIsThePersonsThenTheInferredThenTheFilesThenTheFileSystems",
         "theCatalogDoorAddsOnePerFootageAndKeepsTheOtherFilters",
+        "theDriveCardCountsOnlyWorkingCopiesThePlannerWouldTake",
         "theEventsCoverageLineSaysHowManyClipsCanBePlaced",
         "theHousekeepingLanesFollowInOrderEachInItsOwn",
         "theKeeperReasonIsTheFirstThingItWonOn",
@@ -44410,7 +44418,7 @@
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         }
       ],
-      "expected_floor": 4508,
+      "expected_floor": 4514,
       "name": "unit",
       "package_expected_floor": 1417,
       "package_selectors": [
@@ -45327,7 +45335,8 @@
         "VideoScanTests/IssuesUnreadableWordsTests",
         "VideoScanTests/IssuesNoStampTests",
         "VideoScanTests/IssuesSilentPreliminaryTests",
-        "VideoScanTests/IssuesRound2ClosingTests"
+        "VideoScanTests/IssuesRound2ClosingTests",
+        "VideoScanTests/AnalyzeReclaimableWorkingCopyRuleTests"
       ]
     },
     {
