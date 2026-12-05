@@ -15445,11 +15445,13 @@
         "anUnreachableSoundFileIsRefusedBeforeAnyWrite",
         "anotherWarningSurvivesTheRedate",
         "countsOnlyCheckedFilesWithTheNoSoundRow",
+        "getInfoAndRepairAgreeOnARedatedSilentFilm",
         "getInfoPassesTheLiveAssessment",
         "moreRepairsNeverAddsSoundToAFileThatHasIt",
         "noSoundIsAYellowWarningWithTheSymbolHeadlineAndRepair",
         "nothingFoundOrNotLookedForCannotRun",
         "pairHalfAndPre1980GetNoBanner",
+        "repairNeedsSoundChangesOnlyForARedatedSilentFilm",
         "singularAndNone",
         "theFreeSpaceCheckCountsTheSoundFile",
         "theLiveAssessmentWinsOverAStaleCard",
@@ -44573,7 +44575,7 @@
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         }
       ],
-      "expected_floor": 4537,
+      "expected_floor": 4539,
       "name": "unit",
       "package_expected_floor": 1437,
       "package_selectors": [

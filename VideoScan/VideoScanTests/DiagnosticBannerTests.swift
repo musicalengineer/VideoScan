@@ -448,6 +448,75 @@ struct GetInfoLiveSoundVerdictTests {
         let code = try SourceTree.appCode(named: "MediaInfoSheet.swift")
         #expect(code.contains("SoundPresencePolicy.soundNoteHeadline(presence, under: shownVerdictLine)"))
     }
+
+    // MARK: Repair agrees (review 2026-12-04)
+
+    // Before fe3b4cf5a Get Info and Repair both ORed the stored row and
+    // agreed; after it Get Info said "Silent (normal for film before 1980)"
+    // and Repair still went looking for this file's missing sound.
+    @Test("REVIEW RED: Get Info and Repair answer 'does this file lack sound it should have' the same way for a re-dated silent film")
+    func getInfoAndRepairAgreeOnARedatedSilentFilm() throws {
+        let r = Self.pictureOnly(year: "1990")
+        let card = Self.verified(Self.noSound1990)
+        r.mediaReportCard = card
+        try #require(MediaRepairSheet.needsSound(r, card: card), "fixture: dated 1990, Repair looks for its sound")
+        r.userDate = "1975"
+        let live = CheckMediaRules.getInfoLiveSound(record: r, probed: nil)
+        try #require(live.presence == Self.film1975)
+        let getInfoFlags = Self.box(card, live).banner?.id == DiagnosticBanner.noSoundID
+        #expect(!getInfoFlags)
+        #expect(MediaRepairSheet.needsSound(r, card: card) == getInfoFlags,
+                "Get Info: \(SoundPresencePolicy.display(card: card, live: live).headline) — Repair: needs sound")
+    }
+
+    /// The expression Repair used through fe3b4cf5a, verbatim.
+    static func needsSoundBefore(_ rec: VideoRecord, card: MediaReportCard?) -> Bool {
+        rec.measuredSoundPresence.isWarning || (card.map(CheckMediaRules.hasNoSoundRow) ?? false)
+    }
+
+    @Test("REVIEW RED: Repair's needsSound changes in ONE cell — a card that says no sound track on a file now dated before 1980 — and only towards offering less")
+    func repairNeedsSoundChangesOnlyForARedatedSilentFilm() throws {
+        let partner = VideoRecord()
+        partner.filename = "test_reel.wav"
+        partner.streamTypeRaw = StreamType.audioOnly.rawValue
+        let timing = MediaCheck(kind: .timestamps, verdict: .warning, sentence: "The timing jumps in 3 places.")
+        let cut = MediaCheck(kind: .truncation, verdict: .problem, sentence: "The file is cut short.")
+        var silentTrack = Self.verified(nil)
+        silentTrack.soundMeasuredSilent = true
+        let cards: [(String, MediaReportCard?)] = [
+            ("no card", nil), ("sound fine", Self.verified(nil)), ("silent film row", Self.verified(Self.film1975)),
+            ("pair row", Self.verified(.videoHalfOfPair(soundFile: "test_reel.wav"))),
+            ("no-sound row", Self.verified(Self.noSound1990)), ("no-sound row, quick", Self.verified(Self.noSound1990, tier: .quick)),
+            ("no-sound row + warning", Self.verified(Self.noSound1990, extra: [timing])),
+            ("no-sound row + problem", Self.verified(Self.noSound1990, extra: [cut])),
+            ("measured silent track", silentTrack),
+        ]
+        var seen = Set<String>(), changed: [String] = []
+        for stream in [StreamType.videoOnly, .videoAndAudio, .audioOnly, .ffprobeFailed, .noStreams] {
+            for year in ["1975", "1990", ""] {
+                for paired in [false, true] {
+                    for (label, card) in cards {
+                        let r = Self.pictureOnly(year: year, streamType: stream)
+                        if paired { r.pairedWith = partner }
+                        r.mediaReportCard = card
+                        let live = r.measuredSoundPresence
+                        let cell = "\(stream.rawValue) / \(year.isEmpty ? "undated" : year) / \(paired ? "paired" : "alone") / \(label)"
+                        let before = Self.needsSoundBefore(r, card: card), now = MediaRepairSheet.needsSound(r, card: card)
+                        seen.insert(String(describing: live).prefix { $0 != "(" }.description)
+                        guard before != now else { continue }
+                        changed.append(cell)
+                        #expect(before && !now, "Repair must never offer MORE than it did: \(cell)")
+                        if case .silentFilmEra = live {} else { Issue.record("changed outside a silent-film date: \(cell) — \(live)") }
+                        #expect(card.map(CheckMediaRules.hasNoSoundRow) == true, "changed without a stored no-sound row: \(cell)")
+                    }
+                }
+            }
+        }
+        #expect(seen == ["notApplicable", "videoHalfOfPair", "silentFilmEra", "noSound", "silentTrack"],
+                "the table reaches every live answer: \(seen.sorted())")
+        // videoOnly × 1975 × alone × the four cards that carry the row.
+        #expect(changed.count == 4, "\(changed)")
+    }
 }
 
 // MARK: - The Verify job's count chip

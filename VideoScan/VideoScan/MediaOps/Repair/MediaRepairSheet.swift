@@ -371,9 +371,14 @@ struct MediaRepairSheet: View {
     /// Look for sound when the live answer says the file should have it
     /// (no track, or a verified silent track, by today's date) or the card
     /// carries the no-track row. A present card never hides the live
-    /// answer (Codex round 3, 2026-10-24).
+    /// answer (Codex round 3, 2026-10-24). The ONE exception, so Repair and
+    /// Get Info agree (GH #370, review 2026-12-04): a card that says "no
+    /// sound track" on a file now dated before 1980 — silent film is normal,
+    /// there is no sound to look for. Both ask the same Core rule; Repair has
+    /// no probe, so its live answer is the catalog's (which never overrules
+    /// the card's row about the streams — only the date does).
     static func needsSound(_ rec: VideoRecord, card: MediaReportCard?) -> Bool {
-        rec.measuredSoundPresence.isWarning || (card.map(CheckMediaRules.hasNoSoundRow) ?? false)
+        SoundPresencePolicy.lacksExpectedSound(card: card, live: .fromCatalog(rec.measuredSoundPresence))
     }
 
     // MARK: The picture plan (header only, off the main actor)
