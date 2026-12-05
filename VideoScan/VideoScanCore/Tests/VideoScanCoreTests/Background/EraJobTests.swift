@@ -230,7 +230,7 @@ struct EraJobLogicTests {
     }
 }
 
-@Suite("EraJob — the planner honours era.none", .scratchCleanup)
+@Suite("EraJob — the planner honours era.none", .scratchCleanup, .needsMediaTools)   // every test builds a real EraJob
 struct EraPlannerEraNoneTests {
 
     static func noneLine(_ n: Int, by: String = SeatedApproach.eraA2.signer) throws -> ObservationLine {
@@ -289,7 +289,7 @@ struct EraJobRunTests {
         EraFixture.File(n: 6, path: "/synthetic/nodate.mov"),                                     // unknown
     ]
 
-    @Test func thePlanKeepsLiveReadableVideoOrdersItExcludesTheCachedAndIsFrozen() async throws {
+    @Test(.needsMediaTools) func thePlanKeepsLiveReadableVideoOrdersItExcludesTheCachedAndIsFrozen() async throws {
         let fixture = try await EraFixture.catalog(Self.files + [EraFixture.File(n: 7, path: "/synthetic/unreadable.mov")])
         defer { fixture.remove() }
         let root = try EraFixture.stateRoot()
@@ -321,14 +321,14 @@ struct EraJobRunTests {
         await #expect(throws: Refusal.self) { _ = try await job.runUnit(job.plan.units.count) }
     }
 
-    @Test func aNewerCatalogSchemaIsRefusedAtPlan() async throws {
+    @Test(.needsMediaTools) func aNewerCatalogSchemaIsRefusedAtPlan() async throws {
         let fixture = try await EraFixture.catalog([])
         defer { fixture.remove() }
         try EraFixture.execute(fixture, "UPDATE catalog_state SET schema_version = 99 WHERE singleton = 1", [])
         #expect(throws: Refusal.self) { _ = try EraJob(EraFixture.setup(fixture, root: try EraFixture.stateRoot())) }
     }
 
-    @Test func theJobRunsSignsEveryLineFromTheWorkerAndSaysItAtStartAndOutcome() async throws {
+    @Test(.needsMediaTools) func theJobRunsSignsEveryLineFromTheWorkerAndSaysItAtStartAndOutcome() async throws {
         let fixture = try await EraFixture.catalog(Self.files)
         defer { fixture.remove() }
         let root = try EraFixture.stateRoot()
@@ -361,7 +361,7 @@ struct EraJobRunTests {
     /// Regression (STATUS "To file", 2026-11-02): a file the 8B looked at and
     /// found no usable era in wrote NOTHING, so the next job planned it again —
     /// forever. It now gets one `era.none` line, and the next plan skips it.
-    @Test func aFileWithNoUsableEraIsAnalyzedOnceNotEveryRun() async throws {
+    @Test(.needsMediaTools) func aFileWithNoUsableEraIsAnalyzedOnceNotEveryRun() async throws {
         let fixture = try await EraFixture.catalog([
             EraFixture.File(n: 1, path: "/synthetic/1970/blank.mov"), EraFixture.File(n: 2, path: "/synthetic/1971/a.mov"),
         ])
@@ -381,7 +381,7 @@ struct EraJobRunTests {
     }
 
     /// A generation error is not "no evidence": nothing is cached, the file is retried.
-    @Test func aWindowGenerationErrorWritesNoEraNoneAndTheFileIsRetried() async throws {
+    @Test(.needsMediaTools) func aWindowGenerationErrorWritesNoEraNoneAndTheFileIsRetried() async throws {
         let fixture = try await EraFixture.catalog([EraFixture.File(n: 1, path: "/synthetic/1970/generr.mov")])
         defer { fixture.remove() }
         let root = try EraFixture.stateRoot()
@@ -398,7 +398,7 @@ struct EraJobRunTests {
 
     /// Codex F2 at run level: generation errors beside five ocr.date stills —
     /// nothing written, the next plan still holds the file.
-    @Test func aGenerationErrorBesideAStampIsRetriedNotCached() async throws {
+    @Test(.needsMediaTools) func aGenerationErrorBesideAStampIsRetriedNotCached() async throws {
         let fixture = try await EraFixture.catalog([EraFixture.File(n: 1, path: "/synthetic/1970/generr-stamp.mov")])
         defer { fixture.remove() }
         let root = try EraFixture.stateRoot()
@@ -413,7 +413,7 @@ struct EraJobRunTests {
 
     /// Codex F1 at run level: every frame failed to rip (the file still
     /// readable) — no era.none, the next plan still holds the file.
-    @Test func framesThatWouldNotRipAreRetriedNotCached() async throws {
+    @Test(.needsMediaTools) func framesThatWouldNotRipAreRetriedNotCached() async throws {
         let fixture = try await EraFixture.catalog([EraFixture.File(n: 1, path: "/synthetic/1970/ripfail.mov")])
         defer { fixture.remove() }
         let root = try EraFixture.stateRoot()
@@ -430,7 +430,7 @@ struct EraJobRunTests {
 
     /// The file vanished while the model looked at it (a drive unplugged): no
     /// verdict is cached on a file that was not there — the unit fails as unreadable.
-    @Test func aFileThatVanishedDuringAnalysisGetsNoEraNone() async throws {
+    @Test(.needsMediaTools) func aFileThatVanishedDuringAnalysisGetsNoEraNone() async throws {
         let fixture = try await EraFixture.catalog([EraFixture.File(n: 1, path: "/synthetic/1970/blank.mov")])
         defer { fixture.remove() }
         let root = try EraFixture.stateRoot()
@@ -441,7 +441,7 @@ struct EraJobRunTests {
         #expect(try EraFixture.lines(root).isEmpty)
     }
 
-    @Test func aWorkerDeathAndAClipPastItsCapFailThatUnitAndTheJobGoesOn() async throws {
+    @Test(.needsMediaTools) func aWorkerDeathAndAClipPastItsCapFailThatUnitAndTheJobGoesOn() async throws {
         let fixture = try await EraFixture.catalog([
             EraFixture.File(n: 1, path: "/synthetic/1970/die.mov"), EraFixture.File(n: 2, path: "/synthetic/1971/hang.mov"),
             EraFixture.File(n: 3, path: "/synthetic/1972/ok.mov"),
@@ -460,7 +460,7 @@ struct EraJobRunTests {
         #expect(Set(try EraFixture.lines(root).map(\.subjectID)) == [EraFixture.hex(3)])
     }
 
-    @Test func killMidUnitThenRelaunchSkipsTheUnitAndWritesNoSecondSet() async throws {
+    @Test(.needsMediaTools) func killMidUnitThenRelaunchSkipsTheUnitAndWritesNoSecondSet() async throws {
         let fixture = try await EraFixture.catalog([
             EraFixture.File(n: 1, path: "/synthetic/1970/a.mov"), EraFixture.File(n: 2, path: "/synthetic/1971/b.mov"),
             EraFixture.File(n: 3, path: "/synthetic/1972/c.mov"),
@@ -500,7 +500,7 @@ struct EraJobRunTests {
         #expect(log.lines.contains { $0.contains("interrupted at 1 of 3") })
     }
 
-    @Test func aDuplicateLineWereOneWrittenAppliesOnce() async throws {
+    @Test(.needsMediaTools) func aDuplicateLineWereOneWrittenAppliesOnce() async throws {
         let catalogFixture = try await EraFixture.catalog([EraFixture.File(n: 1, path: "/synthetic/1970/stamp.mov")])
         defer { catalogFixture.remove() }
         let root = try EraFixture.stateRoot()
@@ -519,7 +519,7 @@ struct EraJobRunTests {
         await repository.close()
     }
 
-    @Test func aCorruptCheckpointRestartsFromZeroSaysSoAndWritesNoDuplicate() async throws {
+    @Test(.needsMediaTools) func aCorruptCheckpointRestartsFromZeroSaysSoAndWritesNoDuplicate() async throws {
         let fixture = try await EraFixture.catalog([EraFixture.File(n: 1, path: "/synthetic/1970/a.mov"), EraFixture.File(n: 2, path: "/synthetic/1971/b.mov")])
         defer { fixture.remove() }
         let root = try EraFixture.stateRoot()
@@ -543,7 +543,7 @@ struct EraJobRunTests {
         #expect(log.lines.contains { $0.hasPrefix("OUTCOME era") && $0.contains("1 run · 1 skipped") })
     }
 
-    @Test("no keyboard backoff (2026-11-04): the model loads and the unit runs at once, with no wait line")
+    @Test("no keyboard backoff (2026-11-04): the model loads and the unit runs at once, with no wait line", .needsMediaTools)
     func runsWithoutAWait() async throws {
         let fixture = try await EraFixture.catalog([EraFixture.File(n: 1, path: "/synthetic/1970/a.mov")])
         defer { fixture.remove() }
