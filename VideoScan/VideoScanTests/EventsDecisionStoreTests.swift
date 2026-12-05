@@ -270,6 +270,68 @@ struct EventsDecisionStoreTests {
         #expect(took < .seconds(4), "100k decisions folded in \(took) (Debug budget 4 s)")
     }
 
+    // MARK: - GH #329 review (2026-12-04): the open policy question, and the app-vs-Core evidence
+
+    /// Reviewer's finding, through the store's own verbs: a file is in two
+    /// folders; it is removed from one; that folder is merged into the
+    /// other. With the two-pass fold the survivor LOSES its own member (the
+    /// removal said in Dup lands on Keep) — the mirror of the case
+    /// `verdictOrderAcrossAMerge` pins. Which of the two is right is Rick's
+    /// to rule (awaits Rick's ruling, #329); until then this is recorded as
+    /// a KNOWN ISSUE, so the suite stays green and the day it stops failing
+    /// is reported. Do not merge this branch before the ruling.
+    @Test("GH #329 OPEN: merging a folder in never removes the survivor's own member — KNOWN ISSUE, awaits Rick's ruling")
+    func r329_mergingAFolderInNeverRemovesTheSurvivorsOwnMember() async throws {
+        let store = try await store("rv329")
+        let x = ContentRange(contentKey: "sha-x"), y = ContentRange(contentKey: "sha-y")
+        let keep = try #require(store.confirm(name: "Synthetic Keep", categories: [], members: [x]))
+        let dup = try #require(store.confirm(name: "Synthetic Dup", categories: [], members: [x, y]))
+        #expect(store.removeMembers([x], from: dup.id), "x leaves Dup only; a file may be in several folders")
+        #expect(store.snapshot().members(of: keep.id) == [x], "precondition: Keep still holds x")
+        #expect(store.merge(dup.id, into: keep.id))
+        withKnownIssue("awaits Rick's ruling, #329") {
+            #expect(store.snapshot().members(of: keep.id) == [x, y], "Keep holds its own x and Dup's y")
+            #expect(store.snapshot().isSettled("sha-x"), "x does not go back to the suggestion queue")
+        }
+    }
+
+    /// Differential (reviewer's, green): the app's fold and Core's over
+    /// random streams — chains, cycles, self-merges, merges of unknown
+    /// events, verdict flips on both sides of a merge, ranges.
+    @Test("GH #329 TRUTH (fuzz): the app's fold equals Core's foldedMembers over 2,000 random streams")
+    func r329_appFoldEqualsCoreFoldOverRandomStreams() throws {
+        var rng = SystemRandomNumberGenerator()
+        let ids = (0..<5).map { _ in UUID() }
+        let ranges = [ContentRange(contentKey: "sha-1"), ContentRange(contentKey: "sha-2"), ContentRange(contentKey: "sha-3"),
+                      ContentRange(contentKey: "sha-1", start: 1.5, end: 9), ContentRange(contentKey: "sha-2", start: 0, end: 2)]
+        for round in 0..<2_000 {
+            var stream: [EventDecision] = []
+            for _ in 0..<Int.random(in: 1...14, using: &rng) {
+                if Int.random(in: 0..<4, using: &rng) == 0 {
+                    stream.append(.merged(from: ids[Int.random(in: 0..<5, using: &rng)], into: ids[Int.random(in: 0..<5, using: &rng)]))
+                } else {
+                    stream.append(.member(eventID: ids[Int.random(in: 0..<5, using: &rng)], range: ranges[Int.random(in: 0..<5, using: &rng)],
+                                          verdict: Bool.random(using: &rng) ? .accepted : .rejected))
+                }
+            }
+            let snap = EventsDecisionSnapshot(events: [], decisions: stream)
+            var app = Set<String>()
+            for (e, set) in snap.accepted {
+                for r in set.subtracting(snap.rejected[e] ?? []) {
+                    app.insert("\(e.uuidString.lowercased())|\(r.contentKey)|\(r.start.map { "\($0)" } ?? "-")|\(r.end.map { "\($0)" } ?? "-")")
+                }
+            }
+            let data = try JSONEncoder().encode(EventsDecisionFile(decisions: stream))
+            let core = Set(try EventsDecisionsJSON.decode(data).foldedMembers().map {
+                "\($0.eventID.lowercased())|\($0.contentKey)|\($0.start.map { "\($0)" } ?? "-")|\($0.end.map { "\($0)" } ?? "-")"
+            })
+            if app != core {
+                Issue.record("round \(round): app \(app.sorted()) != core \(core.sorted()) for \(stream)")
+                return
+            }
+        }
+    }
+
     @Test("a file from a newer VideoScan loads what it holds and refuses every write — never treated as empty")
     func newerStoreVersionIsReadOnlyNotEmpty() async throws {
         let store = try await store("newer")

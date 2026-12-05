@@ -16240,6 +16240,8 @@
         "membershipRecordedBeforeTheMergeBelongsToTheSurvivor",
         "mergeFoldAtScale",
         "newerStoreVersionIsReadOnlyNotEmpty",
+        "r329_appFoldEqualsCoreFoldOverRandomStreams",
+        "r329_mergingAFolderInNeverRemovesTheSurvivorsOwnMember",
         "rejectCategoryIsNotRejectMembership",
         "savesAreCoalesced",
         "theAppFoldEqualsCoresFoldOfTheSameFile",
@@ -44398,7 +44400,7 @@
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         }
       ],
-      "expected_floor": 4513,
+      "expected_floor": 4515,
       "name": "unit",
       "package_expected_floor": 1417,
       "package_selectors": [
