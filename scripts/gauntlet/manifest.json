@@ -8629,7 +8629,14 @@
         "ArchivistConversationCommandTests"
       ],
       "tests": [
+        "aFirstPersonFollowUpIsNotTheHelpCard",
+        "aFirstPersonHowToAboutHallieShowsTheHelpCard",
+        "aHowQuestionAboutTheSelectedVideoStaysWithTheRecordLane",
+        "aHowQuestionWithRealContentIsNeverTheHelpCard",
+        "aHowToAboutWhatHallieCanDoIsStillTheHelpCard",
         "apologyAndHoldOnRepliesInviteAnotherTry",
+        "askingHowToAskAQuestionShowsTheHelpCard",
+        "askingHowToAskAboutTheSelectedVideoIsStillAHowTo",
         "capabilityQuestionsWinOverHowToHelp",
         "compoundGreetingNeverReachesTheEvidencePipeline",
         "conversationalAcknowledgementsMatchWhatThePersonSaid",
@@ -10150,7 +10157,6 @@
         "nonexistentVolume",
         "pairGroupIDNilByDefault",
         "pairGroupWithMultipleMembers",
-        "pairIndexNegative",
         "pairModeOffIgnoresPairGroupID",
         "pairedWithTakesPriorityOverGroupID",
         "parseBadMagicBytes",
@@ -13694,6 +13700,8 @@
         "CombineNeverOverwritesTests"
       ],
       "tests": [
+        "aPairWhoseRowWasReplacedStillVerifiesAgainstItsExpectedDuration",
+        "aTicketCarriesTheWorkInputsAsEnqueued",
         "cancelDuringMux_leavesNoPartial_andPublishesNothing",
         "ffmpegFailure_leavesFileAtFinalName_untouched",
         "preExistingFinal_provenOtherPair_isUntouched_andOutputPublishedBeside",
@@ -24554,6 +24562,7 @@
       ],
       "tests": [
         "aPausedJobIsNotACatalogWriter",
+        "aReportForAClearedCombineRowIsDroppedNotRepointed",
         "activeStates",
         "adaptiveButtonFlagsFlipAcrossPauseAll",
         "allPinsEveryKindInDeclarationOrder",
@@ -24568,8 +24577,16 @@
         "cancellingJobTicksLive",
         "capDoesNotEvictActiveJobs",
         "cleanupJobStampsFinishedAtOnFailure",
+        "clearFinishedAfterStopDoesNotRepointThePairStillInFlight",
+        "clearFinishedCombineJobsReportsHowManyWereFailed",
+        "clearFinishedDropsEveryTerminalCombineRowAndTheFinishedJobsTogether",
+        "clearFinishedHandlesAHundredThousandCombineRows",
         "clearFinishedIsNoOpWhenAllActive",
+        "clearFinishedIsOfferedForAFinishedCombineRowAloneAndDropsIt",
+        "clearFinishedKeepsACombineRowThatNeverFinished",
         "clearFinishedKeepsActiveJobs",
+        "clearFinishedLeavesARunningCombineBatchAlone",
+        "clearFinishedWithNoCombineRowsFollowsTheJobListOnly",
         "compareJobCancelledBeforeStartStampsFinishedAt",
         "compareJobStallStampsFinishedAtImmediately",
         "compareJobStampsFinishedAtAndClockFreezes",
@@ -44446,7 +44463,7 @@
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         }
       ],
-      "expected_floor": 4508,
+      "expected_floor": 4515,
       "name": "unit",
       "package_expected_floor": 1437,
       "package_selectors": [

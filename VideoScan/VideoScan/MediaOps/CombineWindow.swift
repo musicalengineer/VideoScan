@@ -183,7 +183,7 @@ struct CombineJobsSection: View {
                 }
                 if job.phase == .muxing || job.phase == .buffering || job.phase == .queued {
                     Button(job.isPaused ? "Resume" : "Pause") {
-                        model.toggleJobPause(job.pairIndex)
+                        model.toggleJobPause(job.id)   // the row itself, not its enqueue position
                     }
                     .font(.system(size: 11))
                     .buttonStyle(.bordered)

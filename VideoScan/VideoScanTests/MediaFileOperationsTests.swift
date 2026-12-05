@@ -138,6 +138,170 @@ struct MediaFileOperationsCenterTests {
         #expect(center.jobs.count == 2)
     }
 
+    // MARK: Clear Finished and the Combine queue (GH #373)
+
+    private func combineRow(_ index: Int, _ phase: CombineJobStatus.CombinePhase) -> CombineJobStatus {
+        CombineJobStatus(videoFilename: "v\(index).mxf", audioFilename: "a\(index).mxf",
+                         outputFilename: "v\(index)_combined.mov", outputPath: "/tmp/v\(index)_combined.mov",
+                         videoSizeBytes: 1000, audioSizeBytes: 500, totalDurationSeconds: 10,
+                         videoOnline: true, audioOnline: true, phase: phase)
+    }
+
+    /// GH #373 (Rick 2026-10-24): a finished Combine stayed in the window —
+    /// Clear Finished was neither offered for it nor acted on it.
+    @Test func clearFinishedIsOfferedForAFinishedCombineRowAloneAndDropsIt() {
+        let center = MediaFileOperationsCenter()
+        let dash = DashboardState()
+        dash.combineJobs = [combineRow(0, .done)]
+        #expect(center.offersClearFinished(combine: dash, isCombining: false),
+                "a finished Combine row alone must offer Clear Finished")
+        center.clearFinished(combine: dash, isCombining: false)
+        #expect(dash.combineJobs.isEmpty, "clearing leaves no Combine row")
+        #expect(!center.offersClearFinished(combine: dash, isCombining: false))
+    }
+
+    /// Every terminal phase is "finished"; the other list is cleared in the
+    /// same click, and its running job stays.
+    @Test func clearFinishedDropsEveryTerminalCombineRowAndTheFinishedJobsTogether() {
+        let center = MediaFileOperationsCenter()
+        let running = FakeOperationJob(state: .running)
+        center.add(FakeOperationJob(state: .finished(summary: "done")))
+        center.add(running)
+        let dash = DashboardState()
+        dash.combineJobs = [combineRow(0, .done), combineRow(1, .failed), combineRow(2, .skipped)]
+        center.clearFinished(combine: dash, isCombining: false)
+        #expect(dash.combineJobs.isEmpty)
+        #expect(center.jobs.map(\.id) == [running.id])
+    }
+
+    /// A running Combine is untouched: the rows of a batch in progress stay
+    /// together until it ends, and the button is not offered on their
+    /// account, or it would do nothing.
+    @Test func clearFinishedLeavesARunningCombineBatchAlone() {
+        let center = MediaFileOperationsCenter()
+        let dash = DashboardState()
+        dash.combineJobs = [combineRow(0, .done), combineRow(1, .muxing), combineRow(2, .queued)]
+        let before = dash.combineJobs.map(\.id)
+        #expect(!center.offersClearFinished(combine: dash, isCombining: true))
+        center.clearFinished(combine: dash, isCombining: true)
+        #expect(dash.combineJobs.map(\.id) == before, "no row leaves while the batch runs")
+        #expect(dash.combineJobs[1].phase == .muxing)
+    }
+
+    /// After Stop All a row can be left mid-phase: it is not "finished", so
+    /// it stays; the finished ones go.
+    @Test func clearFinishedKeepsACombineRowThatNeverFinished() {
+        let center = MediaFileOperationsCenter()
+        let dash = DashboardState()
+        dash.combineJobs = [combineRow(0, .done), combineRow(1, .muxing), combineRow(2, .failed)]
+        let stuck = dash.combineJobs[1].id
+        #expect(center.offersClearFinished(combine: dash, isCombining: false))
+        center.clearFinished(combine: dash, isCombining: false)
+        #expect(dash.combineJobs.map(\.id) == [stuck])
+        #expect(!center.offersClearFinished(combine: dash, isCombining: false),
+                "nothing finished is left, so the button goes")
+    }
+
+    /// Review of GH #373 (2026-12-04): `!isCombining` is not "nothing
+    /// addresses these rows". Stop All sets the flag false at once while the
+    /// pair in flight still reports afterwards. Stop All, then Clear
+    /// Finished, then that report: it must land on ITS row.
+    @Test func clearFinishedAfterStopDoesNotRepointThePairStillInFlight() {
+        let model = VideoScanModel()
+        let center = MediaFileOperationsCenter()
+        model.dashboard.combineJobs = [combineRow(0, .done), combineRow(1, .verifying), combineRow(2, .queued)]
+        let inFlight = model.dashboard.combineJobs[1].id
+        let neverRan = model.dashboard.combineJobs[2].id
+        model.isCombining = true
+
+        model.stopCombine()                      // flag false now; pair 1 is still verifying
+        #expect(!model.isCombining)
+        if center.offersClearFinished(combine: model.dashboard, isCombining: model.isCombining) {
+            center.clearFinished(combine: model.dashboard, isCombining: model.isCombining)
+        }
+        // Pair 1's task now reports as failCombineJob does. Seen RED as the
+        // reviewer wrote it, `updateJobPhase(1, .failed)` by array position:
+        // the report missed its own row and marked the queued neighbour
+        // Failed. A task now holds its row's id, so that is what it reports by.
+        model.updateJobPhase(inFlight, .failed)
+
+        let rows = model.dashboard.combineJobs
+        #expect(rows.first { $0.id == inFlight }?.phase == .failed,
+                "the stopped pair's own row carries its outcome")
+        #expect(rows.first { $0.id == neverRan }?.phase == .queued,
+                "a pair that never ran is not marked Failed by its neighbour's report")
+    }
+
+    /// A report for a row that has LEFT the list is dropped: no row changes,
+    /// no row is added, and the id-keyed pause finds nothing to toggle.
+    @Test func aReportForAClearedCombineRowIsDroppedNotRepointed() {
+        let model = VideoScanModel()
+        model.dashboard.combineJobs = [combineRow(0, .done), combineRow(1, .queued)]
+        let cleared = model.dashboard.combineJobs[0].id
+        let kept = model.dashboard.combineJobs[1].id
+        model.dashboard.clearFinishedCombineJobs(isCombining: false)
+
+        #expect(model.dashboard.isFirstRowlessCombineReport(UUID()), "a pair nobody has reported for: first")
+        model.updateJobPhase(cleared, .muxing)      // the one "row is gone" line is said here
+        model.updateJobPhase(cleared, .failed)
+        #expect(!model.dashboard.isFirstRowlessCombineReport(cleared),
+                "the rowless pair was already told once; a later phase says nothing more")
+        model.toggleJobPause(cleared)
+        #expect(model.dashboard.combineJobs.map(\.id) == [kept])
+        #expect(model.dashboard.combineJobs[0].phase == .queued)
+        #expect(!model.dashboard.combineJobs[0].isPaused)
+        #expect(!model.dashboard.updateCombineJob(cleared) { $0.progressFraction = 1 })
+
+        // The row still there is reached by its id whatever its position now.
+        model.toggleJobPause(kept)
+        model.updateJobPhase(kept, .muxing)
+        #expect(model.dashboard.combineJob(kept)?.isPaused == true)
+        #expect(model.dashboard.combineJob(kept)?.phase == .muxing)
+        #expect(model.dashboard.combineJob(kept)?.startTime != nil)
+    }
+
+    /// The clear says what it removed, Failed rows counted apart — the line
+    /// that goes through dashboard.log.
+    @Test func clearFinishedCombineJobsReportsHowManyWereFailed() {
+        let dash = DashboardState()
+        dash.combineJobs = [combineRow(0, .done), combineRow(1, .failed), combineRow(2, .skipped),
+                            combineRow(3, .failed), combineRow(4, .queued)]
+        let cleared = dash.clearFinishedCombineJobs(isCombining: false)
+        #expect(cleared == DashboardState.ClearedCombineJobs(removed: 4, failed: 2))
+        #expect(cleared.logLine == "Clear Finished: cleared 4 Combine rows (2 Failed)")
+        #expect(DashboardState.ClearedCombineJobs(removed: 1, failed: 0).logLine
+                == "Clear Finished: cleared 1 Combine row (0 Failed)")
+        // Nothing removed: no line (a click that did nothing is not an event).
+        #expect(dash.clearFinishedCombineJobs(isCombining: false).logLine == nil)
+        #expect(dash.clearFinishedCombineJobs(isCombining: true) == DashboardState.ClearedCombineJobs())
+    }
+
+    /// Negative: with no Combine rows the verb is exactly the old one.
+    @Test func clearFinishedWithNoCombineRowsFollowsTheJobListOnly() {
+        let center = MediaFileOperationsCenter()
+        let dash = DashboardState()
+        #expect(!center.offersClearFinished(combine: dash, isCombining: false))
+        center.add(FakeOperationJob(state: .running))
+        #expect(!center.offersClearFinished(combine: dash, isCombining: false))
+        center.add(FakeOperationJob(state: .cancelled))
+        #expect(center.offersClearFinished(combine: dash, isCombining: false))
+        center.clearFinished(combine: dash, isCombining: false)
+        #expect(center.jobs.count == 1)
+    }
+
+    /// Scale: 100k Combine rows clear in one pass, well inside a frame budget
+    /// multiple (the button is a main-actor click).
+    @Test func clearFinishedHandlesAHundredThousandCombineRows() {
+        let center = MediaFileOperationsCenter()
+        let dash = DashboardState()
+        dash.combineJobs = (0..<100_000).map { combineRow($0, $0 % 10 == 0 ? .queued : .done) }
+        let started = Date()
+        #expect(center.offersClearFinished(combine: dash, isCombining: false))
+        center.clearFinished(combine: dash, isCombining: false)
+        #expect(dash.combineJobs.count == 10_000)
+        #expect(Date().timeIntervalSince(started) < 2.0)
+    }
+
     @Test func finishedJobsAreCappedAtFifty() {
         let center = MediaFileOperationsCenter()
         for i in 0..<60 {

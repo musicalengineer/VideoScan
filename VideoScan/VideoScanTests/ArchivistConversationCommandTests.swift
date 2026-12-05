@@ -210,6 +210,97 @@ struct ArchivistConversationCommandTests {
         #expect(Command.helpExamples.count == 3)
     }
 
+    // GH #397: the how-to branch checked EVERY word against the help
+    // vocabulary, the lead's own "how" included — which is not in it — so
+    // only the bare lead ("how do i") ever reached the help card and "how
+    // do i ask things" went to the translator. The words AFTER a
+    // first-person lead are what the closed vocabulary judges.
+    @Test(arguments: [
+        "how do i ask things", "How can I ask you questions?", "how do we ask you things",
+        "how should I ask for help?", "how would i ask about things", "Hallie, how can we ask you stuff?",
+        "how to ask questions",
+    ])
+    func aFirstPersonHowToAboutHallieShowsTheHelpCard(text: String) {
+        #expect(Command.detect(text) == .help(), Comment(rawValue: text))
+    }
+
+    // GH #397 negatives: a name or any family content after the lead is a
+    // real question. The second-person lead ("how do you …") keeps today's
+    // rule — its remainder is a provenance follow-up ("how do you know
+    // this"), a pronunciation ask ("how do you say Latta") or a greeting
+    // ("how do you do"), each answered elsewhere.
+    @Test(arguments: [
+        "how do i find donna", "how do you say Latta", "how do i change donna's bio",
+        "how can i see the christmas videos", "how do we get to the cape",
+        "how do you know", "how do you know this", "How do you know that?", "how do you do",
+        "how do you say this",
+    ])
+    func aHowQuestionWithRealContentIsNeverTheHelpCard(text: String) {
+        #expect(Command.detect(text) == nil, Comment(rawValue: text))
+    }
+
+    // Review of GH #397 (2026-12-04): judging only the words after the lead
+    // let the help card answer a question about the SELECTED video. The
+    // record lane claims each of these (`ArchivistRecordQuestion`: "all |
+    // anything about this"), but the command step runs before it, and every
+    // word after the lead happens to be in the help vocabulary.
+    @Test(arguments: [
+        "How can I find out anything about this?",
+        "how do i find out all about this",
+        "how do we find out all about this",
+    ])
+    func aHowQuestionAboutTheSelectedVideoStaysWithTheRecordLane(text: String) {
+        #expect(ArchivistCapabilityQuestion.detect(text) == nil, Comment(rawValue: text))
+        #expect(ArchivistRecordQuestion.detect(text)?.reference == .currentSelection,
+                Comment(rawValue: "the record lane claims: \(text)"))
+        #expect(Command.detect(text) == nil,
+                Comment(rawValue: "the help card must not answer a record question: \(text)"))
+    }
+
+    // Same review: a first-person question about the LAST ANSWER or a word
+    // on screen is not a how-to about Hallie.
+    @Test(arguments: [
+        "How do we know this?", "how do i know this", "how would i know this",
+        "how do i say this",
+    ])
+    func aFirstPersonFollowUpIsNotTheHelpCard(text: String) {
+        #expect(Command.detect("how do we know that") == nil)
+        #expect(Command.detect(text) == nil, Comment(rawValue: text))
+    }
+
+    // Review round 2 of GH #397 (2026-12-04): the "ask" anchor alone lost
+    // how-tos about what Hallie can do — each was the help card before the
+    // anchor, and is a question about Hallie herself.
+    @Test(arguments: [
+        "how do i find out what you know", "how do i find out what you can do",
+        "how do i know what you can do", "How do we find out what Hallie can do?",
+        "how do i know what to say",
+    ])
+    func aHowToAboutWhatHallieCanDoIsStillTheHelpCard(text: String) {
+        #expect(ArchivistCapabilityQuestion.detect(text) == nil, Comment(rawValue: text))
+        #expect(Command.detect(text) == .help(), Comment(rawValue: text))
+    }
+
+    // Same review: the most natural wording of the question #397 is about.
+    // The closed vocabulary had no article, nor "something" / "right".
+    @Test(arguments: [
+        "how do i ask a question", "How do I ask you a question?", "How do I ask Hallie a question?",
+        "how to ask a question", "how do i ask you something", "how do i ask the right questions",
+    ])
+    func askingHowToAskAQuestionShowsTheHelpCard(text: String) {
+        #expect(Command.detect(text) == .help(), Comment(rawValue: text))
+    }
+
+    // Same review, ruled the other way: the record lane would claim these
+    // too ("all | anything about this"), but the person is asking HOW TO ASK
+    // — the help card, with its worked examples, is the answer to that; the
+    // record's dossier is the answer to the question they have not asked yet.
+    @Test(arguments: ["how do i ask all about this", "How can I ask you anything about this?"])
+    func askingHowToAskAboutTheSelectedVideoIsStillAHowTo(text: String) {
+        #expect(ArchivistRecordQuestion.detect(text)?.reference == .currentSelection, Comment(rawValue: text))
+        #expect(Command.detect(text) == .help(), Comment(rawValue: text))
+    }
+
     // Topic-scoped help (Rick 2026-08-29 17:50): "help with pronunciation"
     // reached the social-lane model. Deterministic now: the matching
     // section only; an unknown topic gets the whole card; "help me find
@@ -394,10 +485,10 @@ struct ArchivistConversationCommandTests {
             ("It's pouring rain here in the Berkshires today.", .smalltalk(.weather)),
             ("how do i", .help()),
             ("how do i use this", .help()),
-            // Not a help phrase, so it reaches the how-to vocabulary check —
-            // which can never pass ("how" is not in helpVocabulary): nil
-            // today. Pinned as-is; the fix is GH #397 (codex cycle on 0940f9a9).
-            ("how do i ask things", nil),
+            // Not a help phrase, so it reaches the how-to vocabulary check,
+            // which judges the words after the lead (GH #397; pinned nil
+            // until then).
+            ("how do i ask things", .help()),
             ("how do i change donna's bio", nil),
             ("what can you do", .help()),
             ("what could i ask hallie", .help()),
