@@ -4787,7 +4787,10 @@
         "quarantineThatCannotMoveSaysWhatToMove",
         "readOnlyFileIsNotWritten",
         "skippedQuarantineSaysWhatToMove",
-        "writeLockHeldElsewhere"
+        "writeLockHeldElsewhere",
+        "aReadOnlySidecarIsNotTheFolder",
+        "theDiagnosisOnlyReads",
+        "theWordsFollowTheEvidence"
       ]
     },
     {
@@ -9540,7 +9543,8 @@
         "embeddedShape",
         "lifecycleLines",
         "noCommitterSymbolInTheBuiltHelper",
-        "sourcesStayOnTheReadSide"
+        "sourcesStayOnTheReadSide",
+        "aConnectionIsNotALogLine"
       ]
     },
     {
@@ -34144,23 +34148,6 @@
     {
       "blocked_reason": "python adapter needs separate component build/count extraction and confinement audit",
       "kind": "python",
-      "path": "tests/test_data_organization.py",
-      "stage": "unit",
-      "suites": [
-        "test_data_organization.py"
-      ],
-      "tests": [
-        "test_inferred_dates_keeps_its_own_row_and_it_is_not_the_models",
-        "test_no_landing_row_sends_a_model_era_to_inferred_dates",
-        "test_the_committed_document_carries_the_generators_text",
-        "test_the_machine_era_lands_in_provenance_assertions_only",
-        "test_the_tables_stay",
-        "test_the_three_homes_paragraph_is_a_two_line_pointer"
-      ]
-    },
-    {
-      "blocked_reason": "python adapter needs separate component build/count extraction and confinement audit",
-      "kind": "python",
       "path": "tests/test_dossier_demo.py",
       "stage": "unit",
       "suites": [
@@ -41721,6 +41708,27 @@
       ]
     },
     {
+      "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/Background/XPCConnectionLogTests.swift",
+      "stage": "unit",
+      "suites": [
+        "XPCConnectionLogTests"
+      ],
+      "tests": [
+        "aRecycledPidIsANewClient",
+        "aServedCloseIsSilentAndAnUnservedEndIsReportedOnce",
+        "boundedAtScale",
+        "eachPidOnce",
+        "endedOnceUnderContention",
+        "everyUnservedEndIsALine",
+        "noteOnlyWithTheFirstAccept",
+        "oneLineUnderContention",
+        "pollsFromOneClientAddOneLine",
+        "refusalsAlwaysLogged",
+        "withoutAnIdentityEveryOpenIsAnnounced"
+      ]
+    },
+    {
       "kind": "xcode",
       "path": "VideoScan/VideoScanTests/CatalogLaunchWaitPriorityTests.swift",
       "stage": "regression",
@@ -41763,6 +41771,23 @@
         "theNotStartedLineNamesTheFileAndTheReason",
         "thePaneCancelsWhenItDisappears",
         "thePaneHasNoUnownedPrepareTask"
+      ]
+    },
+    {
+      "blocked_reason": "python adapter needs separate component build/count extraction and confinement audit",
+      "kind": "python",
+      "path": "tests/test_data_organization.py",
+      "stage": "unit",
+      "suites": [
+        "test_data_organization.py"
+      ],
+      "tests": [
+        "test_inferred_dates_keeps_its_own_row_and_it_is_not_the_models",
+        "test_no_landing_row_sends_a_model_era_to_inferred_dates",
+        "test_the_committed_document_carries_the_generators_text",
+        "test_the_machine_era_lands_in_provenance_assertions_only",
+        "test_the_tables_stay",
+        "test_the_three_homes_paragraph_is_a_two_line_pointer"
       ]
     }
   ],
@@ -44212,10 +44237,6 @@
           "reason": "python adapter needs separate component build/count extraction and confinement audit"
         },
         {
-          "name": "tests/test_data_organization.py",
-          "reason": "python adapter needs separate component build/count extraction and confinement audit"
-        },
-        {
           "name": "tests/test_exposure_metrics.py",
           "reason": "python adapter needs separate component build/count extraction and confinement audit"
         },
@@ -44574,11 +44595,15 @@
         {
           "name": "VideoScan/VideoScanTests/PromoteJobIssuesGateTests.swift",
           "reason": "filesystem/global-state/subprocess isolation audit pending"
+        },
+        {
+          "name": "tests/test_data_organization.py",
+          "reason": "python adapter needs separate component build/count extraction and confinement audit"
         }
       ],
-      "expected_floor": 4539,
+      "expected_floor": 4540,
       "name": "unit",
-      "package_expected_floor": 1437,
+      "package_expected_floor": 1448,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",
@@ -44748,7 +44773,8 @@
         "VideoScanCoreTests.IssuesCellTests",
         "VideoScanCoreTests.IssuesBackfillRulesTests",
         "VideoScanCoreTests.IssuesCellScaleTests",
-        "VideoScanCoreTests.IssuesCellReviewTests"
+        "VideoScanCoreTests.IssuesCellReviewTests",
+        "VideoScanCoreTests.XPCConnectionLogTests"
       ],
       "selectors": [
         "VideoScanTests/AVKitLinkSensorTests",
@@ -45979,7 +46005,7 @@
       ],
       "expected_floor": 1300,
       "name": "regression",
-      "package_expected_floor": 446,
+      "package_expected_floor": 449,
       "package_selectors": [
         "VideoScanCoreTests.GRDBCatalogRepositoryTests",
         "VideoScanCoreTests.GRDBCatalogRepositoryLedgerTests",
