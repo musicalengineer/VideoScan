@@ -258,7 +258,7 @@ struct NewMediaProvenanceBanner: View {
                 Spacer()
                 Button(NewMediaProvenanceWords.reviewButton) {
                     // Only contents a file still proves (GH #533): the rest go back to waiting, in the store.
-                    let contents = store.reviewable { id, digest in
+                    let contents = store.withdrawUnproven { id, digest in
                         model.record(forID: id).map { CatalogCommit.digest(of: $0) == digest } ?? false
                     }
                     let items = ProvenanceReviewItem.make(contents: contents, record: { model.record(forID: $0) },
@@ -279,7 +279,8 @@ struct NewMediaProvenanceBanner: View {
                 ProvenanceReviewSheet(items: r.items, store: fields, place: "review list",
                                       subtitle: NewMediaProvenanceWords.reviewSubtitle(r.items.count)) { saved in
                     review = nil
-                    store.reviewed(saved: saved)
+                    // Done answers what THIS sheet showed, nothing offered since.
+                    store.reviewed(Set(r.items.map(\.digest)), saved: saved)
                 }
             }
         }

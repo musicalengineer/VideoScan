@@ -38248,6 +38248,9 @@
         "archivedContentKeepsItsDate",
         "clearAfterCorrectionNeverResurrects",
         "clearOfConfirmedVHSReachesEveryReader",
+        "cx_aRehashBetweenTwoRescansNeverLosesTheNotice",
+        "cx_doneAnswersOnlyWhatTheSheetShowed",
+        "cx_unansweredContentIsAlwaysInTheNoticeOrTheQueue",
         "duringAWriteHold",
         "historyRowWordsStayOut",
         "hundredThousand",
@@ -38259,6 +38262,8 @@
         "newVersusReseenVersusMoved",
         "noticeFollowsReplacements",
         "poisonedQueueFile",
+        "r2_theWithdrawalLineAgreesWithItsOwnCount",
+        "r2_withdrawUnprovenIsIdempotentAndARequeuedContentComesBack",
         "r533_aContentWithNoRowIsRequeuedNotSilentlyClosed",
         "r533_aContentWithdrawnInTwoScansIsOfferedAgain",
         "rememberedAndPersisted",
@@ -44393,7 +44398,7 @@
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         }
       ],
-      "expected_floor": 4530,
+      "expected_floor": 4535,
       "name": "unit",
       "package_expected_floor": 1417,
       "package_selectors": [

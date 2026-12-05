@@ -540,7 +540,7 @@ struct NewMediaProvenanceScaleAppTests {
         let again = NewContentFinder.Strangers(ids: recs.prefix(5_000).map(\.id), priorDigests: Set(recs.prefix(5_000).map { CatalogCommit.digest(of: $0) ?? "" }))
         let took = ContinuousClock().measure { store.register(again, why: "scan of test") }
         #expect(store.notice?.count == 5_000)
-        #expect(store.pending.count == 5_000 && store.offered.count == 5_000 && store.known.isEmpty)
+        #expect(store.pending.count == 5_000 && store.offered.isEmpty && store.known.isEmpty, "nothing was answered: nothing is remembered as decided")
         #expect(took < .seconds(1), "withdrawn in \(took) (Debug budget 1 s)")
     }
 
@@ -763,15 +763,20 @@ struct ProvenanceFieldsRound2AppTests {
         #expect(store.pending == [r.id], "the replaced file waits for its hash")
         #expect(lines.contains { $0.contains("1 file(s) of the open notice re-seen without its hash") }, "\(lines)")
 
-        // RELAUNCH before the hashes: the waiting file and the withdrawn offer survive.
+        // RELAUNCH before the hashes: the waiting file survives, and so does the
+        // unanswered open content — its file is written as waiting (the invariant).
+        let open = try #require(model.records.first { $0.filename == "test_s.mov" && $0.removal == nil })
         let relaunched = NewMediaProvenanceStore()
         relaunched.attach(folder: folder)
-        #expect(relaunched.pending == [r.id])
-        #expect(!relaunched.offered.contains(oldDigest), "the withdrawn digest is not remembered as offered")
+        #expect(relaunched.pending == [r.id, open.id])
+        #expect(relaunched.offered.isEmpty, "nothing was answered: no digest is remembered as decided")
 
         hashAll(model)
         relaunched.evaluate(records: model.records)
-        #expect(relaunched.notice?.contents == [.init(digest: newDigest, recordIDs: [r.id])], "the new bytes are offered under their own digest")
+        let again = (relaunched.notice?.contents ?? []).sorted { $0.digest < $1.digest }
+        let expected: [NewContentFinder.NewContent] = [.init(digest: newDigest, recordIDs: [r.id]), .init(digest: sha(bytes(22)), recordIDs: [open.id])]
+        #expect(again == expected.sorted { $0.digest < $1.digest },
+                "the new bytes are offered under their own digest, and the unanswered content again")
         store.evaluate(records: model.records)
         #expect(review().map(\.digest).sorted() == [newDigest, sha(bytes(22))].sorted())
         #expect(review().first { $0.digest == newDigest }?.recordID == r.id)
@@ -800,7 +805,7 @@ struct ProvenanceFieldsRound2AppTests {
         store.register(NewContentFinder.strangers(targetRecords: [a2], existingPaths: ["/V/test_a.mov"], adoptedNewPaths: [], replaced: [a]),
                        why: "scan of test")
         #expect(store.notice?.contents == [.init(digest: hex(1), recordIDs: [twin.id]), .init(digest: hex(3), recordIDs: [c.id])])
-        #expect(store.offered.contains(hex(1)), "still offered through the twin")
+        #expect(!store.offered.contains(hex(1)) && !store.known.contains(hex(1)), "still OPEN through the twin — not answered, not known")
 
         // c's only file is re-seen without its hash: the content leaves the notice…
         let c2 = rec("/V/test_c.mov", nil)
@@ -891,7 +896,7 @@ struct ProvenanceFieldsRound2AppTests {
         let lookup: (UUID) -> VideoRecord? = { id in [r, kept].first { $0.id == id } }
 
         // What the banner's Review… button does.
-        let contents = store.reviewable { id, digest in lookup(id).map { CatalogCommit.digest(of: $0) == digest } ?? false }
+        let contents = store.withdrawUnproven { id, digest in lookup(id).map { CatalogCommit.digest(of: $0) == digest } ?? false }
         let rows = ProvenanceReviewItem.make(contents: contents, record: lookup, dateLocked: { _ in false })
         #expect(rows.map(\.digest) == [hex(3)], "no row under the old digest")
         #expect(store.notice?.count == rows.count, "the banner's count is the number of rows Review shows")
@@ -901,15 +906,163 @@ struct ProvenanceFieldsRound2AppTests {
         // RELAUNCH: the requeue is on disk.
         let relaunched = NewMediaProvenanceStore()
         relaunched.attach(folder: folder)
-        #expect(relaunched.pending == [r.id] && !relaunched.offered.contains(hex(1)) && relaunched.offered.contains(hex(3)))
+        #expect(relaunched.pending == [r.id, kept.id] && relaunched.offered.isEmpty,
+                "on disk: the requeued file waits, and so does the open content's file — nothing is answered yet")
 
-        store.reviewed(saved: 0)
+        store.reviewed(Set(rows.map(\.digest)), saved: 0)
         store.evaluate(records: [r, kept])
         #expect(store.notice?.contents == [.init(digest: hex(2), recordIDs: [r.id])],
                 "the file's present content is offered, not closed unseen")
         // Nothing open, or every file proven: Review… changes nothing.
-        #expect(NewMediaProvenanceStore().reviewable { _, _ in false }.isEmpty)
-        #expect(store.reviewable { _, _ in true }.map(\.digest) == [hex(2)] && store.pending.isEmpty)
+        #expect(NewMediaProvenanceStore().withdrawUnproven { _, _ in false }.isEmpty)
+        #expect(store.withdrawUnproven { _, _ in true }.map(\.digest) == [hex(2)] && store.pending.isEmpty)
+    }
+
+    // MARK: Round 2 (reviewer r2_, Codex cx_), 2026-12-04 (each red one seen red on e965386d0)
+
+    private func hashed(_ path: String, _ digest: String, inode: UInt64) -> VideoRecord {
+        let r = VideoRecord()
+        r.fullPath = path; r.filename = (path as NSString).lastPathComponent; r.sizeBytes = 64
+        r.contentFixity = ContentFixity(digest: digest, byteCount: 64, stamp: FileIdentityStamp(device: 1, inode: inode, size: 64, mtimeNs: 1))
+        return r
+    }
+
+    private func file(_ path: String, _ digest: String?) -> VideoRecord {
+        let r = VideoRecord()
+        r.fullPath = path; r.filename = (path as NSString).lastPathComponent; r.sizeBytes = 64
+        if let digest { r.contentFixity = ContentFixity(digest: digest, byteCount: 64, stamp: FileIdentityStamp(device: 1, inode: 1, size: 64, mtimeNs: 1)) }
+        return r
+    }
+
+    private func rescan(_ store: NewMediaProvenanceStore, _ old: VideoRecord) -> VideoRecord {
+        let new = file(old.fullPath, nil)
+        store.followReplacements([old.id: new.id])
+        store.register(NewContentFinder.strangers(targetRecords: [new], existingPaths: [old.fullPath], adoptedNewPaths: [], replaced: [old]), why: "scan")
+        return new
+    }
+
+    /// Characterisation (green before and after): withdrawUnproven(holds:) is idempotent,
+    /// a content whose row is absent when Review is pressed comes back once
+    /// its file proves the same bytes, and one log line is written.
+    @Test func r2_withdrawUnprovenIsIdempotentAndARequeuedContentComesBack() {
+        let d = hex(0x51), e = hex(0x52)
+        let a = hashed("/V/r2_a.mov", d, inode: 1), b = hashed("/V/r2_b.mov", e, inode: 2)
+        let store = NewMediaProvenanceStore()
+        var lines: [String] = []
+        store.note = { lines.append($0) }
+        store.register([a.id, b.id], why: "scan of test")
+        store.evaluate(records: [a, b])
+        #expect(store.notice?.count == 2, "precondition")
+        // `a` is not in the catalog the button reads (a reload in flight).
+        let partial: (UUID, String) -> Bool = { id, digest in id == b.id && digest == e }
+        let before = lines.count
+        #expect(store.withdrawUnproven(holds: partial).map(\.digest) == [e])
+        let state = (store.pending, store.offered, store.known, store.notice)
+        #expect(store.withdrawUnproven(holds: partial).map(\.digest) == [e], "pressed twice: the same answer")
+        #expect(state.0 == store.pending && state.1 == store.offered && state.2 == store.known && state.3 == store.notice, "and no second change")
+        #expect(lines.count == before + 1, "one log line for the one withdrawal: \(lines.suffix(3))")
+        #expect(store.pending == [a.id] && !store.offered.contains(d) && !store.known.contains(d))
+        store.reviewed([e], saved: 0)
+        store.evaluate(records: [a, b])
+        #expect(store.notice?.contents == [.init(digest: d, recordIDs: [a.id])], "the requeued content is offered again")
+    }
+
+    /// Pins NewMediaProvenanceStore.swift:140. The word is chosen from the
+    /// number of ARRIVALS, the count beside it is the number WITHDRAWN.
+    @Test func r2_theWithdrawalLineAgreesWithItsOwnCount() {
+        let d = hex(0x53)
+        let a = hashed("/V/r2_c.mov", d, inode: 3)
+        let store = NewMediaProvenanceStore()
+        var lines: [String] = []
+        store.note = { lines.append($0) }
+        store.register([a.id], why: "scan of test")
+        store.evaluate(records: [a])
+        #expect(store.notice?.count == 1, "precondition")
+        let a2 = VideoRecord(); a2.fullPath = "/V/r2_c.mov"; a2.filename = "r2_c.mov"; a2.sizeBytes = 64
+        let n1 = VideoRecord(); n1.fullPath = "/V/r2_new1.mov"; n1.filename = "r2_new1.mov"; n1.sizeBytes = 64
+        let n2 = VideoRecord(); n2.fullPath = "/V/r2_new2.mov"; n2.filename = "r2_new2.mov"; n2.sizeBytes = 64
+        store.followReplacements([a.id: a2.id])
+        store.register(NewContentFinder.strangers(targetRecords: [a2, n1, n2], existingPaths: ["/V/r2_c.mov"], adoptedNewPaths: [], replaced: [a]),
+                       why: "scan of V")
+        let line = lines.first { $0.contains("of the open notice") } ?? ""
+        #expect(line.contains("1 file(s) of the open notice re-seen without its hash"), "one file withdrawn: \(line)")
+    }
+
+    /// Codex P1-2: one content, two copies, never answered. Copy A is re-seen
+    /// without its hash and re-hashed (it used to settle as "already
+    /// offered"); then copy B is re-seen and re-hashed (the settled A used to
+    /// make the content "known"). Notice and queue were both empty.
+    @Test func cx_aRehashBetweenTwoRescansNeverLosesTheNotice() {
+        let d = hex(0x5331)
+        let a = file("/V/cx_a.mov", d), b = file("/W/cx_b.mov", d)
+        let store = NewMediaProvenanceStore()
+        store.register([a.id, b.id], why: "scan of test")
+        store.evaluate(records: [a, b])
+        #expect(store.notice?.count == 1, "precondition")
+        let a2 = rescan(store, a)
+        a2.contentFixity = a.contentFixity
+        store.evaluate(records: [a2, b])
+        let b2 = rescan(store, b)
+        b2.contentFixity = b.contentFixity
+        store.evaluate(records: [a2, b2])
+        #expect(store.notice?.contents.map(\.digest) == [d], "nothing was answered: the content is still offered")
+    }
+
+    /// Codex P1-3: Review shows one content; while the sheet is open Full
+    /// Hashes proves another and the notice takes it. Done answers what the
+    /// sheet showed — not whatever the notice holds by then.
+    @Test func cx_doneAnswersOnlyWhatTheSheetShowed() {
+        let a = file("/V/cx_c.mov", hex(1)), b = file("/V/cx_k.mov", hex(3))
+        let store = NewMediaProvenanceStore()
+        store.register([a.id, b.id], why: "scan of test")
+        store.evaluate(records: [a, b])
+        let a2 = rescan(store, a)
+        let lookup: (UUID) -> VideoRecord? = { id in [a2, b].first { $0.id == id } }
+        let shown = store.withdrawUnproven { id, digest in lookup(id).map { CatalogCommit.digest(of: $0) == digest } ?? false }
+        #expect(shown.map(\.digest) == [hex(3)])
+        a2.contentFixity = a.contentFixity          // Full Hashes while the sheet is open
+        store.evaluate(records: [a2, b])
+        store.reviewed(Set(shown.map(\.digest)), saved: 0)                    // Done
+        #expect(store.notice?.contents.map(\.digest) == [hex(1)], "the content the sheet never showed is still offered")
+    }
+
+    /// THE INVARIANT, by a seeded random walk (400 sequences): two or three
+    /// copies of one content; any order of "rescan without the hash" and
+    /// "Full Hashes + evaluate"; no answer is ever given. After every step
+    /// the content is in the notice or one of its files is waiting, and once
+    /// every copy is hashed it is offered.
+    @Test func cx_unansweredContentIsAlwaysInTheNoticeOrTheQueue() {
+        let d = hex(0x5332)
+        var seed: UInt64 = 0x9E3779B97F4A7C15
+        func next(_ n: Int) -> Int {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return Int((seed >> 33) % UInt64(n))
+        }
+        for round in 0..<400 {
+            let copies = 2 + next(2)
+            var recs = (0..<copies).map { file("/V\($0)/cx_r.mov", d) }
+            let store = NewMediaProvenanceStore()
+            store.register(recs.map(\.id), why: "scan of test")
+            store.evaluate(records: recs)
+            var trace: [String] = []
+            for _ in 0..<(3 + next(8)) {
+                let i = next(copies)
+                if next(2) == 0 {
+                    recs[i] = rescan(store, recs[i]); trace.append("scan\(i)")
+                } else {
+                    if CatalogCommit.digest(of: recs[i]) == nil { recs[i].contentFixity = ContentFixity(digest: d, byteCount: 64, stamp: FileIdentityStamp(device: 1, inode: 1, size: 64, mtimeNs: 1)) }
+                    store.evaluate(records: recs); trace.append("hash\(i)")
+                }
+                let open = store.notice?.contents.contains { $0.digest == d } ?? false
+                let queued = recs.contains { store.pending.contains($0.id) }
+                guard open || queued else { Issue.record("round \(round): lost after \(trace)"); return }
+            }
+            for r in recs where CatalogCommit.digest(of: r) == nil {
+                r.contentFixity = ContentFixity(digest: d, byteCount: 64, stamp: FileIdentityStamp(device: 1, inode: 1, size: 64, mtimeNs: 1))
+            }
+            store.evaluate(records: recs)
+            guard store.notice?.contents.map(\.digest) == [d] else { Issue.record("round \(round): not offered at the end after \(trace)"); return }
+        }
     }
 
     @Test("P2 same path, new bytes: a known file replaced in place is offered once Full Hashes shows content never seen; an untouched one is not")
@@ -968,7 +1121,7 @@ struct ProvenanceFieldsSensorAppTests {
         for file in ["Provenance/ProvenanceFieldsViews.swift", "Provenance/ProvenanceFieldsStore.swift", "Provenance/NewMediaProvenanceStore.swift"] {
             #expect(!(try SourceTree.appCode(named: file)).contains("extension " + "VideoScanModel"), Comment(rawValue: file))
         }
-        #expect(views.contains("store.reviewable {") && !views.contains("make(contents: notice.contents"),
+        #expect(views.contains("store.withdrawUnproven {") && !views.contains("make(contents: notice.contents"),
                 "Review… builds its rows from the contents the store still vouches for (GH #533)")
         let store = try SourceTree.appCode(named: "Provenance/ProvenanceFieldsStore.swift")
         #expect(store.contains("commitSideTables(what, via: .provenanceFields, body)"), "the one door")
