@@ -89,9 +89,54 @@ struct AVSyncAgreedLevelTests {
         #expect(report.sentence == "in sync: sound within 21 ms of the picture across 4 of 4 windows", "\(report.sentence)")
     }
 
-    @Test("the rule change bumps the analyzer version (a stored result judged by v1 is re-measured)")
+    @Test("a rule change bumps the analyzer version (a stored result judged by an older one is re-measured): 3 = GH #540")
     func analyzerVersionBumped() {
-        #expect(AVSyncReport.currentAnalyzerVersion == 2)
+        #expect(AVSyncReport.currentAnalyzerVersion == 3)
+    }
+
+    // MARK: GH #540 — set-aside windows beyond the band, spread through the file
+
+    @Test("#540: −50 / −75 ms alternating ×7 is never in sync — three windows beyond the band were set aside, not in a row")
+    func alternatingSetAsideIsNotInSync() {
+        let report = Self.judged([-50, -75, -50, -75, -50, -75, -50])
+        #expect(!report.verdict.isInSync, "\(report.sentence)")
+        // The spread is measured: the furthest window (75) from the level (50).
+        #expect(report.verdict == .couldNotMeasure(.windowsDisagree(spreadMs: 25)), "\(report.sentence)")
+        #expect(report.sentence == "could not measure: the windows disagree (spread ±25 ms)")
+        #expect(report.windows.filter(\.isSetAside).count == 3, "the three were measured and set aside")
+    }
+
+    @Test("#540: the same bound as scatter — one set-aside window beyond the band below 10 windows, else 10 %")
+    func setAsideShareBound() {
+        var seven = [Double](repeating: -50, count: 7)
+        seven[3] = -150
+        #expect(Self.judged(seven).sentence
+                == "in sync: sound within 50 ms of the picture across 6 of 7 windows (1 set aside as out of line with the rest)")
+        seven[5] = -150
+        #expect(!Self.judged(seven).verdict.isInSync, "2 of 7: \(Self.judged(seven).sentence)")
+
+        var thirty = [Double](repeating: -50, count: 30)
+        for i in [3, 11, 19] { thirty[i] = -150 }
+        #expect(Self.judged(thirty).verdict.isInSync, "3 of 30 is 10 %: \(Self.judged(thirty).sentence)")
+        thirty[26] = -150
+        let four = Self.judged(thirty)
+        #expect(four.verdict == .couldNotMeasure(.windowsDisagree(spreadMs: 100)), "4 of 30 is over 10 %: \(four.sentence)")
+    }
+
+    @Test("#540: set-aside windows INSIDE the band are not a verdict — every window read in sync")
+    func setAsideInsideTheBandStaysInSync() {
+        let report = Self.judged([-10, -45, -10, -45, -10, -45, -10])
+        #expect(report.sentence
+                == "in sync: sound within 10 ms of the picture across 4 of 7 windows (3 set aside as out of line with the rest)")
+    }
+
+    @Test("#540: a tuned share is judged by its own number")
+    func tunedSetAsideShare() {
+        var loose = AVSyncPolicy.default
+        loose.scatterSmallFileWindows = 0   // always the fraction…
+        loose.maxScatterFraction = 0.5      // …and half may be out of line
+        let report = Self.judged([-50, -75, -50, -75, -50, -75, -50], policy: loose)
+        #expect(report.verdict.isInSync, "\(report.sentence)")
     }
 }
 

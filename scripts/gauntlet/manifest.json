@@ -40435,6 +40435,7 @@
         "adjacentScatter",
         "allInBandUnchanged",
         "allowanceEdge",
+        "alternatingSetAsideIsNotInSync",
         "analyzerVersionBumped",
         "countBound",
         "disagreeingWindowsAreNotInSync",
@@ -40455,11 +40456,14 @@
         "scatterBothSides",
         "scatterInALongFile",
         "scatterRounding",
+        "setAsideInsideTheBandStaysInSync",
+        "setAsideShareBound",
         "shortDriftAcrossTheEdge",
         "stepAcrossTheEdgeIsAJump",
         "sustainedExcursion",
         "threeWindows",
         "tunedScatter",
+        "tunedSetAsideShare",
         "twoOfFour"
       ]
     },
@@ -44377,7 +44381,7 @@
       ],
       "expected_floor": 4508,
       "name": "unit",
-      "package_expected_floor": 1421,
+      "package_expected_floor": 1425,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",

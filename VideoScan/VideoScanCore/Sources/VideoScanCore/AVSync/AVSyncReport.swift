@@ -177,7 +177,8 @@ public struct AVSyncReport: Codable, Sendable, Equatable {
     /// Bump when the measurement itself (signals, correlation, rules)
     /// changes in a way that could change a verdict.
     /// 2 (2026-11-28, GH #539): in sync judges the agreed level, not the worst window.
-    public static let currentAnalyzerVersion = 2
+    /// 3 (2026-12-04, GH #540): too many windows set aside beyond the band is never in sync.
+    public static let currentAnalyzerVersion = 3
 
     public var analyzerVersion: Int
     public var policyIdentity: String
