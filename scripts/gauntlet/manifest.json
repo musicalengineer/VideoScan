@@ -38254,6 +38254,8 @@
         "newVersusReseenVersusMoved",
         "noticeFollowsReplacements",
         "poisonedQueueFile",
+        "r533_aContentWithNoRowIsRequeuedNotSilentlyClosed",
+        "r533_aContentWithdrawnInTwoScansIsOfferedAgain",
         "rememberedAndPersisted",
         "resumedJobEvaluatesAlreadyHashedFiles",
         "reviewRows",
@@ -44386,7 +44388,7 @@
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         }
       ],
-      "expected_floor": 4523,
+      "expected_floor": 4525,
       "name": "unit",
       "package_expected_floor": 1417,
       "package_selectors": [

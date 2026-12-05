@@ -257,8 +257,13 @@ struct NewMediaProvenanceBanner: View {
                 Text(notice.text).font(.system(size: 13))
                 Spacer()
                 Button(NewMediaProvenanceWords.reviewButton) {
-                    review = Review(items: ProvenanceReviewItem.make(contents: notice.contents, record: { model.record(forID: $0) },
-                                                                     dateLocked: { model.isDateReadOnly($0) }))
+                    // Only contents a file still proves (GH #533): the rest go back to waiting, in the store.
+                    let contents = store.reviewable { id, digest in
+                        model.record(forID: id).map { CatalogCommit.digest(of: $0) == digest } ?? false
+                    }
+                    let items = ProvenanceReviewItem.make(contents: contents, record: { model.record(forID: $0) },
+                                                          dateLocked: { model.isDateReadOnly($0) })
+                    if !items.isEmpty { review = Review(items: items) }
                 }
                 .help(NewMediaProvenanceWords.reviewHelp)
                 Button(NewMediaProvenanceWords.skipButton) { store.skip() }

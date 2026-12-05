@@ -761,7 +761,7 @@ struct ProvenanceFieldsRound2AppTests {
         #expect(store.notice?.contents.map(\.digest) == [sha(bytes(22))], "the untouched file is still offered")
         #expect(store.notice?.text == "1 new media file came into the catalog — review its provenance when you can.", "and the count is true")
         #expect(store.pending == [r.id], "the replaced file waits for its hash")
-        #expect(lines.contains { $0.contains("1 file(s) of the open notice changed on disk") }, "\(lines)")
+        #expect(lines.contains { $0.contains("1 file(s) of the open notice re-seen without its hash") }, "\(lines)")
 
         // RELAUNCH before the hashes: the waiting file and the withdrawn offer survive.
         let relaunched = NewMediaProvenanceStore()
@@ -823,6 +823,95 @@ struct ProvenanceFieldsRound2AppTests {
         #expect(quiet.notice == nil && quiet.known == [hex(9)] && quiet.pending.count == 1)
     }
 
+    // MARK: Review of fix/night-f, 2026-12-04 (each seen red on the first #533 commit)
+
+    /// One new content, two files (a card copied to two drives), notice open
+    /// and never answered. Scan 1 re-sees the first file without its hash;
+    /// scan 2 re-sees the twin. The content left the notice but stayed in
+    /// `known`, so Full Hashes settled both "quietly" and it was never
+    /// offered again.
+    @Test("GH #533 review: a content withdrawn across two scans is offered again once its bytes prove the same")
+    func r533_aContentWithdrawnInTwoScansIsOfferedAgain() {
+        let d = hex(0x533)
+        func file(_ path: String, hashed: Bool) -> VideoRecord {
+            let r = VideoRecord()
+            r.fullPath = path; r.filename = (path as NSString).lastPathComponent; r.sizeBytes = 64
+            if hashed {
+                r.contentFixity = ContentFixity(digest: d, byteCount: 64, stamp: FileIdentityStamp(device: 1, inode: 1, size: 64, mtimeNs: 1))
+            }
+            return r
+        }
+        let a = file("/V/rv_a.mov", hashed: true), twin = file("/W/rv_a_copy.mov", hashed: true)
+        let store = NewMediaProvenanceStore()
+        var lines: [String] = []
+        store.note = { lines.append($0) }
+        store.register([a.id, twin.id], why: "scan of test")
+        store.evaluate(records: [a, twin])
+        #expect(store.notice?.contents == [.init(digest: d, recordIDs: [a.id, twin.id])], "precondition: one content, two files, offered")
+
+        let a2 = file("/V/rv_a.mov", hashed: false)          // scan of V: stamp moved, bytes the same
+        store.followReplacements([a.id: a2.id])
+        store.register(NewContentFinder.strangers(targetRecords: [a2], existingPaths: ["/V/rv_a.mov"], adoptedNewPaths: [], replaced: [a]),
+                       why: "scan of V")
+        #expect(store.notice?.count == 1, "precondition: still offered through the twin")
+        let twin2 = file("/W/rv_a_copy.mov", hashed: false)  // scan of W: the same
+        store.followReplacements([twin.id: twin2.id])
+        store.register(NewContentFinder.strangers(targetRecords: [twin2], existingPaths: ["/W/rv_a_copy.mov"], adoptedNewPaths: [], replaced: [twin]),
+                       why: "scan of W")
+        #expect(store.notice == nil && store.pending == [a2.id, twin2.id], "precondition: withdrawn, both files wait")
+        #expect(!store.offered.contains(d) && !store.known.contains(d), "withdrawn from every memory of having been decided")
+        #expect(lines.contains { $0.contains("re-seen without its hash") } && !lines.contains { $0.contains("changed on disk") },
+                "the log says what is known, not that the bytes changed: \(lines)")
+
+        a2.contentFixity = a.contentFixity; twin2.contentFixity = twin.contentFixity      // Full Hashes proves the same bytes
+        store.evaluate(records: [a2, twin2])
+        #expect(store.notice?.contents.map(\.digest) == [d],
+                "never reviewed, never skipped: the content must be offered again — log: \(lines.suffix(2))")
+    }
+
+    /// A content no row can be shown for (its file's digest is another one
+    /// now, by a route that is not a scan merge): pressing Review… requeues
+    /// it through the store — the banner's count is the rows the sheet shows,
+    /// and Done closes nothing unseen.
+    @Test("GH #533 review: a content with no row is requeued when Review is pressed — never counted, never silently closed")
+    func r533_aContentWithNoRowIsRequeuedNotSilentlyClosed() throws {
+        let folder = try makeTempDir("requeue533"); defer { try? FileManager.default.removeItem(at: folder) }
+        let r = VideoRecord(), kept = VideoRecord()
+        r.fullPath = "/V/rv_c.mov"; r.filename = "rv_c.mov"; r.sizeBytes = 64
+        r.contentFixity = ContentFixity(digest: hex(1), byteCount: 64, stamp: FileIdentityStamp(device: 1, inode: 1, size: 64, mtimeNs: 1))
+        kept.fullPath = "/V/rv_k.mov"; kept.filename = "rv_k.mov"; kept.sizeBytes = 64
+        kept.contentFixity = ContentFixity(digest: hex(3), byteCount: 64, stamp: FileIdentityStamp(device: 1, inode: 2, size: 64, mtimeNs: 1))
+        let store = NewMediaProvenanceStore()
+        store.attach(folder: folder)
+        store.register([r.id, kept.id], why: "scan of test")
+        store.evaluate(records: [r, kept])
+        #expect(store.notice?.count == 2, "precondition")
+        // The file's hash is re-proven as other bytes without a scan merge in between.
+        r.contentFixity = ContentFixity(digest: hex(2), byteCount: 64, stamp: FileIdentityStamp(device: 1, inode: 1, size: 64, mtimeNs: 2))
+        let lookup: (UUID) -> VideoRecord? = { id in [r, kept].first { $0.id == id } }
+
+        // What the banner's Review… button does.
+        let contents = store.reviewable { id, digest in lookup(id).map { CatalogCommit.digest(of: $0) == digest } ?? false }
+        let rows = ProvenanceReviewItem.make(contents: contents, record: lookup, dateLocked: { _ in false })
+        #expect(rows.map(\.digest) == [hex(3)], "no row under the old digest")
+        #expect(store.notice?.count == rows.count, "the banner's count is the number of rows Review shows")
+        #expect(store.pending == [r.id], "the file whose content is unproven waits again")
+        #expect(!store.offered.contains(hex(1)))
+
+        // RELAUNCH: the requeue is on disk.
+        let relaunched = NewMediaProvenanceStore()
+        relaunched.attach(folder: folder)
+        #expect(relaunched.pending == [r.id] && !relaunched.offered.contains(hex(1)) && relaunched.offered.contains(hex(3)))
+
+        store.reviewed(saved: 0)
+        store.evaluate(records: [r, kept])
+        #expect(store.notice?.contents == [.init(digest: hex(2), recordIDs: [r.id])],
+                "the file's present content is offered, not closed unseen")
+        // Nothing open, or every file proven: Review… changes nothing.
+        #expect(NewMediaProvenanceStore().reviewable { _, _ in false }.isEmpty)
+        #expect(store.reviewable { _, _ in true }.map(\.digest) == [hex(2)] && store.pending.isEmpty)
+    }
+
     @Test("P2 same path, new bytes: a known file replaced in place is offered once Full Hashes shows content never seen; an untouched one is not")
     func newBytesAtAKnownPath() async throws {
         let dir = try makeTempDir("samepath"); defer { try? FileManager.default.removeItem(at: dir) }
@@ -879,6 +968,8 @@ struct ProvenanceFieldsSensorAppTests {
         for file in ["Provenance/ProvenanceFieldsViews.swift", "Provenance/ProvenanceFieldsStore.swift", "Provenance/NewMediaProvenanceStore.swift"] {
             #expect(!(try SourceTree.appCode(named: file)).contains("extension " + "VideoScanModel"), Comment(rawValue: file))
         }
+        #expect(views.contains("store.reviewable {") && !views.contains("make(contents: notice.contents"),
+                "Review… builds its rows from the contents the store still vouches for (GH #533)")
         let store = try SourceTree.appCode(named: "Provenance/ProvenanceFieldsStore.swift")
         #expect(store.contains("commitSideTables(what, via: .provenanceFields, body)"), "the one door")
         #expect(!store.contains("import " + "GRDB"))

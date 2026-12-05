@@ -13,7 +13,8 @@
 // Shape: a feature store behind a seam (rule 12) — the model holds ONE
 // (`VideoScanModel.newMediaProvenance`); nothing extends the model. Three
 // doors in: `register` (scan merge, manual add), `evaluate` (after Fill In
-// Full Hashes saves its hashes), `skip` / `reviewed` (the notice's buttons).
+// Full Hashes saves its hashes), `reviewable` / `skip` / `reviewed` (the
+// notice's buttons).
 // It never writes the catalog: the review list writes through
 // ProvenanceFieldsStore.
 //
@@ -21,7 +22,8 @@
 // skipped) is never offered again, and a copy of content the catalog already
 // holds is settled quietly. Never shown for zero. An open notice offers a
 // digest only while a file of it still proves it: a file a rescan re-saw
-// without its hash goes back to waiting (GH #533, `register`).
+// without its hash, or that does not hold the digest when Review… is
+// pressed, goes back to waiting (GH #533, `withdraw`).
 //
 // Persistence: `new-media-provenance.json` beside the catalog — the waiting
 // record ids, the offered digests and the digests a changed path held before
@@ -132,23 +134,49 @@ final class NewMediaProvenanceStore: ObservableObject {
     /// An OPEN notice is checked first (GH #533): a file it offers that
     /// arrives here again was re-seen WITHOUT its whole-file hash — its bytes
     /// may be other bytes now — so it leaves the notice and waits like any
-    /// arrival. A content left with no file is taken out of the notice and is
-    /// neither `offered` nor `known`: if Full Hashes finds the same bytes it
-    /// is offered again; if it finds new bytes, those are offered instead.
-    /// The notice never keeps a digest its file no longer proves.
+    /// arrival (`withdraw`). The notice never keeps a digest its file no
+    /// longer proves.
     func register(_ arrivals: NewContentFinder.Strangers, why: String) {
-        let withdrawn = withdrawFromNotice(waitingAgain: Set(arrivals.ids))
+        let withdrawn = withdraw(Set(arrivals.ids), because: "re-seen without \(arrivals.ids.count == 1 ? "its" : "their") hash (\(why))")
+        // A digest just withdrawn was never reviewed or skipped: it must not
+        // come back as "known content" through this same scan's prior digests.
         let unseen = arrivals.priorDigests.subtracting(known).subtracting(withdrawn)
-        if !unseen.isEmpty || !withdrawn.isEmpty {
+        if !unseen.isEmpty {
             known.formUnion(unseen)
             persist()
         }
         register(arrivals.ids, why: why)
     }
 
-    /// Take the files in `ids` out of the open notice; returns the digests
-    /// left with no file (no longer offered). O(the notice's files).
-    private func withdrawFromNotice(waitingAgain ids: Set<UUID>) -> Set<String> {
+    /// Review… was pressed: the open notice's contents a row can be shown
+    /// for NOW — each with only the files that hold its digest at this
+    /// moment (`holds(recordID, digest)`, the caller's read of the catalog).
+    /// A file that does not (its hash is another one now, or not known) goes
+    /// back to waiting, by the same `withdraw` as a rescan: nothing is closed
+    /// over a content no row was shown for (GH #533 review). The banner's
+    /// count and the rows of the sheet are the same list.
+    func reviewable(holds: (UUID, String) -> Bool) -> [NewContentFinder.NewContent] {
+        guard let shown = notice else { return [] }
+        var unproven: [UUID] = []
+        for content in shown.contents {
+            unproven += content.recordIDs.filter { !holds($0, content.digest) }
+        }
+        if !unproven.isEmpty {
+            withdraw(Set(unproven), because: "not holding the offered hash when Review was pressed")
+            pending.formUnion(unproven)
+            persist()
+        }
+        return notice?.contents ?? []
+    }
+
+    /// THE withdrawal: take the files in `ids` out of the open notice. A
+    /// content left with no file leaves the notice and EVERY memory of
+    /// having been decided — `offered` and `known` — so Full Hashes offers it
+    /// again if a file proves the same bytes, and offers other bytes under
+    /// their own digest. Returns those digests. The caller queues the files.
+    /// O(the notice's files).
+    @discardableResult
+    private func withdraw(_ ids: Set<UUID>, because why: String) -> Set<String> {
         guard var shown = notice, !ids.isEmpty else { return [] }
         var withdrawn = Set<String>()
         var files = 0
@@ -161,8 +189,10 @@ final class NewMediaProvenanceStore: ObservableObject {
         guard files > 0 else { return [] }
         shown.contents.removeAll { $0.recordIDs.isEmpty }
         offered.subtract(withdrawn)
+        known.subtract(withdrawn)
         notice = shown.contents.isEmpty ? nil : shown
-        note("New media: \(files.formatted()) file(s) of the open notice changed on disk since they were hashed — waiting for a full hash again; "
+        persist()
+        note("New media: \(files.formatted()) file(s) of the open notice \(why) — waiting for a full hash again; "
              + "\(withdrawn.count.formatted()) content(s) left the notice, \(shown.count.formatted()) still offered")
         return withdrawn
     }
