@@ -41553,6 +41553,20 @@
       ]
     },
     {
+      "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/CatalogLaunchWaitPriorityTests.swift",
+      "stage": "regression",
+      "suites": [
+        "CatalogLaunchWaitPriorityTests"
+      ],
+      "tests": [
+        "valuesAndOrderAreUnchanged",
+        "workPriorityIsTheWaitersBoundedByMediumAndUserInitiated",
+        "workWaitedForByALowPriorityTaskIsNotLowered",
+        "workWaitedForOnTheMainThreadRunsAtUserInitiated"
+      ]
+    },
+    {
       "blocked_reason": "confinement: the Runner gives the test host HOME=CFFIXED_USER_HOME=<run>/home (Runner.swift prepareRoots/patch), so FileManager's Application Support is <run>/home/Library/Application Support, the live catalog.sqlite + catalog.cutover are absent, the suite's .enabled(if: LiveCatalogCopy.present) skips its test, and classify() fails the stage on any skip; runs in the nightly all-tests pass and scripts/run_catalog_tests.sh on Rick's Mac",
       "kind": "xcode",
       "path": "VideoScan/VideoScanTests/ProductionShapeAngelIssuesTests.swift",
@@ -45770,7 +45784,7 @@
           "reason": "confinement: the Runner gives the test host HOME=CFFIXED_USER_HOME=<run>/home (Runner.swift prepareRoots/patch), so FileManager's Application Support is <run>/home/Library/Application Support, the live catalog.sqlite + catalog.cutover are absent, the suite's .enabled(if: LiveCatalogCopy.present) skips its test, and classify() fails the stage on any skip; runs in the nightly all-tests pass and scripts/run_catalog_tests.sh on Rick's Mac"
         }
       ],
-      "expected_floor": 1263,
+      "expected_floor": 1267,
       "name": "regression",
       "package_expected_floor": 434,
       "package_selectors": [
@@ -46072,7 +46086,8 @@
         "VideoScanTests/AudioVerdictWithdrawal518Tests",
         "VideoScanTests/RescanCarryWithNoteTests",
         "VideoScanTests/RescanCarryUndoTests",
-        "VideoScanTests/RescanCarryRound2Tests"
+        "VideoScanTests/RescanCarryRound2Tests",
+        "VideoScanTests/CatalogLaunchWaitPriorityTests"
       ]
     },
     {
