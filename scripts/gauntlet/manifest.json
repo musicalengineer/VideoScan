@@ -4787,7 +4787,10 @@
         "quarantineThatCannotMoveSaysWhatToMove",
         "readOnlyFileIsNotWritten",
         "skippedQuarantineSaysWhatToMove",
-        "writeLockHeldElsewhere"
+        "writeLockHeldElsewhere",
+        "aReadOnlySidecarIsNotTheFolder",
+        "theDiagnosisOnlyReads",
+        "theWordsFollowTheEvidence"
       ]
     },
     {
@@ -9540,7 +9543,8 @@
         "embeddedShape",
         "lifecycleLines",
         "noCommitterSymbolInTheBuiltHelper",
-        "sourcesStayOnTheReadSide"
+        "sourcesStayOnTheReadSide",
+        "aConnectionIsNotALogLine"
       ]
     },
     {
@@ -41669,6 +41673,27 @@
       ]
     },
     {
+      "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/Background/XPCConnectionLogTests.swift",
+      "stage": "unit",
+      "suites": [
+        "XPCConnectionLogTests"
+      ],
+      "tests": [
+        "aRecycledPidIsANewClient",
+        "aServedCloseIsSilentAndAnUnservedEndIsReportedOnce",
+        "boundedAtScale",
+        "eachPidOnce",
+        "endedOnceUnderContention",
+        "everyUnservedEndIsALine",
+        "noteOnlyWithTheFirstAccept",
+        "oneLineUnderContention",
+        "pollsFromOneClientAddOneLine",
+        "refusalsAlwaysLogged",
+        "withoutAnIdentityEveryOpenIsAnnounced"
+      ]
+    },
+    {
       "kind": "xcode",
       "path": "VideoScan/VideoScanTests/CatalogLaunchWaitPriorityTests.swift",
       "stage": "regression",
@@ -44520,9 +44545,9 @@
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         }
       ],
-      "expected_floor": 4524,
+      "expected_floor": 4525,
       "name": "unit",
-      "package_expected_floor": 1437,
+      "package_expected_floor": 1448,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",
@@ -44692,7 +44717,8 @@
         "VideoScanCoreTests.IssuesCellTests",
         "VideoScanCoreTests.IssuesBackfillRulesTests",
         "VideoScanCoreTests.IssuesCellScaleTests",
-        "VideoScanCoreTests.IssuesCellReviewTests"
+        "VideoScanCoreTests.IssuesCellReviewTests",
+        "VideoScanCoreTests.XPCConnectionLogTests"
       ],
       "selectors": [
         "VideoScanTests/AVKitLinkSensorTests",
@@ -45922,7 +45948,7 @@
       ],
       "expected_floor": 1300,
       "name": "regression",
-      "package_expected_floor": 446,
+      "package_expected_floor": 449,
       "package_selectors": [
         "VideoScanCoreTests.GRDBCatalogRepositoryTests",
         "VideoScanCoreTests.GRDBCatalogRepositoryLedgerTests",

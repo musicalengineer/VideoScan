@@ -180,6 +180,34 @@ struct BackgroundServiceSensorTests {
         #expect(!door.code.contains("sqlite3_exec("), "no statement executor on the door — reads only through strings(_:)")
     }
 
+    // MARK: - SENSOR 4: a connection is not a log line (GH #428)
+
+    @Test("SENSOR 4 (GH #428): the XPC listener writes no line per connection — accepts go through XPCConnectionLog (first per pid), a close writes nothing")
+    func aConnectionIsNotALogLine() throws {
+        let server = try #require(try Self.swiftFiles(in: Self.helperSourceRoot).first { $0.name == "XPCServer.swift" },
+                                  "XPCServer.swift moved or went — the sensor would read nothing")
+        try #require(server.code.contains("shouldAcceptNewConnection"), "the accept hook is not in XPCServer.swift any more")
+        // A status poll is one connection: accepted, answered, closed. Either
+        // of these in the listener is a line per poll.
+        #expect(!server.code.contains("log.write(\"XPC connection"),
+                "XPCServer writes a line for every accepted or closed connection — two per status poll")
+        #expect(!server.code.contains("invalidationHandler = { log.write"), "a routine close is logged")
+        #expect(server.code.components(separatedBy: "connections.opened(pid: pid").count == 3,
+                "both tiers must report the open through XPCConnectionLog")
+        #expect(server.code.contains("connections.refused("), "a refusal must still be logged, every time")
+        // Codex 12/04 P1: under the code-signing requirement a rejected peer's only trace is its
+        // connection ending. Both handlers must report it, and every request must mark the
+        // connection served (or the poll's close would be logged again).
+        #expect(server.code.contains("connection.invalidationHandler = { [connections] in connections.ended(attempt) }"),
+                "the invalidation handler no longer reports the end — a rejected peer would leave no line")
+        #expect(server.code.contains("connection.interruptionHandler = { [connections] in connections.ended(attempt) }"),
+                "the interruption handler no longer reports the end")
+        #expect(server.code.components(separatedBy: "connections.served(attempt)").count - 1 >= 4,
+                "status, enqueue, the job verbs and subscribe must each mark the connection served")
+        #expect(!server.code.contains("accepted under the code-signing requirement"),
+                "the certificate tier must not say 'accepted' before XPC has checked anything")
+    }
+
     // MARK: - SENSOR 2: the live handle
 
     @Test("SENSOR 2: the catalog door's flags are SQLITE_OPEN_READONLY and a live handle refuses a write in words")
