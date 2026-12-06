@@ -1,7 +1,7 @@
 {
  "schemaVersion": 1,
- "ts": "2026-12-05T13:56:26Z",
- "sha": "71ef90b2",
+ "ts": "2026-12-06T14:05:28Z",
+ "sha": "ae45fb74",
  "new": [
   {
    "key": "VideoScan/VideoScan/Analyze/AnalysisResultsSheet.swift::AnalysisResultsSheet.analyzerName",
