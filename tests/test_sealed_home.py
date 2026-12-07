@@ -292,3 +292,23 @@ def test_a_stopped_run_frees_its_home_and_stops_its_child(tmp_path):
 def test_run_without_a_command_is_a_usage_error(tmp_path):
     p = _subprocess.run([sys.executable, str(SCRIPT), "run", "--"], capture_output=True, text=True, timeout=30)
     assert p.returncode == 2 and "usage" in p.stderr
+
+
+# ---- #555: the source path in the read-only URI ----
+
+def test_a_live_database_under_a_folder_with_uri_characters_is_backed_up_and_nothing_is_made_beside_it(tmp_path):
+    # #555: the read-only URI was built from the bare path. '?' ended the path, '#' ended the query (so mode=ro
+    # was never read), '%' began an escape: the open failed — or made a new empty file in the SOURCE.
+    real = tmp_path / "real" / "Library" / "Application Support" / "VideoScan"
+    odd = real / "100% mine? #1"
+    keep = live_db(odd / "notes.sqlite", 5)
+    before = sorted(str(q.relative_to(real)) for q in real.rglob("*"))
+    home = sh.prepare(tmp_path / "run" / "home", real_home=tmp_path / "real")
+    after = sorted(str(q.relative_to(real)) for q in real.rglob("*"))
+    keep.close()
+    assert after == before, f"the copy wrote in the source: {sorted(set(after) - set(before))}"
+    copy = home / "Library" / "Application Support" / "VideoScan" / "100% mine? #1" / "notes.sqlite"
+    assert not Path(str(copy) + "-wal").exists(), "the live database was cloned, not backed up"
+    with sqlite3.connect(str(copy)) as c:
+        assert c.execute("SELECT count(*) FROM r").fetchone()[0] == 5
+
