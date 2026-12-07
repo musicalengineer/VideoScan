@@ -36884,6 +36884,7 @@
         "test_sigterm_stops_every_test_host_and_the_run_says_it_is_incomplete",
         "test_stop_is_one_grace_period_even_when_the_strands_ignore_term",
         "test_test_hosts_get_their_own_tmp_and_what_they_leave_is_reported_then_freed",
+        "test_the_100k_relink_budget_is_judged_alone_never_beside_other_hosts",
         "test_the_configuration_is_read_from_the_xctestrun_and_the_two_trim_files_lose_one_test_each_in_release",
         "test_the_count_is_the_result_bundles_when_a_verdict_line_is_glued_into_a_log_line",
         "test_the_deal_balances_by_recorded_seconds_and_is_deterministic",
