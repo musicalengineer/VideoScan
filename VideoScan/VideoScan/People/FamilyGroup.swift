@@ -91,6 +91,7 @@ enum FamilyGroupStore {
     /// Every family, oldest first. A file that will not decode is skipped
     /// and logged — never deleted.
     static func listAll() -> [FamilyGroup] {
+        PeopleStoreReads.note("FamilyGroupStore.listAll")
         let fm = FileManager.default
         guard let names = try? fm.contentsOfDirectory(atPath: directory.path) else { return [] }
         var out: [FamilyGroup] = []
@@ -116,6 +117,7 @@ enum FamilyGroupStore {
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         try enc.encode(group).write(to: url(for: group.uuid), options: .atomic)
+        PeopleStoreChange.post()   // GH #550: in-memory projections re-read
     }
 
     /// Where a family's card photo lives — nil when it has none, or when
@@ -176,6 +178,7 @@ enum FamilyGroupStore {
         try ViewerWriteGuard.check("FamilyGroupStore.moveToTrash")
         let photo = load(uuid).flatMap { photoURL(for: $0) }
         try FileManager.default.trashItem(at: url(for: uuid), resultingItemURL: nil)
+        PeopleStoreChange.post()   // GH #550
         if let photo, FileManager.default.fileExists(atPath: photo.path) {
             try? FileManager.default.trashItem(at: photo, resultingItemURL: nil)
         }

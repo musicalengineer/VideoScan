@@ -193,6 +193,8 @@ enum BundleImporter {
             }
         }
 
+        // GH #550: folders were swapped in below profile.json's writer.
+        if !installed.isEmpty || !fieldMerged.isEmpty { PeopleStoreChange.post() }
         return POIInstallResult(installed: installed,
                                 skipped: skipped,
                                 failed: failed,

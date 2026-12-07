@@ -159,7 +159,9 @@ struct CatalogPersonNamingSensorTests {
     }
 
     @Test func galleryAndCatalogShareDisambiguation() throws {
-        for file in ["CatalogPersonFilter.swift", "PersonFinderView+People.swift", "FeaturedVideos.swift"] {
+        // GH #550: the "Show in People tab" menu's labels are built once per
+        // People-store change in its roster, no longer in the menu body.
+        for file in ["CatalogPersonFilter.swift", "PersonFinderView+People.swift", "PeopleTabMenuRoster.swift"] {
             let source = try SourceTree.strippingComments(SourceTree.appSource(named: file))
             #expect(source.contains("PersonPickerNames.labels("), "\(file) must distinguish namesakes")
         }

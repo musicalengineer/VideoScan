@@ -277,6 +277,7 @@ enum POIStorage {
 
         do {
             try fm.moveItem(at: src, to: finalDest)
+            PeopleStoreChange.post()   // GH #550: a person left the People folder
             return finalDest
         } catch {
             return nil
@@ -333,6 +334,7 @@ enum POIStorage {
 
         do {
             try fm.moveItem(at: trashURL, to: dest)
+            PeopleStoreChange.post()   // GH #550: a person came back
             return .restored(dest)
         } catch {
             return .ioError

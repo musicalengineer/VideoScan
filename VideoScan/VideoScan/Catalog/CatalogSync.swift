@@ -942,6 +942,7 @@ final class CatalogSync: ObservableObject {
             state.phase = .failed(reason: reason)
             return
         }
+        PeopleStoreChange.post()   // GH #550: the swap replaced POI/ under the app
 
         let now = Date()
         state.phase = .synced(at: now)

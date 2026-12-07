@@ -41880,6 +41880,34 @@
       ]
     },
     {
+      "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/ShowInPeopleTabMenuRosterTests.swift",
+      "stage": "unit",
+      "suites": [
+        "ShowInPeopleTabMenuRosterTests",
+        "ShowInPeopleTabMenuSourceSensorTests"
+      ],
+      "tests": [
+        "aBurstOfChangesIsOneRead",
+        "aLargeRosterAndSelectionDrawInsideTheBudgetWithNoRead",
+        "aPersonAddedThenRemovedShowsThenGoes",
+        "aSavedFamilyAndItsPickReachTheRoster",
+        "aSavedPersonAPickAndATrashedPersonReachTheRoster",
+        "anUnreadRosterDrawsWithoutReadingOrClaimingNobody",
+        "blankAndSharedNamesStillGetALabelEach",
+        "evaluatingTheMenuBodyPerformsNoDiskRead",
+        "everyPeopleFolderWriterPostsTheChange",
+        "readingTheSnapshotNeverReadsTheStore",
+        "theMenuBodyNamesNeitherReader",
+        "theProbeSeesBothReaders",
+        "theProjectionIsTheMenusRowsInTheMenusOrder",
+        "theTickIsEverySelectedVideoOnThePage",
+        "twoRostersOnTwoCentresDoNotHearEachOther",
+        "twoThousandPeopleProjectInsideTheBudget",
+        "warmReadsOnceAndOnlyUntilLoaded"
+      ]
+    },
+    {
       "blocked_reason": "python adapter needs separate component build/count extraction and confinement audit",
       "kind": "python",
       "path": "tests/test_data_organization.py",
@@ -44711,7 +44739,7 @@
           "reason": "python adapter needs separate component build/count extraction and confinement audit"
         }
       ],
-      "expected_floor": 4562,
+      "expected_floor": 4579,
       "name": "unit",
       "package_expected_floor": 1449,
       "package_selectors": [
@@ -45633,7 +45661,9 @@
         "VideoScanTests/IssuesNoStampTests",
         "VideoScanTests/IssuesSilentPreliminaryTests",
         "VideoScanTests/IssuesRound2ClosingTests",
-        "VideoScanTests/AnalyzeReclaimableWorkingCopyRuleTests"
+        "VideoScanTests/AnalyzeReclaimableWorkingCopyRuleTests",
+        "VideoScanTests/ShowInPeopleTabMenuRosterTests",
+        "VideoScanTests/ShowInPeopleTabMenuSourceSensorTests"
       ]
     },
     {
