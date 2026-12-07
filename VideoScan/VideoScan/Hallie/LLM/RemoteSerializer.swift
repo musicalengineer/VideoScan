@@ -130,8 +130,10 @@ enum RemoteSerializer {
     /// long prompt one base64 run. Words are short; wrapped base64 lines
     /// (64 or 76 columns) are not. That one length test is the discriminator.
     ///
-    /// Known and accepted FALSE REFUSALS (a refusal sends nothing and the
-    /// caller falls back to its local path):
+    /// Known and accepted FALSE REFUSALS. A refusal sends nothing. The
+    /// composer then falls back to its template; a refused QUESTION
+    /// (translateAST / interpretTurn) has no fallback and is answered with
+    /// the helper-failure message, whose words do not say "refused" (#559):
     ///   - 32+ bare 64-hex digests (or as many bare 64-character names) on
     ///     consecutive lines with nothing but whitespace between them.
     ///     Quoted, comma-separated or labelled ones are not affected.
@@ -140,6 +142,9 @@ enum RemoteSerializer {
     ///     app really sends (2026-12-07, pinned by
     ///     `realTextsStayFarBelowTheLimit`): prompts and schemas 24 at most;
     ///     the composer's user prompt 170, never joined to a neighbour.
+    ///     A pasted listing in the question of ~30+ bare folder paths with
+    ///     _ or - and no space or dot, one per line, is refused (file names
+    ///     with an extension are not: the dot is a breaker).
     ///
     /// Known RESIDUALS — shapes that still pass. This is a belt under the
     /// typed gate, not a decoder:
@@ -149,6 +154,8 @@ enum RemoteSerializer {
     ///     joined + a 47-character tail);
     ///   - two or more separate wrapped blocks, each under 2,048, with any
     ///     breaker between them (a label, a comma, a quote);
+    ///   - adjacent user text blocks are judged one by one, as sent (the
+    ///     app sends one);
     ///   - lines carrying a prefix or suffix that is not whitespace: `> `
     ///     quoting, `+` continuation with quotes, line numbers with a colon;
     ///   - JSON escapes other than the four above (`\f`, `\u000a`, ` `),
