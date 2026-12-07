@@ -599,6 +599,59 @@ def drive_remote(monkeypatch, tmp_path, argv, host_text, host_rc):
     return rt.main(argv), calls
 
 
+def test_main_sends_the_alias_and_the_resolved_name_to_the_m4(monkeypatch, tmp_path):
+    """#566 review (Green4, a coverage gap): what run_tests.main really runs for --host m4 — both ssh
+    commands go to the name the resolver picked and carry HostKeyAlias=ricksm4.local; the Wi-Fi
+    name is never the target. Dropping key_alias in main() turned nothing else red."""
+    seen = {"run": [], "popen": []}
+    script = tmp_path / "host.py"
+    script.write_text("import sys\nsys.stdout.write('run_tests: busy\\n')\nsys.exit(3)\n")
+    real_popen = subprocess.Popen
+
+    def fake_run(cmd, *a, **k):
+        seen["run"].append(list(cmd))
+        return FakeDone()
+
+    def fake_popen(cmd, **k):
+        seen["popen"].append(list(cmd))
+        return real_popen([sys.executable, str(script)], **k)
+
+    monkeypatch.setattr(rt, "git", fake_git_for("a" * 40))
+    monkeypatch.setattr(rt, "local_host_key", lambda hostname=None: "ultra")
+    monkeypatch.setattr(rt, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(rt.subprocess, "run", fake_run)
+    monkeypatch.setattr(rt.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(rt, "resolve_m4", lambda: ("m4-10g", "10g"))
+    assert rt.main(["--host", "m4", "--yes"]) == 3
+    ssh = [c for c in seen["run"] + seen["popen"] if c[:1] == ["ssh"]]
+    assert len(ssh) == 2, seen
+    for c in ssh:
+        assert "HostKeyAlias=ricksm4.local" in c and "m4-10g" in c and "ricksm4.local" not in c, c
+
+
+def test_a_dry_run_and_host_ultra_never_ask_the_m4_resolver(monkeypatch, tmp_path, capsys):
+    def boom():
+        raise AssertionError("resolve_m4 was called")
+    monkeypatch.setattr(rt, "git", fake_git_for("a" * 40))
+    monkeypatch.setattr(rt, "local_host_key", lambda hostname=None: "m4")
+    monkeypatch.setattr(rt, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(rt.subprocess, "run", lambda *a, **k: FakeDone())
+    monkeypatch.setattr(rt, "resolve_m4", boom)
+    assert rt.main(["--host", "ultra", "--dry-run"]) == 0          # from the M4 to the Ultra: not the M4's links
+    assert "ricksultra.local" in capsys.readouterr().out
+    monkeypatch.setattr(rt, "local_host_key", lambda hostname=None: "ultra")
+    assert rt.main(["--host", "m4", "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "ricksm4.local" in out and "HostKeyAlias" not in out
+
+
+def test_the_m4_key_alias_matches_the_resolvers():
+    """run_tests.py's M4_KEY_ALIAS and scripts/m4_host.sh's are one value (the resolver is the source)."""
+    p = subprocess.run(["/bin/bash", "-c", '. "$1"; printf %s "$M4_KEY_ALIAS"', "x",
+                        str(Path(rt.__file__).parent / "m4_host.sh")], capture_output=True, text=True, timeout=30)
+    assert p.stdout == rt.M4_KEY_ALIAS
+
+
 def host_summary_text(argv):
     """What the host prints for these args when no lane is selected: the real run_lanes + summary."""
     a = rt.parse_args(argv + ["--on-host"])

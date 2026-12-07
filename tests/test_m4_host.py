@@ -101,13 +101,16 @@ class ResolverTests(unittest.TestCase):
     def test_thunderbolt_down_picks_10gbe_and_says_so(self):
         p, calls = resolve('m4-10g ricksm4.local')
         self.assertEqual((p.returncode, p.stdout), (0, 'm4-10g 10g\n'))
-        self.assertIn('m4-tb did not answer; using m4-10g (link=10g)', p.stderr)
+        self.assertIn('m4_host: m4-tb: ssh: connect to host m4-tb port 22: Operation timed out', p.stderr)
+        self.assertIn('m4_host: using m4-10g (link=10g)', p.stderr)
         self.assertEqual(len(calls), 2)
 
     def test_both_fast_links_down_falls_back_to_wifi_and_says_so(self):
         p, _ = resolve('ricksm4.local')
         self.assertEqual((p.returncode, p.stdout), (0, 'ricksm4.local wifi\n'))
-        self.assertIn('m4-tb m4-10g did not answer; using ricksm4.local (link=wifi)', p.stderr)
+        for line in ('m4_host: m4-tb: ssh: connect', 'm4_host: m4-10g: ssh: connect',
+                     'm4_host: using ricksm4.local (link=wifi)'):
+            self.assertIn(line, p.stderr)
 
     def test_all_down_cannot_reach(self):
         p, calls = resolve('')
@@ -147,7 +150,7 @@ class M4RunStatusLinkTests(unittest.TestCase):
         p, _ = self.status('ricksm4.local')
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn('M4 via ricksm4.local (link=wifi)', p.stdout)
-        self.assertIn('m4-tb m4-10g did not answer', p.stderr)
+        self.assertIn('m4_host: m4-10g: ssh: connect', p.stderr)
 
     def test_all_down_is_the_existing_cannot_reach_error(self):
         p, _ = self.status('')
@@ -241,6 +244,134 @@ class M4RunEndToEndLinkTests(unittest.TestCase):
         self.assertIn(' link=10g', start[0])
 
 
+# ── #566 review (reviewer, 2026-12-07): its red tests, now part of the suite ──────────────────────
+# The stand-in ssh, except the names that answer are read from a FILE on every call, so a link can
+# drop while a run is going.
+LIVE_SSH = FAKE_SSH.replace('case " $FAKE_SSH_UP " in', 'case " $(cat "$FAKE_SSH_UP_FILE") " in')
+assert LIVE_SSH != FAKE_SSH
+
+# The deep run on the "host": the Thunderbolt link drops while it runs, then it passes.
+GAUNTLET_DROPS_TB = r'''#!/bin/sh
+echo 'm4-10g ricksm4.local' > "$FAKE_SSH_UP_FILE"
+printf 'GAUNTLET PASSED sha=%s total=1s unit=PASSED results=%s publish=queued\n' \
+    "$(git rev-parse --short=8 HEAD)" "$M4RUN_TEST_RESULT"
+exit 0
+'''
+
+
+class WaitSurvivesALinkThatDropsMidRunTests(M4RunEndToEndLinkTests):
+    """Review MAJOR 1: wait_for polled over the link picked at the start. When it dropped mid-run every
+    poll failed and --wait sat out WAIT_BUDGET (6.5 h) to exit 1 for a run that went GREEN on a host
+    still answering on 10 GbE. A poll that fails at ssh (exit 255) now asks the resolver again."""
+
+    test_deep_on_m4_over_10g = None        # the parent's own test is not re-run here
+
+    def setUp(self):
+        super().setUp()
+        (self.net.bin / 'ssh').write_text(LIVE_SSH)
+        up = self.net.home / 'up'
+        up.write_text(ALL + '\n')
+        self.env['FAKE_SSH_UP_FILE'] = str(up)
+        self.env['VIDEOSCAN_M4RUN_WAIT_POLL'] = '1'
+        g = self.repo / 'scripts' / 'run_gauntlet.sh'
+        g.write_text(GAUNTLET_DROPS_TB)
+        subprocess.run(['git', '-C', str(self.repo), 'commit', '-qam', 'tb drops'], check=True, env=self.env)
+        self.sha = subprocess.run(['git', '-C', str(self.repo), 'rev-parse', 'HEAD'], check=True, env=self.env,
+                                  capture_output=True, text=True).stdout.strip()
+        (self.net.home / 'result.json').write_text(
+            '{"status": "passed", "commit": "%s", "stages": [], "inventory_errors": []}' % self.sha)
+
+    def test_the_wait_reports_the_runs_outcome_over_a_link_that_still_answers(self):
+        p = subprocess.Popen(['/bin/bash', str(self.repo / 'scripts/m4_run.sh'), 'deep', '--host', 'm4',
+                              '--ref', 'HEAD', '--force', '--wait'], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             text=True, env=self.env, start_new_session=True)
+        try:
+            out, err = p.communicate(timeout=45)
+        except subprocess.TimeoutExpired:
+            os.killpg(p.pid, 9)
+            out, err = p.communicate()
+            self.fail('m4-10g answers, yet --wait was still polling the dead m4-tb after 45 s:\n' + err[-600:])
+        self.assertIn('via m4-tb (link=tb)', out)
+        self.assertIn('M4 now via m4-10g (link=10g)', out + err)
+        self.assertEqual(p.returncode, 0, out + err)
+
+
+REFUSING_SSH = r'''#!/bin/bash
+printf '%s\n' "$*" >> "$FAKE_SSH_LOG"
+echo "$FAKE_SSH_REASON" >&2
+exit 255
+'''
+
+
+class TheResolverSaysWhyALinkWasRefusedTests(unittest.TestCase):
+    """Review MAJOR 2: the probe's stderr was thrown away, so a refused host key or login read as
+    "did not answer" and then "is the M4 awake?". Each skipped link now carries ssh's own last line."""
+
+    def refuse(self, reason, *script):
+        net = Net('')
+        self.addCleanup(net.close)
+        (net.bin / 'ssh').write_text(REFUSING_SSH)
+        env = dict(net.env, FAKE_SSH_REASON=reason)
+        return subprocess.run(['/bin/bash', *map(str, script)], capture_output=True, text=True, env=env, timeout=60)
+
+    def test_a_host_key_mismatch_is_not_reported_as_no_answer(self):
+        p = self.refuse('Host key verification failed.', RESOLVER)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('m4_host: m4-tb: Host key verification failed.', p.stderr)
+
+    def test_a_refused_login_reaches_the_m4_run_caller(self):
+        p = self.refuse('rickb@m4-tb: Permission denied (publickey).', SCRIPTS / 'm4_run.sh', 'status', '--host', 'm4')
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('Permission denied', p.stderr, p.stderr.strip())
+
+
+class ThePushKeepsTheAliasWhenGitSshCommandIsSetTests(M4RunEndToEndLinkTests):
+    """Review MINOR: core.sshCommand is overridden by GIT_SSH_COMMAND (git-config(1)); with one in the
+    caller's environment the push went out without the HostKeyAlias."""
+
+    test_deep_on_m4_over_10g = None
+
+    def test_the_push_carries_the_alias_whatever_the_callers_git_environment(self):
+        env = dict(self.env, GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=10')
+        p = subprocess.run(['/bin/bash', str(self.repo / 'scripts/m4_run.sh'), 'deep', '--host', 'm4',
+                            '--ref', 'HEAD', '--force'], capture_output=True, text=True, env=env, timeout=120)
+        pushes = [c for c in self.net.calls() if 'git-receive-pack' in c]
+        self.assertTrue(pushes, p.stdout + p.stderr)
+        self.assertTrue(all('HostKeyAlias=ricksm4.local' in c for c in pushes), (pushes, p.stderr.strip()))
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+
+class NeverProbesTests(unittest.TestCase):
+    """A --dry-run, and --host ultra, never run ssh; a dry-run plan never claims a link it did not probe."""
+
+    def dry(self, *argv):
+        net = Net('')                       # nothing answers: a probe would also fail the command
+        self.addCleanup(net.close)
+        p = subprocess.run(['/bin/bash', *map(str, argv)], capture_output=True, text=True, env=net.env,
+                           cwd=str(REPO), timeout=60)
+        return p, net.calls()
+
+    def test_dry_runs(self):
+        for argv in ((SCRIPTS / 'm4_run.sh', 'ui', '--host', 'm4', '--ref', 'HEAD', '--dry-run'),
+                     (SCRIPTS / 'm4_run.sh', 'status', '--host', 'm4', '--dry-run'),
+                     (SCRIPTS / 'm4_run.sh', 'status', '--host', 'm4', '--json', '--dry-run'),
+                     (SCRIPTS / 'corpus_run.sh', 'accept', 'proof', '--dry-run'),
+                     (SCRIPTS / 'corpus_run.sh', 'status', '--dry-run'),
+                     (SCRIPTS / 'm4_watch_install.sh', 'status', '--dry-run')):
+            p, calls = self.dry(*argv)
+            self.assertEqual((p.returncode, calls), (0, []), (argv[1:], p.stderr))
+            self.assertNotIn('<string>--link</string>', p.stdout, 'a dry-run plan names no link it did not probe')
+
+    def test_host_ultra(self):
+        net = Net('')
+        self.addCleanup(net.close)
+        for extra in ((), ('--json',)):
+            p = subprocess.run(['/bin/bash', str(SCRIPTS / 'm4_run.sh'), 'status', '--host', 'ultra', *extra],
+                               capture_output=True, text=True, env=net.env, timeout=60)
+            self.assertEqual((p.returncode, net.calls()), (0, []), p.stderr)
+            self.assertNotIn('link=', p.stdout + p.stderr)
+
+
 class OtherCallersTests(unittest.TestCase):
     """corpus_run.sh and m4_watch_install.sh reach the M4 through the same resolver."""
 
@@ -256,6 +387,14 @@ class OtherCallersTests(unittest.TestCase):
         self.assertTrue(all(' m4-10g python3 - accept proof' in c and 'HostKeyAlias=ricksm4.local' in c
                             for c in work), work)
 
+    def test_corpus_status_probes_once(self):
+        net = Net(ALL)
+        self.addCleanup(net.close)
+        subprocess.run(['/bin/bash', str(SCRIPTS / 'corpus_run.sh'), 'status'], capture_output=True, text=True,
+                       env=net.env, timeout=60)
+        probes = [c for c in net.calls() if c.endswith(' true')]
+        self.assertEqual(len(probes), 1, net.calls())
+
     def test_corpus_all_down_cannot_reach(self):
         p, work = self.run_script('', SCRIPTS / 'corpus_run.sh', 'accept', 'proof')
         self.assertEqual((p.returncode, work), (1, []))
@@ -267,6 +406,16 @@ class OtherCallersTests(unittest.TestCase):
         self.assertTrue(work, p.stderr)
         self.assertTrue(all(' m4-tb bash -s' in c and 'HostKeyAlias=ricksm4.local' in c for c in work), work)
         self.assertIn('link=tb', p.stdout + p.stderr)
+
+
+class ResolverIsTheOnePlaceTests(unittest.TestCase):
+    """The links, the ssh options and the cannot-reach words live in m4_host.sh alone."""
+
+    def test_no_caller_names_a_link(self):
+        for name in ('m4_run.sh', 'corpus_run.sh', 'm4_watch_install.sh', 'run_tests.py'):
+            text = (SCRIPTS / name).read_text()
+            for link in ('m4-tb', 'm4-10g'):
+                self.assertNotIn(link, text, f'{name} names {link}: the candidate list belongs to m4_host.sh')
 
 
 class RunTestsResolverTests(unittest.TestCase):

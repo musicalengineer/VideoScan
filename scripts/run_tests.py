@@ -187,7 +187,7 @@ N_SLOTS = 3        # side worktree + DerivedData pairs kept per Mac (the newest 
 
 # --host words → (ssh name, `hostname -s` lower-cased). Not IPs: the TB bridge moves (Rick, 11-19).
 # The M4's ssh name is a default: a real run asks scripts/m4_host.sh for the fastest link that answers
-# (m4-tb, m4-10g, ricksm4.local; #566) and pins known_hosts' name with HostKeyAlias (resolve_m4).
+# (the link list lives there alone; #566) and pins known_hosts' name with HostKeyAlias (resolve_m4).
 HOSTS: Dict[str, Tuple[str, str]] = {
     "m4": ("ricksm4.local", "ricksm4"),
     "ultra": ("ricksultra.local", "ricksultra"),
@@ -311,7 +311,7 @@ def ssh_target(host: Optional[str], local_hostname: Optional[str] = None) -> Opt
     return HOSTS[host][0]
 
 
-M4_KEY_ALIAS = "ricksm4.local"     # known_hosts' name for the M4, whichever link carries the bytes
+M4_KEY_ALIAS = "ricksm4.local"     # known_hosts' name for the M4, whichever link; = m4_host.sh's (a test pins it)
 
 
 def resolve_m4() -> Optional[Tuple[str, str]]:
@@ -2600,8 +2600,7 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
         if a.host == "m4" and host_run and not a.dry_run:
             found = resolve_m4()
             if found is None:
-                print("run_tests: cannot reach the M4 over ssh (m4-tb, m4-10g and ricksm4.local did not answer)",
-                      file=sys.stderr)
+                print("run_tests: cannot reach the M4 over ssh (the m4_host lines above say why)", file=sys.stderr)
                 return 1
             target, key_alias = found[0], M4_KEY_ALIAS
             out.plain(f"M4 via {target} (link={found[1]})")
@@ -2626,8 +2625,10 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
             with open(SELF, "rb") as fh:
                 p = subprocess.run(copy, stdin=fh)
             if p.returncode != 0:
+                # The M4's key is known as its alias whichever link carried the call: name that one.
+                keyname = f"{key_alias} (known_hosts' name for {target})" if key_alias else target
                 print(f"run_tests: cannot reach {target} over ssh (exit {p.returncode}). If the key is refused: "
-                      f"ssh-copy-id {target}", file=sys.stderr)
+                      f"ssh-copy-id {keyname}", file=sys.stderr)
                 return 1
             # Stream the host's bytes as they come (the live [ n/N ] counter has no newline), keeping
             # the tail to read the host's own total. Memory: the last 256 KB.
