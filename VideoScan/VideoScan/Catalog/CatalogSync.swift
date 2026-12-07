@@ -435,11 +435,10 @@ final class CatalogSync: ObservableObject {
     /// Where the swap posts PeopleStoreChange (GH #564): the app's centre by
     /// default; a test listens on a centre of its own.
     private let peopleChanges: NotificationCenter
-    /// Every move INTO the live set (GH #564 review): `renameIntoPlace`
-    /// (rename(2)) in the app; a test injects a fault, or a reader that
-    /// recreates the live folder first.
-    typealias MoveIntoLive = (_ from: URL, _ to: URL) throws -> Void
-    private let moveIntoLive: MoveIntoLive
+    /// Every move the swap makes (GH #564 review): `renameIntoPlace` in the
+    /// app; a test injects a fault, or a reader that recreates a folder.
+    typealias Move = (_ from: URL, _ to: URL) throws -> Void
+    private let move: Move
 
     init(
         paths: CatalogSyncPaths,
@@ -451,12 +450,12 @@ final class CatalogSync: ObservableObject {
         scope: CatalogSyncScope = .phase1,
         externalSources: @escaping @Sendable () -> [String: URL] = { [:] },
         peopleChanges: NotificationCenter = .default,
-        moveIntoLive: @escaping MoveIntoLive = CatalogSync.renameIntoPlace,
+        move: @escaping Move = CatalogSync.renameIntoPlace,
         log: @escaping (String) -> Void
     ) {
         self.paths = paths
         self.peopleChanges = peopleChanges
-        self.moveIntoLive = moveIntoLive
+        self.move = move
         self.hostnameSource = hostnameSource
         self.rsyncRunner = rsyncRunner
         self.masterHostname = masterHostname
@@ -1114,131 +1113,188 @@ final class CatalogSync: ObservableObject {
     ///   - only staged present: move it in. Only live present (the master
     ///     dropped it): move it out, to the staged path.
     ///
-    /// Every move INTO live is rename(2) (`renameIntoPlace`), which replaces
-    /// an EMPTY directory atomically — the only thing a People reader can
-    /// put in the gap (POIStorage.storeDir's getter mkdirs a missing POI/,
-    /// and the roster reads off the main actor: GH #564 review). A non-empty
-    /// directory there is ENOTEMPTY and the swap rolls back. (RENAME_SWAP
-    /// would close the gap entirely, but it wedged the kernel on 2026-09-14
-    /// and is banned: DECISIONS 2026-10-07.)
+    /// Every move goes through `move` (`renameIntoPlace`): rename(2) for a
+    /// directory, which atomically replaces an EMPTY one — the only thing a
+    /// People reader can leave in the gap (POIStorage.storeDir's getter
+    /// mkdirs a missing POI/, off the main actor) — and refuses a non-empty
+    /// one; a no-clobber rename for a file. So no move ever destroys data.
+    /// (RENAME_SWAP would close the gap entirely, but it wedged the kernel on
+    /// 2026-09-14 and is banned: DECISIONS 2026-10-07.)
     ///
-    /// A step that throws rolls back every step before it, last first, so a
-    /// failed swap leaves the last good set live, however many times it
-    /// fails. Only when every path is done does the staging dir — now
-    /// holding exactly the old live set — replace .sync-previous (one
-    /// rename); .sync-previous is never removed before that.
+    /// Every successful move is journalled. Any move that throws undoes the
+    /// journal, last move first. If an undo fails too, the old generation is
+    /// (partly) still in the staging dir, which the next sync's rsync would
+    /// wipe — so the whole staging dir is moved to a `.sync-recovery-*`
+    /// folder no sync touches (`protectLeftovers`).
+    ///
+    /// When every path is done, the staging dir — now exactly the old live
+    /// set — becomes .sync-previous (`publishPrevious`): the older previous
+    /// is renamed aside first and deleted only after the new one is in
+    /// place. A publish that fails restores the older previous, protects the
+    /// retired generation, and throws: the sync is not reported clean.
     ///
     /// A power loss mid-swap can still leave a mixed set; the next
     /// successful sync re-mirrors from the master, and the viewer is
-    /// read-only so there's nothing user-typed to lose.
+    /// read-only so there's nothing user-typed to lose. Staging lives inside
+    /// the live root (one volume); across volumes rename(2) is EXDEV and the
+    /// swap rolls back rather than copy.
     func atomicSwap() throws {
         let fm = FileManager.default
-        // GH #550/#564: the swap replaces POI/ (and the family-tree People
-        // folder) under the app. Tell the in-memory People projections
-        // whenever the live set changed — armed after each step that
-        // succeeded, so a swap that changed something and then failed (and
-        // rolled back: a reader may have seen the middle) still posts; one
-        // that failed before its first step posts nothing.
+        // GH #550/#564: tell the in-memory People projections whenever the
+        // live set changed — armed by the first successful move that touched
+        // live (a move aside included: a reader may have seen the gap), so a
+        // swap that failed and rolled back still posts; one that never
+        // touched live posts nothing.
         // C++ analogy: an RAII guard whose destructor fires the signal on
         // every exit path, armed by the first mutation.
         var liveTouched = false
         defer { if liveTouched { PeopleStoreChange.post(to: peopleChanges) } }
 
-        var done: [(entry: String, step: SwapStep)] = []
+        var journal: [(from: URL, to: URL)] = []
+        func step(_ from: URL, _ to: URL, touchesLive: Bool) throws {
+            try move(from, to)
+            journal.append((from, to))
+            if touchesLive { liveTouched = true }
+        }
         do {
             for entry in scope.swapPaths {
                 let live = paths.liveDir.appendingPathComponent(entry)
                 let staged = paths.stagingDir.appendingPathComponent(entry)
                 switch (fm.fileExists(atPath: live.path), fm.fileExists(atPath: staged.path)) {
                 case (true, true):
-                    try replace(live: live, with: staged)
-                    done.append((entry, .replaced))
+                    let aside = staged.deletingLastPathComponent()
+                        .appendingPathComponent(".\(staged.lastPathComponent).old-\(UUID().uuidString)")
+                    try step(live, aside, touchesLive: true)
+                    try step(staged, live, touchesLive: true)
+                    try step(aside, staged, touchesLive: false)
                 case (false, true):
                     try fm.createDirectory(at: live.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    try moveIntoLive(staged, live)
-                    done.append((entry, .movedIn))
+                    try step(staged, live, touchesLive: true)
                 case (true, false):
                     try fm.createDirectory(at: staged.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    try fm.moveItem(at: live, to: staged)
-                    done.append((entry, .movedOut))
+                    try step(live, staged, touchesLive: true)
                 case (false, false):
                     continue
                 }
-                liveTouched = true
             }
         } catch {
-            rollBack(done)
+            if !rollBack(journal) { protectLeftovers(why: "a rollback move failed") }
             throw error
         }
-
-        // Every path swapped: the staging dir now holds the old live set.
-        // Only now is the previous generation replaced by it.
-        if fm.fileExists(atPath: paths.previousDir.path) {
-            do { try fm.removeItem(at: paths.previousDir) } catch {
-                log("CatalogSync: could not drop the older .sync-previous: \(error.localizedDescription)")
-            }
-        }
-        do { try fm.moveItem(at: paths.stagingDir, to: paths.previousDir) } catch {
-            log("CatalogSync: the swap succeeded but the old set was not kept in .sync-previous: "
-                + error.localizedDescription)
-        }
+        try publishPrevious()
     }
 
-    /// What one scope path's step did, so a later failure can undo it.
-    private enum SwapStep { case replaced, movedIn, movedOut }
+    /// Undo `journal`, last move first; true when every undo succeeded. A
+    /// failed undo is logged and the rest still run (no move clobbers, so a
+    /// failed one only leaves a copy where it was).
+    private func rollBack(_ journal: [(from: URL, to: URL)]) -> Bool {
+        var restored = true
+        for (from, to) in journal.reversed() {
+            do { try move(to, from) } catch {
+                restored = false
+                log("CatalogSync: ROLLBACK FAILED: \(to.path) could not go back to \(from.path): \(error.localizedDescription)")
+            }
+        }
+        if restored, !journal.isEmpty {
+            // True of THIS swap only: an earlier failed rollback may already
+            // have moved part of an older generation to a recovery folder.
+            log("CatalogSync: swap rolled back \(journal.count) move(s); live is as it was before this swap")
+        }
+        return restored
+    }
 
-    /// `live` → an aside in the staging dir, `staged` → `live`, the aside →
-    /// `staged`. If the move in fails, the aside goes back before the throw.
-    private func replace(live: URL, with staged: URL) throws {
+    /// The staging dir holds (part of) a generation that is no longer live
+    /// and that the next sync's rsync would wipe: move all of it to
+    /// `.sync-recovery-<epoch>-<id>` beside it, which no sync touches, and
+    /// keep the newest `recoveryKeep` of those.
+    ///
+    /// Why a bounded keep rather than refusing every later sync until a human
+    /// clears it: the viewer's set is a read-only mirror of the master's (the
+    /// master holds the truth), there is no viewer UI to "handle" a refusal,
+    /// and a refused viewer would sit on stale data indefinitely. A recovery
+    /// folder appears only when a swap AND its rollback both failed.
+    /// Worst-case disk: `recoveryKeep` copies of the mirrored set (catalog +
+    /// POI photos + family tree), e.g. 3 x ~2 GB.
+    private func protectLeftovers(why: String) {
         let fm = FileManager.default
-        let aside = staged.deletingLastPathComponent()
-            .appendingPathComponent(".\(staged.lastPathComponent).old-\(UUID().uuidString)")
-        try fm.moveItem(at: live, to: aside)
+        let parent = paths.stagingDir.deletingLastPathComponent()
+        let name = String(format: "%@%012d-%@", Self.recoveryPrefix, Int(Date().timeIntervalSince1970),
+                          String(UUID().uuidString.prefix(8)))
+        let recovery = parent.appendingPathComponent(name, isDirectory: true)
         do {
-            try moveIntoLive(staged, live)
+            try move(paths.stagingDir, recovery)
+            log("CatalogSync: \(why) — the old generation is kept at \(recovery.path); no sync touches it")
         } catch {
-            do { try moveIntoLive(aside, live) } catch let back {
-                log("CatalogSync: ROLLBACK FAILED for \(live.lastPathComponent) — the last good copy is at "
-                    + "\(aside.path): \(back.localizedDescription)")
-            }
-            throw error
+            log("CatalogSync: \(why), and the old generation could NOT be moved out of \(paths.stagingDir.path): "
+                + "\(error.localizedDescription) — the next sync's rsync may remove it")
+            return
         }
-        try fm.moveItem(at: aside, to: staged)
+        let kept = ((try? fm.contentsOfDirectory(atPath: parent.path)) ?? [])
+            .filter { $0.hasPrefix(Self.recoveryPrefix) }.sorted()
+        for old in kept.dropLast(Self.recoveryKeep) {
+            do { try fm.removeItem(at: parent.appendingPathComponent(old)) } catch {
+                log("CatalogSync: could not drop the older recovery copy \(old): \(error.localizedDescription)")
+            }
+        }
     }
 
-    /// Undo `done`, last step first. Best effort: a step that cannot be
-    /// undone is logged with where its copy now is, and the rest continue.
-    private func rollBack(_ done: [(entry: String, step: SwapStep)]) {
+    static let recoveryPrefix = ".sync-recovery-"
+    static let recoveryKeep = 3
+
+    /// Why a swap that put the new set live still did not end cleanly.
+    struct PreviousNotKept: LocalizedError {
+        let underlying: String
+        var errorDescription: String? {
+            "the new set is live, but the previous set could not be kept as .sync-previous (\(underlying)); "
+                + "it is in a .sync-recovery folder"
+        }
+    }
+
+    /// Staging (the generation just retired from live) becomes
+    /// .sync-previous. The older previous is renamed aside first and deleted
+    /// only once the new one is in place; on failure it goes back.
+    private func publishPrevious() throws {
         let fm = FileManager.default
-        for (entry, step) in done.reversed() {
-            let live = paths.liveDir.appendingPathComponent(entry)
-            let staged = paths.stagingDir.appendingPathComponent(entry)
-            do {
-                switch step {
-                case .replaced: try replace(live: live, with: staged)   // the old copy waits at `staged`
-                case .movedIn: try fm.moveItem(at: live, to: staged)
-                case .movedOut: try moveIntoLive(staged, live)
+        let previous = paths.previousDir
+        let older = previous.deletingLastPathComponent()
+            .appendingPathComponent("\(previous.lastPathComponent).older-\(UUID().uuidString)")
+        let hadPrevious = fm.fileExists(atPath: previous.path)
+        do {
+            if hadPrevious { try move(previous, older) }
+            do { try move(paths.stagingDir, previous) } catch {
+                if hadPrevious {
+                    do { try move(older, previous) } catch let back {
+                        log("CatalogSync: the older .sync-previous could not go back; it is at \(older.path): "
+                            + back.localizedDescription)
+                    }
                 }
-            } catch {
-                log("CatalogSync: ROLLBACK FAILED for \(entry) — the last good copy is at \(staged.path): "
-                    + error.localizedDescription)
+                throw error
+            }
+        } catch {
+            protectLeftovers(why: "the retired generation could not become .sync-previous")
+            throw PreviousNotKept(underlying: error.localizedDescription)
+        }
+        if hadPrevious {
+            do { try fm.removeItem(at: older) } catch {
+                log("CatalogSync: could not drop the older .sync-previous at \(older.path): \(error.localizedDescription)")
             }
         }
-        if !done.isEmpty { log("CatalogSync: swap rolled back \(done.count) path(s); the last good set stays live") }
     }
 
-    /// rename(2) `from` → `to`. Unlike FileManager.moveItem it does not
-    /// refuse an existing destination: an EMPTY directory there (what a
-    /// reader's mkdir leaves) is replaced atomically; a non-empty one is
-    /// ENOTEMPTY and nothing moves. A file there is replaced — the live set
-    /// is the viewer's read-only mirror of the master, nothing else writes it.
-    /// C++ analogy: std::rename, minus the "destination exists" check
-    /// FileManager adds on top.
+    /// One move of the swap: rename(2) for a directory — it replaces an EMPTY
+    /// directory at `to` atomically (what a reader's mkdir leaves) and
+    /// refuses a non-empty one (ENOTEMPTY) — and a no-clobber rename for
+    /// anything else (EEXIST if `to` exists). Never destroys data.
+    /// C++ analogy: std::rename, minus FileManager's "destination exists"
+    /// refusal for an empty directory, plus no-clobber for files.
     nonisolated static func renameIntoPlace(_ from: URL, _ to: URL) throws {
+        var info = stat()
+        let isDirectory = lstat(from.path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFDIR
         let rc = from.withUnsafeFileSystemRepresentation { src in
             to.withUnsafeFileSystemRepresentation { dst -> Int32 in
                 guard let src, let dst else { errno = EINVAL; return -1 }
-                return rename(src, dst)
+                if isDirectory { return rename(src, dst) }
+                return renamex_np(src, dst, UInt32(RENAME_EXCL))
             }
         }
         if rc != 0 { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }

@@ -78,6 +78,30 @@ struct ListAllViewerWriteGuardTests {
         #expect(!lines.all.contains { $0.contains("POIProfile") }, "per-profile refusals: \(lines.all)")
     }
 
+    /// Codex P1 #4. RED before the fix: listAll read the role ONCE before its
+    /// loop, so a master that became a viewer mid-loop (here: from the first
+    /// write's own PeopleStoreChange) still wrote every later profile.
+    @Test func aRoleFlipInsideTheLoopStopsTheLaterWrites() throws {
+        let lines = RefusalLines()
+        ViewerModeCenter.shared.reset(sink: { lines.append($0) })
+        defer { ViewerModeCenter.shared.reset() }
+        let first = try makeLegacy("FlipA")
+        defer { first.cleanup() }
+        let second = try makeLegacy("FlipB")
+        defer { second.cleanup() }
+        // Any People write flips this process to a viewer, synchronously.
+        let token = NotificationCenter.default.addObserver(
+            forName: PeopleStoreChange.notification, object: nil, queue: nil) { _ in
+            ViewerModeCenter.shared.install(.viewer(masterHostname: "RicksM4.local"))
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        _ = POIProfile.listAll()
+
+        let written = try [first, second].filter { try Self.hasUUIDKey($0.profileURL) }
+        #expect(written.count <= 1, "both profiles were written although the role flipped after the first write")
+    }
+
     /// The control: on the master the same fixture IS written — so the
     /// viewer's untouched bytes above are a measurement, not a dead fixture.
     @Test func theMastersListAllStillPersistsTheMintedUUID() throws {

@@ -12656,10 +12656,15 @@
       ],
       "tests": [
         "aCleanSwapPostsThePeopleChangeOnce",
+        "aPreviousThatCannotBeReplacedFailsTheSyncAndLosesNoGeneration",
         "aReaderRecreatingPOIBetweenTheTwoMovesDoesNotFailTheSwap",
-        "aSwapThatFailsBeforeAnyMovePostsNothing",
+        "aReplacementThatFailsAndIsRestoredStillPosts",
+        "aRollbackThatFailsKeepsTheOldGenerationOutOfTheNextSyncsReach",
         "aSwapThatThrowsHalfWayLeavesTheLastGoodPeopleLive",
         "aSwapThatThrowsHalfWayRollsBackAndStillPostsThePeopleChange",
+        "aSwapWhoseFirstMoveFailsPostsNothing",
+        "aThirdMoveThatFailsRollsTheWholeEntryBack",
+        "aThirdMoveThatMeetsARecreatedPathNeverLeavesLiveMixed",
         "bareLocalEquivalence",
         "caseInsensitive",
         "clearlyDifferentHostsDoNotMatch",
@@ -12680,6 +12685,7 @@
         "readOnlyStoreRefusesSaveNow",
         "readOnlyStoreRefusesScheduleSave",
         "readOnlyStoreRefusesWriteSnapshot",
+        "recoveryFoldersAreBounded",
         "remoteSourcePathEscapesTheSpaceInApplicationSupport",
         "remoteSourceTargetsMasterHostnameAndRemoteUser",
         "renameIntoPlaceReplacesAnEmptyDirectoryAndRefusesAFullOne",
@@ -41997,6 +42003,7 @@
         "ListAllViewerWriteGuardTests"
       ],
       "tests": [
+        "aRoleFlipInsideTheLoopStopsTheLaterWrites",
         "aViewersListAllDoesNotWriteTheMintedUUID",
         "theMastersListAllStillPersistsTheMintedUUID"
       ]
