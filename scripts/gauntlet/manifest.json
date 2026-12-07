@@ -10304,6 +10304,8 @@
         "BundleImportFieldMergeTests"
       ],
       "tests": [
+        "aSwapInThatFailsAfterTheLocalFolderWasTrashedStillPostsTheChange",
+        "anImportPostsOnceWhenItTouchedTheStoreAndNotWhenItDidNot",
         "bundleWinsInstall_localOnlyFieldsSurvive",
         "conflictingBirthdates_winnerValueKept_noMergeReported",
         "localNewerEqualPhotos_bundleBirthdateStillLands",
@@ -41901,6 +41903,28 @@
     },
     {
       "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/PeopleRosterReloadTests.swift",
+      "stage": "unit",
+      "suites": [
+        "PeopleRosterReloadTests",
+        "PeopleStoreWriterSensorTests"
+      ],
+      "tests": [
+        "aStaleReadNeverReplacesANewerSnapshot",
+        "aStaleRowForATrashedPersonWritesNothing",
+        "changesDuringAReadOweExactlyOneMoreReadAndTheLastOneIsNotDropped",
+        "everyFileThatWritesUnderThePeopleFolderPostsTheChange",
+        "readingTheOptionsReadsNoDisk",
+        "theCatalogMenusOptionsAreExactlyWhatTheDiskReadGave",
+        "theCatalogPeopleMenuThatHostsTheSubmenuReadsNoDiskEither",
+        "theLoaderNeverRunsOnTheMainThread",
+        "theMainActorIsNotBlockedWhileThreeHundredPeopleAreRead",
+        "warmAndReloadDoNotWaitForTheSettleWindow",
+        "writesAFewMillisecondsApartAreNotOneReadEach"
+      ]
+    },
+    {
+      "kind": "xcode",
       "path": "VideoScan/VideoScanTests/ShowInPeopleTabMenuRosterTests.swift",
       "stage": "unit",
       "suites": [
@@ -41916,7 +41940,6 @@
         "anUnreadRosterDrawsWithoutReadingOrClaimingNobody",
         "blankAndSharedNamesStillGetALabelEach",
         "evaluatingTheMenuBodyPerformsNoDiskRead",
-        "everyPeopleFolderWriterPostsTheChange",
         "readingTheSnapshotNeverReadsTheStore",
         "theMenuBodyNamesNeitherReader",
         "theProbeSeesBothReaders",
@@ -44759,7 +44782,7 @@
           "reason": "python adapter needs separate component build/count extraction and confinement audit"
         }
       ],
-      "expected_floor": 4589,
+      "expected_floor": 4599,
       "name": "unit",
       "package_expected_floor": 1449,
       "package_selectors": [
@@ -45684,7 +45707,9 @@
         "VideoScanTests/AnalyzeReclaimableWorkingCopyRuleTests",
         "VideoScanTests/ShowInPeopleTabMenuRosterTests",
         "VideoScanTests/ShowInPeopleTabMenuSourceSensorTests",
-        "VideoScanTests/FamilyAssetIdentityIsolationTests"
+        "VideoScanTests/FamilyAssetIdentityIsolationTests",
+        "VideoScanTests/PeopleRosterReloadTests",
+        "VideoScanTests/PeopleStoreWriterSensorTests"
       ]
     },
     {

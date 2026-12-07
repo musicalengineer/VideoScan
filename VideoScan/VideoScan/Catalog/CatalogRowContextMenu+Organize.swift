@@ -234,9 +234,17 @@ extension CatalogContent {
                 set: { model.setPerson("Family", on: selectedRecs, present: $0) }
             ))
             Divider()
-            let people = PersonPickerNames.options(POIProfile.listAll())
+            // GH #550: the in-memory roster, never the disk — this builder
+            // runs on every Catalog right-click. The options are exactly
+            // PersonPickerNames.options(POIProfile.listAll()), built when the
+            // People folder last changed (PeopleTabMenuRoster.project). The
+            // toggles write record tags through model.setPerson; nothing here
+            // writes a profile.
+            let roster = PeopleTabMenuRoster.shared.snapshot
+            let people = roster.pickerOptions
             if people.isEmpty {
-                Text("No people in the People database yet")
+                // An unread roster knows nothing: it must not say "no people".
+                if roster.isLoaded { Text("No people in the People database yet") }
             } else {
                 ForEach(people) { person in
                     // Checkmark reflects the STRONG tier

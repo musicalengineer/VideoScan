@@ -5,7 +5,8 @@
 // no O(records) work in a SwiftUI view body.
 //
 // Fix: the body reads PeopleTabMenuRoster.snapshot, an in-memory projection
-// re-read when a People-folder writer posts PeopleStoreChange.
+// re-read — off the main actor (round 2, PeopleRosterReloadTests.swift) —
+// when a People-folder writer posts PeopleStoreChange.
 //
 //   LOGIC      the projection's order, labels and picks; one read per burst
 //              of changes; a person added / removed shows / goes.
@@ -37,17 +38,35 @@ private final class ReadLog: Sendable {
     var all: [String] { names.withLock { $0 } }
 }
 
+/// The rows behind FakeStore. The roster's loader runs OFF the main actor
+/// (round 2), so they sit behind a lock.
+private final class FakeRows: Sendable {
+    struct State {
+        var families: [FamilyGroup] = []
+        var profiles: [POIProfile] = []
+        var reads = 0
+    }
+    let state = OSAllocatedUnfairLock(initialState: State())
+    func read() -> (families: [FamilyGroup], profiles: [POIProfile]) {
+        state.withLock { $0.reads += 1; return ($0.families, $0.profiles) }
+    }
+}
+
 /// A People folder held in memory, behind the roster's loader seam.
 @MainActor
 private final class FakeStore {
-    var families: [FamilyGroup] = []
-    var profiles: [POIProfile] = []
+    private let rows = FakeRows()
+    var families: [FamilyGroup] {
+        get { rows.state.withLock { $0.families } }
+        set { rows.state.withLock { $0.families = newValue } }
+    }
+    var profiles: [POIProfile] {
+        get { rows.state.withLock { $0.profiles } }
+        set { rows.state.withLock { $0.profiles = newValue } }
+    }
+    var reads: Int { rows.state.withLock { $0.reads } }
     let center = NotificationCenter()
-    private(set) var reads = 0
-    lazy var roster = PeopleTabMenuRoster(loader: { [unowned self] in
-        self.reads += 1
-        return (self.families, self.profiles)
-    }, center: center)
+    lazy var roster = PeopleTabMenuRoster(loader: { [rows] in rows.read() }, center: center)
 }
 
 @MainActor
@@ -111,13 +130,13 @@ struct ShowInPeopleTabMenuRosterTests {
 
     // MARK: LOGIC
 
-    @Test func theProjectionIsTheMenusRowsInTheMenusOrder() {
+    @Test func theProjectionIsTheMenusRowsInTheMenusOrder() async {
         let clip = record("a.mov")
         let store = FakeStore()
         store.families = [FamilyGroup(name: "Hudson Family", featuredVideos: [pick(of: clip)])]
         store.profiles = [person("zed"), person("richard", aliases: ["Dad"]), person("amy", picks: [pick(of: clip)])]
         #expect(!store.roster.snapshot.isLoaded)
-        store.roster.reload()
+        await store.roster.reload()
 
         let snap = store.roster.snapshot
         #expect(snap.isLoaded)
@@ -129,10 +148,10 @@ struct ShowInPeopleTabMenuRosterTests {
         #expect(FeaturedVideos.isFeatured(clip, in: snap.families[0].featuredVideos))
     }
 
-    @Test func readingTheSnapshotNeverReadsTheStore() {
+    @Test func readingTheSnapshotNeverReadsTheStore() async {
         let store = FakeStore()
         store.profiles = [person("amy")]
-        store.roster.reload()
+        await store.roster.reload()
         for _ in 0..<1_000 { _ = store.roster.snapshot.people.count }
         #expect(store.reads == 1)
         #expect(store.roster.loads == 1)
@@ -141,7 +160,7 @@ struct ShowInPeopleTabMenuRosterTests {
     @Test func aPersonAddedThenRemovedShowsThenGoes() async {
         let store = FakeStore()
         store.profiles = [person("amy")]
-        store.roster.reload()
+        await store.roster.reload()
         #expect(store.roster.snapshot.people.map(\.label) == ["amy"])
 
         let bob = person("bob")
@@ -163,10 +182,10 @@ struct ShowInPeopleTabMenuRosterTests {
     @Test func aBurstOfChangesIsOneRead() async {
         let store = FakeStore()
         store.profiles = [person("amy")]
-        store.roster.reload()
+        await store.roster.reload()
         for _ in 0..<200 { PeopleStoreChange.post(to: store.center) }
         #expect(await eventually { store.reads == 2 })
-        try? await Task.sleep(for: .milliseconds(50))
+        try? await Task.sleep(for: .milliseconds(300))
         #expect(store.reads == 2, "a burst collapsed into one read")
 
         let center = store.center
@@ -182,7 +201,7 @@ struct ShowInPeopleTabMenuRosterTests {
         #expect(store.reads == 0, "warm never reads on the caller's stack")
         #expect(await eventually { store.roster.snapshot.isLoaded })
         store.roster.warm()
-        try? await Task.sleep(for: .milliseconds(50))
+        try? await Task.sleep(for: .milliseconds(300))
         #expect(store.reads == 1)
     }
 
@@ -190,7 +209,7 @@ struct ShowInPeopleTabMenuRosterTests {
 
     @Test func aSavedPersonAPickAndATrashedPersonReachTheRoster() async throws {
         let roster = PeopleTabMenuRoster()        // disk loader, the default centre
-        roster.reload()
+        await roster.reload()
         let name = "GH550\(UUID().uuidString.prefix(8))"
         let profile = POIProfile(name: name, referencePath: "")
         #expect(!roster.snapshot.people.contains { $0.uuid == profile.uuid })
@@ -221,7 +240,7 @@ struct ShowInPeopleTabMenuRosterTests {
 
     @Test func aSavedFamilyAndItsPickReachTheRoster() async throws {
         let roster = PeopleTabMenuRoster()
-        roster.reload()
+        await roster.reload()
         let family = FamilyGroup(name: "GH550 Family \(UUID().uuidString.prefix(8))")
         try FamilyGroupStore.save(family)
         #expect(await eventually { roster.snapshot.families.contains { $0.uuid == family.uuid } })
@@ -235,10 +254,10 @@ struct ShowInPeopleTabMenuRosterTests {
 
     // MARK: ISOLATION
 
-    @Test func blankAndSharedNamesStillGetALabelEach() {
+    @Test func blankAndSharedNamesStillGetALabelEach() async {
         let store = FakeStore()
         store.profiles = [person("   "), person("richard"), person("richard")]
-        store.roster.reload()
+        await store.roster.reload()
         let labels = store.roster.snapshot.people.map(\.label)
         #expect(labels.count == 3)
         #expect(labels.allSatisfy { !$0.trimmingCharacters(in: .whitespaces).isEmpty })
@@ -249,11 +268,12 @@ struct ShowInPeopleTabMenuRosterTests {
 
     @Test func twoRostersOnTwoCentresDoNotHearEachOther() async {
         let a = FakeStore(), b = FakeStore()
-        a.roster.reload(); b.roster.reload()
+        await a.roster.reload()
+        await b.roster.reload()
         a.profiles = [person("amy")]
         PeopleStoreChange.post(to: a.center)
         #expect(await eventually { a.roster.snapshot.people.count == 1 })
-        try? await Task.sleep(for: .milliseconds(50))
+        try? await Task.sleep(for: .milliseconds(300))
         #expect(b.reads == 1, "a change on another centre reached this roster")
         #expect(b.roster.snapshot.people.isEmpty)
     }
@@ -268,7 +288,7 @@ struct ShowInPeopleTabMenuRosterTests {
         PeopleStoreReads.$probe.withValue({ log.note($0) }) {
             for _ in 0..<10 { _ = ShowInPeopleTabMenu(records: [record("a.mov")], roster: store.roster).body }
         }
-        try? await Task.sleep(for: .milliseconds(50))
+        try? await Task.sleep(for: .milliseconds(300))
         #expect(log.all.isEmpty)
         #expect(store.reads == 0, "drawing the menu must not start a read")
         #expect(!store.roster.snapshot.isLoaded)
@@ -279,14 +299,14 @@ struct ShowInPeopleTabMenuRosterTests {
 
     /// 2,000 people on the roster and 1,000 rows selected: drawing the menu
     /// and working out every tick stays inside a budget, with no read.
-    @Test func aLargeRosterAndSelectionDrawInsideTheBudgetWithNoRead() {
+    @Test func aLargeRosterAndSelectionDrawInsideTheBudgetWithNoRead() async {
         let selection = (0..<1_000).map { record("clip\($0).mov") }
         let store = FakeStore()
         store.profiles = (0..<2_000).map { index in
             person("person \(index)", picks: index % 2 == 0 ? selection.prefix(10).map(pick(of:)) : [])
         }
         store.families = (0..<200).map { FamilyGroup(name: "Family \($0)") }
-        store.roster.reload()
+        await store.roster.reload()
         let log = ReadLog()
         let loadBefore = TimingBudget.sampleLoad()
         let clock = ContinuousClock()
@@ -347,18 +367,7 @@ struct ShowInPeopleTabMenuSourceSensorTests {
         #expect(menu.contains("roster.snapshot"), "the body reads the in-memory roster")
     }
 
-    /// Every in-process writer of the People folder says so, or the roster
-    /// goes stale: profile.json's one writer, the People trash and its undo,
-    /// the family writers, the bundle import and the viewer's sync swap.
-    @Test func everyPeopleFolderWriterPostsTheChange() throws {
-        let expected: [(file: String, posts: Int)] = [
-            ("PersonFinderTypes.swift", 1), ("POIStorage.swift", 2), ("FamilyGroup.swift", 2),
-            ("BundleImporter.swift", 1), ("CatalogSync.swift", 1),
-        ]
-        for (file, posts) in expected {
-            let code = try SourceTree.strippingComments(SourceTree.appSource(named: file))
-            #expect(code.components(separatedBy: "PeopleStoreChange.post()").count - 1 == posts,
-                    "\(file): expected \(posts) PeopleStoreChange.post()")
-        }
-    }
+    // Every writer posts: PeopleStoreWriterSensorTests
+    // (PeopleRosterReloadTests.swift) — every app file that writes under the
+    // People folder, not a count in five named files.
 }

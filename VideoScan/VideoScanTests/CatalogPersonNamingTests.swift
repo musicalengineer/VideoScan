@@ -151,11 +151,20 @@ struct CatalogPersonNamingTests {
 @Suite("Catalog person naming — menu wiring")
 struct CatalogPersonNamingSensorTests {
     @Test func tagMenusDoNotDiscardProfileIdentityOrNicknames() throws {
-        for file in ["CatalogRowContextMenu+Organize.swift", "InspectorFamilyTagsView.swift"] {
+        // GH #550 round 2: the Catalog row menu's options are built once per
+        // People-store change in the roster (same rule, same call), and the
+        // menu reads them from memory.
+        for file in ["CatalogRowContextMenu+Organize.swift", "InspectorFamilyTagsView.swift", "PeopleTabMenuRoster.swift"] {
             let source = try SourceTree.strippingComments(SourceTree.appSource(named: file))
             #expect(!source.contains("POIProfile.listAll().map(\\.name)"), "\(file) discards nicknames and UUIDs")
+        }
+        for file in ["PeopleTabMenuRoster.swift", "InspectorFamilyTagsView.swift"] {
+            let source = try SourceTree.strippingComments(SourceTree.appSource(named: file))
             #expect(source.contains("PersonPickerNames.options("), "\(file) must use the shared naming rule")
         }
+        let menu = try SourceTree.strippingComments(SourceTree.appSource(named: "CatalogRowContextMenu+Organize.swift"))
+        #expect(menu.contains("PeopleTabMenuRoster.shared.snapshot"), "the Catalog People menu reads the roster")
+        #expect(menu.contains("roster.pickerOptions"), "…and shows the roster's PersonPickerNames options")
     }
 
     @Test func galleryAndCatalogShareDisambiguation() throws {
