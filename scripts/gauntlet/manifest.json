@@ -637,7 +637,8 @@
         "JobScheduleCodex236Tests",
         "JobScheduleCodex237Tests",
         "JobScheduleCodex238Tests",
-        "JobScheduleCodex239Tests"
+        "JobScheduleCodex239Tests",
+        "JobScheduleResumeTruthTests"
       ],
       "tests": [
         "activeJobIsNotDoubled",
@@ -663,6 +664,7 @@
         "restoredFailFastAtTheEndIsAFailure",
         "restoredFailFastMidPlanStopsAtOnce",
         "resumeForgetsTheHeldStreak",
+        "resumeIsFalseWhenTheHoldWasNotReleased",
         "resumeMidPlanRunsTheRest",
         "resumeRequeuesTheKeptRequest",
         "shortSystemicJobHolds",
@@ -27099,6 +27101,8 @@
         "aMissingValueIsADashAndAnUndoNamesEveryRestoredField",
         "aNoChangeRunIsDoneAtTheDiffAndACancelAfterItIsNotACancellation",
         "aRefusalAndTheFailuresCarryTheReason",
+        "aRefusedRelaunchLeavesOneOutcomeAndItsDismissalIsSilent",
+        "aRunCancelledAfterAnEarlierSettledRunStillSaysCancelled",
         "aSummaryNeedsTheOverlayToStillCarryThePerson",
         "anAppliedRunTellsTheWholeStoryInBothPlaces",
         "anUndoIsOneLineNamingEveryRestoredField",
@@ -44682,7 +44686,7 @@
       ],
       "expected_floor": 4547,
       "name": "unit",
-      "package_expected_floor": 1448,
+      "package_expected_floor": 1449,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",
@@ -44743,6 +44747,7 @@
         "VideoScanCoreTests.JobScheduleCodex238Tests",
         "VideoScanCoreTests.JobScheduleCodex239Tests",
         "VideoScanCoreTests.JobScheduleReentrancyTests",
+        "VideoScanCoreTests.JobScheduleResumeTruthTests",
         "VideoScanCoreTests.JobScheduleTests",
         "VideoScanCoreTests.JobSupervisorIsolationTests",
         "VideoScanCoreTests.JobSupervisorScaleTests",

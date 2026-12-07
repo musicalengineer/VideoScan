@@ -809,3 +809,58 @@ struct JobScheduleCodex239Tests {
         await s.abandonForTest()
     }
 }
+
+/// A state root whose ownership the test can take away and give back (the
+/// production `FileStateRootLock` never loses a claim once made; this stands
+/// in for any `StateRootOwnership` that can).
+final class RevocableStateRoot: StateRootOwnership, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _revoked = false
+    var revoked: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return _revoked }
+        set { lock.lock(); _revoked = newValue; lock.unlock() }
+    }
+    func claim() -> Result<Void, Refusal> {
+        revoked ? .failure(Refusal("the state root is owned by another process (test)")) : .success(())
+    }
+    func release() {}
+}
+
+@Suite("JobSchedule — GH #555: Resume answers true only when a hold was released", .serialized, .tags(.quietMachine), .scratchCleanup)
+struct JobScheduleResumeTruthTests {
+
+    @Test("RED→GREEN #555: Resume on a held job whose release was refused (root not owned) answers false and releases nothing; owned again, it answers true")
+    func resumeIsFalseWhenTheHoldWasNotReleased() async throws {
+        let root = try BackgroundFixtures.scratch("gh555-resume")
+        let probe = ScheduleProbe()
+        let log = InMemoryBackgroundLog()
+        let ownership = RevocableStateRoot()
+        let s = JobSupervisor(queue: InMemoryJobQueueStore(), checkpoints: InMemoryCheckpointStore(),
+                              factory: ScheduleFactory(recorder: UnitRecorder(), failing: true),
+                              backoff: BackgroundFixtures.fullBackoff(), log: log,
+                              configuration: BackgroundFixtures.fastConfiguration(), ownership: ownership,
+                              schedule: JobScheduleTests.schedule(probe, root: root))
+        await s.start()
+        // Held AND measured: the first plan after the hold writes its size
+        // into holds.json; wait for that write so the file is at rest.
+        #expect(await BackgroundFixtures.waitUntil {
+            await s.status(processIdentifier: 1, startedAt: Date()).holds?.first?.planSize != nil
+        }, "\(log.lines)")
+        let hold = try #require(await s.status(processIdentifier: 1, startedAt: Date()).holds?.first)
+        let holdsFile = root.appendingPathComponent("holds.json")
+
+        // The root is no longer ours: releaseHold returns before it releases.
+        ownership.revoked = true
+        let before = try Data(contentsOf: holdsFile)
+        #expect(await s.resume(hold.jobID) == false, "nothing was released, so Resume must not say it was")
+        #expect(await s.status(processIdentifier: 1, startedAt: Date()).holds?.first?.jobID == hold.jobID, "the hold stands")
+        #expect(try Data(contentsOf: holdsFile) == before, "holds.json untouched")
+        #expect(!log.lines.contains { $0.contains("released") }, "\(log.lines)")
+
+        // Ours again: the same Resume releases the hold and says so.
+        ownership.revoked = false
+        #expect(await s.resume(hold.jobID))
+        #expect(log.lines.contains { $0.contains("hold on \(ScheduleFactory.kind) released — Resume") }, "\(log.lines)")
+        await s.abandonForTest()
+    }
+}

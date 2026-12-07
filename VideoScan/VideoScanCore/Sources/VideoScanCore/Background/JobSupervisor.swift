@@ -336,9 +336,10 @@ public actor JobSupervisor {
     @discardableResult
     public func resume(_ id: JobID) -> Bool {
         // Resume on a held kind's failed job (the menu's line) releases the hold.
+        // True only when it WAS released (GH #555): a release refused because
+        // the root is not ours answers false, and the caller says "refused".
         if let hold = holds.first(where: { $0.jobID == id }) {
-            releaseHold(hold.kind, words: "Resume")
-            return true
+            return releaseHold(hold.kind, words: "Resume")
         }
         guard var run = runs[id], run.state.isActive else { return false }
         run.pauseRequested = false
@@ -597,13 +598,17 @@ public actor JobSupervisor {
         for h in holds where h.build != build { release(h.kind, words: "a new build (\(build))") }
     }
 
-    /// Rick pressed Resume: forget the hold and plan now.
-    public func releaseHold(_ kind: JobKind, words: String) {
-        guard claimRoot() else { return }
+    /// Rick pressed Resume: forget the hold and plan now. Answers whether a
+    /// hold was released — false when the root is not ours or the kind has no
+    /// hold (nothing written, nothing logged as released).
+    @discardableResult
+    public func releaseHold(_ kind: JobKind, words: String) -> Bool {
+        guard claimRoot() else { return false }
         loadHolds()
-        guard holds.contains(where: { $0.kind == kind }) else { return }
+        guard holds.contains(where: { $0.kind == kind }) else { return false }
         release(kind, words: words)
         Task { await self.scheduleTick() }
+        return true
     }
 
     /// SIGTERM (unregister, logout, `launchctl kickstart -k`): a clean exit is

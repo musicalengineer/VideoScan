@@ -181,6 +181,12 @@ final class PersonRefreshCoordinator: ObservableObject, Identifiable {
         parseTask?.cancel(); parseTask = nil
         generation &+= 1
         releaseLaunchScratch()
+        // A new run owes its own outcome (GH #555): the flag is the earlier
+        // run's, and left set it silenced this run's `cancelled`. Cleared
+        // only here, after the earlier run was ended above — launch() has no
+        // exit before this point, so no run still in flight loses its flag —
+        // and every refusal below sets it again through noteOutcome.
+        outcomeNoted = false
         let started = now()
         // Never reuse a folder: a leftover person.ged from a refresh in
         // the same second would otherwise be read as this one's answer.
