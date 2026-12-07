@@ -573,9 +573,19 @@ out_put() {
 run_bounded() {
     local secs="$1" log="$2" cwd="$3"; shift 3
     M4RUN_REAP="${REAP_DD:-$H_DD}/Build/Products/" python3 - "$secs" "$log" "$cwd" "$@" <<'PY'
-import os, signal, subprocess, sys, time
+import math, os, signal, subprocess, sys, time
 secs, log, cwd, cmd = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4:]
 reap = os.environ.get("M4RUN_REAP", "")
+# The TERM grace (seconds; tests shorten it), read HERE, before the plan starts: read in the timeout handler, a
+# value that is not a number raised there and the watchdog never sent TERM or KILL. Not a finite number >= 0: 30.
+grace_given = os.environ.get("VIDEOSCAN_M4RUN_TERM_GRACE", "30")
+try:
+    grace = float(grace_given)
+except ValueError:
+    grace = math.nan
+if not (math.isfinite(grace) and grace >= 0):
+    print(f"[m4_run] VIDEOSCAN_M4RUN_TERM_GRACE={grace_given!r} is not a finite number >= 0; using 30", file=sys.stderr)
+    grace = 30.0
 # fd 9 is the testbed lock (take_lock): Python closes inherited fds by default,
 # so pass it on — the work must hold the lock for as long as it runs.
 try:
@@ -603,8 +613,8 @@ with os.fdopen(fd, "ab") as f:
         f.flush()
         # TERM the group, then give the GROUP — not only its leader — the grace to finish: a shell leader dies
         # on TERM at once while its descendants are still cleaning up (sealed_home.py freeing its home,
-        # xcodebuild). The wait ends when nobody is left in the group or the grace is over (30 s; tests shorten it).
-        grace = float(os.environ.get("VIDEOSCAN_M4RUN_TERM_GRACE", "30"))
+        # xcodebuild). The wait ends when nobody is left in the group or the grace is over (`grace`, above).
+        left = True
         try:
             os.killpg(p.pid, signal.SIGTERM)
             end = time.monotonic() + grace
@@ -613,11 +623,12 @@ with os.fdopen(fd, "ab") as f:
                 os.killpg(p.pid, 0)                       # signal 0: is anyone left? ProcessLookupError: no
                 time.sleep(0.2)
         except (ProcessLookupError, PermissionError):     # nobody left (macOS: EPERM for a group of zombies)
-            pass
-        # Then KILL the group ALWAYS, not only when the leader outlived TERM (#555): a descendant that ignored
-        # TERM after the leader went kept fd 9 — the testbed lock — for as long as it lived.
+            left = False
+        # Then KILL whoever is left in the group — whether or not the LEADER outlived TERM (#555): a descendant
+        # that ignored TERM after the leader went kept fd 9 — the testbed lock — for as long as it lived.
         try:
-            os.killpg(p.pid, signal.SIGKILL)
+            if left:
+                os.killpg(p.pid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
             pass
         p.wait()

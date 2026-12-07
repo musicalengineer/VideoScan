@@ -721,6 +721,72 @@ class WatchdogTests(unittest.TestCase):
                     except ProcessLookupError:
                         pass
 
+    def run_bounded_over(self, tmp, grace, program, budget=2):
+        """run_bounded's own text over `program` (a Python file; argv[1] = its pid file) with the grace knob set."""
+        text = SCRIPT.read_text()
+        function = text[text.index('run_bounded() {'):text.index('\n}\n', text.index('run_bounded() {')) + 3]
+        script = (function + f'\nH_DD="{tmp}/dd"\nexport VIDEOSCAN_M4RUN_TERM_GRACE="{grace}"\n'
+                  f'run_bounded {budget} "{tmp}/plan.log" "{tmp}" "{sys.executable}" "{program}" "{tmp}/plan.pid" "{tmp}/cleaned"\nexit $?\n')
+        return subprocess.run(['/bin/bash', '-c', script], capture_output=True, text=True, timeout=120)
+
+    def test_a_grace_that_is_not_a_number_does_not_switch_the_watchdog_off(self):
+        # Review round 2 (adopted): the knob was parsed INSIDE the timeout handler, before TERM. An empty or
+        # mistyped value raised ValueError there: no TERM, no KILL, the plan ran on past its budget holding the
+        # testbed lock, and run_bounded returned 1, not 124. It is parsed before the plan starts; 30 s otherwise.
+        for grace in ('', 'soon'):
+            with self.subTest(grace=grace), tempfile.TemporaryDirectory() as tmp:
+                tmp = pathlib.Path(tmp)
+                (tmp / 'plan.py').write_text("import os, sys, time\nopen(sys.argv[1], 'w').write(str(os.getpid()) + '\\n')\ntime.sleep(300)\n")
+                pid = None
+                try:
+                    p = self.run_bounded_over(tmp, grace, tmp / 'plan.py')
+                    pid = int((tmp / 'plan.pid').read_text())
+                    time.sleep(0.5)
+                    try:
+                        os.kill(pid, 0)
+                        alive = True
+                    except ProcessLookupError:
+                        alive = False
+                    self.assertTrue(p.returncode == 124 and not alive,
+                                    f"VIDEOSCAN_M4RUN_TERM_GRACE={grace!r}: the watchdog exited {p.returncode} and the plan past its "
+                                    f"budget is {'STILL RUNNING' if alive else 'gone'}: {p.stderr.strip().splitlines()[-1:]}")
+                    self.assertIn('using 30', p.stderr)
+                finally:
+                    if pid is not None:
+                        try:
+                            os.kill(pid, 9)                  # this test's own plan
+                        except ProcessLookupError:
+                            pass
+
+    def test_a_grace_that_is_not_a_finite_number_from_zero_up_is_the_default_and_said(self):
+        # 'nan' and a negative gave ZERO grace (a child cleaning up on TERM was KILLed at once); 'inf' waited for
+        # ever on a descendant that ignores TERM. Each is the 30 s default, said once on stderr.
+        for grace in ('nan', 'inf', '-1'):
+            with self.subTest(grace=grace), tempfile.TemporaryDirectory() as tmp:
+                tmp = pathlib.Path(tmp)
+                (tmp / 'tidy.py').write_text(
+                    "import os, signal, sys, time\n"
+                    "def stop(*_):\n"
+                    "    time.sleep(1.5)\n"
+                    "    open(sys.argv[2], 'w').write('cleaned\\n')\n"
+                    "    sys.exit(143)\n"
+                    "signal.signal(signal.SIGTERM, stop)\n"
+                    "open(sys.argv[1], 'w').write(str(os.getpid()) + '\\n')\n"
+                    "time.sleep(300)\n")
+                pid = None
+                try:
+                    p = self.run_bounded_over(tmp, grace, tmp / 'tidy.py')
+                    pid = int((tmp / 'plan.pid').read_text())
+                    self.assertEqual(p.returncode, 124, p.stderr)
+                    self.assertTrue((tmp / 'cleaned').exists(), f'grace {grace!r}: the plan was KILLed while it cleaned up on TERM')
+                    self.assertEqual(p.stderr.count('using 30'), 1, f'grace {grace!r} was taken as given: {p.stderr!r}')
+                finally:
+                    if pid is not None:
+                        try:
+                            os.kill(pid, 9)                  # this test's own plan
+                        except ProcessLookupError:
+                            pass
+
 
 if __name__ == '__main__':
     unittest.main()
