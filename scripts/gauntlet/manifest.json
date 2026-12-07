@@ -41855,6 +41855,7 @@
         "FamilyAssetIdentityIsolationTests"
       ],
       "tests": [
+        "aDependenciesValueCannotBeBuiltWithoutNamingItsCentre",
         "aHallieBiographyTurnPublishesIntoItsOwnCentre",
         "aPoisonedIdentityNeverReachesTheNextModel",
         "anInjectedCentreReceivesThePublish",
@@ -44758,7 +44759,7 @@
           "reason": "python adapter needs separate component build/count extraction and confinement audit"
         }
       ],
-      "expected_floor": 4588,
+      "expected_floor": 4589,
       "name": "unit",
       "package_expected_floor": 1449,
       "package_selectors": [

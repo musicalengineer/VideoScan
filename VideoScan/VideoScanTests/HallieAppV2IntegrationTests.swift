@@ -109,6 +109,7 @@ struct HallieAppV2IntegrationTests {
         cyberBrain: CyberBrainIndex? = nil
     ) -> HallieAppTurnCoordinator.Dependencies {
         HallieAppTurnCoordinator.Dependencies(
+            assetCenter: FamilyAssetConfigurationCenter(),
             startLocalBrain: { hosts in hosts },
             translateAST: { question, hosts, modelName in
                 #expect(question == "fixture question")
@@ -338,6 +339,7 @@ struct HallieAppV2IntegrationTests {
     @Test func translationFailureNeverLoadsEvidenceOrExecutes() async {
         let calls = Recorder<String>()
         let dependencies = HallieAppTurnCoordinator.Dependencies(
+            assetCenter: FamilyAssetConfigurationCenter(),
             startLocalBrain: { hosts in
                 calls.append("start")
                 return hosts
@@ -504,6 +506,7 @@ struct HallieAppV2IntegrationTests {
             recordID: oldID, fullPath: "/isolated/old.mov",
             date: Date(timeIntervalSince1970: 1_600_000_000))
         let dependencies = HallieAppTurnCoordinator.Dependencies(
+            assetCenter: FamilyAssetConfigurationCenter(),
             startLocalBrain: { hosts in hosts },
             translateAST: { _, _, _ in
                 await gate.pause()
@@ -574,6 +577,7 @@ struct HallieAppV2IntegrationTests {
                 birthdate: Date(timeIntervalSince1970: 965_779_200)),
         ]
         let dependencies = HallieAppTurnCoordinator.Dependencies(
+            assetCenter: FamilyAssetConfigurationCenter(),
             startLocalBrain: { hosts in hosts },
             translateAST: { question, _, _ in
                 translations.append(question)
@@ -644,6 +648,7 @@ struct HallieAppV2IntegrationTests {
             fileURL: URL(fileURLWithPath: "/isolated/mary.png"),
             cropOffsetX: 0, cropOffsetY: 0, cropScale: 1)
         let dependencies = HallieAppTurnCoordinator.Dependencies(
+            assetCenter: FamilyAssetConfigurationCenter(),
             startLocalBrain: { hosts in hosts },
             translateAST: { question, _, _ in
                 translations.append(question)
@@ -699,6 +704,7 @@ struct HallieAppV2IntegrationTests {
         let gate = Gate()
         let calls = Recorder<String>()
         let dependencies = HallieAppTurnCoordinator.Dependencies(
+            assetCenter: FamilyAssetConfigurationCenter(),
             startLocalBrain: { hosts in
                 calls.append("start")
                 return hosts
@@ -751,6 +757,7 @@ struct HallieAppV2IntegrationTests {
     @Test func localBrainStartupFailureStillUsesConfiguredFleet() async throws {
         let calls = Recorder<String>()
         let dependencies = HallieAppTurnCoordinator.Dependencies(
+            assetCenter: FamilyAssetConfigurationCenter(),
             startLocalBrain: { hosts in
                 calls.append("start:\(hosts.joined(separator: ","))")
                 throw FixtureError.translationFailed

@@ -135,6 +135,7 @@ struct HalliePronunciationDrillTests {
 
     private func dependencies(_ recorder: Recorder) -> HallieAppTurnCoordinator.Dependencies {
         HallieAppTurnCoordinator.Dependencies(
+            assetCenter: FamilyAssetConfigurationCenter(),
             startLocalBrain: { $0 },
             translateAST: { _, _, _ in
                 Issue.record("translation must not run during the drill")

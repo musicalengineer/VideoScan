@@ -656,6 +656,9 @@ extension HallieAppTurnCoordinator.Dependencies {
     /// when he greets from the web.
     func replacingSpeakers(_ speakers: HallieTurnExecutor.Speakers) -> HallieAppTurnCoordinator.Dependencies {
         var copy = HallieAppTurnCoordinator.Dependencies(
+            // GH #514: the SAME centre — a web turn's identity must reach
+            // the app's, not a centre of the copy's own.
+            assetCenter: assetCenter,
             startLocalBrain: startLocalBrain,
             translateAST: translateAST,
             interpretTurn: interpretTurn,
@@ -682,9 +685,6 @@ extension HallieAppTurnCoordinator.Dependencies {
         // Not an init parameter: carried over, or a web turn's log line
         // would name no brain.
         copy.selectedBrainLabel = selectedBrainLabel
-        // Likewise (GH #514): a rebuilt value would start a centre of its
-        // own, and a web turn's identity would never reach the app's.
-        copy.assetCenter = assetCenter
         return copy
     }
 }

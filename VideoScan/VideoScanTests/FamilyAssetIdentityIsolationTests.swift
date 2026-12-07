@@ -107,6 +107,7 @@ struct FamilyAssetIdentityIsolationTests {
         let ast = ArchivistQueryAST.graph(.init(people: ["Quentin Gh514"], operation: .biography))
         let graph = Self.graph("Quentin")
         let dependencies = HallieAppTurnCoordinator.Dependencies(
+            assetCenter: FamilyAssetConfigurationCenter(),
             startLocalBrain: { $0 },
             translateAST: { _, _, _ in .init(ast: ast, responderHost: "fixture-host") },
             loadProfiles: { [] },
@@ -139,6 +140,7 @@ struct FamilyAssetIdentityIsolationTests {
     /// name the same centre, or a web turn would publish into a new one.
     @Test func dependenciesRebuiltForAWebSpeakerKeepTheirCentre() {
         let dependencies = HallieAppTurnCoordinator.Dependencies(
+            assetCenter: FamilyAssetConfigurationCenter(),
             startLocalBrain: { $0 },
             translateAST: { _, _, _ in throw CancellationError() },
             loadProfiles: { nil },
@@ -174,8 +176,22 @@ struct FamilyAssetIdentityIsolationTests {
         #expect(tree.contains("configurationCenter ?? .forNewModel()"))
         #expect(tree.contains("configurationCenter.publishIdentity(ready?.identity)"))
         let hallie = try SourceTree.strippingComments(SourceTree.appSource(named: "HallieAppTurnCoordinator.swift"))
-        #expect(hallie.contains("live.assetCenter = .forNewModel()"))
+        #expect(hallie.contains("assetCenter: .forNewModel(),"))
         #expect(hallie.contains("dependencies.assetCenter.publishIdentity(directory)"))
+    }
+
+    /// Review nit (round 2): the centre is an init parameter with no default.
+    /// RED before: `var assetCenter = FamilyAssetConfigurationCenter()` — a
+    /// Dependencies value built without naming a centre silently forked one,
+    /// which is how the web bridge's rebuilt copy nearly lost the app's.
+    @Test func aDependenciesValueCannotBeBuiltWithoutNamingItsCentre() throws {
+        let hallie = try SourceTree.strippingComments(SourceTree.appSource(named: "HallieAppTurnCoordinator.swift"))
+        #expect(!hallie.contains("assetCenter = FamilyAssetConfigurationCenter()"),
+                "Dependencies.assetCenter still has a default that forks a centre")
+        #expect(hallie.contains("assetCenter: FamilyAssetConfigurationCenter,"), "assetCenter is an init parameter")
+        #expect(!hallie.contains("assetCenter: FamilyAssetConfigurationCenter ="), "…with no default value")
+        let web = try SourceTree.strippingComments(SourceTree.appSource(named: "HallieWebBridge.swift"))
+        #expect(web.contains("assetCenter: assetCenter"), "the web bridge's rebuilt copy passes the centre through init")
     }
 
     // MARK: SCALE

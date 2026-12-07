@@ -38,6 +38,7 @@ struct HallieAppTurnCoordinatorFollowUpTests {
         graph: GedcomFamilyGraph? = nil
     ) -> HallieAppTurnCoordinator.Dependencies {
         HallieAppTurnCoordinator.Dependencies(
+            assetCenter: FamilyAssetConfigurationCenter(),
             startLocalBrain: { hosts in calls.append("start"); return hosts },
             translateAST: { question, _, _ in
                 calls.append("translate:\(question)")

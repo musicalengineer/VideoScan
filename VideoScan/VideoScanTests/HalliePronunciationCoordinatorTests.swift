@@ -41,6 +41,7 @@ struct HalliePronunciationCoordinatorTests {
 
     private func dependencies(_ recorder: Recorder, brain: CyberBrainIndex?) -> HallieAppTurnCoordinator.Dependencies {
         HallieAppTurnCoordinator.Dependencies(
+            assetCenter: FamilyAssetConfigurationCenter(),
             startLocalBrain: { $0 },
             translateAST: { _, _, _ in
                 Issue.record("translation must not run for a pronunciation")

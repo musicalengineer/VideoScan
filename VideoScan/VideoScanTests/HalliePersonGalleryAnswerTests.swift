@@ -371,6 +371,7 @@ struct HalliePersonGalleryAnswerTests {
     @MainActor
     private static func bridge() -> HallieWebBridge {
         let deps = HallieAppTurnCoordinator.Dependencies(
+            assetCenter: FamilyAssetConfigurationCenter(),
             startLocalBrain: { $0 },
             translateAST: { _, _, _ in .init(ast: .presence(.init(people: ["Donna"])), responderHost: "fixture") },
             loadProfiles: { [] },

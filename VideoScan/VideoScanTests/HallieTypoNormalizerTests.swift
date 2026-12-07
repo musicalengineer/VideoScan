@@ -376,6 +376,7 @@ struct HallieTypoLiveMissCoordinatorTests {
     private func dependencies(_ recorder: Recorder, ast: ArchivistQueryAST = hallieLiveMissAST)
         -> HallieAppTurnCoordinator.Dependencies {
         HallieAppTurnCoordinator.Dependencies(
+            assetCenter: FamilyAssetConfigurationCenter(),
             startLocalBrain: { hosts in hosts },
             translateAST: { question, _, _ in
                 recorder.translated.append(question)

@@ -210,12 +210,15 @@ enum HallieAppTurnCoordinator {
         /// stub dependencies asks no real brain, so it names none.
         var selectedBrainLabel: @Sendable (String) -> String? = { _ in nil }
         /// The family-asset centre this turn reads its photo store from and
-        /// publishes its group-photo identity directory into (GH #514). A
-        /// centre of its own by default, so a turn run on stub dependencies
-        /// never writes the process-wide one; `makeLive` names the app's.
-        var assetCenter = FamilyAssetConfigurationCenter()
+        /// publishes its group-photo identity directory into (GH #514). An
+        /// init parameter with NO default: whoever builds a Dependencies
+        /// names its centre — a fresh one for a stub (so a test turn never
+        /// writes the process-wide one), `.forNewModel()` in `makeLive`, the
+        /// original's in a rebuilt copy. A default would silently fork one.
+        let assetCenter: FamilyAssetConfigurationCenter
 
         init(
+            assetCenter: FamilyAssetConfigurationCenter,
             startLocalBrain: @escaping @Sendable ([String]) async throws -> [String],
             translateAST: @escaping @Sendable (String, [String], String) async throws -> Translation,
             interpretTurn: (@Sendable (
@@ -297,6 +300,7 @@ enum HallieAppTurnCoordinator {
             self.composeAnswer = composeAnswer
             self.loadKindWords = loadKindWords
             self.loadAppOwner = loadAppOwner ?? loadSpeakers
+            self.assetCenter = assetCenter
         }
 
         /// Real Application Support — or, in a test host, the shared
@@ -320,6 +324,10 @@ enum HallieAppTurnCoordinator {
             let roots = HallieLiveDependencyRoots(
                 applicationSupportRoot: applicationSupportRoot)
             var live = Dependencies(
+            // GH #514: the app's turns publish group-photo identity where
+            // the app's model does — `.shared` in the app, a private centre
+            // in a unit-test process (the factory VideoScanModel uses).
+            assetCenter: .forNewModel(),
             startLocalBrain: { hosts in
                 _ = try await OllamaLocalServerBootstrap.shared
                     .ensureRunning(for: hosts)
@@ -504,10 +512,6 @@ enum HallieAppTurnCoordinator {
             loadKindWords: { HallieKindWordsStore.shared.book() },
             loadAppOwner: { HallieTurnExecutor.Speakers.fromDefaults() })
             live.selectedBrainLabel = { HallieBrainLog.selectedLabel(localModel: $0) }
-            // GH #514: the app's turns publish group-photo identity where
-            // the app's model does — `.shared` in the app, a private centre
-            // in a unit-test process (the factory VideoScanModel uses).
-            live.assetCenter = .forNewModel()
             return live
         }
     }
