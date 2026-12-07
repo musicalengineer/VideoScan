@@ -193,28 +193,35 @@ struct NoStreamForgeryTests {
         let both = #"{"streams":[{"index":0,"codec_type":"video"},{"index":1,"codec_type":"audio"},{"index":2,"codec_type":"audio"}]}"#
         #expect(MediaStreamPresence.reading(.audio, stdout: both, exitCode: 0) == .present(count: 2))
         #expect(MediaStreamPresence.reading(.video, stdout: both, exitCode: 0) == .present(count: 1))
-        let video = #"{"streams":[{"index":0,"codec_type":"video","nb_read_packets":"50"}],"format":{"format_name":"matroska,webm"}}"#
-        #expect(MediaStreamPresence.reading(.audio, stdout: video, exitCode: 0) == .absent)
-        let typed = #"{"streams":[{"index":0,"codec_type":"video","nb_read_packets":"50"},{"index":1,"codec_type":"subtitle","nb_read_packets":"3"},{"index":2,"codec_type":"data","nb_read_packets":1},{"index":3,"codec_type":"attachment","nb_read_packets":"1"}]}"#
-        #expect(MediaStreamPresence.reading(.audio, stdout: typed, exitCode: 0) == .absent)
-        // Codex #439: every listed stream must have packets, and ISO media
-        // must tile — the default refuses, the walk's answer decides.
+        // The allowlist (coordinator, 2026-12-07): only ISO media whose header
+        // walks whole can prove absence; every other demuxer is unknown.
         let iso = #"{"streams":[{"index":0,"codec_type":"video","nb_read_packets":"50"}],"format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2"}}"#
-        #expect(MediaStreamPresence.reading(.audio, stdout: iso, exitCode: 0, isoBoxesTile: { true }) == .absent)
+        #expect(MediaStreamPresence.reading(.audio, stdout: iso, exitCode: 0, isoHeaderIsWhole: { true }) == .absent)
+        let isoTyped = #"{"streams":[{"index":0,"codec_type":"video","nb_read_packets":"50"},{"index":1,"codec_type":"subtitle","nb_read_packets":"3"},{"index":2,"codec_type":"data","nb_read_packets":1},{"index":3,"codec_type":"attachment","nb_read_packets":"1"}],"format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2"}}"#
+        #expect(MediaStreamPresence.reading(.audio, stdout: isoTyped, exitCode: 0, isoHeaderIsWhole: { true }) == .absent)
+        let video = #"{"streams":[{"index":0,"codec_type":"video","nb_read_packets":"50"}],"format":{"format_name":"matroska,webm"}}"#
         var walked = false
-        _ = MediaStreamPresence.reading(.audio, stdout: video, exitCode: 0, isoBoxesTile: { walked = true; return false })
+        guard case .unknown = MediaStreamPresence.reading(.audio, stdout: video, exitCode: 0,
+                                                          isoHeaderIsWhole: { walked = true; return true }) else {
+            Issue.record("a non-ISO demuxer proved absence"); return
+        }
         #expect(!walked, "a non-ISO file is not box-walked")
-        let noPackets = #"{"streams":[{"index":0,"codec_type":"video","nb_read_packets":"0"}],"format":{"format_name":"matroska,webm"}}"#
-        let missingPackets = #"{"streams":[{"index":0,"codec_type":"video"}],"format":{"format_name":"matroska,webm"}}"#
-        let dataWithoutPackets = #"{"streams":[{"index":0,"codec_type":"video","nb_read_packets":"50"},{"index":1,"codec_type":"data","nb_read_packets":"0"}],"format":{"format_name":"matroska,webm"}}"#
-        for (label, out, tiles) in [("ISO, boxes do not tile", iso, false), ("no packets", noPackets, true),
-                                    ("packets not counted", missingPackets, true), ("a data stream with no packets", dataWithoutPackets, true)] {
-            guard case .unknown = MediaStreamPresence.reading(.audio, stdout: out, exitCode: 0, isoBoxesTile: { tiles }) else {
-                Issue.record("\(label) is not proof of absence"); continue
+        let noPackets = #"{"streams":[{"index":0,"codec_type":"video","nb_read_packets":"0"}],"format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2"}}"#
+        let missingPackets = #"{"streams":[{"index":0,"codec_type":"video"}],"format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2"}}"#
+        let dataWithoutPackets = #"{"streams":[{"index":0,"codec_type":"video","nb_read_packets":"50"},{"index":1,"codec_type":"data","nb_read_packets":"0"}],"format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2"}}"#
+        let noFormat = #"{"streams":[{"index":0,"codec_type":"video","nb_read_packets":"50"}]}"#
+        let rawFallbacks = ["dv", "mpegvideo", "avi", "mxf", "mpeg", "mpegts", "h264"].map {
+            #"{"streams":[{"index":0,"codec_type":"video","nb_read_packets":"50"}],"format":{"format_name":"\#($0)"}}"#
+        }
+        for (label, out, whole) in [("ISO, header not whole", iso, false), ("no packets", noPackets, true),
+                                    ("packets not counted", missingPackets, true), ("a data stream with no packets", dataWithoutPackets, true),
+                                    ("no format named", noFormat, true)] + rawFallbacks.map { ("demuxer outside the allowlist", $0, true) } {
+            guard case .unknown = MediaStreamPresence.reading(.audio, stdout: out, exitCode: 0, isoHeaderIsWhole: { whole }) else {
+                Issue.record("\(label) is not proof of absence: \(out)"); continue
             }
         }
         guard case .unknown = MediaStreamPresence.reading(.audio, stdout: iso, exitCode: 0) else {
-            Issue.record("the default box answer must refuse"); return
+            Issue.record("the default header answer must refuse"); return
         }
         // Absence needs positive evidence (Codex #437 F1): an EMPTY list, or
         // any stream ffprobe could not type, is no evidence of "no sound".

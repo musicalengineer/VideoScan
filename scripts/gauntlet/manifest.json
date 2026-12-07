@@ -3646,11 +3646,27 @@
         "boxWalk",
         "deadlineScales",
         "fragmentedTrakCutsAreNotNoSound",
+        "headerWalk",
         "moovAtEndTrakCutIsNotNoSound",
         "paddedTrailerIsUnknown",
         "reversedTrakCutIsNotNoPicture",
         "timecodeTrackWithoutSoundIsStillAbsent",
         "wholeSingleStreamFilesAreStillAbsent"
+      ]
+    },
+    {
+      "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/NoStreamReview2RedTests.swift",
+      "stage": "regression",
+      "suites": [
+        "NoStreamReview2RedTests"
+      ],
+      "tests": [
+        "damagedHeadRawDemuxerFallbackIsNotNoSound",
+        "mpegProgramStreamStubIsNotNoSound",
+        "zeroedSectorOverAVISoundStreamListIsNotNoSound",
+        "zeroedSectorOverPictureTrakIsNotNoPicture",
+        "zeroedSectorOverSoundTrakIsNotNoSound"
       ]
     },
     {
@@ -46310,7 +46326,7 @@
       ],
       "expected_floor": 1301,
       "name": "regression",
-      "package_expected_floor": 475,
+      "package_expected_floor": 481,
       "package_selectors": [
         "VideoScanCoreTests.GRDBCatalogRepositoryTests",
         "VideoScanCoreTests.GRDBCatalogRepositoryLedgerTests",
@@ -46385,7 +46401,8 @@
         "VideoScanCoreTests.ProcessRunnerLineStreamTests",
         "VideoScanCoreTests.NoStreamForgeryTests",
         "VideoScanCoreTests.NoStreamReviewRedTests",
-        "VideoScanCoreTests.NoStreamHeaderCutTests"
+        "VideoScanCoreTests.NoStreamHeaderCutTests",
+        "VideoScanCoreTests.NoStreamReview2RedTests"
       ],
       "requires_tools": [
         "/opt/homebrew/bin/ffmpeg",

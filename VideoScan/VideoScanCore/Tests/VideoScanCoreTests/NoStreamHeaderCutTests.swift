@@ -198,6 +198,47 @@ struct NoStreamHeaderCutTests {
         #expect(!MediaStreamPresence.isoBoxesTile(path: "/nonexistent/test_box_walk.mp4"))
     }
 
+    static func wholeHeader(_ bytes: [UInt8], maxBoxes: Int = MediaStreamPresence.maxTopLevelBoxes) -> Bool {
+        MediaStreamPresence.isoHeaderIsWhole(fileSize: UInt64(bytes.count), maxBoxes: maxBoxes) { offset, count in
+            let start = Int(offset)
+            guard start + count <= bytes.count else { return nil }
+            return Array(bytes[start..<start + count])
+        }
+    }
+
+    /// A box around `children`.
+    static func container(_ type: String, _ children: [UInt8]) -> [UInt8] {
+        withUnsafeBytes(of: UInt32(8 + children.count).bigEndian, Array.init) + Array(type.utf8) + children
+    }
+
+    @Test("header walk: an ISO opening box, one moov whose children tile it, traks whose children tile them; anything else refuses")
+    func headerWalk() {
+        let ftyp = Self.box("ftyp", size: 24), mdat = Self.box("mdat", size: 40)
+        let trak = Self.container("trak", Self.box("tkhd", size: 92) + Self.container("mdia", Self.box("mdhd", size: 32)))
+        let moov = Self.container("moov", Self.box("mvhd", size: 108) + trak + trak)
+        #expect(Self.wholeHeader(ftyp + moov + mdat))
+        #expect(Self.wholeHeader(Self.box("wide", size: 8) + mdat + moov), "old QuickTime: wide, mdat, moov at the end")
+        var holedTrak = moov
+        let second = 8 + 108 + trak.count
+        for i in second..<second + 16 { holedTrak[i] = 0 }   // a zeroed sector over the second trak's header
+        let refused: [(String, [UInt8])] = [
+            ("no moov", ftyp + mdat),
+            ("two moovs", ftyp + moov + moov),
+            ("a zeroed trak header inside moov", ftyp + holedTrak + mdat),
+            ("moov's children overrun moov", ftyp + Self.container("moov", Self.box("mvhd", size: 108) + Array(trak.dropLast(4))) + mdat),
+            ("a trak whose child overruns it", ftyp + Self.container("moov", Self.box("mvhd", size: 108)
+                + Self.container("trak", Self.box("tkhd", size: 200, payload: 10))) + mdat),
+            ("a size-0 child", ftyp + Self.container("moov", Self.box("mvhd", size: 0, payload: 100)) + mdat),
+            ("a raw stream (no ISO opening box)", Self.box("abcd", size: 16) + moov),
+            ("top level does not tile", ftyp + moov + mdat + [0, 0, 0]),
+        ]
+        for (label, bytes) in refused {
+            #expect(!Self.wholeHeader(bytes), "\(label)")
+        }
+        #expect(!Self.wholeHeader(ftyp + moov + mdat, maxBoxes: 5), "more headers than the bound refuses")
+        #expect(!MediaStreamPresence.isoHeaderIsWhole(path: "/nonexistent/test_header_walk.mp4"))
+    }
+
     @Test("the probe's deadline scales with the file: 60 s, plus 1 s per 10 MB")
     func deadlineScales() {
         #expect(MediaStreamPresence.deadline(fileSizeBytes: nil) == 60)

@@ -12,23 +12,39 @@
 // file WITH sound, suitably named, became a persisted "no sound" stamp. A
 // stream list from a parsed JSON document cannot be forged by a filename.
 //
-// THE RULE (Codex #437 and #439, coordinator 2026-12-07): absence of a stream
-// kind needs proof that the header was read whole —
+// THE RULE — an ALLOWLIST (coordinator's ruling, 2026-12-07, replacing the
+// earlier deny-list of observed damage, which each review round defeated
+// with the next shape: Codex #437, #439, reviewer round 3). `.absent` only
+// when the header that NAMES every stream was read whole, and that is
+// proven only for formats whose header declares every stream AND whose
+// header we walk ourselves. Today that is ISO base media alone:
 //   (1) ffprobe exit 0 with a fully typed list (video, audio, subtitle, data,
 //       attachment; at least one stream) lacking the kind;
 //   (2) at least one packet read in every listed stream (`-count_packets`);
-//   (3) for ISO media (mp4/mov/m4a/3gp — ffprobe's "mov,mp4,…" demuxer),
-//       top-level boxes that tile the file exactly (`isoBoxesTile`).
-// Any doubt is `.unknown`. Why each part: ffprobe's list is the HEADER's
-// opinion. A fragmented mp4 cut after its first trak lists [video] (or
-// [video, data] — a half-read sound trak is typed "data") with exit 0 and
-// empty stderr, and a stream-copy pass reads it clean; (2) catches it (no
-// packets). An mp4 with its moov at the end, cut after the picture trak,
-// lists [video] with 50 packets and also copies clean; only (3) catches it
-// (the moov box runs past end of file). A truncation sweep of mkv, avi,
-// faststart mov, mxf and ts left no false absence once (2) held. A
-// stream-copy pass (`ffmpeg -xerror -map 0 -c copy -f null -`) was tried and
-// rejected: it read every one of these cuts clean.
+//   (3) ffprobe's demuxer is ISO ("mov" or "mp4" in format_name) AND the
+//       file's own first box is ftyp (or moov/mdat/free/wide for old
+//       QuickTime), so a raw-stream fallback cannot pass;
+//   (4) the header walk holds (`isoHeaderIsWhole`): top-level boxes tile the
+//       file exactly, moov's children tile moov, and each trak's children
+//       tile their trak, every type four printable ASCII bytes.
+// Every other demuxer (avi, matroska, mxf, mpeg-ps/ts, dv, raw streams…) is
+// `.unknown`, whatever ffprobe lists. Any doubt is `.unknown`.
+//
+// THE ACCEPTED COST: an honest silent AVI, MKV, MXF or MPG never earns a "no
+// sound" verdict (nor a picture-less one "no picture"); it ends as a bounded
+// number of failed tries in the backfill, never a stamp.
+//
+// What each part stopped (real ffmpeg 9.1): a fragmented mp4 cut after its
+// first trak lists [video] (or [video, data]) with exit 0 and empty stderr
+// — (2), no packets. An mp4 with its moov at the end, cut after the picture
+// trak, lists [video] with 50 packets — top-level tiling. A zeroed sector
+// over the sound trak of a faststart mp4 leaves the top level tiling — the
+// trak-level walk. An AVI with its sound strl zeroed lists [video] with 100
+// packets, an avi/dv or mxf/mpeg2 with its first 8 bytes zeroed falls back to
+// the raw "dv" / "mpegvideo" demuxer, and an MPEG-PS stub ends before its
+// first audio pack — the allowlist. A stream-copy pass (`ffmpeg -xerror
+// -map 0 -c copy -f null -`) was tried and rejected: it read every one of
+// the cuts clean.
 //
 // The call reads the whole file (`-count_packets` demuxes every packet; no
 // decode):
@@ -44,17 +60,19 @@
 // Two kinds of "no answer", because callers charge them differently:
 //   `.unknown`     ffprobe ran on the file and its answer proves nothing (a
 //                  nonzero exit, unparseable output, an incomplete or untyped
-//                  list, a stream with no packets, boxes that do not tile) —
-//                  a fact about the FILE.
+//                  list, a stream with no packets, a format outside the
+//                  allowlist, a header that does not walk whole) — a fact
+//                  about the FILE.
 //   `.unavailable` ffprobe could not be asked (not installed, not started,
 //                  timed out) — a fact about the TOOL, never charged to the
 //                  file.
 // Neither is ever read as "absent" (refuse rather than guess).
 //
 // MEMORY: one stream-list JSON (≈ 100 bytes per stream; bounded by the
-// file's stream count) per call. The box walk holds one 16-byte header at a
-// time and reads at most `maxTopLevelBoxes` headers (16 MB of reads worst
-// case), then refuses.
+// file's stream count) per call. The box walks hold one 16-byte header at a
+// time plus the list of top-level / moov boxes they walked (≈ 24 bytes
+// each), and read at most `maxTopLevelBoxes` headers in all (16 MB of reads,
+// 24 MB of list worst case), then refuse.
 //
 // (For Rick: an enum with payloads ≈ std::variant; `Kind` is the
 // codec_type string ffprobe prints, as a closed set.)
@@ -64,7 +82,7 @@ import Foundation
 public enum MediaStreamPresence: Sendable, Equatable {
     /// ffprobe listed `count` (≥ 1) streams of the kind.
     case present(count: Int)
-    /// Proven absent: rules (1)–(3) above all held.
+    /// Proven absent: rules (1)–(4) above all held (ISO media only).
     case absent
     /// ffprobe answered, but its answer proves nothing either way (why).
     case unknown(String)
@@ -127,11 +145,11 @@ public enum MediaStreamPresence: Sendable, Equatable {
         return names.contains("mov") || names.contains("mp4")
     }
 
-    /// ffprobe's output → the answer for `kind` (pure). `isoBoxesTile` is
-    /// asked only for ISO media whose list otherwise proves absence; its
+    /// ffprobe's output → the answer for `kind` (pure). `isoHeaderIsWhole`
+    /// is asked only for ISO media whose list otherwise proves absence; its
     /// default refuses (never assume the header was read whole).
     public static func reading(_ kind: Kind, stdout: String?, exitCode: Int32,
-                               isoBoxesTile: () -> Bool = { false }) -> MediaStreamPresence {
+                               isoHeaderIsWhole: () -> Bool = { false }) -> MediaStreamPresence {
         guard exitCode == 0 else { return .unknown("ffprobe exit \(exitCode)") }
         guard let data = stdout?.data(using: .utf8), !data.isEmpty else { return .unknown("ffprobe printed nothing") }
         guard let listing = try? JSONDecoder().decode(Listing.self, from: data) else {
@@ -146,59 +164,123 @@ public enum MediaStreamPresence: Sendable, Equatable {
         guard streams.allSatisfy({ ($0.packets ?? 0) > 0 }) else {
             return .unknown("a listed stream has no packets — the header may not have been read whole")
         }
-        if isISOMedia(formatName: listing.format?.formatName), !isoBoxesTile() {
-            return .unknown("the file's top-level boxes do not tile it — the header may be cut or padded")
+        guard isISOMedia(formatName: listing.format?.formatName) else {
+            return .unknown("only ISO media (mp4/mov) declare every stream in a header this check walks — "
+                + "\(listing.format?.formatName ?? "an unnamed format") cannot prove a stream is absent")
+        }
+        guard isoHeaderIsWhole() else {
+            return .unknown("the file's boxes do not walk whole — the header may be cut, damaged or padded")
         }
         return .absent
     }
 
-    /// True when ISO base-media top-level boxes (ISO/IEC 14496-12 §4.2) tile
-    /// [0, fileSize) exactly (pure; `read(offset, count)` returns exactly
-    /// `count` bytes or nil). Refuses a header cut short, a type that is not
-    /// four printable ASCII bytes (zero padding has none), a 32-bit size of
-    /// 2…7, a 64-bit size (size 1) under 16, and a box that runs past the end.
-    /// Size 0 means "to the end of the file", so it is the last box. Reads at
-    /// most `maxBoxes` headers.
-    static func isoBoxesTile(fileSize: UInt64, maxBoxes: Int = maxTopLevelBoxes,
-                             read: (UInt64, Int) -> [UInt8]?) -> Bool {
-        guard fileSize >= 8 else { return false }
-        var offset: UInt64 = 0
-        var seen = 0
-        while offset < fileSize {
-            seen += 1
-            guard seen <= maxBoxes, fileSize - offset >= 8,
-                  let header = read(offset, 8), header.count == 8 else { return false }
-            guard header[4..<8].allSatisfy({ (0x20...0x7E).contains($0) }) else { return false }
+    /// One ISO box header: its type and where it sits.
+    struct Box: Equatable {
+        let type: String
+        let start: UInt64
+        let size: UInt64
+        /// Where its payload begins (after the 8- or 16-byte header).
+        let payload: UInt64
+    }
+
+    /// The boxes that tile [start, end) exactly, or nil (pure; `read(offset,
+    /// count)` returns exactly `count` bytes or nil). Refuses a header cut
+    /// short, a type that is not four printable ASCII bytes (zero padding has
+    /// none), a 32-bit size of 2…7, a 64-bit size (size 1) under 16, and a
+    /// box that runs past `end`. Size 0 ("to the end of the file") only when
+    /// `allowToEnd` (the top level, ISO/IEC 14496-12 §4.2): it is then the
+    /// last box. `budget` counts headers read across all walks; nil when spent.
+    static func tilingBoxes(from start: UInt64, to end: UInt64, allowToEnd: Bool, budget: inout Int,
+                            read: (UInt64, Int) -> [UInt8]?) -> [Box]? {
+        var boxes: [Box] = []
+        var offset = start
+        while offset < end {
+            budget -= 1
+            guard budget >= 0, end - offset >= 8,
+                  let header = read(offset, 8), header.count == 8 else { return nil }
+            guard header[4..<8].allSatisfy({ (0x20...0x7E).contains($0) }) else { return nil }
+            let type = String(decoding: header[4..<8], as: UTF8.self)
             let size32 = header[0..<4].reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
-            let size: UInt64
+            var size: UInt64
+            var headerBytes: UInt64 = 8
             switch size32 {
             case 0:
-                return true   // extends to end of file: the last box
+                guard allowToEnd else { return nil }
+                size = end - offset
             case 1:
-                guard fileSize - offset >= 16, let large = read(offset + 8, 8), large.count == 8 else { return false }
+                guard end - offset >= 16, let large = read(offset + 8, 8), large.count == 8 else { return nil }
                 size = large.reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
-                guard size >= 16 else { return false }
+                headerBytes = 16
+                guard size >= 16 else { return nil }
             case 2..<8:
-                return false
+                return nil
             default:
                 size = UInt64(size32)
             }
-            guard size <= fileSize - offset else { return false }
+            guard size <= end - offset else { return nil }
+            boxes.append(Box(type: type, start: offset, size: size, payload: offset + headerBytes))
             offset += size
+        }
+        return boxes
+    }
+
+    /// True when ISO base-media TOP-LEVEL boxes tile [0, fileSize) exactly
+    /// (pure). Reads at most `maxBoxes` headers.
+    static func isoBoxesTile(fileSize: UInt64, maxBoxes: Int = maxTopLevelBoxes,
+                             read: (UInt64, Int) -> [UInt8]?) -> Bool {
+        guard fileSize >= 8 else { return false }
+        var budget = maxBoxes
+        return tilingBoxes(from: 0, to: fileSize, allowToEnd: true, budget: &budget, read: read) != nil
+    }
+
+    /// The first box types an ISO file may open with: ftyp, or for old
+    /// QuickTime moov / mdat / free / wide. A raw stream that ffprobe's mov
+    /// demuxer never saw opens with none of them as a valid box.
+    static let isoOpeningTypes: Set<String> = ["ftyp", "moov", "mdat", "free", "wide"]
+
+    /// True when the ISO header that names every stream walks whole (pure):
+    /// the file opens with an ISO box, top-level boxes tile the file, exactly
+    /// one moov whose children tile it, and each trak's children tile the
+    /// trak. Reads at most `maxBoxes` headers in all.
+    static func isoHeaderIsWhole(fileSize: UInt64, maxBoxes: Int = maxTopLevelBoxes,
+                                 read: (UInt64, Int) -> [UInt8]?) -> Bool {
+        guard fileSize >= 8 else { return false }
+        var budget = maxBoxes
+        guard let top = tilingBoxes(from: 0, to: fileSize, allowToEnd: true, budget: &budget, read: read),
+              let first = top.first, isoOpeningTypes.contains(first.type) else { return false }
+        let moovs = top.filter { $0.type == "moov" }
+        guard moovs.count == 1, let moov = moovs.first,
+              let children = tilingBoxes(from: moov.payload, to: moov.start + moov.size, allowToEnd: false,
+                                         budget: &budget, read: read) else { return false }
+        for trak in children where trak.type == "trak" {
+            guard tilingBoxes(from: trak.payload, to: trak.start + trak.size, allowToEnd: false,
+                              budget: &budget, read: read) != nil else { return false }
         }
         return true
     }
 
-    /// The box walk on the file at `path` (read-only; one header at a time).
-    static func isoBoxesTile(path: String) -> Bool {
+    /// Runs `body` with a header reader over the file at `path` (read-only;
+    /// one header at a time), or false when the file cannot be opened.
+    private static func withHeaderReader(path: String,
+                                         _ body: (UInt64, (UInt64, Int) -> [UInt8]?) -> Bool) -> Bool {
         guard let handle = FileHandle(forReadingAtPath: path) else { return false }
         defer { try? handle.close() }
         guard let end = try? handle.seekToEnd() else { return false }
-        return isoBoxesTile(fileSize: end) { offset, count in
+        return body(end) { offset, count in
             guard (try? handle.seek(toOffset: offset)) != nil,
                   let data = try? handle.read(upToCount: count) else { return nil }
             return [UInt8](data)
         }
+    }
+
+    /// The top-level walk on the file at `path`.
+    static func isoBoxesTile(path: String) -> Bool {
+        withHeaderReader(path: path) { size, read in isoBoxesTile(fileSize: size, read: read) }
+    }
+
+    /// The whole-header walk on the file at `path`.
+    static func isoHeaderIsWhole(path: String) -> Bool {
+        withHeaderReader(path: path) { size, read in isoHeaderIsWhole(fileSize: size, read: read) }
     }
 
     /// Ask about `path`. `deadlineSeconds` nil → scaled by the file's size.
@@ -218,6 +300,6 @@ public enum MediaStreamPresence: Sendable, Equatable {
             return .unavailable("ffprobe could not be started at \(ffprobePath)")
         }
         return reading(kind, stdout: result.stdout, exitCode: result.exitCode,
-                       isoBoxesTile: { isoBoxesTile(path: path) })
+                       isoHeaderIsWhole: { isoHeaderIsWhole(path: path) })
     }
 }
