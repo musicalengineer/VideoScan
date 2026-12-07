@@ -427,7 +427,9 @@ struct FootageArchiveAngelTests {
     func defaults() {
         let c = AngelRecommendationPolicy.builtIn.recommend.copies
         #expect(c.collapseBy.first == "footageGroup")
-        #expect(c.prefer == ["userKeeper", "footageOriginal", "best"])
+        // "fewestIssues" joined the defaults with the one Issues standard (605aa1dc3, DECISIONS 2026-11-30);
+        // ArchiveIssuesStandardTests.policySwitch pins the rule itself.
+        #expect(c.prefer == ["userKeeper", "fewestIssues", "footageOriginal", "best"])
         #expect(c.batchCollapseBy == ["footageGroup", "duplicateGroup"])
         #expect(AngelCopyRules(collapseBy: ["footageGroupz"]).problems.count == 1)
     }
