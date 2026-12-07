@@ -156,7 +156,8 @@ def prepare(home: Path, real_home: Optional[Path] = None, copy: bool = True) -> 
         if any((home / Path(*Path(sub).parts[:i + 1])).is_symlink() for i in range(len(Path(sub).parts))):
             raise Refused(f"{home / sub} is (or passes through) a symlink — not preparing a sealed home through it")
         (home / sub).mkdir(parents=True, exist_ok=True)
-    _ensure_regular_file(home / OWNER_FILE, f"{os.getpid()} sealed home made by scripts/sealed_home.py\n")
+    _ensure_regular_file(home / OWNER_FILE, f"{os.getpid()} sealed home made by scripts/sealed_home.py\n"
+                                            f"pgid {os.getpgrp()}\n")     # the maker's process group: free_dead_runs_homes
     _ensure_regular_file(home / "tmp" / TMP_MARKER, "the runner's sealed test temp root (scripts/sealed_home.py)\n")
     if not copy:
         return home
@@ -283,19 +284,66 @@ def hold_home(home: Path) -> int:
     return fd
 
 
+def _group_is_empty(pgid: int) -> bool:
+    """True only when the kernel says no process is in group `pgid` (signal 0: a question, nothing is sent)."""
+    if pgid <= 1:
+        return False
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return True
+    except (PermissionError, OverflowError):     # someone else's, zombies, or a number no group can be: not proven
+        return False
+    return False
+
+
+def _remove_home(d: Path) -> List[str]:
+    """Remove the home `d`, its owner file LAST and only when everything else went — a removal that cannot finish
+    (a read-only folder a test left) keeps its proof, so the next sweep tries again. What could not be removed
+    ([] = the home is gone). Never follows a symlink out of the home (shutil.rmtree does not; a link is unlinked)."""
+    failed: List[str] = []
+    try:
+        entries = sorted(d.iterdir())
+    except OSError as e:
+        return [f"{d.name}: {type(e).__name__}"]
+    for e in entries:
+        if e.name == OWNER_FILE:
+            continue
+        try:
+            if e.is_dir() and not e.is_symlink():
+                shutil.rmtree(e)
+            else:
+                e.unlink()
+        except OSError as exc:
+            failed.append(f"{e.name}: {type(exc).__name__}")
+    if not failed:
+        try:
+            (d / OWNER_FILE).unlink()
+            d.rmdir()
+        except OSError as exc:
+            failed.append(f"{d.name}: {type(exc).__name__}")
+    return failed
+
+
 def free_dead_runs_homes(parent: Optional[Path] = None) -> None:
     """Free what a SIGKILLed `run` left in `parent` (default `scratch_parent()`): a kill that cannot be caught
     skips run's `finally`, and nothing else ever removed the home (#555; a copy of App Support each). A folder is
     removed only when ALL of these hold — anything else is kept, never guessed at (CLAUDE.md rule 2 in spirit):
       1. it is a real folder (not a link), ours, named <RUN_PREFIX><pid>-<tail>;
-      2. its owner file is a regular file (opened O_NOFOLLOW) whose first word is that same pid (prepare wrote it);
+      2. its owner file is a regular file (opened O_NOFOLLOW|O_NONBLOCK: a link is refused, a FIFO cannot hang
+         the open) whose first word is that same pid and which names the run's process group (prepare wrote both);
       3. that pid is not running (a pid reused by another process reads as running: kept);
-      4. nobody holds the owner file's lock — the dead run's child, if it lives on, inherited it (hold_home).
-    The lock is kept for the length of the removal. Cost: one listing of the temp dir; no memory to speak of."""
+      4. nobody is left in the run's process group — its child, and whatever the child started, stay in it
+         whether or not they kept a file descriptor (a reused group number reads as in use: kept);
+      5. nobody holds the owner file's lock — the run's child inherited it (hold_home), also in a group of its own.
+    KNOWN LIMIT: a descendant that closed the lock AND left the group (its own session: a daemon, a test host
+    started through launchd) is seen by neither 4 nor 5; finding it would take a scan of every process.
+    The lock is kept for the length of the removal; the owner file goes last (_remove_home). One line on stderr
+    per home freed and per home that could not be finished. Cost: one listing of the temp dir; no memory to speak of."""
     import fcntl
     import stat
     root = Path(parent) if parent is not None else scratch_parent()
-    for d in root.glob(f"{RUN_PREFIX}*"):
+    for d in sorted(root.glob(f"{RUN_PREFIX}*")):
         m = re.fullmatch(re.escape(RUN_PREFIX) + r"(\d+)-[A-Za-z0-9_]+", d.name)
         if not m or d.is_symlink() or not d.is_dir():
             continue
@@ -303,21 +351,36 @@ def free_dead_runs_homes(parent: Optional[Path] = None) -> None:
         try:
             if d.lstat().st_uid != os.getuid():
                 continue
-            fd = os.open(str(d / OWNER_FILE), os.O_RDONLY | os.O_NOFOLLOW)
+            fd = os.open(str(d / OWNER_FILE), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         except OSError:
             continue                         # no owner file, or a link: not proven
         try:
-            if not stat.S_ISREG(os.fstat(fd).st_mode) or os.read(fd, 64).split()[:1] != [str(pid).encode()]:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                continue
+            words = os.read(fd, 256).split()
+            if words[:1] != [str(pid).encode()] or b"pgid" not in words[:-1]:
+                continue                     # not this folder's run, or not written by a run at all
+            group = words[words.index(b"pgid") + 1]
+            if not group.isdigit():
                 continue
             try:
                 os.kill(pid, 0)              # signal 0: an existence check only
                 continue                     # running (or reused): keep
             except ProcessLookupError:
                 pass
-            except PermissionError:
-                continue                     # running as someone else: keep
+            except (PermissionError, OverflowError):
+                continue                     # running as someone else, or a number no pid can be: keep
+            if not _group_is_empty(int(group)):
+                continue                     # something the run started is still alive: in use
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)      # BlockingIOError (an OSError): still in use
-            shutil.rmtree(d, ignore_errors=True)                # never follows a symlink out of the home
+            failed = _remove_home(d)
+            if failed:
+                print(f"sealed-home: could NOT finish freeing {d} (left by run pid {pid}, which is gone): "
+                      f"{', '.join(failed[:3])}{' …' if len(failed) > 3 else ''} — its owner file is kept, the next run "
+                      f"tries again", file=sys.stderr, flush=True)
+            else:
+                print(f"sealed-home: freed {d} — left by run pid {pid}, which is gone; nobody is in its process group "
+                      f"{int(group)} and nobody holds its lock", file=sys.stderr, flush=True)
         except OSError:
             continue
         finally:

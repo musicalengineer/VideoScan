@@ -313,13 +313,22 @@ def test_a_live_database_under_a_folder_with_uri_characters_is_backed_up_and_not
         assert c.execute("SELECT count(*) FROM r").fetchone()[0] == 5
 
 
-def _fake_run_home(parent, tail, owner_pid):
+def _fake_run_home(parent, tail, owner_pid, pgid="same"):
+    """A folder as `run` leaves it. The owner file names the run's pid and its process group (`pgid`: "same" = the
+    pid's own number — for a reaped pid, a group nobody is in; None = no group line, as a file `run` did not write)."""
     d = parent / f"videoscan-sealed-home-{tail}"
     (d / "Library").mkdir(parents=True)
     (d / "keep.txt").write_text("keep")
     if owner_pid is not None:
-        (d / ".videoscan-sealed-home").write_text(f"{owner_pid} sealed home made by scripts/sealed_home.py\n")
+        group = "" if pgid is None else f"pgid {owner_pid if pgid == 'same' else pgid}\n"
+        (d / ".videoscan-sealed-home").write_text(f"{owner_pid} sealed home made by scripts/sealed_home.py\n{group}")
     return d
+
+
+def _dead_pid() -> int:
+    p = _subprocess.Popen(["/usr/bin/true"])
+    p.wait()
+    return p.pid
 
 
 def test_only_a_run_home_proven_ours_dead_and_unused_is_freed(tmp_path):
@@ -389,4 +398,200 @@ def test_a_killed_runs_home_is_kept_while_its_child_lives_and_freed_by_the_next_
     finally:
         if home.name.startswith("videoscan-sealed-home-"):   # a red run must not leak the folder this test made
             import shutil
+            shutil.rmtree(home, ignore_errors=True)
+
+
+# ---- review of fa42a737b (the sweep, a new deleter): the reviewer's red tests, adopted ----
+
+def _gone(pid: int, seconds: float = 20.0) -> None:
+    end = _time.monotonic() + seconds
+    while _time.monotonic() < end:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return
+        _time.sleep(0.05)
+
+
+def test_a_home_still_used_by_a_grandchild_is_kept(tmp_path):
+    # The lock proves "in use" only for a process that KEPT the fd. Anything the direct child starts with fds closed
+    # (Python's default close_fds, Foundation's Process) does not hold it: once the runner and its direct child are
+    # killed the next run freed the home under a live test process. Now the run's process GROUP is asked too.
+    marker = tmp_path / "grandchild.txt"
+    grandchild = (f"import os, time; open({str(marker)!r}, 'w').write(os.environ['TEST_RUNNER_HOME'] + '\\n' + "
+                  f"str(os.getpid()) + '\\n' + str(os.getppid()) + '\\n'); time.sleep(120)")
+    middle = f"import subprocess, sys; subprocess.Popen([sys.executable, '-c', {grandchild!r}]).wait()"
+    env = dict(os.environ, VIDEOSCAN_SEAL_SOURCE_HOME=str(tmp_path / "no-real-home"))
+    (tmp_path / "no-real-home").mkdir()
+    runner = _subprocess.Popen([sys.executable, str(SCRIPT), "run", "--empty", "--", sys.executable, "-c", middle],
+                               stderr=_subprocess.DEVNULL, start_new_session=True, env=env)
+    for _ in range(400):
+        if marker.exists() and marker.read_text().count("\n") == 3:
+            break
+        _time.sleep(0.05)
+    home, grand_pid, middle_pid = marker.read_text().split("\n")[:3]
+    home, grand_pid, middle_pid = Path(home), int(grand_pid), int(middle_pid)
+    import shutil
+    try:
+        os.kill(runner.pid, _signal.SIGKILL)          # this test's own runner
+        runner.wait(30)
+        os.kill(middle_pid, _signal.SIGKILL)          # this test's own direct child
+        _gone(middle_pid)
+        os.kill(grand_pid, 0)                         # the grandchild lives, HOME still pointing at the home
+        assert home.is_dir()
+        nxt = _subprocess.run([sys.executable, str(SCRIPT), "run", "--empty", "--", "/usr/bin/true"],
+                              capture_output=True, text=True, timeout=60, env=env)
+        assert nxt.returncode == 0, nxt.stderr
+        assert home.is_dir(), f"freed while process {grand_pid} (a grandchild of the killed run) still runs with HOME={home}"
+        os.kill(grand_pid, _signal.SIGKILL)           # this test's own grandchild: now nothing uses the home
+        _gone(grand_pid)
+        nxt = _subprocess.run([sys.executable, str(SCRIPT), "run", "--empty", "--", "/usr/bin/true"],
+                              capture_output=True, text=True, timeout=60, env=env)
+        assert not home.exists(), f"kept after its whole group was gone: {nxt.stderr}"
+        assert home.name in nxt.stderr, "freed, and the run that freed it did not say so"
+    finally:
+        for pid in (grand_pid, middle_pid):
+            try:
+                os.kill(pid, _signal.SIGKILL)         # this test's own processes
+            except ProcessLookupError:
+                pass
+        if home.name.startswith("videoscan-sealed-home-"):
+            shutil.rmtree(home, ignore_errors=True)
+
+
+def test_a_descendant_that_left_the_runs_group_is_a_known_limit_of_the_sweep(tmp_path):
+    # KNOWN LIMIT, pinned so it is never mistaken for covered: a descendant that closed the lock fd AND left the
+    # run's process group (its own session: a daemon, a test host started through launchd / testmanagerd) is seen
+    # by neither proof. Finding it would take a scan of every process's environment — not done (review round 2).
+    gone = _dead_pid()
+    home = _fake_run_home(tmp_path, f"{gone}-detached", gone)
+    code = "import os, sys, time; os.closerange(3, 256); print('up', flush=True); time.sleep(120)"
+    detached = _subprocess.Popen([sys.executable, "-c", code], start_new_session=True, stdout=_subprocess.PIPE,
+                                 env=dict(os.environ, HOME=str(home)))
+    try:
+        assert detached.stdout.readline().strip() == b"up"
+        sh.free_dead_runs_homes(tmp_path)
+        assert not home.exists(), "the limit moved: the sweep now sees a detached user — rewrite this test as a keep"
+    finally:
+        detached.kill()                               # this test's own process
+        detached.wait()
+
+
+def test_an_owner_file_that_is_a_fifo_does_not_hang_the_sweep(tmp_path):
+    # os.open(O_RDONLY|O_NOFOLLOW) of a FIFO blocks until a writer comes; the S_ISREG check was never reached.
+    # One such folder in the temp dir and every `sealed_home.py run` hung before it started.
+    pid = _dead_pid()
+    d = tmp_path / f"videoscan-sealed-home-{pid}-fifo1234"
+    d.mkdir()
+    os.mkfifo(d / ".videoscan-sealed-home")
+    code = (f"import importlib.util, pathlib; s = importlib.util.spec_from_file_location('m', {str(SCRIPT)!r}); "
+            f"m = importlib.util.module_from_spec(s); s.loader.exec_module(m); m.free_dead_runs_homes(pathlib.Path({str(tmp_path)!r}))")
+    try:
+        p = _subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=10)
+    except _subprocess.TimeoutExpired:
+        raise AssertionError("the sweep hung opening an owner file that is a FIFO (no O_NONBLOCK before the S_ISREG check)")
+    assert p.returncode == 0, p.stderr
+    assert d.is_dir(), "a folder whose owner file is a FIFO was freed"
+
+
+def test_a_folder_named_with_a_number_no_pid_can_be_does_not_stop_the_run(tmp_path):
+    # os.kill(<a number past C int>, 0) raises OverflowError, which is not an OSError: the sweep (and so `run`,
+    # which calls it first) died with a traceback and no lane ran until the folder was removed.
+    huge = 10 ** 20
+    d = _fake_run_home(tmp_path, f"{huge}-abc12345", huge)
+    try:
+        sh.free_dead_runs_homes(tmp_path)
+    except OverflowError as e:
+        raise AssertionError(f"the sweep raised on a look-alike folder: {e}")
+    assert d.is_dir(), "an unproven folder was freed"
+    gone = _dead_pid()
+    g = _fake_run_home(tmp_path, f"{gone}-hugegrp1", gone, pgid=huge)      # the same number as the GROUP
+    sh.free_dead_runs_homes(tmp_path)
+    assert g.is_dir(), "a folder whose group cannot be asked about was freed"
+
+
+def test_a_removal_that_cannot_finish_keeps_the_proof_for_the_next_sweep(tmp_path, capsys):
+    # rmtree(ignore_errors=True) removed the owner file with everything else it could. When one entry cannot be
+    # removed (a read-only folder a test left, a locked file) the rest of the home stayed WITHOUT its proof, so no
+    # later sweep ever freed it, and nothing was said. The proof goes last, and only when everything else went.
+    import shutil
+    pid = _dead_pid()
+    d = _fake_run_home(tmp_path, f"{pid}-abc12345", pid)
+    locked = d / "tmp" / "read-only-fixture"
+    locked.mkdir(parents=True)
+    (locked / "clip.mov").write_text("x")
+    locked.chmod(0o500)
+    try:
+        sh.free_dead_runs_homes(tmp_path)
+        assert not d.exists() or (d / ".videoscan-sealed-home").is_file(), (
+            f"the home survived the sweep but its owner proof did not: left {sorted(str(p.relative_to(d)) for p in d.rglob('*'))}"
+            " — no later sweep can free it")
+        said = capsys.readouterr().err
+        assert d.name in said and "could NOT" in said, f"a removal that did not finish was not said: {said!r}"
+        locked.chmod(0o700)
+        sh.free_dead_runs_homes(tmp_path)                    # the next sweep, the obstacle gone, finishes the job
+        assert not d.exists(), "the kept proof did not let the next sweep free the home"
+    finally:
+        if locked.exists():
+            locked.chmod(0o700)
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_the_sweep_says_what_it_freed(tmp_path, capsys):
+    # A deleter with no line: which home went, and on what proof, was in no log (CLAUDE.md rule 5 "nothing runs
+    # silently"; rule 4 "one proof, one log line").
+    pid = _dead_pid()
+    d = _fake_run_home(tmp_path, f"{pid}-abc12345", pid)
+    sh.free_dead_runs_homes(tmp_path)
+    said = capsys.readouterr()
+    assert not d.exists()
+    assert d.name in said.err + said.out, "a dead run's home was deleted and nothing was printed"
+    assert str(pid) in said.err, "the line does not name the run whose home it was"
+
+
+def test_an_owner_file_with_no_group_line_is_not_a_runs_and_is_kept(tmp_path):
+    # `run` always records its process group; a file without one was not written by a run (core_lane's homes,
+    # `prepare <home>` by hand): the sweep has no in-use answer for it and keeps it.
+    pid = _dead_pid()
+    d = _fake_run_home(tmp_path, f"{pid}-nogroup1", pid, pgid=None)
+    alive_group = _fake_run_home(tmp_path, f"{pid}-livegrp1", pid, pgid=os.getpgrp())   # this test's own group: in use
+    sh.free_dead_runs_homes(tmp_path)
+    assert d.is_dir() and alive_group.is_dir()
+
+
+def test_a_run_killed_during_the_copy_leaves_a_home_the_next_run_frees(tmp_path):
+    # Review round 2 asked: the lock is taken AFTER prepare's copy — is a run killed during the copy unsweepable?
+    # No: the owner file is written before the copy and nobody holds its lock. Pinned end to end.
+    src = tmp_path / "src"
+    (src / "Library" / "Application Support" / "VideoScan").mkdir(parents=True)
+    (src / "Library" / "Application Support" / "VideoScan" / "notes.txt").write_text("x")
+    marker = tmp_path / "home.txt"
+    code = (
+        "import importlib.util, os, signal, sys\n"
+        f"s = importlib.util.spec_from_file_location('sealed_home', {str(SCRIPT)!r}); m = importlib.util.module_from_spec(s)\n"
+        "sys.modules['sealed_home'] = m; s.loader.exec_module(m)\n"
+        "real_make, real_run = m.make_home, m.subprocess.run\n"
+        "def make(*a, **k):\n"
+        "    h = real_make(*a, **k)\n"
+        f"    open({str(marker)!r}, 'w').write(str(h) + '\\n')\n"
+        "    return h\n"
+        "def run(cmd, **k):\n"
+        "    if list(cmd[:2]) == ['/bin/cp', '-cR']:\n"
+        "        os.kill(os.getpid(), signal.SIGKILL)     # the copy of App Support has begun: die here\n"
+        "    return real_run(cmd, **k)\n"
+        "m.make_home, m.subprocess.run = make, run\n"
+        "m.run(['/usr/bin/true'])\n")
+    env = dict(os.environ, VIDEOSCAN_SEAL_SOURCE_HOME=str(src))
+    p = _subprocess.Popen([sys.executable, "-c", code], env=env, stderr=_subprocess.DEVNULL, start_new_session=True)
+    assert p.wait(60) == -_signal.SIGKILL
+    home = Path(marker.read_text().strip())
+    import shutil
+    try:
+        assert home.is_dir() and (home / ".videoscan-sealed-home").is_file(), "the scene: a home left mid-prepare"
+        nxt = _subprocess.run([sys.executable, str(SCRIPT), "run", "--empty", "--", "/usr/bin/true"],
+                              capture_output=True, text=True, timeout=60, env=env)
+        assert nxt.returncode == 0, nxt.stderr
+        assert not home.exists(), "a run killed during prepare left a home no later run frees"
+    finally:
+        if home.name.startswith("videoscan-sealed-home-"):
             shutil.rmtree(home, ignore_errors=True)
