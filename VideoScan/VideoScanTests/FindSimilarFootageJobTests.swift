@@ -423,7 +423,7 @@ struct FootageArchiveAngelTests {
         #expect(!r.verdicts.contains { $0.kind == .anotherCopy })
     }
 
-    @Test("the defaults collapse by footage group first and prefer the footage original; unknown kinds are refused")
+    @Test("the defaults collapse by footage group first and prefer the keeper, then fewest issues, then the footage original; unknown kinds are refused")
     func defaults() {
         let c = AngelRecommendationPolicy.builtIn.recommend.copies
         #expect(c.collapseBy.first == "footageGroup")

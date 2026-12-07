@@ -265,7 +265,7 @@ def test_a_file_holding_a_tail_suite_goes_to_the_tail_whole_and_nothing_else_doe
 def test_the_100k_relink_budget_is_judged_alone_never_beside_other_hosts():
     # 2026-12-07 nightly (M5 Ultra, Release, strict, K=15): UpdateCatalogScaleTests' 100k relink commit read
     # 36.5 s against 30 s in shard-14 at load 29 beside 14 other hosts; alone it is ~9.5 s. A strict
-    # wall-clock budget is judged in the tail, where a miss means the code.
+    # wall-clock budget is judged in the tail, where a miss is not the other hosts' doing.
     manifest = json.loads((ROOT / "scripts" / "gauntlet" / "manifest.json").read_text())
     shards, held = xs.plan_shards(xs.groups_from_manifest(manifest, root=ROOT), 15, {})
     reasons = {s: r for g, r in held for s in g.suites}
