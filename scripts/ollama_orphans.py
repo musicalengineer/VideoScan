@@ -89,10 +89,31 @@ class System:
         return sorted({int(x) for x in r.stdout.split() if x.isdigit()})
 
     def proc(self, pid: int) -> Optional[Proc]:
-        """One ps read (atomic): ppid stat rss ucomm, then lstart's five words. Every field gets "=" (no header)."""
-        out = subprocess.run(["ps", "-o", "ppid=,stat=,rss=,ucomm=,lstart=", "-p", str(pid)],
-                             capture_output=True, text=True, timeout=30).stdout.split()
-        return parse_ps(pid, out)
+        """One ps read (atomic): pid ppid stat rss ucomm, then lstart's five words. Every field gets "=" (no header).
+
+        None means GONE, and only a ps that worked may say so (GH #554): the same call asks for this
+        process too, so a working ps always lists one row and exits 0. A ps that failed, that did not
+        list this process, or that listed `pid` in a row that cannot be read raises: "could not look"
+        is never "not there". (`ps -p <pid>` alone exits 1 with no output both for a missing pid and
+        for some failures; the old code read every one of those, and any other exit status, as gone.)"""
+        me = os.getpid()
+        r = subprocess.run(["ps", "-o", "pid=,ppid=,stat=,rss=,ucomm=,lstart=", "-p", f"{pid},{me}"],
+                           capture_output=True, text=True, timeout=30)
+        if r.returncode != 0:
+            raise RuntimeError(f"ps failed (rc {r.returncode})")
+        rows = {}
+        for line in r.stdout.splitlines():
+            f = line.split()
+            if f and f[0].isdigit():
+                rows[int(f[0])] = f[1:]
+        if me not in rows:
+            raise RuntimeError("ps did not list this process: its answer proves nothing")
+        if pid not in rows:
+            return None
+        p = parse_ps(pid, rows[pid])
+        if p is None:
+            raise RuntimeError(f"ps listed pid {pid} in a row that could not be read")
+        return p
 
     def children(self, ppid: int) -> list[int]:
         r = subprocess.run(["ps", "-axo", "pid=,ppid="], capture_output=True, text=True, timeout=30)
@@ -207,7 +228,7 @@ def reap(host: str, snap: dict, sys_: System, *, wait_tenths: int = 150, grace_t
     for c in left:
         try:
             row = reap_one(host, snap, c, sys_, grace_tenths=grace_tenths, kill=kill)
-        except Exception as e:      # a kill already made stays on the record (review 12/03)
+        except Exception as e:      # before this runner's row existed: no signal was sent to it (reap_one keeps its own row, GH #554)
             row = {"pid": c["pid"], "comm": c["comm"], "rss_gb": round(c["rss_kb"] / 1048576, 1), "stat": c["stat"],
                    "killed": False, "note": f"the check failed: {str(e)[:120]}"}
         if row is not None:
@@ -226,29 +247,38 @@ def reap_one(host: str, snap: dict, c: dict, sys_: System, *, grace_tenths: int,
     if not kill:
         row["note"] = "the kill is switched off (VIDEOSCAN_HALLIE_REPLAY_KILL_ORPHANS=0)"
         return row
-    for sig, name in ((signal.SIGTERM, "TERM"), (signal.SIGKILL, "KILL")):
-        why = orphan_refusal(host, snap, c, sys_)
-        if why == "gone":
-            row["killed"] = row.get("signal") is not None
-            break
-        if why:
-            row["note"] = why + ": not killed" if "signal" not in row else f"after {row['signal']}: {why}; not killed further"
-            break
-        try:
-            sys_.signal(c["pid"], sig)
-        except ProcessLookupError:
-            pass
-        except PermissionError as e:
-            row["note"] = f"{name} refused: {e.strerror or e}; not killed"
-            break
-        row["signal"] = name
-        for _ in range(max(1, grace_tenths)):
-            if alive(sys_, c["pid"], c["start"]) is None:
+    try:
+        for sig, name in ((signal.SIGTERM, "TERM"), (signal.SIGKILL, "KILL")):
+            why = orphan_refusal(host, snap, c, sys_)
+            if why == "gone":
+                if "signal" not in row:
+                    return None                     # exited on its own while /api/ps was asked: nothing was signalled, nothing is left (GH #554)
+                row["killed"] = True
                 break
-            sys_.sleep(0.1)
-        if alive(sys_, c["pid"], c["start"]) is None:
-            row["killed"] = True
-            break
+            if why:
+                row["note"] = why + ": not killed" if "signal" not in row else f"after {row['signal']}: {why}; not killed further"
+                break
+            try:
+                sys_.signal(c["pid"], sig)
+            except ProcessLookupError:
+                pass
+            except PermissionError as e:
+                row["note"] = f"{name} refused: {e.strerror or e}; not killed"
+                break
+            row["signal"] = name
+            for _ in range(max(1, grace_tenths)):
+                if alive(sys_, c["pid"], c["start"]) is None:
+                    break
+                sys_.sleep(0.1)
+            if alive(sys_, c["pid"], c["start"]) is None:
+                row["killed"] = True
+                break
+    except Exception as e:
+        # The check failed part-way. A signal already sent stays on the row (GH #554): the old handler
+        # in reap() replaced the row with one that had none. Whether the process then exited is not known.
+        said = f"the check failed: {str(e)[:120]}"
+        row["note"] = said if "signal" not in row else f"after {row['signal']}: {said}; whether it exited is not known"
+        return row
     if not row["killed"] and "note" not in row:
         row["note"] = "survived TERM and KILL (stuck exiting?)"
     return row

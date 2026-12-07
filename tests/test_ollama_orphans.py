@@ -324,7 +324,16 @@ def test_the_real_system_reads_a_process_a_missing_pid_and_a_zombie():
     s = oo.System()
     me = s.proc(os.getpid())
     assert me is not None and me.start and me.comm and me.ppid == os.getppid()
-    assert s.proc(999_999) is None
+    gone = subprocess.Popen(["/usr/bin/true"]); gone.wait()          # exited and collected: no such process now
+    assert s.proc(gone.pid) is None
+    live = subprocess.Popen(["/bin/sleep", "60"])                   # this test's own child: alive, then gone
+    try:
+        seen = s.proc(live.pid)
+        assert seen is not None and seen.ppid == os.getpid() and seen.comm == "sleep" and seen.start and not seen.zombie
+        assert oo.alive(s, live.pid, seen.start) is not None
+    finally:
+        live.kill(); live.wait()
+    assert s.proc(live.pid) is None and oo.alive(s, live.pid, seen.start) is None
     child = subprocess.Popen(["/usr/bin/true"])
     for _ in range(50):
         z = s.proc(child.pid)
@@ -333,3 +342,105 @@ def test_the_real_system_reads_a_process_a_missing_pid_and_a_zombie():
         time.sleep(0.05)
     child.wait()
     assert z is not None and z.zombie, z
+
+
+# ── GH #554: three ways the report could be wrong ────────────────────────
+
+def test_a_runner_that_exits_by_itself_before_any_signal_is_a_clean_unload():
+    """(1) It exits while /api/ps is being asked (up to 10 s): nothing was signalled, nothing is alive.
+    The row said killed: False / "survived TERM and KILL" and the log "a runner is still alive"."""
+    f = Fake(); f.runner(500)
+    snap = oo.snapshot(HOST, f)
+    def loaded(host):
+        f.procs.pop(500, None)
+        return 0
+    f.loaded = loaded
+    r = oo.reap(HOST, snap, f, wait_tenths=3, grace_tenths=2)
+    assert f.signals == []
+    assert r == {"status": "clean", "reason": "", "rows": []}, r
+    lines = oo.report(HOST, "m", r)
+    assert lines == [f"hallie replay: m unloaded from {HOST} (no runner from before the unload is left)"], lines
+
+
+def test_one_runner_exits_by_itself_and_the_other_is_killed():
+    """(1) The one that left on its own has no row; the orphan's row and the KILLED line are unchanged."""
+    f = Fake(); f.runner(500); f.runner(501)
+    snap = oo.snapshot(HOST, f)
+    calls = []
+    def loaded(host):
+        calls.append(1)
+        if len(calls) == 1:
+            f.procs.pop(500, None)
+        return 0
+    f.loaded = loaded
+    r = oo.reap(HOST, snap, f, wait_tenths=3, grace_tenths=2)
+    assert f.signals == [(501, signal.SIGTERM)]
+    assert r["status"] == "killed" and [x["pid"] for x in r["rows"]] == [501], r
+    assert not any("WARNING" in l for l in oo.report(HOST, "m", r))
+
+
+def _ps(rc, stdout="", stderr=""):
+    import subprocess
+    return lambda *a, **k: subprocess.CompletedProcess(a, rc, stdout, stderr)
+
+
+def test_system_proc_says_gone_only_when_a_working_ps_did_not_list_the_pid(monkeypatch):
+    """(2) A ps that failed, or answered without this process's own row, proves nothing: it raises.
+    It read as None ("process gone") whatever ps's exit status was."""
+    import os
+    import pytest
+    me = f"{os.getpid()} 1 S 100 python3.14 Thu Dec 3 17:55:38 2026"
+    s = oo.System()
+    monkeypatch.setattr(oo.subprocess, "run", _ps(0, me + "\n"))
+    assert s.proc(501) is None                                           # ps worked and did not list 501: gone
+    monkeypatch.setattr(oo.subprocess, "run", _ps(0, f"  501 100 S 15682704 ollama Thu Dec 3 17:55:38 2026\n{me}\n"))
+    assert s.proc(501) == oo.Proc(501, 100, "S", "Thu Dec 3 17:55:38 2026", "ollama", 15682704)
+    for rc, stdout, stderr in [(1, "", "ps: Operation not permitted"), (1, "", ""), (-9, "", ""), (0, "", ""),
+                               (0, "  501 100 S 15682704 ollama Thu Dec 3 17:55:38 2026\n", ""),   # no witness row
+                               (0, f"501 100 S\n{me}\n", "")]:                                     # listed, unreadable
+        monkeypatch.setattr(oo.subprocess, "run", _ps(rc, stdout, stderr))
+        with pytest.raises(RuntimeError):
+            s.proc(501)
+
+
+def test_a_failed_ps_is_never_reported_as_a_clean_unload(tmp_path, monkeypatch, capsys):
+    """(2) The nightly must not say "unloaded … (no runner … is left)" when ps could not be run."""
+    class RealPs(Fake):
+        def proc(self, pid): return oo.System.proc(self, pid)
+    f = Fake(); f.runner(89679)
+    snap = tmp_path / "s.json"; out = tmp_path / "r.json"
+    oo.main(["snapshot", "--host", HOST, "--out", str(snap)], f)
+    capsys.readouterr()
+    monkeypatch.setattr(oo.subprocess, "run", _ps(1, "", "ps: Operation not permitted"))
+    g = RealPs(); g.runner(89679)
+    assert oo.main(["reap", "--host", HOST, "--model", "m", "--snapshot", str(snap), "--out", str(out)], g) == 0
+    printed = capsys.readouterr().out
+    assert g.signals == []
+    assert json.loads(out.read_text())["status"] == "error", out.read_text()
+    assert "NOT CHECKED" in printed and "unloaded" not in printed, printed
+
+
+def test_a_signal_already_sent_stays_on_the_row_when_the_check_then_fails():
+    """(3) TERM was delivered, then ps failed: the row keeps signal TERM and says the outcome is unknown.
+    The row was replaced by one with no signal at all."""
+    class Flaky(Fake):
+        def proc(self, pid):
+            if pid == 501 and self.signals: raise RuntimeError("ps timed out")
+            return super().proc(pid)
+    f = Flaky(); f.runner(501); f.on_signal[501] = "ignore"
+    r = run(f)
+    assert f.signals == [(501, signal.SIGTERM)]
+    row = r["rows"][0]
+    assert row["pid"] == 501 and row.get("signal") == "TERM" and row["killed"] is False, row
+    assert row["note"] == "after TERM: the check failed: ps timed out; whether it exited is not known", row
+    assert r["status"] == "left"
+    assert '"signal":"TERM"' in oo.report(HOST, "m", r)[-1]
+
+
+def test_a_check_that_fails_before_any_signal_says_so_with_no_signal():
+    """(3) The other side: no signal was sent, so the row carries none."""
+    class Flaky(Fake):
+        def loaded(self, host): raise RuntimeError("boom")
+    f = Flaky(); f.runner(501)
+    r = run(f)
+    assert f.signals == [] and "signal" not in r["rows"][0] and r["rows"][0]["note"] == "the check failed: boom"
