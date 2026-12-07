@@ -19609,9 +19609,15 @@
         "cleanRequestReachesTheStub",
         "composeWithFamilyMediaClassSendsNothing",
         "familyMediaNeverReachesTheTransport",
+        "joiningRuleBoundaries",
+        "longProsePasses",
         "oneAdapterOneSerializer",
+        "realPromptsAndSchemasPass",
         "recordDossierTranscriptNeverReachesCloud",
-        "smuggledMediaTextNeverReachesTheTransport"
+        "smuggledMediaTextNeverReachesTheTransport",
+        "unbrokenRunBoundaryIsUnchanged",
+        "wrappedBase64IsRefused",
+        "wrappedBase64NeverReachesTheTransport"
       ]
     },
     {
@@ -44696,7 +44702,7 @@
           "reason": "python adapter needs separate component build/count extraction and confinement audit"
         }
       ],
-      "expected_floor": 4547,
+      "expected_floor": 4553,
       "name": "unit",
       "package_expected_floor": 1449,
       "package_selectors": [

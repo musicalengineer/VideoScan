@@ -68,8 +68,15 @@ enum RemoteSerializer {
 
     /// Text longer than this made only of base64 characters is treated as
     /// encoded media. Real prompts (schemas, plans, questions) never contain
-    /// a 2 KB unbroken run of [A-Za-z0-9+/=].
+    /// a 2 KB unbroken run of [A-Za-z0-9+/=], nor 2 KB of long base64 lines
+    /// (see `smugglingReason`).
     static let base64RunLimit = 2048
+
+    /// A base64 token must be at least this long to be joined to its
+    /// neighbours across whitespace (#557). Below every standard wrap column
+    /// (64 PEM / RFC 7468, 76 MIME / RFC 2045, 72 common), above any English
+    /// word and above a 40-hex git or SHA-1 id.
+    static let base64WrappedLineMinimum = 48
 
     /// Refuse anything familyMedia, by type or by smell. Called by the body
     /// builder before encoding; exposed so tests can pin it directly.
@@ -84,20 +91,83 @@ enum RemoteSerializer {
         }
     }
 
+    /// Why this text looks like smuggled media, or nil when it does not.
+    ///
+    /// THE BASE64 RULE (#557). A *token* is a maximal unbroken sequence of
+    /// base64 characters [A-Za-z0-9+/=]. The text is refused when either
+    ///   1. one token is `base64RunLimit` (2,048) characters or longer — the
+    ///      rule as it always was; or
+    ///   2. consecutive tokens, each at least `base64WrappedLineMinimum` (48)
+    ///      characters long and separated by nothing but whitespace (space,
+    ///      tab, CR, LF, in any number), total 2,048 characters or more.
+    ///      Whitespace is not counted.
+    /// A token shorter than 48, or any character that is neither base64 nor
+    /// one of those four whitespace characters, ends the joined run.
+    ///
+    /// Why tokens must be long to join: English prose is letters separated
+    /// by spaces, so "whitespace does not reset" on its own would make every
+    /// long prompt one base64 run. Words are short; wrapped base64 lines
+    /// (64 or 76 columns) are not. That one length test is the discriminator.
+    ///
+    /// Rule 2 only ever adds refusals; rule 1 is untouched. Known and
+    /// accepted: 32+ bare 64-hex digests on consecutive lines, with nothing
+    /// but whitespace between them, are refused (a refusal sends nothing and
+    /// the caller falls back; quoted or comma-separated digests are not
+    /// affected). Not caught: base64 wrapped narrower than 48 columns.
+    ///
+    /// One pass (`Base64RunScan`); no copy of the text beyond `lowercased()`.
     static func smugglingReason(_ text: String) -> String? {
         let lowered = text.lowercased()
         for scheme in ["data:image/", "data:audio/", "data:video/", "data:application/octet-stream"]
         where lowered.contains(scheme) {
             return "text carries a \(scheme) URI"
         }
-        var run = 0
-        for scalar in text.unicodeScalars {
-            let isBase64 = (scalar >= "A" && scalar <= "Z") || (scalar >= "a" && scalar <= "z")
-                || (scalar >= "0" && scalar <= "9") || scalar == "+" || scalar == "/" || scalar == "="
-            run = isBase64 ? run + 1 : 0
-            if run >= base64RunLimit { return "text carries a base64 run of \(base64RunLimit)+ characters" }
+        var scan = Base64RunScan()
+        for scalar in text.unicodeScalars where scan.reachesLimit(after: scalar) {
+            return "text carries a base64 run of \(base64RunLimit)+ characters"
         }
         return nil
+    }
+
+    /// The base64 rule's state machine: fed one scalar at a time, it knows
+    /// the length of the run that scalar ends. Two integers; nothing stored.
+    /// (C++: a small struct with an `operator()` over a code-point stream.)
+    struct Base64RunScan {
+        /// Length of the base64 token being read.
+        private var token = 0
+        /// Total of the long tokens before it, across whitespace only.
+        private var joined = 0
+
+        static func isBase64(_ scalar: Unicode.Scalar) -> Bool {
+            switch scalar {
+            case "A"..."Z", "a"..."z", "0"..."9", "+", "/", "=": return true
+            default: return false
+            }
+        }
+
+        /// Feed the next scalar; true when the run it belongs to has reached
+        /// `base64RunLimit`.
+        mutating func reachesLimit(after scalar: Unicode.Scalar) -> Bool {
+            if Self.isBase64(scalar) {
+                token += 1
+                let run = token >= base64WrappedLineMinimum ? joined + token : token
+                return run >= base64RunLimit
+            }
+            switch scalar {
+            case " ", "\t", "\r", "\n":
+                // The token just ended joins the run if it was long; a short
+                // one (a word) ends it. Repeated whitespace changes nothing.
+                if token >= base64WrappedLineMinimum {
+                    joined += token
+                } else if token > 0 {
+                    joined = 0
+                }
+            default:
+                joined = 0
+            }
+            token = 0
+            return false
+        }
     }
 
     /// The Anthropic Messages API body. Gate first, then encode.
