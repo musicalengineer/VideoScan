@@ -13840,6 +13840,7 @@
       "tests": [
         "aBatchCancelledWithoutStopAllLeavesNoRowQueued",
         "aLatePairOfAnOlderBatchDoesNotCountInTheNextBatch",
+        "aPairPublishedAsStopAllLandedHasItsOutcomeInTheAppLog",
         "aPairThatPublishedAfterStopAllEndsVerified",
         "anOutcomeIsCountedOnceAndNeverReopened",
         "cancellingOneBatchsQueuedRowsLeavesTheOthers",

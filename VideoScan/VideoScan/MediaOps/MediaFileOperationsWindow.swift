@@ -403,11 +403,11 @@ struct MediaFileOperationsWindow: View {
             if dashboard.combineCancelled > 0 {
                 HStack(spacing: 3) {
                     Image(systemName: "stop.circle.fill")
-                        .foregroundColor(.blue)
+                        .foregroundColor(.secondary)
                         .font(.system(size: 13))
-                    Text("\(dashboard.combineCancelled) cancelled")
+                    Text("\(dashboard.combineCancelled) stopped")
                         .font(.system(size: 13, design: .monospaced))
-                        .foregroundColor(.blue)
+                        .foregroundColor(.secondary)
                 }
             }
 

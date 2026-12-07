@@ -17,7 +17,7 @@ import VideoScanCore
 //      counted in the new batch's tallies.
 //
 // Contract pinned here: Stop All reaches every live batch; every row it stops
-// ends "Cancelled" (a terminal phase Clear Finished can clear), with one
+// ends "Stopped" (a terminal phase Clear Finished can clear), with one
 // batch line and one line per pair that was in flight in the app log; a
 // report for a row that has left the list moves no tally.
 //
@@ -76,7 +76,7 @@ struct CombineStopAllTests {
 
     // MARK: 1. Stop All reaches an appended batch
 
-    @Test("Stop All cancels a batch appended while another was running: both muxes are stopped and both rows end Cancelled")
+    @Test("Stop All cancels a batch appended while another was running: both muxes are stopped and both rows end Stopped")
     func stopAllReachesABatchAppendedWhileAnotherWasRunning() async throws {
         let root = try H.makeDir("stopall_appended")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -106,7 +106,7 @@ struct CombineStopAllTests {
 
                 let settled = await Self.wait(upTo: 20) { model.dashboard.combineJobs.allSatisfy(\.phase.isTerminal) }
                 #expect(settled, "a row was still live 20 s after Stop All: \(Self.phases(model))")
-                #expect(Self.phases(model) == ["Cancelled", "Cancelled"],
+                #expect(Self.phases(model) == ["Stopped", "Stopped"],
                         "Rick stopped both pairs; neither failed and neither may keep running")
                 #expect(H.names(in: out).isEmpty, "a stopped mux leaves nothing behind: \(H.names(in: out))")
                 let unwound = await Self.wait(upTo: 20) { model.combineBatches.isEmpty }
@@ -115,18 +115,18 @@ struct CombineStopAllTests {
                 #expect(model.dashboard.combineCancelled == 2 && model.dashboard.combineFailed == 0)
                 // Each pair that was in flight says how it ended, by name.
                 for stem in ["test_stopall_first", "test_stopall_appended"] {
-                    let line4 = await sink.waitForLine(containing: "combine: \(stem)_combined.mov cancelled")
+                    let line4 = await sink.waitForLine(containing: "combine: \(stem)_combined.mov stopped")
                     #expect(line4 != nil, "no outcome line for \(stem): \(sink.lines)")
                 }
-                #expect(sink.lines(containing: "combine cancelled: ").count == 1, "one batch line for one Stop: \(sink.lines)")
+                #expect(sink.lines(containing: "combine stopped: ").count == 1, "one batch line for one Stop: \(sink.lines)")
                 #expect(!sink.contains("combine done:"), "a stopped run is not 'done': \(sink.lines)")
             }
         }
     }
 
-    // MARK: 2. Queued rows end Cancelled
+    // MARK: 2. Queued rows end Stopped
 
-    @Test("Stop All: pairs that never started end Cancelled at once and never run; the pair in flight ends Cancelled; Clear Finished then empties the list")
+    @Test("Stop All: pairs that never started end Stopped at once and never run; the pair in flight ends Stopped; Clear Finished then empties the list")
     func stopAllSettlesQueuedAndInFlightRowsAsCancelled() async throws {
         let root = try H.makeDir("stopall_queued")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -151,12 +151,12 @@ struct CombineStopAllTests {
                 // In the same main-actor turn as the click: the pairs that
                 // never started have their outcome; the one in flight is
                 // still being stopped and says so by keeping its phase.
-                #expect(Self.phases(model).sorted() == ["Cancelled", "Cancelled", "Muxing"],
+                #expect(Self.phases(model).sorted() == ["Muxing", "Stopped", "Stopped"],
                         "a pair that never started must not stay Queued after Stop All")
 
                 let settled = await Self.wait(upTo: 20) { model.dashboard.combineJobs.allSatisfy(\.phase.isTerminal) }
                 #expect(settled, "a row was still live 20 s after Stop All: \(Self.phases(model))")
-                #expect(Self.phases(model) == ["Cancelled", "Cancelled", "Cancelled"])
+                #expect(Self.phases(model) == ["Stopped", "Stopped", "Stopped"])
                 #expect(Self.muxCalls(mock) == 1, "a cancelled pair must never start its mux")
                 let dash = model.dashboard
                 #expect(dash.combineCancelled == 3 && dash.combineFailed == 0 && dash.combineSucceeded == 0 && dash.combineSkipped == 0)
@@ -168,14 +168,14 @@ struct CombineStopAllTests {
                 center.clearFinished(combine: model.dashboard, isCombining: model.isCombining)
                 #expect(model.dashboard.combineJobs.isEmpty, "every stopped row is finished, so Clear Finished clears it")
 
-                let batchLine = sink.lines(containing: "combine cancelled: ")
-                #expect(batchLine.count == 1 && batchLine[0].contains("3 pair(s)") && batchLine[0].contains("2 cancelled before starting")
+                let batchLine = sink.lines(containing: "combine stopped: ")
+                #expect(batchLine.count == 1 && batchLine[0].contains("3 pair(s)") && batchLine[0].contains("2 stopped before starting")
                         && batchLine[0].contains("1 in flight"), "\(sink.lines)")
                 // The ONE pair that was in flight names itself; the two that
                 // never started are a count in the batch line, not a line each.
-                let line5 = await sink.waitForLine { $0.hasPrefix("combine: test_stopall_q") && $0.contains("_combined.mov cancelled") }
+                let line5 = await sink.waitForLine { $0.hasPrefix("combine: test_stopall_q") && $0.contains("_combined.mov stopped") }
                 #expect(line5 != nil, "\(sink.lines)")
-                #expect(sink.lines(matching: { $0.contains("_combined.mov cancelled") }).count == 1, "\(sink.lines)")
+                #expect(sink.lines(matching: { $0.contains("_combined.mov stopped") }).count == 1, "\(sink.lines)")
                 #expect(!sink.contains("combine done:"), "\(sink.lines)")
             }
         }
@@ -232,7 +232,7 @@ struct CombineStopAllTests {
 
             let unwound = await Self.wait(upTo: 20) { model.combineBatches.isEmpty }
             #expect(unwound, "the cancelled batch never ended: \(Self.phases(model))")
-            #expect(Self.phases(model) == ["Cancelled", "Cancelled"])
+            #expect(Self.phases(model) == ["Stopped", "Stopped"])
             #expect(model.dashboard.combineCancelled == 2 && model.dashboard.combineCompleted == 2)
             #expect(Self.muxCalls(mock) == 1)
             #expect(H.names(in: out).isEmpty, "\(H.names(in: out))")
@@ -277,7 +277,7 @@ struct CombineStopAllTests {
         #expect(dash.combineRestingState == .stopped, "one pair was cancelled")
     }
 
-    @Test("truth: a pair already past its last check when Stop All came ends Verified — Stop All does not paint it Cancelled")
+    @Test("truth: a pair already past its last check when Stop All came ends Verified — Stop All does not paint it Stopped")
     func aPairThatPublishedAfterStopAllEndsVerified() {
         let model = VideoScanModel()
         let dash = model.dashboard
@@ -287,12 +287,12 @@ struct CombineStopAllTests {
         model.isCombining = true
 
         model.stopCombine()
-        #expect(Self.phases(model) == ["Verifying", "Cancelled"], "the pair in flight keeps its phase until it reports")
+        #expect(Self.phases(model) == ["Verifying", "Stopped"], "the pair in flight keeps its phase until it reports")
         #expect(dash.combineRestingState == .stopping)
         #expect(dash.hasClearableCombineJobs(isCombining: false), "the cancelled row can be cleared")
 
         #expect(model.settleCombinePair(publishing, .done) == .settled)   // what runMuxAndVerify reports after its publish
-        #expect(Self.phases(model) == ["Verified", "Cancelled"])
+        #expect(Self.phases(model) == ["Verified", "Stopped"])
         #expect(dash.combineSucceeded == 1 && dash.combineCancelled == 1 && dash.combineCompleted == 2)
         #expect(dash.combineRestingState == .stopped)
     }
@@ -327,7 +327,7 @@ struct CombineStopAllTests {
         dash.combineTotal = 4
         model.stopCombine()
         model.stopCombine()
-        #expect(Self.phases(model) == ["Verified", "Cancelled", "Failed", "Cancelled"], "rows that had an outcome keep it")
+        #expect(Self.phases(model) == ["Verified", "Stopped", "Failed", "Stopped"], "rows that had an outcome keep it")
         #expect(dash.combineCancelled == 2 && dash.combineCompleted == 2, "the second Stop All found nothing left to cancel")
         #expect(dash.cancelQueuedCombineJobs() == 0)
     }
@@ -345,7 +345,7 @@ struct CombineStopAllTests {
 
     // MARK: 7. Scale
 
-    @Test("scale: Stop All settles 100,000 queued rows as Cancelled in one pass, inside 2 s")
+    @Test("scale: Stop All settles 100,000 queued rows as Stopped in one pass, inside 2 s")
     func stopAllSettlesAHundredThousandQueuedRows() {
         let model = VideoScanModel()
         model.dashboard.combineJobs = (0..<100_000).map { index in
@@ -359,8 +359,80 @@ struct CombineStopAllTests {
         let started = Date()
         model.stopCombine()
         let elapsed = Date().timeIntervalSince(started)
-        #expect(model.dashboard.combineJobs.allSatisfy { $0.phase.rawValue == "Cancelled" })
+        #expect(model.dashboard.combineJobs.allSatisfy { $0.phase.rawValue == "Stopped" })
         #expect(elapsed < 2.0, "Stop All took \(elapsed) s on 100,000 rows")
         #expect(model.dashboard.combineCancelled == 100_000 && model.dashboard.combineCompleted == 100_000)
+    }
+
+    // MARK: 8. A pair published as Stop All landed says so in the app log
+    //
+    // From the independent review of a3cf70e98 (2026-12-07). Stop All's
+    // app-log line ends "N in flight being stopped" and promises each pair
+    // in flight writes its own line; a pair already past its last check
+    // published and wrote only the console. Where the stop lands: from the
+    // last `Task.isCancelled` check through the rename everything is
+    // main-actor with no suspension, so the first place a stop CAN land is
+    // the hop into `buildCombinedRecord`; the rename seam is the last
+    // synchronous point before it, so stopping from it is that interleaving.
+    // Real ffmpeg/ffprobe on a 2 s ProRes + PCM pair (~100 KB, freed with
+    // the test). Media matrix: mov/prores + wav/pcm is what Combine pairs.
+
+    /// A real 2 s ProRes video-only + PCM audio-only pair, as records.
+    static func realPair(_ stem: String, in dir: URL) throws -> (video: VideoRecord, audio: VideoRecord) {
+        let video = dir.appendingPathComponent("\(stem).mov")
+        let audio = dir.appendingPathComponent("\(stem)_audio.wav")
+        try H.ffmpeg(["-f", "lavfi", "-i", "testsrc=duration=2:size=320x240:rate=25",
+                      "-an", "-c:v", "prores_ks", "-profile:v", "0", video.path])
+        try H.ffmpeg(["-f", "lavfi", "-i", "sine=duration=2:sample_rate=48000",
+                      "-c:a", "pcm_s16le", audio.path])
+        let group = UUID()
+        return (H.record(path: video, streamType: .videoOnly, videoCodec: "prores", seconds: 2, group: group),
+                H.record(path: audio, streamType: .audioOnly, audioCodec: "pcm_s16le", seconds: 2, group: group))
+    }
+
+    @Test("truth in the log: a pair published as Stop All landed says so in the app log — not only 'in flight being stopped'")
+    func aPairPublishedAsStopAllLandedHasItsOutcomeInTheAppLog() async throws {
+        try #require(H.toolsPresent, "ffmpeg/ffprobe not found")
+        let root = try H.makeDir("stopall_published")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let out = root.appendingPathComponent("out")
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let pair = try Self.realPair("test_stopall_pub", in: root)
+        let model = await H.makeModel()
+        let sink = InMemoryLogSink()
+        let mock = ScriptedExecutor()                      // real tools; no RAM disk
+            .on("hdiutil", .output(exit: 1))
+            .on("ffmpeg", .passThrough)
+            .on("ffprobe", .passThrough)
+
+        let stopJustAfterTheRename: @Sendable (String, String) -> Int32 = { src, dst in
+            let e: Int32 = renamex_np(src, dst, UInt32(RENAME_EXCL)) == 0 ? 0 : errno
+            if e == 0 { MainActor.assumeIsolated { model.stopCombine() } }
+            return e
+        }
+        var names: [String] = []
+        await mock.scoped {
+            await withAppLog(sink) {
+                await ExclusivePublish.$renameExclSyscall.withValue(stopJustAfterTheRename) {
+                    model.combineSelectedPairs([pair], outputFolder: out, maxConcurrency: 1)
+                    let unwound = await Self.wait(upTo: 90) { model.combineBatches.isEmpty }
+                    #expect(unwound, "the batch never ended: \(Self.phases(model))")
+                    names = H.names(in: out)
+                }
+            }
+        }
+        let published = out.appendingPathComponent("test_stopall_pub_combined.mov")
+
+        // The set-up really is "stopped, and published anyway".
+        #expect(names == ["test_stopall_pub_combined.mov"], "the output was published: \(names)")
+        #expect(Self.phases(model) == ["Verified"], "and its row says so")
+        let stopLine = sink.lines(containing: "combine stopped: ")
+        #expect(stopLine.count == 1 && stopLine[0].contains("1 in flight being stopped"), "\(sink.lines)")
+        #expect(!sink.contains("combine done:"))
+
+        // The pair's own outcome line, after "1 in flight being stopped".
+        let outcome = sink.lines(matching: { $0.contains("test_stopall_pub_combined.mov") })
+        #expect(outcome == ["combine: test_stopall_pub_combined.mov verified — published after the stop: \(published.path)"],
+                "a file was written and published; the app log's whole account of the batch is: \(sink.lines)")
     }
 }

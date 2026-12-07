@@ -834,8 +834,9 @@ struct CombineJobStatus: Identifiable {
         case skipped = "Already Combined"
         /// Rick stopped it (Stop All) before it had an outcome of its own:
         /// it never started, or it was stopped before anything was
-        /// published. Not a failure (GH #549).
-        case cancelled = "Cancelled"
+        /// published. Not a failure (GH #549). Shown "Stopped" in grey, as
+        /// AVSync, Issues and scan rows say it (Rick 2026-12-07).
+        case cancelled = "Stopped"
 
         /// The pair has its outcome; nothing more will be written to the row.
         var isTerminal: Bool { self == .done || self == .failed || self == .skipped || self == .cancelled }

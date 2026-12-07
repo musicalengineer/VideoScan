@@ -386,6 +386,12 @@ extension VideoScanModel {
             }
             if let warning = verified.warning { self.log("    ⚠ \(warning)") }
             self.log("    ✓ Verified: \(publishedURL.path) (\(verified.summary))")
+            // Stop All's app-log line counted this pair "in flight being
+            // stopped" and promised it would say how it ended: it was past
+            // its last check, so it published (review of GH #549).
+            if Task.isCancelled {
+                appLog.write("combine: \(publishedURL.lastPathComponent) verified — published after the stop: \(publishedURL.path)")
+            }
             if let spec = combinedSpec {
                 let rec = VideoRecord()
                 rec.apply(spec)
@@ -473,7 +479,7 @@ extension VideoScanModel {
     }
 
     /// A pair that was IN FLIGHT when Rick pressed Stop All has unwound:
-    /// its row ends Cancelled and it says so by name, in the console and in
+    /// its row ends Stopped and it says so by name, in the console and in
     /// the app log. (`when` is where it was stopped; it claims nothing about
     /// the partial — a removal that failed has its own ⚠ line.) At most one
     /// app-log line per pair in flight at the stop — the batch's concurrency,
@@ -482,8 +488,8 @@ extension VideoScanModel {
     private func cancelCombineJob(_ jobID: UUID, _ outName: String, _ when: String) async {
         await MainActor.run {
             self.settleCombinePair(jobID, .cancelled)
-            self.log("    ⏹ CANCELLED: \(outName) — stopped \(when)")
-            appLog.write("combine: \(outName) cancelled — stopped \(when)")
+            self.log("    ⏹ STOPPED: \(outName) — \(when)")
+            appLog.write("combine: \(outName) stopped \(when)")
         }
     }
 
@@ -855,8 +861,8 @@ extension VideoScanModel {
         }
         let neverStarted = dashboard.cancelQueuedCombineJobs(among: Set(rows))
         if neverStarted > 0 {
-            log("  ⏹ \(neverStarted) pair\(neverStarted == 1 ? "" : "s") cancelled before starting")
-            appLog.write("combine: a cancelled batch ended — \(neverStarted) pair(s) cancelled before starting")
+            log("  ⏹ \(neverStarted) pair\(neverStarted == 1 ? "" : "s") stopped before starting")
+            appLog.write("combine: a stopped batch ended — \(neverStarted) pair(s) stopped before starting")
         }
     }
 
@@ -874,11 +880,11 @@ extension VideoScanModel {
 
     /// Stop All. Reaches EVERY live batch — the first and any appended while
     /// it ran (GH #549) — and gives every row an outcome:
-    ///   • a pair that never started ends Cancelled here, in this turn (its
+    ///   • a pair that never started ends Stopped here, in this turn (its
     ///     task is cancelled, so it never will start — `processCombinePair`
     ///     checks in the turn it would start in);
     ///   • a pair in flight keeps its phase until it has unwound, then
-    ///     reports its own outcome: Cancelled, or — if it was already past
+    ///     reports its own outcome: Stopped, or — if it was already past
     ///     its last check and published — Verified, which is what happened.
     /// Bookkeeping only: what a pair does with its partial when cancelled is
     /// unchanged (it removes its own partial and publishes nothing).
@@ -892,14 +898,14 @@ extension VideoScanModel {
         let inFlight = dashboard.unsettledCombineJobCount
         log("--- Combine stopped by user ---")
         if neverStarted > 0 {
-            log("  ⏹ \(neverStarted) pair\(neverStarted == 1 ? "" : "s") cancelled before starting")
+            log("  ⏹ \(neverStarted) pair\(neverStarted == 1 ? "" : "s") stopped before starting")
         }
         // Terminal line for the batch — a stopped run never reaches
         // logCombineSummary's "combine done:". The counts are the ones true
         // at the stop; each pair in flight then writes its own line.
-        appLog.write("combine cancelled: \(dashboard.combineTotal) pair(s) in \(batches) batch(es) — "
+        appLog.write("combine stopped: \(dashboard.combineTotal) pair(s) in \(batches) batch(es) — "
             + "\(dashboard.combineSucceeded) succeeded, \(dashboard.combineSkipped) skipped, \(dashboard.combineFailed) failed, "
-            + "\(neverStarted) cancelled before starting, \(inFlight) in flight being stopped")
+            + "\(neverStarted) stopped before starting, \(inFlight) in flight being stopped")
         isCombining = false
         isCombinePaused = false
         dashboard.combineCurrentFile = ""

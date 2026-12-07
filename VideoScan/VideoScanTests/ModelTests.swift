@@ -510,7 +510,7 @@ struct CombineJobStatusTests {
         #expect(CombineJobStatus.CombinePhase.done.rawValue == "Verified")
         #expect(CombineJobStatus.CombinePhase.failed.rawValue == "Failed")
         #expect(CombineJobStatus.CombinePhase.skipped.rawValue == "Already Combined")
-        #expect(CombineJobStatus.CombinePhase.cancelled.rawValue == "Cancelled")
+        #expect(CombineJobStatus.CombinePhase.cancelled.rawValue == "Stopped")
     }
 
     @Test func techniqueRawValues() {

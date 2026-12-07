@@ -237,9 +237,9 @@ struct CombineJobsSection: View {
                 .foregroundColor(.secondary)
                 .font(.system(size: 17))
         case .cancelled:
-            // The window's own "Cancelled" badge: blue stop, never the red X.
+            // "Stopped": grey stop, never the red X (Rick 2026-12-07).
             Image(systemName: "stop.circle.fill")
-                .foregroundColor(.blue)
+                .foregroundColor(.secondary)
                 .font(.system(size: 17))
         }
     }
@@ -259,7 +259,7 @@ struct CombineJobsSection: View {
         case .done: .green
         case .failed: .red
         case .skipped: .secondary
-        case .cancelled: .blue
+        case .cancelled: .secondary
         }
     }
 
