@@ -262,6 +262,18 @@ def test_a_file_holding_a_tail_suite_goes_to_the_tail_whole_and_nothing_else_doe
     assert xs.serial_reason(c, table, {"performance": "timing budget: budgets"}) == "timing budget: budgets"
 
 
+def test_the_100k_relink_budget_is_judged_alone_never_beside_other_hosts():
+    # 2026-12-07 nightly (M5 Ultra, Release, strict, K=15): UpdateCatalogScaleTests' 100k relink commit read
+    # 36.5 s against 30 s in shard-14 at load 29 beside 14 other hosts; alone it is ~9.5 s. A strict
+    # wall-clock budget is judged in the tail, where a miss is not the other hosts' doing.
+    manifest = json.loads((ROOT / "scripts" / "gauntlet" / "manifest.json").read_text())
+    shards, held = xs.plan_shards(xs.groups_from_manifest(manifest, root=ROOT), 15, {})
+    reasons = {s: r for g, r in held for s in g.suites}
+    assert reasons.get("UpdateCatalogScaleTests", "").startswith("timing budget:"), \
+        "UpdateCatalogScaleTests is dealt beside the other test hosts"
+    assert "UpdateCatalogScaleTests" not in {s for sh in shards for g in sh for s in g.suites}
+
+
 def test_the_tail_runs_in_one_host_alone_after_the_parallel_shards(bench, monkeypatch):
     scenario = {s: {"tests": ["a()", "b()"], "sleep": 0.6} for s in ("P1", "P2", "P3", "T1", "T2")}
     groups = [grp("P1", 2), grp("P2", 2), grp("P3", 2),
