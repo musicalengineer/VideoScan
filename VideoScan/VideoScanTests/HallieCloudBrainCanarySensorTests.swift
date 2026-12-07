@@ -231,6 +231,267 @@ struct HallieCloudBrainCanarySensor {
         }
     }
 
+    // MARK: #557 round 2 — the reviewer's red tests (R1–R5) and green ones (G1, G2)
+
+    static func chunks(_ text: String, width: Int) -> [String] {
+        let scalars = Array(text.unicodeScalars)
+        return stride(from: 0, to: scalars.count, by: width).map { offset in
+            String(String.UnicodeScalarView(scalars[offset..<min(offset + width, scalars.count)]))
+        }
+    }
+
+    /// R1. The gate scanned each part alone, then the body builder joined the
+    /// system parts with "\n\n" — whitespace, which keeps a run alive. The
+    /// gate must judge the text that is sent.
+    @Test("#557 R1: system parts joined by the serializer are judged as sent; nothing reaches the transport")
+    func systemPartsAreJudgedAsSent() async {
+        let encoded = Self.mediaLikeBytes(3072).base64EncodedString()          // 4,096 chars
+        let halves = Self.chunks(encoded, width: 2040)                         // 2,040 + 2,040 + 16
+        let request = RemoteRequest(
+            model: "claude-sonnet-5-5",
+            system: [.text(halves[0], .public), .text(halves[1], .public)],
+            user: [.text("Who is in this clip?", .familyText)],
+            outputSchema: nil, maxTokens: 64)
+        #expect(RemoteSerializer.smugglingReason(halves[0]) == nil, "fixture: each part alone passes")
+        #expect(RemoteSerializer.smugglingReason(halves[0] + "\n\n" + halves[1]) != nil,
+                "control: the rule refuses the joined text")
+        #expect(throws: HallieBrainError.self) { _ = try RemoteSerializer.anthropicMessagesBody(request) }
+        let (session, token) = hallieCloudStubSession()
+        let brain = hallieStubbedCloudBrain(session)
+        await #expect(throws: HallieBrainError.self) { _ = try await brain.send(request) }
+        #expect(HallieCloudStubLedger.shared.seen(token).isEmpty, "joined system text reached the transport")
+    }
+
+    /// R2. Wrapped base64 inside a JSON string: the line ends are the two
+    /// characters `\` `n` (or `\r\n`), which used to end the joined run.
+    @Test("#557 R2: wrapped base64 inside a JSON string (escaped \\n, \\r\\n) is refused")
+    func jsonEscapedWrappedBase64IsRefused() throws {
+        let media = Self.mediaLikeBytes(3072)
+        for options: Data.Base64EncodingOptions in [[.lineLength76Characters, .endLineWithLineFeed],
+                                                    [.lineLength76Characters],
+                                                    [.lineLength64Characters, .endLineWithLineFeed]] {
+            let wrapped = media.base64EncodedString(options: options)
+            #expect(RemoteSerializer.smugglingReason(wrapped) != nil, "control: raw wrapped text is refused")
+            // Slashes left alone so this isolates the escaped line ends (R5 covers "\/").
+            let json = try JSONSerialization.data(withJSONObject: ["poster": wrapped],
+                                                  options: [.sortedKeys, .withoutEscapingSlashes])
+            let text = try #require(String(bytes: json, encoding: .utf8))
+            #expect(RemoteSerializer.smugglingReason(text) != nil,
+                    "4 KB of wrapped base64 passed once JSON-escaped (options \(options.rawValue))")
+            // And with the default escaping: both `\/` and the escaped line ends at once.
+            let escaped = try JSONSerialization.data(withJSONObject: ["poster": wrapped], options: [.sortedKeys])
+            #expect(RemoteSerializer.smugglingReason(try #require(String(bytes: escaped, encoding: .utf8))) != nil)
+        }
+    }
+
+    /// R5. JSONEncoder writes `Data` as unbroken base64 and escapes every "/"
+    /// as "\/": tokens of ~64 characters separated by a backslash.
+    @Test("#557 R5: a Data field encoded by JSONEncoder (unbroken base64, \\/ escapes) is refused")
+    func jsonEncodedDataFieldIsRefused() throws {
+        struct Record: Encodable { let name: String; let poster: Data }
+        let media = Self.mediaLikeBytes(3072)
+        #expect(RemoteSerializer.smugglingReason(media.base64EncodedString()) != nil, "control")
+        let text = try #require(String(bytes: try JSONEncoder().encode(Record(name: "Cape_1993.mov", poster: media)),
+                                       encoding: .utf8))
+        #expect(text.contains("\\/"), "fixture: JSONEncoder escaped the slashes")
+        #expect(RemoteSerializer.smugglingReason(text) != nil,
+                "4 KB of base64 in a JSONEncoder-encoded Data field passed the backstop")
+    }
+
+    /// R3. RFC 4648 §5: `-` and `_` in place of `+` and `/`.
+    @Test("#557 R3: url-safe base64 (RFC 4648 §5) is refused, unbroken and wrapped")
+    func urlSafeBase64IsRefused() {
+        let standard = Self.mediaLikeBytes(3072).base64EncodedString()
+        let urlSafe = standard.replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+        #expect(urlSafe != standard, "fixture must contain url-safe characters")
+        #expect(RemoteSerializer.smugglingReason(standard) != nil, "control: the standard alphabet is refused")
+        #expect(RemoteSerializer.smugglingReason(urlSafe) != nil, "4 KB of unbroken url-safe base64 passed")
+        #expect(RemoteSerializer.smugglingReason(Self.chunks(urlSafe, width: 76).joined(separator: "\n")) != nil,
+                "4 KB of 76-column url-safe base64 passed")
+    }
+
+    /// R4. Every Unicode line or space separator keeps a joined run alive,
+    /// not only space/tab/CR/LF.
+    @Test("#557 R4: base64 wrapped with other Unicode whitespace is refused",
+          arguments: [("form feed", "\u{0C}"), ("vertical tab", "\u{0B}"), ("NEL U+0085", "\u{85}"),
+                      ("NBSP U+00A0", "\u{A0}"), ("LINE SEPARATOR U+2028", "\u{2028}"),
+                      ("PARAGRAPH SEPARATOR U+2029", "\u{2029}"), ("LF + NBSP indent", "\n\u{A0}\u{A0}")])
+    func otherWhitespaceWrapIsRefused(name: String, separator: String) {
+        let lines = Self.chunks(Self.mediaLikeBytes(3072).base64EncodedString(), width: 76)
+        #expect(RemoteSerializer.smugglingReason(lines.joined(separator: "\n")) != nil, "control")
+        #expect(RemoteSerializer.smugglingReason(lines.joined(separator: separator)) != nil,
+                "4 KB of base64 wrapped with \(name) passed")
+    }
+
+    @Test("#557: only \\/ \\n \\r \\t are read through; any other backslash sequence ends the run")
+    func otherBackslashSequencesEndTheRun() throws {
+        let lines = Self.chunks(Self.mediaLikeBytes(3072).base64EncodedString(), width: 64)
+        for separator in ["\\\"", "\\\\", "\\u000a", "\\f", "\\b", "\\x", "\\ ", "\\\n"] {
+            #expect(RemoteSerializer.smugglingReason(lines.joined(separator: separator)) == nil,
+                    "separator \(separator) should end the run")
+        }
+        // A JSON-escaped backslash followed by a letter is not an escaped newline.
+        #expect(RemoteSerializer.smugglingReason(lines.joined(separator: "\\\\n")) == nil)
+        // Prose that has been JSON-encoded (escaped line ends, quotes, slashes) still passes.
+        var prose = ""
+        while prose.utf8.count < 20_480 {
+            prose += "Donna appears in twelve videos filmed at the cape between 1994 and 1998.\n"
+                + "\tSee /Volumes/Archive/1990s/Cape_1993.mov and \"Cape 1994.mov\".\r\n"
+        }
+        let json = try JSONSerialization.data(withJSONObject: ["answer": prose], options: [.sortedKeys])
+        #expect(RemoteSerializer.smugglingReason(try #require(String(bytes: json, encoding: .utf8))) == nil)
+    }
+
+    /// The composer's user prompt over a presenceList plan: forty long,
+    /// separator-free names, long paths, digests as matched values.
+    static func composerPrompt(name: (Int) -> String, folder: String) -> (prompt: String, names: [String]) {
+        let digest = String(repeating: "9f86d081884c7d659a2feaa0c55ad015", count: 2)   // 64 hex
+        let citations = (0..<40).map { index -> HallieTurnExecutor.Citation in
+            let filename = name(index)
+            let path = folder + filename
+            return HallieTurnExecutor.Citation(
+                recordID: UUID(), fullPath: path, filename: filename, playbackSeconds: nil,
+                bases: [.catalogField(field: "sha256", queryTerm: digest, matchedValue: digest),
+                        .pathYear(year: 1994, fullPath: path),
+                        .catalogField(field: "fullPath", queryTerm: "ChristmasMorning", matchedValue: path),
+                        .keywordTokens(field: "filename", queryTerm: filename, matchedTokens: [filename, digest],
+                                       alias: nil, matchedValue: path, timestamp: nil)])
+        }
+        let plan = HallieAnswerPlan.presenceList(
+            route: .presence, prose: "I found 40 catalog items matching that.",
+            totalMatchCount: 40, shownCount: 40, citations: citations)
+        return (HallieGroundedComposer.userPrompt(plan: plan, history: []), citations.map(\.filename))
+    }
+
+    static let camelCasePrompt = composerPrompt(
+        name: { "ChristmasMorningAtGrandmasHouseTapeNumberTwelveSideAFinalTransfer\($0)" },
+        folder: "/Volumes/FamilyArchiveMaster/1990s/ChristmasMorningAtGrandmasHouse/TapeTwelve/")
+    /// The shape url-safe base64 would newly read as one token: snake_case
+    /// and kebab-case names and folders, no spaces anywhere.
+    static let snakeCasePrompt = composerPrompt(
+        name: { "Christmas_Morning_At_Grandmas_House-Tape_Number_Twelve-Side_A-Final_Transfer_\($0)" },
+        folder: "/Volumes/Family_Archive-Master/1990s/Christmas_Morning-At_Grandmas_House/Tape-Twelve_Side-A/")
+
+    /// G1. The only production text that carries catalog facts to the cloud.
+    @Test("#557 G1: the real composer prompt with hostile-looking catalog values passes")
+    func realComposerPromptPasses() {
+        for (prompt, names) in [Self.camelCasePrompt, Self.snakeCasePrompt] {
+            #expect(prompt.count > 4096, "fixture must be a long prompt")
+            #expect(RemoteSerializer.smugglingReason(prompt) == nil)
+            #expect(names.joined(separator: "\n").count > 2048)
+        }
+        // Forty bare long names on consecutive lines ARE refused — the documented cost of rule 2.
+        #expect(RemoteSerializer.smugglingReason(Self.camelCasePrompt.names.joined(separator: "\n")) != nil)
+    }
+
+    /// Scale: one pass over 1 MB each of prose, worst-case near-miss lines
+    /// (47 wide: every line examined, never joined), and a hit at the very end.
+    @Test("#557 G2: 1 MB is one pass — prose, near-miss lines, and a late hit")
+    func oneMegabyteIsLinear() {
+        let encoded = Self.mediaLikeBytes(6144).base64EncodedString()
+        var nearMiss = ""
+        while nearMiss.utf8.count < 1_048_576 { nearMiss += Self.chunks(encoded, width: 47).joined(separator: "\n") + "\n" }
+        var prose = ""
+        while prose.utf8.count < 1_048_576 { prose += "Donna appears in twelve videos filmed at the cape between 1994 and 1998.\n" }
+        var late = ""
+        let under = Self.chunks(String(encoded.prefix(2016)), width: 72).joined(separator: "\n")
+        while late.utf8.count < 1_048_576 { late += under + ",\n" }
+        late += Self.chunks(encoded, width: 72).joined(separator: "\n")
+        let elapsed = ContinuousClock().measure {
+            #expect(RemoteSerializer.smugglingReason(nearMiss) == nil)
+            #expect(RemoteSerializer.smugglingReason(prose) == nil)
+            #expect(RemoteSerializer.smugglingReason(late) != nil)
+        }
+        #expect(elapsed < .seconds(5), "3 x 1 MB took \(elapsed)")
+    }
+
+    /// An independent reading of the rule, written apart from the production
+    /// scanner, that reports sizes instead of a verdict: the longest single
+    /// token and the longest joined run in `text`, under the standard
+    /// alphabet or with the url-safe `-` and `_` added.
+    static func base64Sizes(in text: String, urlSafe: Bool) -> (token: Int, run: Int) {
+        var token = 0, joined = 0, longestToken = 0, longestRun = 0, escaped = false
+        for scalar in text.unicodeScalars {
+            var isCharacter = false, isJoiner = false
+            if escaped {
+                escaped = false
+                isCharacter = scalar == "/"
+                isJoiner = scalar == "n" || scalar == "r" || scalar == "t"
+            } else if scalar == "\\" {
+                escaped = true
+                continue
+            } else {
+                isCharacter = (scalar.isASCII && (scalar.properties.isAlphabetic || scalar.properties.numericType != nil))
+                    || "+/=".unicodeScalars.contains(scalar) || (urlSafe && "-_".unicodeScalars.contains(scalar))
+                isJoiner = scalar.properties.isWhitespace
+            }
+            if isCharacter {
+                token += 1
+                longestToken = max(longestToken, token)
+                longestRun = max(longestRun, token >= RemoteSerializer.base64WrappedLineMinimum ? joined + token : token)
+                continue
+            }
+            if isJoiner, token >= RemoteSerializer.base64WrappedLineMinimum {
+                joined += token
+            } else if !isJoiner || token > 0 {
+                joined = 0
+            }
+            token = 0
+        }
+        return (longestToken, longestRun)
+    }
+
+    static func realTexts() throws -> [(String, String)] {
+        var texts: [(String, String)] = [
+            ("astSystemPrompt", OllamaQueryTranslator.astSystemPrompt),
+            ("interpretationSystemPrompt", OllamaQueryTranslator.interpretationSystemPrompt),
+            ("systemPrompt", OllamaQueryTranslator.systemPrompt),
+            ("composer systemPrompt", HallieGroundedComposer.systemPrompt(personaName: "Hallie Mae")),
+            ("astSystemPrompt + repair", OllamaQueryTranslator.astSystemPrompt
+                + OllamaQueryTranslator.repairSuffix(for: "unknown field \"decade\"")),
+            ("composer userPrompt, CamelCase names", camelCasePrompt.prompt),
+            ("composer userPrompt, snake/kebab names", snakeCasePrompt.prompt),
+        ]
+        for (name, schema) in [("responseSchema", OllamaQueryTranslator.responseSchema),
+                               ("astResponseSchema", OllamaQueryTranslator.astResponseSchema),
+                               ("interpretationResponseSchema", OllamaQueryTranslator.interpretationResponseSchema)] {
+            for (label, options) in [("compact", JSONSerialization.WritingOptions.sortedKeys),
+                                     ("pretty", [.sortedKeys, .prettyPrinted])] {
+                let json = try JSONSerialization.data(withJSONObject: schema, options: options)
+                texts.append(("\(name) (\(label))", try #require(String(bytes: json, encoding: .utf8))))
+            }
+        }
+        return texts
+    }
+
+    /// F3's precondition, measured: how close does anything the app really
+    /// sends come to the limit, with and without `-` and `_` in the alphabet?
+    @Test("#557: every real prompt, schema and composer prompt stays far below the limit under both alphabets")
+    func realTextsStayFarBelowTheLimit() throws {
+        for (name, text) in try Self.realTexts() {
+            let standard = Self.base64Sizes(in: text, urlSafe: false)
+            let urlSafe = Self.base64Sizes(in: text, urlSafe: true)
+            print("MEASURE557 \(name): \(text.count) chars; standard token \(standard.token) run \(standard.run);"
+                  + " url-safe token \(urlSafe.token) run \(urlSafe.run)")
+            #expect(RemoteSerializer.smugglingReason(text) == nil, "\(name) refused")
+            // Measured 2026-12-07: prompts and schemas 24 at most; the composer prompt 144
+            // (standard) and 170 (url-safe), and no token ever joined a neighbour.
+            #expect(standard.run <= 256, "\(name) standard run \(standard.run)")
+            #expect(urlSafe.run <= 256, "\(name) url-safe run \(urlSafe.run)")
+            #expect(urlSafe.run == urlSafe.token, "\(name): tokens joined across whitespace")
+        }
+        // The reference reading (with - and _) and the production scanner agree on the verdict.
+        let encoded = Self.mediaLikeBytes(3072).base64EncodedString()
+        let urlSafe = encoded.replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+        for text in [encoded, urlSafe, String(encoded.prefix(2047)), String(urlSafe.prefix(2047)),
+                     Self.chunks(urlSafe, width: 64).joined(separator: "\\n"),
+                     Self.chunks(encoded, width: 47).joined(separator: "\n")] + Self.wrappedBase64.map(\.1) {
+            let refused = Self.base64Sizes(in: text, urlSafe: true).run >= RemoteSerializer.base64RunLimit
+            #expect((RemoteSerializer.smugglingReason(text) != nil) == refused)
+        }
+    }
+
     @Test("the real composer call site: a familyMedia plan is refused, nothing sent")
     func composeWithFamilyMediaClassSendsNothing() async {
         let (session, token) = hallieCloudStubSession()
