@@ -205,9 +205,14 @@ NIGHTLY_CONFIGURATION="Release"
 # on every run, so the M4's 14:00 testbed and every on-demand suite
 # (scripts/m4_run.sh suite) were strict too, on a Mac other runs share.
 #   * on demand: never strict, and a pin inherited from the caller is dropped;
-#   * scheduled: the rota decides. "no" only when the rota was read and does not
-#     name this Mac; if it cannot be asked (python3, a broken or older rota) the
-#     pin stays, as before: the one gate is never lost silently.
+#   * scheduled: the rota decides. "no" only when the rota was read, PLACES this
+#     Mac (on or off) and does not list it; if it cannot be asked (python3, a
+#     broken or older rota) or cannot place this host (a renamed Ultra answers
+#     "RicksUltra-2"; review of cb9109dd4) the pin stays, as before, with a
+#     WARNING in the log: the one gate is never lost silently.
+# Every row this run publishes says which it was: "timing_strict": true|false
+# (make_status_row, make_current_test_result_row; absent when a builder is
+# sourced without this decision — never a default).
 # xcodebuild forwards TEST_RUNNER_<NAME> to the test process as <NAME>; swift
 # test reads the plain name. Sets NIGHTLY_TIMING_STRICT (yes|no) and
 # NIGHTLY_TIMING_WHY (logged once the run starts). Arg: the on-demand flag.
@@ -1191,8 +1196,14 @@ for n in folders:
 # coverage field. Keeping this path callable before any optional post-test work
 # is what lets a watchdog timeout durably record partial counts immediately.
 make_current_test_result_row() {
-    local ts cov_field="" crashed_field="" hosts_field=""
+    local ts cov_field="" crashed_field="" hosts_field="" strict_field=""
     ts=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
+    # Additive (2026-12-07, GH #536): whether THIS run pinned strict timing budgets
+    # (nightly_pin_timing). Absent unless the decision was made: never a default.
+    case "${NIGHTLY_TIMING_STRICT:-}" in
+        yes) strict_field=',"timing_strict":true' ;;
+        no)  strict_field=',"timing_strict":false' ;;
+    esac
     if [ "$COV_LOGIC" != "null" ]; then
         cov_field=",\"coverage_logic_pct\":$COV_LOGIC"
         # Additive (2026-11-21): which ruler the number is on ("lines" = distinct
@@ -1222,7 +1233,7 @@ make_current_test_result_row() {
         "$PASSED" "$FAILED" "$SKIPPED" "$TOTAL" "${KNOWN_ISSUE_TESTS:-0}" \
         "$ELAPSED" "$STATUS" "$REASON" "$NIGHTLY_SCRIPT_VERSION" \
         "${NIGHTLY_CONFIGURATION:-unknown}" \
-        "$FAILED_NAMES_JSON" "${cov_field}${crashed_field}${hosts_field}"
+        "$FAILED_NAMES_JSON" "${cov_field}${crashed_field}${hosts_field}${strict_field}"
 }
 
 publish_current_test_result() {
@@ -1793,11 +1804,16 @@ make_status_row() {
     local commit="${4:-unknown}"
     local commit_date="${5:-unknown}"
     local branch="${6:-main}"
-    local ts
+    local ts strict_field=""
     ts=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
-    printf '{"ts":"%s","source":"nightly-local","host":"%s","branch":"%s","commit":"%s","commit_date":"%s","app_version":"1.0","dirty":%s,"passed":0,"failed":0,"skipped":0,"total":0,"elapsed_s":0,"status":"%s","reason":"%s","nightly_script_v":"%s","configuration":"%s"}' \
+    # Additive (2026-12-07, GH #536): as in make_current_test_result_row.
+    case "${NIGHTLY_TIMING_STRICT:-}" in
+        yes) strict_field=',"timing_strict":true' ;;
+        no)  strict_field=',"timing_strict":false' ;;
+    esac
+    printf '{"ts":"%s","source":"nightly-local","host":"%s","branch":"%s","commit":"%s","commit_date":"%s","app_version":"1.0","dirty":%s,"passed":0,"failed":0,"skipped":0,"total":0,"elapsed_s":0,"status":"%s","reason":"%s","nightly_script_v":"%s","configuration":"%s"%s}' \
         "$ts" "$HOST" "$branch" "$commit" "$commit_date" "$dirty" "$status" "$reason" "$NIGHTLY_SCRIPT_VERSION" \
-        "${NIGHTLY_CONFIGURATION:-unknown}"
+        "${NIGHTLY_CONFIGURATION:-unknown}" "$strict_field"
 }
 
 # ── Branch + dirty-tree handling (NEW POLICY 2026-06-14) ────────────

@@ -12,6 +12,7 @@ too). This is the shell scripts' way in:
   python3 scripts/nightly_rota.py gauntlet RicksM4 ->  "yes"           (the full testbed: suite + gauntlet)
   python3 scripts/nightly_rota.py machine RicksM4  ->  "m4"            (the gauntlet's machine label on the page)
   python3 scripts/nightly_rota.py strict RicksUltra ->  "yes"          (its scheduled run pins strict timing budgets)
+  python3 scripts/nightly_rota.py strict RicksUltra-2 -> "unknown"     (not on the rota, not off: the nightly keeps the pin)
 
 Exit 0 always for `slot` / `label` / `analysis` / `gauntlet` / `machine` / `strict` (the answer is in stdout); a
 broken rota file reads as "unknown" for every host, which makes the installer
@@ -71,9 +72,13 @@ def gauntlet(host: str, rota_path: Path = ROTA) -> str:
 def strict(host: str, rota_path: Path = ROTA) -> str:
     """"yes" when this Mac's SCHEDULED run pins strict timing budgets (the rota's
     "strict_timing" list: the 02:00 host; DECISIONS 2026-10-31 and 2026-11-28,
-    GH #536); "no" when the rota was read and does not name it (or it is off).
-    "unknown" when the rota cannot say — unreadable, or no such list: the nightly
-    then keeps the pin, so a broken file never silently removes the one gate."""
+    GH #536). "no" only for a Mac the rota PLACES — it is "off", or it is "on"
+    and not in the list. "unknown" when the rota cannot say: unreadable, no such
+    list, or a host it cannot place (no label, or in neither "on" nor "off" —
+    "RicksUltra-2" after a Bonjour name collision, a lower-case `hostname -s`, a
+    typo). The nightly keeps the pin on "unknown", with a WARNING, so neither a
+    broken file nor a renamed Mac silently removes the one gate; `slot` answers
+    "unknown" for the same hosts and the guard then runs them."""
     try:
         rota = json.loads(rota_path.read_text())
     except (OSError, ValueError):
@@ -82,8 +87,16 @@ def strict(host: str, rota_path: Path = ROTA) -> str:
     if not isinstance(listed, list):
         return "unknown"
     lab = label(host)
-    off = rota.get("off") or {}
-    return "yes" if lab and lab in listed and lab not in off else "no"
+    on, off = rota.get("on"), rota.get("off")
+    on = on if isinstance(on, dict) else {}
+    off = off if isinstance(off, dict) else {}
+    if not lab:
+        return "unknown"
+    if lab in off:
+        return "no"
+    if lab in listed:
+        return "yes"
+    return "no" if lab in on else "unknown"
 
 
 # The gauntlet runner's machine labels (scripts/run_gauntlet.sh --machine

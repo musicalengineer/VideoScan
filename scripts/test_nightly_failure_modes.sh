@@ -770,7 +770,11 @@ else
     strict_case "unset|unset" "the M4's scheduled 14:00 testbed is not strict, even when its caller's shell was" RicksM4 1
     strict_case "unset|unset" "an on-demand suite on the Ultra is not strict" RicksUltra 0 "${ON_DEMAND_ARGS[@]}"
     strict_case "unset|unset" "an on-demand suite on the M4 drops a strict pin it inherited" RicksM4 1 "${ON_DEMAND_ARGS[@]}"
-    strict_case "unset|unset" "a Mac the rota does not name (a developer's) is not strict" SomeoneElse 1
+    # A host the rota cannot PLACE (neither on nor off) is "unknown", not "no": the guard runs such a Mac
+    # ("never silently drop a Mac"), so its run keeps the gate (review of cb9109dd4: a renamed Ultra lost it).
+    strict_case "1|1" "a renamed Ultra (RicksUltra-2: the rota cannot place it) keeps the pin" RicksUltra-2 0
+    strict_case "1|1" "a Mac the rota cannot place keeps a pin it inherited, and gets one" SomeoneElse 1
+    strict_case "unset|unset" "an on-demand suite on a Mac the rota cannot place is still never strict" SomeoneElse 1 "${ON_DEMAND_ARGS[@]}"
     # Could not ask (a broken rota, or one from before the key): the gate stays, as before the fix.
     echo '{broken' > "$STRICT_DIR/scripts/nightly_rota.json"
     strict_case "1|1" "a rota that cannot be read keeps the pin (never silently no gate)" RicksUltra 0
