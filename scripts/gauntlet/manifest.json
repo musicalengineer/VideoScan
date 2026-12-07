@@ -3734,6 +3734,22 @@
       ]
     },
     {
+      "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/PersonFactOverlayStoreConcurrencyTests.swift",
+      "stage": "regression",
+      "suites": [
+        "PersonFactOverlayStoreConcurrencyTests",
+        "PersonFactOverlaySetAsideRecheckTests",
+        "PersonFactOverlayMainThreadTryLockTests"
+      ],
+      "tests": [
+        "aRetirementOnTheMainThreadDuringAWriteDoesNotWait",
+        "aSecondSetAsideAfterAGoodApplyMovesNothing",
+        "anUnreadableFileIsStillSetAside",
+        "twoConcurrentUpdatesLoseNothing"
+      ]
+    },
+    {
       "blocked_reason": "package adapter needs separate component build/count extraction and confinement audit",
       "kind": "package",
       "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/PersonFactRefreshTests.swift",
@@ -27235,6 +27251,25 @@
     },
     {
       "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/PersonRefreshQuitDuringApplyTests.swift",
+      "stage": "regression",
+      "suites": [
+        "PersonRefreshQuitDuringApplyTests",
+        "PersonRefreshCodex438Tests"
+      ],
+      "tests": [
+        "aFailedApplyIsRegisteredWhileWritingAndReleasedWhenItFails",
+        "aPublishedOverlayHasItsJournalEntryEvenIfTheMainActorNeverReturns",
+        "aWriteStillRegisteredAtTheDeadlineCancelsTheQuit",
+        "finishQuitAndLaunchUseTheRefreshQuitReply",
+        "quitDuringAnApplyWaitsAndOverlayJournalAndOutcomeAgree",
+        "quitSeesAnUndoThatIsWriting",
+        "theImmediateQuitWaitsForAPersonRefreshWrite",
+        "theJournalListsTheWritesInTheOrderTheOverlayTookThem"
+      ]
+    },
+    {
+      "kind": "xcode",
       "path": "VideoScan/VideoScanTests/PersonResolverTests.swift",
       "stage": "unit",
       "suites": [
@@ -46287,9 +46322,9 @@
           "reason": "confinement: the Runner gives the test host HOME=CFFIXED_USER_HOME=<run>/home (Runner.swift prepareRoots/patch), so FileManager's Application Support is <run>/home/Library/Application Support, the live catalog.sqlite + catalog.cutover are absent, the suite's .enabled(if: LiveCatalogCopy.present) skips its test, and classify() fails the stage on any skip; runs in the nightly all-tests pass and scripts/run_catalog_tests.sh on Rick's Mac"
         }
       ],
-      "expected_floor": 1300,
+      "expected_floor": 1308,
       "name": "regression",
-      "package_expected_floor": 454,
+      "package_expected_floor": 458,
       "package_selectors": [
         "VideoScanCoreTests.GRDBCatalogRepositoryTests",
         "VideoScanCoreTests.GRDBCatalogRepositoryLedgerTests",
@@ -46361,7 +46396,10 @@
         "VideoScanCoreTests.CatalogAudioStatusMigrationTests",
         "VideoScanCoreTests.CatalogIssueRunsTests",
         "VideoScanCoreTests.CatalogIssueRunsMigrationTests",
-        "VideoScanCoreTests.ProcessRunnerLineStreamTests"
+        "VideoScanCoreTests.ProcessRunnerLineStreamTests",
+        "VideoScanCoreTests.PersonFactOverlayStoreConcurrencyTests",
+        "VideoScanCoreTests.PersonFactOverlaySetAsideRecheckTests",
+        "VideoScanCoreTests.PersonFactOverlayMainThreadTryLockTests"
       ],
       "requires_tools": [
         "/opt/homebrew/bin/ffmpeg",
@@ -46596,7 +46634,9 @@
         "VideoScanTests/ScanCancelledProbeTruthTests",
         "VideoScanTests/CatalogLaunchWaitPriorityTests",
         "VideoScanTests/PreviewStreamStartTests",
-        "VideoScanTests/PreviewStreamStartSourceSensors"
+        "VideoScanTests/PreviewStreamStartSourceSensors",
+        "VideoScanTests/PersonRefreshQuitDuringApplyTests",
+        "VideoScanTests/PersonRefreshCodex438Tests"
       ]
     },
     {

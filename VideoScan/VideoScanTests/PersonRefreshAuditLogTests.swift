@@ -563,11 +563,11 @@ struct PersonRefreshAuditSensorTests {
         let console = AF.Lines()
         let center = PersonRefreshCenter(
             root: layout.refreshRoot, overlayStore: layout.overlayStore,
-            makeCoordinator: { target, facts, sink in
+            makeCoordinator: { target, facts, sink, writes in
                 PersonRefreshCoordinator(
                     target: target, root: layout.refreshRoot, overlayStore: layout.overlayStore, installedFacts: facts,
                     locator: FamilySearchToolLocator(overridePath: layout.tool.path, candidatePaths: []),
-                    launcher: AF.SilentLauncher(), sink: sink)
+                    launcher: AF.SilentLauncher(), sink: sink, writesInFlight: writes)
             })
         center.console = { console.append($0) }
         let appLogLines = InMemoryLogSink()
@@ -584,38 +584,8 @@ struct PersonRefreshAuditSensorTests {
 
 // MARK: - SAFETY: a Cancel while Apply is writing (GH #558)
 
-/// Holds an Apply's overlay write at its first OFF-main question to the
-/// write mode (the write primitive asks it on the worker thread, before the
-/// write), so a test can act on the main actor while the write is in flight.
-/// Every answer after `release()` is `after` — `.full` lets the write land,
-/// a read-only mode revokes it at the write.
-private final class WriteHold: @unchecked Sendable {
-    private let entered = DispatchSemaphore(value: 0), released = DispatchSemaphore(value: 0)
-    private let lock = NSLock()
-    private var armed = true
-    private var answer: FamilyTreeAccessMode = .full
-
-    var mode: @Sendable () -> FamilyTreeAccessMode {
-        { [self] in
-            if !Thread.isMainThread, lock.withLock({ let was = armed; armed = false; return was }) {
-                entered.signal(); released.wait()
-            }
-            return lock.withLock { answer }
-        }
-    }
-
-    /// Returns once the write is held on its worker thread.
-    func waitUntilHeld() async {
-        await withCheckedContinuation { (k: CheckedContinuation<Void, Never>) in
-            DispatchQueue.global().async { self.entered.wait(); k.resume() }
-        }
-    }
-
-    func release(answering after: FamilyTreeAccessMode = .full) {
-        lock.withLock { answer = after }
-        released.signal()
-    }
-}
+/// The write hold lives in the shared fixtures (GH #560 reuses it).
+private typealias WriteHold = AF.WriteHold
 
 private let cancelNote = "note: Cancel came while Apply was writing; the write was not interrupted and its outcome follows"
 private let mae = "Refresh from FamilySearch: Mae Lamb (MMMM-222) — "
@@ -770,11 +740,12 @@ struct PersonRefreshCancelDuringApplyTests {
         let layout = rig.layout, sink = rig.captured.sink, clock = rig.clock
         return PersonRefreshCenter(
             root: layout.refreshRoot, overlayStore: layout.overlayStore,
-            makeCoordinator: { target, facts, _ in
+            makeCoordinator: { target, facts, _, writes in
                 PersonRefreshCoordinator(
                     target: target, root: layout.refreshRoot, overlayStore: layout.overlayStore, installedFacts: facts,
                     locator: FamilySearchToolLocator(overridePath: layout.tool.path, candidatePaths: []),
-                    launcher: AF.SilentLauncher(), pollInterval: .milliseconds(20), sink: sink, now: { clock.now() })
+                    launcher: AF.SilentLauncher(), pollInterval: .milliseconds(20), sink: sink, writesInFlight: writes,
+                    now: { clock.now() })
             })
     }
 

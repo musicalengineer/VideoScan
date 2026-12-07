@@ -25,6 +25,22 @@
 // carrying the person's name and FamilySearch ID. Each Apply and Undo also
 // appends a before/after entry to person-refresh-journal.jsonl, and the
 // applied/undone log lines are derived from that entry.
+//
+// QUIT (GH #560): an Apply / Undo registers in `PersonRefreshWritesInFlight`
+// before it leaves the main actor and ends after its OUTCOME line; quit
+// waits (bounded) for it, and CANCELS itself if one is still registered at
+// the bound (Codex #438-2) — VideoScan never exits mid-write.
+// THE WRITE: overlay.json is published and the journal line appended in ONE
+// critical section of the overlay store's lock (Codex #438-3), on a worker,
+// never in a main-actor continuation. So journal lines are in publish order,
+// and an exit that does not land between the two syscalls cannot leave a
+// published overlay without its line. What is NOT guaranteed: if the append
+// itself fails (disk error) or is refused (the tree went read-only between
+// the publish and the append), the publish stands, a `note:` line says the
+// journal was not written, and the log's applied/undone lines are the record.
+// Journal-intent BEFORE the publish was rejected: a refused or failed write
+// would leave the journal (which the card's summary is replayed from)
+// claiming a change that never happened.
 
 import AppKit
 import Combine
@@ -98,6 +114,10 @@ final class PersonRefreshCoordinator: ObservableObject, Identifiable {
     /// The Family Tree's read-only state (2026-11-01): launch and apply are
     /// refused in it. Read at each use; tests inject.
     var writeMode: @Sendable () -> FamilyTreeAccessMode = { FamilyTreeAccessMode.current() }
+    /// Where this coordinator's Apply registers while it writes (GH #560).
+    /// The center's factory passes its own, so quit sees it; a coordinator
+    /// made alone (tests) gets a private one.
+    let writesInFlight: PersonRefreshWritesInFlight
     private let installedFacts: @MainActor () -> PersonFacts?
     private let locator: FamilySearchToolLocator
     private let launcher: FamilySearchPullLauncher
@@ -132,8 +152,10 @@ final class PersonRefreshCoordinator: ObservableObject, Identifiable {
          pollInterval: Duration = .seconds(1),
          timeout: Duration = PersonRefreshCoordinator.defaultTimeout,
          sink: PersonRefreshNoteSink = .production(console: nil),
+         writesInFlight: PersonRefreshWritesInFlight? = nil,
          now: @escaping () -> Date = Date.init) {
         self.target = target
+        self.writesInFlight = writesInFlight ?? PersonRefreshWritesInFlight()
         self.root = root
         self.overlayStore = overlayStore ?? PersonFactOverlayStore(directory: root, log: { appLog.write($0) })
         self.journalDirectory = journalDirectory ?? root
@@ -471,47 +493,104 @@ final class PersonRefreshCoordinator: ObservableObject, Identifiable {
         case refused(String)
     }
 
-    /// Load → mutate → fsync'd save, entirely OFF the main actor, and the
-    /// unreadable-file refusal (reflection review F1/F5, 2026-09-21).
-    ///
+    /// Load → mutate → fsync'd save, and the unreadable-file refusal
+    /// (reflection review F1/F5, 2026-09-21), on the calling (worker)
+    /// thread. Blocking I/O with a full fsync: never on the main actor.
+    nonisolated static func writeOverlayNow<T: Sendable>(
+        _ store: PersonFactOverlayStore, now: Date,
+        mode: @escaping @Sendable () -> FamilyTreeAccessMode,
+        _ mutate: @escaping @Sendable (inout PersonFactOverlay) -> T?,
+        afterPublish: (T) -> Void = { _ in }) -> OverlayWrite<T> {
+        // Inside the primitive: the update and the set-aside ask the live
+        // mode at their own write (codex #190 F2, #193).
+        let refusal = { FamilyTreeWriteGate.refusalText(.personRefresh, mode: mode()) ?? "" }
+        do {
+            guard let result = try FamilyTreeAccessMode.withWrite(
+                .personRefresh, path: "PersonRefresh.overlay (write)", mode: mode, { try store.update(mutate, afterPublish: afterPublish) })
+            else { return .nothingToDo }
+            return .written(result)
+        } catch is WritePermit.Refused {
+            return .refused(refusal())
+        } catch let unreadable as PersonFactOverlayStore.UnreadableOverlay {
+            // Never saved over, never deleted: moved aside so the bytes
+            // survive and the NEXT apply can start a fresh record.
+            do {
+                let kept = try FamilyTreeAccessMode.withWrite(
+                    .personRefresh, path: "PersonRefresh.overlay (set aside)", mode: mode,
+                    { try store.setAsideUnreadable(at: now) })
+                return .unreadable(reason: unreadable.reason, keptAs: kept.lastPathComponent, setAsideError: nil)
+            } catch let gone as PersonFactOverlayStore.NothingToSetAside {
+                // Another write already set the bad file aside and may have
+                // published a good one since (Codex #438-1): nothing moved,
+                // nothing written by this one; trying again will work.
+                return .failed("\(gone.localizedDescription) — try again")
+            } catch is WritePermit.Refused {
+                return .refused(refusal())
+            } catch {
+                return .unreadable(reason: unreadable.reason, keptAs: nil,
+                                   setAsideError: error.localizedDescription)
+            }
+        } catch {
+            return .failed(error.localizedDescription)
+        }
+    }
+
+    /// What appending the journal entry came to, beside the overlay write.
+    enum JournalWrite: Sendable, Equatable {
+        case written
+        /// The Family Tree went read-only between the publish and the append.
+        case refused
+        case failed(String)
+    }
+
     /// Idiom: `Task.detached { … }.value` ≈ post a job to a worker thread
     /// and co_await its result — the main actor is free (UI keeps drawing)
     /// for the length of the full fsync. Only Sendable values cross: the
-    /// store (a struct of a URL and a @Sendable closure), the mutation
-    /// closure (@Sendable — it captures only value types) and the result.
-    nonisolated static func writeOverlay<T: Sendable>(
-        _ store: PersonFactOverlayStore, now: Date,
-        mode: @escaping @Sendable () -> FamilyTreeAccessMode = { FamilyTreeAccessMode.current() },
-        _ mutate: @escaping @Sendable (inout PersonFactOverlay) -> T?) async -> OverlayWrite<T> {
-        await Task.detached(priority: .userInitiated) { () -> OverlayWrite<T> in
-            // Inside the primitive: the update and the set-aside ask the live
-            // mode at their own write (codex #190 F2, #193).
-            let refusal = { FamilyTreeWriteGate.refusalText(.personRefresh, mode: mode()) ?? "" }
-            do {
-                guard let result = try FamilyTreeAccessMode.withWrite(
-                    .personRefresh, path: "PersonRefresh.overlay (write)", mode: mode, { try store.update(mutate) })
-                else { return .nothingToDo }
-                return .written(result)
-            } catch is WritePermit.Refused {
-                return .refused(refusal())
-            } catch let unreadable as PersonFactOverlayStore.UnreadableOverlay {
-                // Never saved over, never deleted: moved aside so the bytes
-                // survive and the NEXT apply can start a fresh record.
+    /// store (a struct of a URL and a @Sendable closure), the closures
+    /// (@Sendable — they capture only value types) and the result.
+    ///
+    /// The overlay write, then — only when the overlay was published, inside
+    /// the same hold of the store's lock — the journal entry `journal` builds
+    /// from its result (GH #560, Codex #438-3). Journal lines are therefore in
+    /// publish order, and no main-actor hop separates publish and append.
+    /// Not covered: a process death between the two syscalls, and an append
+    /// that fails or is refused (`JournalWrite` says which; the publish stands
+    /// and the caller logs a `note:`). `journal` runs under the lock: it must
+    /// be pure and quick.
+    nonisolated static func writeOverlayThenJournal<T: Sendable>(
+        _ store: PersonFactOverlayStore, now: Date, journalDirectory: URL,
+        mode: @escaping @Sendable () -> FamilyTreeAccessMode,
+        _ mutate: @escaping @Sendable (inout PersonFactOverlay) -> T?,
+        journal: @escaping @Sendable (T) -> PersonRefreshAudit.Entry) async -> (overlay: OverlayWrite<T>, journal: JournalWrite?) {
+        await Task.detached(priority: .userInitiated) { () -> (overlay: OverlayWrite<T>, journal: JournalWrite?) in
+            // Set inside the store's critical section, read after it on this
+            // same thread (C++: a local the callback writes by reference).
+            var appended: JournalWrite?
+            let overlay = writeOverlayNow(store, now: now, mode: mode, mutate, afterPublish: { result in
+                let entry = journal(result)
                 do {
-                    let kept = try FamilyTreeAccessMode.withWrite(
-                        .personRefresh, path: "PersonRefresh.overlay (set aside)", mode: mode,
-                        { try store.setAsideUnreadable(at: now) })
-                    return .unreadable(reason: unreadable.reason, keptAs: kept.lastPathComponent, setAsideError: nil)
+                    try FamilyTreeAccessMode.withWrite(.personRefresh, path: "PersonRefresh.journal", mode: mode) {
+                        try PersonRefreshAudit.append(entry, directory: journalDirectory)
+                    }
+                    appended = .written
                 } catch is WritePermit.Refused {
-                    return .refused(refusal())
+                    appended = .refused
                 } catch {
-                    return .unreadable(reason: unreadable.reason, keptAs: nil,
-                                       setAsideError: error.localizedDescription)
+                    appended = .failed(error.localizedDescription)
                 }
-            } catch {
-                return .failed(error.localizedDescription)
-            }
+            })
+            return (overlay, appended)
         }.value
+    }
+
+    /// The `note:` line for a journal entry that was not written (the lines
+    /// above it are then the record). Nil when it was written.
+    nonisolated static func journalNote(_ write: JournalWrite?) -> String? {
+        switch write {
+        case .written, nil: return nil
+        case .refused: return PersonRefreshAuditLines.journalNotWritten("read-only until the Master Archive is connected")
+        case .failed(let message): return PersonRefreshAuditLines.journalNotWritten(message)
+        }
     }
 
     /// The honest strip sentence for an unreadable refresh record.
@@ -560,12 +639,24 @@ final class PersonRefreshCoordinator: ObservableObject, Identifiable {
         isApplying = true
         applyingGeneration = token
         cancelDuringApplyNoted = false
-        defer { isApplying = false }
+        // Quit sees this write from here until its OUTCOME line (GH #560).
+        let registration = writesInFlight.begin(subject + "Apply")
+        let registry = writesInFlight
+        defer { isApplying = false; registry.end(registration) }
         let source = stagingFolder.map { $0.lastPathComponent + "/" + PersonRefreshPaths.outputFileName }
-        let outcome = await Self.writeOverlay(overlayStore, now: at, mode: writeMode) { overlay -> Bool? in
-            overlay.record(chosen, familySearchID: fsid, displayName: name, at: at)
-            return true
-        }
+        // The journal entry is the record; the lines are its reading. It is
+        // built here and appended on the worker right after the publish.
+        let entry = PersonRefreshAudit.Entry(
+            at: at, action: .applied, familySearchID: fsid, person: name,
+            changes: PersonRefreshAudit.applyChanges(chosen),
+            source: source,
+            relationshipNotes: diff.relationshipNotes.count)
+        let (outcome, journalWrite) = await Self.writeOverlayThenJournal(
+            overlayStore, now: at, journalDirectory: journalDirectory, mode: writeMode,
+            { overlay -> Bool? in
+                overlay.record(chosen, familySearchID: fsid, displayName: name, at: at)
+                return true
+            }, journal: { _ in entry })
         let current = token == generation
         /// A failed Apply: this run's phase and outcome, or — superseded —
         /// only its line.
@@ -585,26 +676,13 @@ final class PersonRefreshCoordinator: ObservableObject, Identifiable {
         case .refused(let message):
             return settleFailure(message, line: PersonRefreshAuditLines.failed(message))
         }
-        let entry = PersonRefreshAudit.Entry(
-            at: now(), action: .applied, familySearchID: fsid, person: name,
-            changes: PersonRefreshAudit.applyChanges(chosen),
-            source: source,
-            relationshipNotes: diff.relationshipNotes.count)
-        // The journal entry is the record; the lines are its reading.
-        // Lines first: if the journal cannot be written, the log still has
-        // every before/after value. The overlay WAS written, so a superseded
-        // Apply keeps its record too — only the phase is not its to set.
+        // The lines are the journal entry read out, whether or not the entry
+        // could be appended (if not, one note says so and the lines are the
+        // record). The overlay WAS written, so a superseded Apply keeps its
+        // record too — only the phase is not its to set.
         if current { outcomeNoted = true }
         for line in PersonRefreshAudit.lines(entry, overlayPath: overlayStore.fileURL.path) { sink.note(line) }
-        do {
-            try FamilyTreeAccessMode.withWrite(.personRefresh, path: "PersonRefresh.journal", mode: writeMode) {
-                try PersonRefreshAudit.append(entry, directory: journalDirectory)
-            }
-        } catch is WritePermit.Refused {
-            note(PersonRefreshAuditLines.journalNotWritten("read-only until the Master Archive is connected"))
-        } catch {
-            note(PersonRefreshAuditLines.journalNotWritten(error.localizedDescription))
-        }
+        if let missing = Self.journalNote(journalWrite) { note(missing) }
         if current { phase = .applied(fields: chosen.count) }
         return true
     }
@@ -628,9 +706,13 @@ final class PersonRefreshCoordinator: ObservableObject, Identifiable {
                 : FamilyTreeWriteGate.refusalText(.personRefresh, mode: mode) ?? ""
         }
         typealias Popped = (undone: PersonFactOverlay.Entry, restored: PersonFactOverlay.Entry?)
-        let outcome = await writeOverlay(overlayStore, now: now, mode: writeMode) { overlay -> Popped? in
-            overlay.undoLast(familySearchID: familySearchID).map { (undone: $0.before, restored: $0.after) }
-        }
+        // The journal entry is appended on the worker right after the pop is
+        // published (GH #560), built from what was popped.
+        let (outcome, journalWrite) = await writeOverlayThenJournal(
+            overlayStore, now: now, journalDirectory: journalDirectory, mode: writeMode,
+            { overlay -> Popped? in
+                overlay.undoLast(familySearchID: familySearchID).map { (undone: $0.before, restored: $0.after) }
+            }, journal: { undoEntry(undone: $0.undone, restored: $0.restored, person: personName, at: now) })
         let undone: PersonFactOverlay.Entry, restored: PersonFactOverlay.Entry?
         switch outcome {
         case .written(let popped):
@@ -651,25 +733,51 @@ final class PersonRefreshCoordinator: ObservableObject, Identifiable {
         let sentence = restored == nil
             ? "Undid the FamilySearch refresh for \(personName); the tree shows the pulled facts again."
             : "Undid the latest FamilySearch refresh for \(personName); the earlier one still applies."
-        let entry = PersonRefreshAudit.Entry(
-            at: now, action: .undone, familySearchID: undone.familySearchID, person: personName,
-            changes: PersonRefreshAudit.undoChanges(undone: undone, restored: restored), source: nil)
+        let entry = undoEntry(undone: undone, restored: restored, person: personName, at: now)
         for line in PersonRefreshAudit.lines(
             entry, overlayPath: overlayStore.fileURL.path,
             tail: restored == nil ? "the tree shows the pulled facts again" : "the earlier refresh still applies") {
             sink.note(line)
         }
-        do {
-            try FamilyTreeAccessMode.withWrite(.personRefresh, path: "PersonRefresh.journal", mode: writeMode) {
-                try PersonRefreshAudit.append(entry, directory: journalDirectory)
-            }
-        } catch is WritePermit.Refused {
-            sink.note(subject + PersonRefreshAuditLines.journalNotWritten("read-only until the Master Archive is connected"))
-        } catch {
-            sink.note(subject + PersonRefreshAuditLines.journalNotWritten(error.localizedDescription))
-        }
+        if let missing = journalNote(journalWrite) { sink.note(subject + missing) }
         return sentence
     }
+
+    /// The journal entry for one Undo: built on the worker (appended there)
+    /// and again on the main actor (read out as the log line) — one shape.
+    nonisolated static func undoEntry(undone: PersonFactOverlay.Entry, restored: PersonFactOverlay.Entry?,
+                                      person: String, at: Date) -> PersonRefreshAudit.Entry {
+        PersonRefreshAudit.Entry(
+            at: at, action: .undone, familySearchID: undone.familySearchID, person: person,
+            changes: PersonRefreshAudit.undoChanges(undone: undone, restored: restored), source: nil)
+    }
+}
+
+// MARK: - Writes in flight (GH #560)
+
+/// The person-refresh overlay writes (Apply, Undo) that have begun and not
+/// yet written their journal entry and OUTCOME line. Quit waits for this to
+/// be empty (`AppDelegate.personRefreshQuitReply`), the same
+/// bounded wait it gives Move to Trash and the Issues pass. Main-actor
+/// state; a write registers before it leaves the main actor and ends after
+/// its last line. Worst case held: one short string per write in flight.
+@MainActor
+final class PersonRefreshWritesInFlight {
+    private var running: [Int: String] = [:]
+    private var nextToken = 0
+
+    /// Registers one write; `what` names it in the quit log line.
+    func begin(_ what: String) -> Int {
+        nextToken &+= 1
+        running[nextToken] = what
+        return nextToken
+    }
+
+    func end(_ token: Int) { running[token] = nil }
+
+    var isEmpty: Bool { running.isEmpty }
+    /// What is still writing, sorted, for the log.
+    var names: [String] { running.values.sorted() }
 }
 
 // MARK: - Center
@@ -701,11 +809,33 @@ final class PersonRefreshCenter: ObservableObject {
     /// tests, so nothing reaches the real console from a test host.
     var console: ((String) -> Void)?
 
+    /// Every Apply / Undo started through this center, until its journal
+    /// entry and OUTCOME line are written (GH #560): what quit waits for.
+    let writesInFlight = PersonRefreshWritesInFlight()
+    var hasWriteInFlight: Bool { !writesInFlight.isEmpty }
+
+    /// Quit's wait (GH #560): true once no Apply / Undo is writing, false
+    /// when `deadline` passed first. Polls like the other quit settles
+    /// (`waitForPruneApplyToSettle`); each poll yields the main actor, which
+    /// is where a write's journal entry and OUTCOME line land.
+    func waitForWritesToSettle(deadline: TimeInterval) async -> Bool {
+        let started = Date()
+        while hasWriteInFlight, Date().timeIntervalSince(started) < deadline {
+            // A cancelled waiter stops waiting (no hot spin on a sleep that
+            // throws at once) and reports what it saw.
+            do { try await Task.sleep(nanoseconds: 50_000_000) } catch { break }
+        }
+        return !hasWriteInFlight
+    }
+
     let root: URL
     let overlayStore: PersonFactOverlayStore
+    /// The registry argument is the center's `writesInFlight`: a factory
+    /// passes it to the coordinator's init, or quit cannot see its Apply.
     typealias CoordinatorFactory = @MainActor (PersonRefreshCoordinator.Target,
                                                @escaping @MainActor () -> PersonFacts?,
-                                               PersonRefreshNoteSink) -> PersonRefreshCoordinator
+                                               PersonRefreshNoteSink,
+                                               PersonRefreshWritesInFlight) -> PersonRefreshCoordinator
     private let makeCoordinator: CoordinatorFactory
     private var phaseSubscription: AnyCancellable?
 
@@ -715,8 +845,9 @@ final class PersonRefreshCenter: ObservableObject {
         self.root = root
         let store = overlayStore ?? PersonFactOverlayStore(directory: root, log: { appLog.write($0) })
         self.overlayStore = store
-        self.makeCoordinator = makeCoordinator ?? { target, facts, sink in
-            PersonRefreshCoordinator(target: target, root: root, overlayStore: store, installedFacts: facts, sink: sink)
+        self.makeCoordinator = makeCoordinator ?? { target, facts, sink, writes in
+            PersonRefreshCoordinator(target: target, root: root, overlayStore: store, installedFacts: facts, sink: sink,
+                                     writesInFlight: writes)
         }
         reloadRefreshedIDs()
     }
@@ -735,7 +866,7 @@ final class PersonRefreshCenter: ObservableObject {
                writeMode: (@Sendable () -> FamilyTreeAccessMode)? = nil) -> PersonRefreshCoordinator {
         coordinator?.cancel()
         notice = nil
-        let fresh = makeCoordinator(target, installedFacts, sink)
+        let fresh = makeCoordinator(target, installedFacts, sink, writesInFlight)
         // The presenting model's authority, when it gave one (#198 F2).
         if let writeMode { fresh.writeMode = writeMode }
         coordinator = fresh
@@ -761,10 +892,14 @@ final class PersonRefreshCenter: ObservableObject {
     /// After an Apply: the overlay changed.
     func noteApplied() { reloadRefreshedIDs() }
 
-    func undoLast(familySearchID: String, personName: String) async -> String {
+    func undoLast(familySearchID: String, personName: String,
+                  writeMode: @escaping @Sendable () -> FamilyTreeAccessMode = { FamilyTreeAccessMode.current() }) async -> String {
+        // Quit sees this write from here until its line is out (GH #560).
+        let registration = writesInFlight.begin(PersonRefreshAuditLines.subject(person: personName, familySearchID: familySearchID) + "Undo")
+        defer { writesInFlight.end(registration) }
         let message = await PersonRefreshCoordinator.undoLast(
             familySearchID: familySearchID, personName: personName,
-            overlayStore: overlayStore, journalDirectory: root, sink: sink)
+            overlayStore: overlayStore, journalDirectory: root, sink: sink, mode: writeMode)
         reloadRefreshedIDs()
         notice = message
         return message
