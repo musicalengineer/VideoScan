@@ -9,7 +9,8 @@ each is on disk. It never downloads anything.
 
     python3 scripts/check_models.py            # one line per model, exit 1 if any is missing
     python3 scripts/check_models.py --json     # the same, as one JSON object (the nightly)
-    ssh ricksm4.local <venv>/bin/python3 - < scripts/check_models.py   # another Mac, nothing copied
+    ssh -o HostKeyAlias=ricksm4.local "$(scripts/m4_host.sh --name)" <venv>/bin/python3 - < scripts/check_models.py
+                                               # the M4 over its fastest link, nothing copied
 
 Stdlib only, and self-contained (no repo imports), so it runs from any
 Python on any Mac, including piped over ssh. `whisper_transcribe.py` and

@@ -186,6 +186,8 @@ KEEP_RUNS = 20
 N_SLOTS = 3        # side worktree + DerivedData pairs kept per Mac (the newest three commits; ~5-15 GB of DD each)
 
 # --host words → (ssh name, `hostname -s` lower-cased). Not IPs: the TB bridge moves (Rick, 11-19).
+# The M4's ssh name is a default: a real run asks scripts/m4_host.sh for the fastest link that answers
+# (the link list lives there alone; #566) and pins known_hosts' name with HostKeyAlias (resolve_m4).
 HOSTS: Dict[str, Tuple[str, str]] = {
     "m4": ("ricksm4.local", "ricksm4"),
     "ultra": ("ricksultra.local", "ricksultra"),
@@ -309,6 +311,18 @@ def ssh_target(host: Optional[str], local_hostname: Optional[str] = None) -> Opt
     return HOSTS[host][0]
 
 
+M4_KEY_ALIAS = "ricksm4.local"     # known_hosts' name for the M4, whichever link; = m4_host.sh's (a test pins it)
+
+
+def resolve_m4() -> Optional[Tuple[str, str]]:
+    """(ssh name, link word tb|10g|wifi) of the M4's fastest link that answers, or None when none does.
+    The one resolver is scripts/m4_host.sh (one engine); this only calls it. Its stderr (a link that
+    did not answer) goes straight to the user's terminal. Worst case ~6 s (three 2 s connects)."""
+    p = subprocess.run(["/bin/bash", str(SELF.parent / "m4_host.sh")], stdout=subprocess.PIPE, text=True)
+    parts = p.stdout.split()
+    return (parts[0], parts[1]) if p.returncode == 0 and len(parts) == 2 else None
+
+
 def passthrough_args(argv: Sequence[str]) -> List[str]:
     """argv minus --host/--ref (the caller pins the commit and the host is where it lands)."""
     out, skip = [], False
@@ -325,7 +339,8 @@ def passthrough_args(argv: Sequence[str]) -> List[str]:
     return out
 
 
-def remote_commands(target: str, sha: str, ref_label: str, argv: Sequence[str]) -> Tuple[List[str], List[str]]:
+def remote_commands(target: str, sha: str, ref_label: str, argv: Sequence[str],
+                    key_alias: Optional[str] = None) -> Tuple[List[str], List[str]]:
     """(copy this runner to the host, run it there over a tty). The host fetches origin
     into ~/dev/VideoScan (objects and remote refs only — its branch and tree are untouched)."""
     # One file per content (review F9): a live host run re-reads its own file for --core-exec, so a second
@@ -334,10 +349,11 @@ def remote_commands(target: str, sha: str, ref_label: str, argv: Sequence[str]) 
     h = hashlib.sha256(SELF.read_bytes()).hexdigest()[:12]
     d = "~/Library/Caches/videoscan-runall"
     dest = f"{d}/run_tests-{h}.py"
-    copy = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", target,
+    alias = ["-o", f"HostKeyAlias={key_alias}"] if key_alias else []
+    copy = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", *alias, target,
             f"mkdir -p {d} && cat > {d}/.run_tests-{h}.py.$$ && mv -f {d}/.run_tests-{h}.py.$$ {dest}"]
     args = " ".join(shlex.quote(x) for x in passthrough_args(argv))
-    run = ["ssh", "-t", "-o", "ConnectTimeout=15", target,
+    run = ["ssh", "-t", "-o", "ConnectTimeout=15", *alias, target,
            f"git -C ~/dev/VideoScan fetch -q origin && /usr/bin/python3 {dest} --on-host --yes "
            f"--ref {shlex.quote(sha)} --ref-label {shlex.quote(ref_label)} {args}".rstrip()]
     return copy, run
@@ -2580,7 +2596,15 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
             print(f"run_tests: {ref_label} {sha[:9]} is not on origin — push it first (the {HOST_NAMES[a.host]} "
                   f"fetches from origin), or pass --ref of a pushed commit", file=sys.stderr)
             return 2
-        copy, run = remote_commands(target, sha, ref_label, argv)
+        key_alias = None
+        if a.host == "m4" and host_run and not a.dry_run:
+            found = resolve_m4()
+            if found is None:
+                print("run_tests: cannot reach the M4 over ssh (the m4_host lines above say why)", file=sys.stderr)
+                return 1
+            target, key_alias = found[0], M4_KEY_ALIAS
+            out.plain(f"M4 via {target} (link={found[1]})")
+        copy, run = remote_commands(target, sha, ref_label, argv, key_alias)
         if a.dry_run:
             if host_run:
                 print("+ " + " ".join(shlex.quote(x) for x in copy) + f" < {SELF}")
@@ -2601,8 +2625,10 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
             with open(SELF, "rb") as fh:
                 p = subprocess.run(copy, stdin=fh)
             if p.returncode != 0:
+                # The M4's key is known as its alias whichever link carried the call: name that one.
+                keyname = f"{key_alias} (known_hosts' name for {target})" if key_alias else target
                 print(f"run_tests: cannot reach {target} over ssh (exit {p.returncode}). If the key is refused: "
-                      f"ssh-copy-id {target}", file=sys.stderr)
+                      f"ssh-copy-id {keyname}", file=sys.stderr)
                 return 1
             # Stream the host's bytes as they come (the live [ n/N ] counter has no newline), keeping
             # the tail to read the host's own total. Memory: the last 256 KB.

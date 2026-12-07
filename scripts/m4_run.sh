@@ -68,8 +68,13 @@
 #      expected length, <root>/testbed.conf changes it; exit 5; --force
 #      overrides). The scheduled run does not wait for the lock — it runs its
 #      suite anyway — so a lane must be finished before it starts;
-#   3. M4 only: `git push ricksm4.local:dev/VideoScan <sha>:refs/m4run/<sha>`
+#   3. M4 only: `git push <m4>:dev/VideoScan <sha>:refs/m4run/<sha>`
 #      (a new ref per commit — never a forced update, never a branch);
+#      <m4> is the fastest link that answers (scripts/m4_host.sh, #566: Thunderbolt, else 10 GbE,
+#      else Wi-Fi; the list lives there alone). Every ssh and the push carry its HostKeyAlias; the
+#      caller's lines and the run's START line say link=tb|10g|wifi (local: no ssh). A poll of
+#      --wait that fails at ssh asks the resolver again (a link can drop mid-run). A --dry-run
+#      does not probe: its plan shows the Wi-Fi name and passes no --link.
 #   4. installs this script + m4_run_summary.py + testbed_lock.py under
 #      <root>/bin/<stamp>/ on the host (per run, so a live run's runner is
 #      never overwritten, and the runner does not depend on the commit under
@@ -144,6 +149,9 @@ set -uo pipefail
 SELF="${BASH_SOURCE[0]}"
 SCRIPT_DIR="$(cd "$(dirname "$SELF")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+# The M4's links, ssh options and resolver (#566). Beside this script in a checkout; absent from a
+# host's per-run bin/ copy, whose host side never runs ssh (resolve_link refuses without it).
+[ -r "$SCRIPT_DIR/m4_host.sh" ] && . "$SCRIPT_DIR/m4_host.sh"
 
 # Watchdog budgets (seconds). A stuck privacy prompt or a hung test fails the
 # plan at its budget instead of hanging the run.
@@ -172,7 +180,7 @@ die() { echo "m4_run: $1" >&2; exit "${2:-1}"; }     # die <message> [exit code]
 host_config() {
     case "$1" in
         m4|m4local)
-            H_SSH="ricksm4.local"; H_ROOT="$HOME/m4run"; H_WT="$HOME/m4run/work"
+            H_SSH="${M4_PLAN_NAME:-unresolved-m4}"; H_ROOT="$HOME/m4run"; H_WT="$HOME/m4run/work"
             H_DD="$HOME/Library/Caches/videoscan-m4run-dd"; H_LABEL="com.videoscan.m4run"
             H_MACHINE="m4"; H_NAME="M4"
             # m4local: the caller IS the M4 (the push watcher, scripts/m4_watch.py) — no ssh, no
@@ -200,6 +208,31 @@ host_config() {
     LOCK_HELPER="$SCRIPT_DIR/testbed_lock.py"
 }
 
+# The M4 is reached over the fastest link that answers (m4_resolve, scripts/m4_host.sh), asked only
+# when a real ssh is about to run.
+H_LINK=""        # tb|10g|wifi once resolved · local for a host with no ssh · empty in a --dry-run plan
+resolve_link() {
+    if [ -z "$H_SSH" ]; then H_LINK=local; return 0; fi
+    [ "$DRY" = 0 ] || return 0
+    declare -F m4_resolve >/dev/null || die "scripts/m4_host.sh is missing beside $SELF"
+    if [ -n "$VIA" ]; then       # the caller resolved already (corpus_run.sh status): no second probe
+        local c
+        for c in "${M4_CANDIDATES[@]}"; do
+            [ "${c%%:*}" = "$VIA" ] && { H_SSH="$VIA"; H_LINK="${c#*:}"; return 0; }
+        done
+        die "--via wants one of the M4's link names (scripts/m4_host.sh)" 2
+    fi
+    m4_resolve || die "cannot reach $H_NAME (no link answered; the m4_host lines above say why)"
+    H_SSH="$M4_NAME"; H_LINK="$M4_LINK"
+}
+relink() {   # a --wait poll failed at ssh (exit 255): the link may have dropped mid-run. Ask again; never die.
+    local was="$H_SSH"
+    m4_resolve || { echo "m4_run: no link to $H_NAME answers; still waiting" >&2; return 0; }
+    H_SSH="$M4_NAME"; H_LINK="$M4_LINK"
+    [ "$H_SSH" != "$was" ] && echo "m4_run: $H_NAME now via $H_SSH (link=$H_LINK)"
+    return 0
+}
+
 # ── Running a command on the host (or printing it under --dry-run) ────────
 on_host() {   # on_host <shell snippet>
     if [ "$DRY" = 1 ]; then
@@ -209,7 +242,7 @@ on_host() {   # on_host <shell snippet>
         return 0
     fi
     if [ -n "$H_SSH" ]; then
-        ssh -o BatchMode=yes -o ConnectTimeout=15 "$H_SSH" bash -s <<<"$1"
+        ssh "${M4_SSH_OPTS[@]}" "$H_SSH" bash -s <<<"$1"
     else
         bash -s <<<"$1"
     fi
@@ -221,7 +254,7 @@ copy_to_host() {   # copy_to_host <local file> <host path>
         return 0
     fi
     if [ -n "$H_SSH" ]; then
-        ssh -o BatchMode=yes -o ConnectTimeout=15 "$H_SSH" "cat > '$2' && chmod +x '$2'" <"$1"
+        ssh "${M4_SSH_OPTS[@]}" "$H_SSH" "cat > '$2' && chmod +x '$2'" <"$1"
     else
         cp "$1" "$2" && chmod +x "$2"
     fi
@@ -336,7 +369,13 @@ start_run() {
     stamp="$(date +%Y%m%d_%H%M%S)_$$"     # unique per caller: two callers in one second never share a run
     local out="$H_ROOT/out/$stamp-$LANE"
 
+    resolve_link
     echo "m4_run: $LANE on $H_NAME at $short ($REF)${ONLY:+, only $ONLY}"
+    if [ -n "$H_SSH" ] && [ "$DRY" = 1 ]; then
+        echo "+ (the link: scripts/m4_host.sh picks the fastest that answers at run time; this plan shows $H_SSH)"
+    elif [ -n "$H_SSH" ]; then
+        echo "m4_run: $H_NAME via $H_SSH (link=$H_LINK)"
+    fi
     [ "$H_MACHINE" = m5 ] && [ "$LANE" != ui ] && [ "$LANE" != suite ] && [ "$LANE" != testbed ] && \
         echo "m4_run: note — run_gauntlet.sh has no 'ultra' label; the Ultra runs as --machine m5 --queue-only"
 
@@ -381,9 +420,12 @@ start_run() {
     # mutation (Codex 2026-11-05 re-review 3: the probe is advisory only).
     if [ -n "$H_SSH" ]; then
         if [ "$DRY" = 1 ]; then
-            echo "+ git -C $REPO_ROOT push -q $H_SSH:dev/VideoScan $sha:refs/m4run/$sha"
+            echo "+ GIT_SSH_COMMAND='ssh -o HostKeyAlias=$M4_KEY_ALIAS' git -C $REPO_ROOT push -q $H_SSH:dev/VideoScan $sha:refs/m4run/$sha"
         else
-            git -C "$REPO_ROOT" push -q "$H_SSH:dev/VideoScan" "$sha:refs/m4run/$sha" \
+            # GIT_SSH_COMMAND set on this one command: it outranks core.sshCommand and replaces any
+            # GIT_SSH_COMMAND the caller's environment carries (git-config(1)), so the alias always goes.
+            GIT_SSH_COMMAND="ssh -o HostKeyAlias=$M4_KEY_ALIAS" git -C "$REPO_ROOT" \
+                push -q "$H_SSH:dev/VideoScan" "$sha:refs/m4run/$sha" \
                 || die "git push to $H_SSH failed (is the M4 awake?)"
         fi
     fi
@@ -429,6 +471,7 @@ start_run() {
     fi
 
     local args=("$bin/m4_run.sh" __host "$LANE" "$sha" "$stamp" --host "$HOST")
+    [ -n "$H_LINK" ] && args+=(--link "$H_LINK")     # none in a --dry-run plan: no link was probed
     [ -n "$ONLY" ] && args+=(--only "$ONLY")
     [ -n "$PLAN_TIMEOUT" ] && args+=(--plan-timeout "$PLAN_TIMEOUT")
     [ -n "$CORPUS_LANE" ] && args+=(--corpus-lane "$CORPUS_LANE")
@@ -468,6 +511,8 @@ wait_for() {   # wait_for <out dir>: poll until run.log has OUTCOME
     while [ "$waited" -lt "$budget" ]; do
         sleep "$WAIT_POLL"; waited=$((waited + WAIT_POLL))
         line="$(on_host "grep '^OUTCOME' '$out/run.log' 2>/dev/null || true")"
+        # 255 is ssh's own failure (the remote side always exits 0 here): the link may have dropped.
+        if [ $? = 255 ] && [ -n "$H_SSH" ]; then relink; continue; fi
         if [ -n "$line" ]; then
             on_host "$(status_snippet)"
             # AMBER is not a failure for a --wait caller (exit 0); the line says AMBER.
@@ -953,7 +998,7 @@ host_main() {   # __host <lane> <sha> <stamp>
     else
         git -C "$H_REPO" worktree add -q --detach "$H_WT" "$sha" || { echo "OUTCOME REFUSED cannot add worktree $H_WT at $sha (from $H_REPO)"; exit 4; }
     fi
-    echo "START $(date '+%F %T') host=$H_NAME lane=$lane${CORPUS_LANE:+ corpus-lane=$CORPUS_LANE} sha=$sha${ONLY:+ only=$ONLY}"
+    echo "START $(date '+%F %T') host=$H_NAME lane=$lane${CORPUS_LANE:+ corpus-lane=$CORPUS_LANE} sha=$sha${ONLY:+ only=$ONLY}${LINK:+ link=$LINK}"
     if [ "$(git -C "$H_WT" rev-parse HEAD 2>/dev/null)" != "$sha" ]; then
         echo "OUTCOME RED testbed $H_WT is not at $sha"
         exit 1
@@ -1011,7 +1056,7 @@ host_main() {   # __host <lane> <sha> <stamp>
 # ── Arguments ─────────────────────────────────────────────────────────────
 LANE="${1:-}"; [ $# -gt 0 ] && shift
 HOST=m4; REF=main; DRY=0; FORCE=0; WAIT=0; ONLY=""; PLAN_TIMEOUT=""; JSON=0
-CORPUS_LANE=""; CORPUS_DEADLINE=""; CORPUS_LIMIT=""; COUT=""; START_BY=""; UNLESS_RAN=0; SMOKE=0
+CORPUS_LANE=""; CORPUS_DEADLINE=""; CORPUS_LIMIT=""; COUT=""; START_BY=""; UNLESS_RAN=0; SMOKE=0; LINK=""; VIA=""
 POS=()
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -1029,6 +1074,8 @@ while [ $# -gt 0 ]; do
         --start-by) START_BY="${2:-}"; shift 2 || usage ;;
         --unless-ran) UNLESS_RAN=1; shift ;;
         --smoke) SMOKE=1; shift ;;
+        --link) LINK="${2:-}"; shift 2 || usage ;;   # set by the caller for the host side's START line
+        --via) VIA="${2:-}"; shift 2 || usage ;;     # a link name the caller already resolved (corpus_run.sh)
         -h|--help) usage ;;
         --*) die "unknown option $1" 2 ;;
         *) POS+=("$1"); shift ;;
@@ -1039,6 +1086,7 @@ done
 [ -n "$CORPUS_DEADLINE" ] && ! [[ "$CORPUS_DEADLINE" =~ ^[0-9]+$ ]] && die "--deadline wants seconds" 2
 [ -n "$CORPUS_LIMIT" ] && ! [[ "$CORPUS_LIMIT" =~ ^[0-9]+$ ]] && die "--limit wants a number of files" 2
 [ -n "$START_BY" ] && ! [[ "$START_BY" =~ ^[0-9]+$ ]] && die "--start-by wants epoch seconds" 2
+[ -n "$LINK" ] && ! [[ "$LINK" =~ ^(tb|10g|wifi|local)$ ]] && die "--link wants tb|10g|wifi|local" 2
 # The corpus lane: the M4 only (never the Ultra, Rick's machine), and its options belong to it alone.
 corpus_args_ok() {
     [ "$H_MACHINE" = m4 ] || die "the corpus harness runs only on the M4 (--host $HOST refused)" 2
@@ -1076,6 +1124,12 @@ case "$LANE" in
         testbed_args_ok
         start_run ;;
     status)
+        resolve_link
+        if [ -n "$H_SSH" ] && [ "$DRY" = 0 ]; then
+            # stdout stays one JSON object under --json; the link goes to stderr there.
+            if [ "$JSON" = 1 ]; then echo "m4_run: $H_NAME via $H_SSH (link=$H_LINK)" >&2
+            else echo "m4_run: $H_NAME via $H_SSH (link=$H_LINK)"; fi
+        fi
         if [ "$JSON" = 1 ]; then
             on_host "$(host_tool_snippet status-json "$H_ROOT" "$H_NAME")" || die "cannot reach $H_NAME (${H_SSH:-local})"
             exit 0

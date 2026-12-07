@@ -36,7 +36,8 @@ set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-M4_SSH="ricksm4.local"
+. "$SCRIPT_DIR/m4_host.sh"   # the M4's links, ssh options and resolver (#566)
+M4_SSH="$M4_PLAN_NAME"      # replaced below by the fastest link that answers
 LABEL="com.videoscan.m4watch"
 PINNED=(m4_watch.py m4_run.sh m4_run_summary.py testbed_lock.py testbed_host.py nightly_local_tests.sh lib/process_group_watchdog.sh)
 
@@ -52,6 +53,13 @@ case "$VERB" in install|uninstall|status) ;; *) usage ;; esac
 LOCAL=0
 [ "$(hostname -s 2>/dev/null | tr '[:upper:]' '[:lower:]')" = ricksm4 ] && LOCAL=1
 
+# From another Mac: the fastest link that answers, said once. A --dry-run does not probe (it shows the Wi-Fi name).
+if [ "$LOCAL" = 0 ] && [ "$DRY" = 0 ]; then
+    m4_resolve || { echo "m4_watch_install: the M4 could not be reached (the m4_host lines above say why)" >&2; exit 1; }
+    M4_SSH="$M4_NAME"
+    echo "m4_watch_install: M4 via $M4_SSH (link=$M4_LINK)"
+fi
+
 on_m4() {   # on_m4 <shell snippet>
     if [ "$DRY" = 1 ]; then
         if [ "$LOCAL" = 1 ]; then echo "+ bash <<'SH'"; else echo "+ ssh $M4_SSH <<'SH'"; fi
@@ -59,12 +67,12 @@ on_m4() {   # on_m4 <shell snippet>
         echo "  SH"
         return 0
     fi
-    if [ "$LOCAL" = 1 ]; then bash -s <<<"$1"; else ssh -o BatchMode=yes -o ConnectTimeout=15 "$M4_SSH" bash -s <<<"$1"; fi
+    if [ "$LOCAL" = 1 ]; then bash -s <<<"$1"; else ssh "${M4_SSH_OPTS[@]}" "$M4_SSH" bash -s <<<"$1"; fi
 }
 
 copy_to_m4() {   # copy_to_m4 <local file> <path under the host's home>
     if [ "$DRY" = 1 ]; then echo "+ install $1 -> ${M4_SSH}:~/$2"; return 0; fi
-    if [ "$LOCAL" = 1 ]; then cp "$1" "$HOME/$2"; else ssh -o BatchMode=yes -o ConnectTimeout=15 "$M4_SSH" "cat > \"\$HOME/$2\"" <"$1"; fi
+    if [ "$LOCAL" = 1 ]; then cp "$1" "$HOME/$2"; else ssh "${M4_SSH_OPTS[@]}" "$M4_SSH" "cat > \"\$HOME/$2\"" <"$1"; fi
 }
 
 # Every host snippet starts with this: any Mac but the M4 stops here, before anything is written.
