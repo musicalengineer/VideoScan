@@ -23,6 +23,11 @@
 //   E2E        the real pipe: the reviewer's two red tests, a failed run that
 //              still reads as failed, and an exit-0 run whose only stderr word
 //              is not UTF-8.
+//   REVIEW     (2026-12-07, round 2) the cap is SAID, not guessed from a
+//              length (`stdoutTruncated` / `stderrTruncated`: a stream cut
+//              inside a character is shorter than its cap); and only a
+//              genuinely cut, otherwise valid character is trimmed — a byte
+//              or pair that starts nothing is the child's and is shown.
 // Media matrix and sensor do not apply (no media; no cross-codebase invariant).
 
 import Foundation
@@ -111,6 +116,60 @@ struct ProcessRunnerCollectedOutputTests {
         #expect(Self.collected([Data([0x61, 0x62, 0x80, 0x63, 0x64])], limit: 3) == "ab\u{FFFD}", "a stray continuation byte")
     }
 
+    /// REVIEW RED R4 (2026-12-07): C0, C1 and F5…FF start no character, and
+    /// E0 80 / ED A0 / F4 90 are the start of none (over-long, a surrogate,
+    /// past U+10FFFF). They were taken for a character the cap had cut and
+    /// dropped in silence; they are the CHILD's bad bytes.
+    @Test("bytes that cannot start a character are shown at the cap, not dropped",
+          arguments: [[0xC0], [0xC1], [0xF5], [0xF7], [0xF8], [0xFF], [0xE0, 0x80], [0xE0, 0x9F], [0xED, 0xA0], [0xED, 0xBF],
+                      [0xF0, 0x80], [0xF0, 0x8F], [0xF4, 0x90], [0xF4, 0xBF], [0xC0, 0x80], [0xF5, 0x80, 0x80]] as [[UInt8]])
+    func aByteThatStartsNothingAtTheCapIsShown(tail: [UInt8]) {
+        let kept: [UInt8] = [0x61, 0x62] + tail
+        let collector = ProcessRunner.DataCollector(limitBytes: kept.count)
+        collector.append(Data(kept + [0x63, 0x64]))
+        let expected = String(decoding: kept, as: UTF8.self)       // "ab" + U+FFFD for what the decoder cannot read
+        #expect(expected.hasPrefix("ab\u{FFFD}"))
+        #expect(collector.string == expected, "got \(collector.string.debugDescription), the decoder alone says \(expected.debugDescription)")
+        #expect(collector.truncated)
+    }
+
+    /// The other side of R4: the first and last second byte each lead allows.
+    /// These ARE the start of a character, so the cap's cut is left out whole.
+    @Test("a valid start of a character at the cap is still left out whole, at each edge of the second byte's range",
+          arguments: [[0xC2], [0xDF], [0xE0], [0xEF], [0xF0], [0xF4], [0xE0, 0xA0], [0xE0, 0xBF], [0xE1, 0x80], [0xEC, 0xBF],
+                      [0xED, 0x80], [0xED, 0x9F], [0xEE, 0x80], [0xEF, 0xBF], [0xF0, 0x90], [0xF0, 0xBF], [0xF1, 0x80],
+                      [0xF3, 0xBF], [0xF4, 0x80], [0xF4, 0x8F], [0xF0, 0x90, 0x80], [0xF4, 0x8F, 0xBF]] as [[UInt8]])
+    func aValidStartOfACharacterAtTheCapIsLeftOut(tail: [UInt8]) {
+        let kept: [UInt8] = [0x61, 0x62] + tail
+        let collector = ProcessRunner.DataCollector(limitBytes: kept.count)
+        collector.append(Data(kept + [0x80, 0x80, 0x80]))
+        #expect(collector.string == "ab", "got \(collector.string.debugDescription)")
+        #expect(collector.truncated)
+    }
+
+    /// REVIEW RED R3 (2026-12-07): a consumer could only guess "did the cap
+    /// drop bytes?" from the text's length, and a stream cut inside a
+    /// character is SHORTER than its cap. The collector says so itself.
+    @Test("the collector says when its cap dropped bytes — also when the text is shorter than the cap")
+    func theCollectorSaysWhenItsCapDroppedBytes() {
+        let bytes = Data("café and more".utf8)                              // é is bytes 3 and 4
+        func truncated(_ limit: Int?, _ chunks: [Data]) -> Bool {
+            let collector = ProcessRunner.DataCollector(limitBytes: limit)
+            for chunk in chunks { collector.append(chunk) }
+            return collector.truncated
+        }
+        for chunks in [[bytes], Self.oneByteAtATime(bytes)] {
+            #expect(truncated(4, chunks), "cut inside é: the text is 3 bytes under a cap of 4")
+            #expect(truncated(5, chunks), "cut on a boundary")
+            #expect(truncated(0, chunks), "a zero cap drops everything")
+            #expect(truncated(bytes.count - 1, chunks))
+            #expect(!truncated(bytes.count, chunks), "the cap is the stream's length: nothing was dropped")
+            #expect(!truncated(bytes.count + 1, chunks))
+            #expect(!truncated(nil, chunks), "no cap")
+        }
+        #expect(!truncated(4, []) && !truncated(0, []) && !truncated(0, [Data()]), "nothing written, nothing dropped")
+    }
+
     @Test("a leading byte-order mark is not text, whether or not the rest is valid")
     func aLeadingByteOrderMarkIsNotText() {
         let bom = Data([0xEF, 0xBB, 0xBF])
@@ -159,6 +218,34 @@ struct ProcessRunnerCollectedOutputTests {
             stderrLimitBytes: 4)
         #expect(r.exitCode == 1)
         #expect(r.stderr == "caf", "Result.stderr = \(r.stderr.debugDescription)")
+    }
+
+    /// REVIEW RED R3, through the real pipe: the reviewer's run (a cap of 4
+    /// inside é) reads "caf" — 3 bytes, under the cap — and must still be
+    /// known to be capped. Each stream answers for itself.
+    @Test("a Result says which stream its cap cut; a stream it did not cut, and a run with no child, say false")
+    func aResultSaysWhichStreamWasCut() async {
+        let script = "printf 'caf\\303\\251 and a great deal more that was dropped\\n' 1>&2; printf 'ok\\n'; exit 0"
+        let cut = await ProcessRunner.runProcess(executable: "/bin/sh", arguments: ["-c", script], stderrLimitBytes: 4)
+        #expect(cut.exitCode == 0 && cut.stderr == "caf")
+        #expect(cut.stderr.utf8.count < 4, "the length idiom reads this as complete")
+        #expect(cut.stderrTruncated, "stderr \(cut.stderr.debugDescription) was cut by a cap of 4")
+        #expect(!cut.stdoutTruncated && cut.stdout == "ok\n")
+
+        let whole = await ProcessRunner.runProcess(executable: "/bin/sh", arguments: ["-c", script])
+        #expect(!whole.stderrTruncated && !whole.stdoutTruncated && whole.stderr.hasSuffix("dropped\n"))
+
+        let outCut = await ProcessRunner.runProcess(executable: "/bin/sh", arguments: ["-c", script], stdoutLimitBytes: 2)
+        #expect(outCut.stdoutTruncated && outCut.stdout == "ok" && !outCut.stderrTruncated)
+        let exact = await ProcessRunner.runProcess(executable: "/bin/sh", arguments: ["-c", script], stdoutLimitBytes: 3)
+        #expect(!exact.stdoutTruncated && exact.stdout == "ok\n", "a cap the stream exactly fills dropped nothing")
+
+        let streamed = await ProcessRunner.runProcess(executable: "/bin/sh", arguments: ["-c", script],
+                                                      stdoutLine: { _ in }, stdoutLimitBytes: 0)
+        #expect(streamed.stdoutTruncated && streamed.stdout?.isEmpty == true, "a zero cap: the collected copy is not what the child wrote")
+
+        let never = await ProcessRunner.runProcess(executable: "/nonexistent-\(UUID().uuidString)/tool", arguments: [], stderrLimitBytes: 4)
+        #expect(!never.launched && !never.stdoutTruncated && !never.stderrTruncated)
     }
 
     @Test("stdout takes the same path, and a failed run still reads as failed")

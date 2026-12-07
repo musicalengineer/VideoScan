@@ -131,32 +131,60 @@ enum PairCompareLogic {
         let digest: String
     }
 
+    /// Hex digits in a digest of each algorithm ffmpeg's streamhash names
+    /// that this parser reads (the comparator asks for SHA256; the others
+    /// are the same family). Any other name is not read.
+    static let streamHashHexDigits: [String: Int] = [
+        "MD5": 32, "SHA160": 40, "SHA224": 56, "SHA256": 64, "SHA384": 96, "SHA512": 128,
+    ]
+
     /// Parse the stdout of
     /// `ffmpeg -nostdin -i <path> -map 0 -c copy -f streamhash -hash sha256 -`.
-    /// Lines look like `0,v,SHA256=58f8c2f...`. Malformed or empty lines
-    /// are skipped — ffmpeg occasionally prepends nothing, but be defensive.
+    /// Lines look like `0,v,SHA256=58f8c2f…` (64 hex digits). Blank lines
+    /// are skipped. ANY other line makes the whole answer unusable — the
+    /// result is empty, which the caller reports as "no stream hashes" and
+    /// `streamContentMatches` never matches. A line that is not a hash line
+    /// means the answer was damaged, or is in a format this parser does not
+    /// read: ffmpeg 9 writes streamhash "version 2" (`#` headers, then
+    /// `index, size, hash[, S=n, size, hash]`), which is refused whole here —
+    /// its side-data tail used to be kept as a digest (found 2026-12-07;
+    /// reading version 2 is its own issue, not done here).
+    ///
+    /// Why so strict (GH #547 review, 2026-12-07): the runner hands back
+    /// text even when ffmpeg wrote bytes that are not UTF-8 (each is U+FFFD),
+    /// so two DIFFERENT damaged digests can be the same text. A digest is
+    /// therefore hex digits of its algorithm's length and nothing else (as
+    /// `TranscodeJob.isMD5`), and a bad line is never skipped: comparing only
+    /// the lines that survived would call two files "same content" on their
+    /// sound alone.
     static func parseStreamHashes(_ output: String) -> [StreamHash] {
         var result: [StreamHash] = []
-        for rawLine in output.split(separator: "\n") {
+        for rawLine in output.split(whereSeparator: \.isNewline) {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
             guard !line.isEmpty else { continue }
-            // maxSplits keeps any "=" padding inside the digest segment intact.
-            let parts = line.split(separator: ",", maxSplits: 2,
-                                   omittingEmptySubsequences: false)
-            guard parts.count == 3,
-                  let index = Int(parts[0].trimmingCharacters(in: .whitespaces))
-            else { continue }
-            let type = parts[1].trimmingCharacters(in: .whitespaces).lowercased()
-            guard !type.isEmpty else { continue }
-            let algoAndDigest = parts[2]
-            guard let eq = algoAndDigest.firstIndex(of: "=") else { continue }
-            let digest = algoAndDigest[algoAndDigest.index(after: eq)...]
-                .trimmingCharacters(in: .whitespaces)
-                .lowercased()
-            guard !digest.isEmpty else { continue }
-            result.append(StreamHash(index: index, type: type, digest: digest))
+            guard let hash = streamHash(fromLine: line) else { return [] }
+            result.append(hash)
         }
         return result
+    }
+
+    /// One `index,type,ALGORITHM=hexdigest` line, or nil when it is not one.
+    private static func streamHash(fromLine line: String) -> StreamHash? {
+        let parts = line.split(separator: ",", maxSplits: 2, omittingEmptySubsequences: false)
+        guard parts.count == 3, let index = Int(parts[0].trimmingCharacters(in: .whitespaces)) else { return nil }
+        let type = parts[1].trimmingCharacters(in: .whitespaces).lowercased()
+        guard !type.isEmpty, let eq = parts[2].firstIndex(of: "=") else { return nil }
+        let algorithm = parts[2][..<eq].trimmingCharacters(in: .whitespaces).uppercased()
+        let digest = parts[2][parts[2].index(after: eq)...].trimmingCharacters(in: .whitespaces)
+        guard let digits = streamHashHexDigits[algorithm], isHex(digest, digits: digits) else { return nil }
+        return StreamHash(index: index, type: type, digest: digest.lowercased())
+    }
+
+    /// True for exactly `digits` ASCII hexadecimal digits. Counted in bytes:
+    /// a fullwidth digit or U+FFFD is several bytes and none of them hex.
+    static func isHex(_ text: String, digits: Int) -> Bool {
+        text.utf8.count == digits
+            && text.utf8.allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) || ($0 >= 65 && $0 <= 70) }
     }
 
     /// True when both files carry the same media content per stream type.

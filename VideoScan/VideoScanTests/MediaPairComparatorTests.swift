@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import VideoScanCore
 @testable import VideoScan
 
 // MARK: - MediaPairComparator tests (2026-06-10)
@@ -32,35 +33,36 @@ struct ParseStreamHashesTests {
 
     typealias StreamHash = PairCompareLogic.StreamHash
 
+    /// A well-formed SHA-256 digest (64 hex digits) made of one digit.
+    static func sha(_ digit: Character) -> String { String(repeating: digit, count: 64) }
+
     // Positive: a normal two-stream file (video + audio).
     @Test func wellFormedMultiStreamOutput() {
         let output = """
-        0,v,SHA256=58f8c2fabc123
-        1,a,SHA256=99aa00bb
+        0,v,SHA256=58f8c2fabc123\(String(repeating: "0", count: 51))
+        1,a,SHA256=\(Self.sha("9"))
         """
         let hashes = PairCompareLogic.parseStreamHashes(output)
         #expect(hashes == [
-            StreamHash(index: 0, type: "v", digest: "58f8c2fabc123"),
-            StreamHash(index: 1, type: "a", digest: "99aa00bb"),
+            StreamHash(index: 0, type: "v", digest: "58f8c2fabc123" + String(repeating: "0", count: 51)),
+            StreamHash(index: 1, type: "a", digest: Self.sha("9")),
         ])
     }
 
-    // Negative: garbage lines interleaved must be skipped, valid kept.
-    @Test func garbageLinesAreSkipped() {
-        let output = """
-        this is not a hash line
-        0,v,SHA256=aaaa
-
-        not,enough
-        x,v,SHA256=bbbb
-        1,a,SHA256=cccc
-        ,,,
-        """
-        let hashes = PairCompareLogic.parseStreamHashes(output)
-        #expect(hashes == [
-            StreamHash(index: 0, type: "v", digest: "aaaa"),
-            StreamHash(index: 1, type: "a", digest: "cccc"),
-        ])
+    // Negative (2026-12-07): ONE line that is not a hash line makes the
+    // whole answer unusable. Skipping it would compare the streams that
+    // are left — two files whose picture line is garbage and whose sound
+    // matches would read "same content".
+    @Test func oneMalformedLineRefusesTheWholeOutput() {
+        let good = "0,v,SHA256=\(Self.sha("a"))\n1,a,SHA256=\(Self.sha("c"))"
+        #expect(PairCompareLogic.parseStreamHashes(good).count == 2)
+        for bad in ["this is not a hash line", "not,enough", "x,v,SHA256=\(Self.sha("b"))", ",,,",
+                    "0,,SHA256=\(Self.sha("b"))", "0,v,SHA256=\u{FFFD}", "2,s,SHA256=abcd"] {
+            #expect(PairCompareLogic.parseStreamHashes(good + "\n" + bad).isEmpty, "after: \(bad)")
+            #expect(PairCompareLogic.parseStreamHashes(bad + "\n" + good).isEmpty, "before: \(bad)")
+        }
+        // Blank lines are not lines.
+        #expect(PairCompareLogic.parseStreamHashes("\n" + good + "\n\n   \n").count == 2)
     }
 
     // Negative: empty input yields nothing (and must not crash).
@@ -71,28 +73,138 @@ struct ParseStreamHashesTests {
 
     // Negative: a line whose third segment has no "=" is malformed.
     @Test func lineWithoutEqualsIsSkipped() {
-        let hashes = PairCompareLogic.parseStreamHashes("0,v,SHA256aaaa")
+        let hashes = PairCompareLogic.parseStreamHashes("0,v,SHA256\(Self.sha("a"))")
         #expect(hashes.isEmpty)
     }
 
     // Positive: uppercase hex (and type letter) are normalized to lowercase.
     @Test func uppercaseDigestAndTypeNormalized() {
-        let hashes = PairCompareLogic.parseStreamHashes("0,V,SHA256=ABCDEF0123")
-        #expect(hashes == [StreamHash(index: 0, type: "v", digest: "abcdef0123")])
+        let hashes = PairCompareLogic.parseStreamHashes("0,V,SHA256=\(Self.sha("A"))")
+        #expect(hashes == [StreamHash(index: 0, type: "v", digest: Self.sha("a"))])
     }
 
-    // Positive: "=" characters inside the digest segment survive, because
-    // the comma split uses maxSplits and the digest is taken as everything
-    // after the FIRST "=". (Base64-style padding defensiveness.)
-    @Test func equalsInsideDigestPreserved() {
-        let hashes = PairCompareLogic.parseStreamHashes("0,v,SHA256=ab=cd==")
-        #expect(hashes == [StreamHash(index: 0, type: "v", digest: "ab=cd==")])
+    // Negative (2026-12-07; this test used to keep "ab=cd==" as a digest):
+    // a digest is hex digits of its algorithm's length and nothing else.
+    @Test func aDigestIsHexOfItsAlgorithmsLength() {
+        let hex = Self.sha("a")
+        func cut(_ dropped: Int, then tail: String) -> String { String(hex.dropLast(dropped)) + tail }
+        let digests: [String] = [
+            "ab=cd==", "ff00", cut(1, then: ""), hex + "a", cut(1, then: "g"),
+            cut(1, then: "\u{FFFD}"), "\u{FFFD}" + String(hex.dropFirst()),
+            // 64 BYTES and 62 characters; 64 characters and more bytes: neither is 64 hex digits.
+            cut(3, then: "\u{FFFD}"), cut(3, then: "\u{FF11}"), cut(2, then: "é"), cut(1, then: "\u{FF11}"),
+            hex + "=", "",
+        ]
+        for digest in digests {
+            #expect(PairCompareLogic.parseStreamHashes("0,v,SHA256=\(digest)").isEmpty, "\(digest.debugDescription)")
+        }
+        // The length is the NAMED algorithm's: an MD5 is 32 digits, and 64 under its name is not one.
+        #expect(PairCompareLogic.parseStreamHashes("0,v,MD5=\(String(hex.prefix(32)))").count == 1)
+        #expect(PairCompareLogic.parseStreamHashes("0,v,MD5=\(hex)").isEmpty)
+        #expect(PairCompareLogic.parseStreamHashes("0,v,SHA512=\(hex + hex)").count == 1)
+        #expect(PairCompareLogic.parseStreamHashes("0,v,SHA512=\(hex)").isEmpty)
+        // An algorithm whose length is not known here is not read at all.
+        #expect(PairCompareLogic.parseStreamHashes("0,v,CRC32=0a1b2c3d").isEmpty)
+        #expect(PairCompareLogic.parseStreamHashes("0,v,=\(hex)").isEmpty)
     }
 
     // Positive: surrounding whitespace on a line is tolerated.
     @Test func whitespacePaddedLineParses() {
-        let hashes = PairCompareLogic.parseStreamHashes("  1 , a , SHA256=ff00  ")
-        #expect(hashes == [StreamHash(index: 1, type: "a", digest: "ff00")])
+        let hashes = PairCompareLogic.parseStreamHashes("  1 , a , SHA256=\(Self.sha("f"))  ")
+        #expect(hashes == [StreamHash(index: 1, type: "a", digest: Self.sha("f"))])
+    }
+
+    /// FOUND 2026-12-07 while pinning this parser against the real tool:
+    /// ffmpeg 9.1 (Lavf 63) writes streamhash "version 2" — `#` header lines,
+    /// then `index, size, hash[, S=n, size, hash]` — not the `0,v,SHA256=…`
+    /// this parser reads. The parser before today skipped what it could not
+    /// read and KEPT a side-data line as a digest: type "12140" (the size),
+    /// digest "1,       40, ce1e…" (the side data's count, size and hash) —
+    /// two recordings with equal sizes and equal side data were "the same
+    /// movie". Until the tier reads version 2 (an issue, not this fix), the
+    /// whole answer is refused: "no stream hashes produced", never a guess.
+    @Test("ffmpeg 9's streamhash format is refused whole — a side-data line is never taken for a digest")
+    func ffmpegNineStreamHashFormatIsRefusedNotMisread() {
+        let header = """
+        #format: stream checksums
+        #version: 2
+        #hash: SHA256
+        #software: Lavf63.16.100
+        #tb 0: 1/10240
+        #media_type 0: video
+        #codec_id 0: mjpeg
+        #stream#, size, hash
+
+        """
+        let plain = header + """
+        0,       12140, 07be04d8796ccd52aba377ec7ee5dd190c4b9ed8fe9771f50319c798e61cdad2
+        1,       96000, 3b89979af621083d7593d337f16a0c968b227c5140a7f55dd07f956d4d95d8dd
+        """
+        let withSideData = header + """
+        0,       12140, 07be04d8796ccd52aba377ec7ee5dd190c4b9ed8fe9771f50319c798e61cdad2, S=1,       40, ce1e81b112719cc5d71d279dea52d00afe699a9d2ccadcc225411a97190e514b
+        1,      176400, fd6f479534cdd14635e88dfedf25c3859c01062b645f2a85570f20451b4a95bc
+        """
+        #expect(PairCompareLogic.parseStreamHashes(plain).isEmpty)
+        #expect(PairCompareLogic.parseStreamHashes(withSideData).isEmpty)
+        #expect(!PairCompareLogic.streamContentMatches(PairCompareLogic.parseStreamHashes(withSideData),
+                                                       PairCompareLogic.parseStreamHashes(withSideData)))
+    }
+
+    /// MEDIA / TRUTH, against whichever ffmpeg is installed: the tier reads
+    /// its answer WHOLE (every stream, 64 hex digits each — then a rewrap
+    /// matches and another recording does not) or refuses it whole. Never
+    /// some of the streams, never a digest that is not one.
+    @Test("real ffmpeg streamhash output is read whole or refused whole")
+    func realStreamHashOutputIsReadWholeOrRefused() async throws {
+        try #require(VerifyVideoTestMedia.toolsAvailable)
+        let dir = try VerifyVideoTestMedia.makeScratchDir("streamhash")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let mov = try VerifyVideoTestMedia.generate(into: dir, name: "test_a.mov", videoCodec: "mjpeg", videoDuration: 1)
+        let mkv = dir.appendingPathComponent("test_a.mkv").path
+        try CleanupTestMedia.runFFmpeg(["-i", mov, "-map", "0", "-c", "copy"], output: mkv)
+        let other = try VerifyVideoTestMedia.generate(into: dir, name: "test_b.mov", videoCodec: "mjpeg",
+                                                      size: "160x120", videoDuration: 1)
+        /// nil = refused whole ("no stream hashes produced").
+        func hashes(_ path: String) async throws -> [StreamHash]? {
+            do {
+                return try await MediaPairComparator.streamHashes(ffmpegPath: ToolLocator.ffmpegPath, path: path,
+                                                                  durationHint: 1, onFraction: { _ in })
+            } catch PairCompareError.ffmpegFailed(_, let detail) {
+                #expect(detail == "no stream hashes produced", "\(detail)")
+                return nil
+            }
+        }
+        let a = try await hashes(mov), rewrapped = try await hashes(mkv), b = try await hashes(other)
+        for read in [a, rewrapped, b].compactMap({ $0 }) {
+            #expect(read.map(\.type).sorted() == ["a", "v"], "\(read)")
+            #expect(read.allSatisfy { PairCompareLogic.isHex($0.digest, digits: 64) && $0.digest == $0.digest.lowercased() })
+        }
+        #expect((a == nil) == (rewrapped == nil) && (a == nil) == (b == nil), "one ffmpeg, one format")
+        if let a, let rewrapped, let b {
+            #expect(PairCompareLogic.streamContentMatches(a, rewrapped))
+            #expect(!PairCompareLogic.streamContentMatches(a, b))
+        }
+    }
+
+    /// REVIEW RED R2 (2026-12-07, GH #547 round 2). The runner now returns
+    /// text around a byte that is not UTF-8 (U+FFFD in place) where it used
+    /// to return nil. Two ffmpeg answers with DIFFERENT bad bytes are then
+    /// the same text; taken as digests they compared equal — "same content".
+    @Test("REVIEW RED 12/07: two different undecodable answers are refused, never equal digests")
+    func twoDifferentUndecodableAnswersAreNeverEqualDigests() async {
+        // What the collector makes of `0,v,SHA256=<E9>` and `0,v,SHA256=<FF>`: the real pipe.
+        let a = await ProcessRunner.runProcess(executable: "/bin/sh", arguments: ["-c", "printf '0,v,SHA256=\\351\\n'"])
+        let b = await ProcessRunner.runProcess(executable: "/bin/sh", arguments: ["-c", "printf '0,v,SHA256=\\377\\n'"])
+        #expect(a.exitCode == 0 && b.exitCode == 0)
+        #expect(a.stdout == "0,v,SHA256=\u{FFFD}\n" && a.stdout == b.stdout, "different bytes, one text: the parser must refuse it")
+        let hashesA = PairCompareLogic.parseStreamHashes(a.stdout ?? ""), hashesB = PairCompareLogic.parseStreamHashes(b.stdout ?? "")
+        #expect(hashesA.isEmpty && hashesB.isEmpty, "a: \(hashesA)  b: \(hashesB)")
+        #expect(!PairCompareLogic.streamContentMatches(hashesA, hashesB))
+        // A full-length digest with one bad byte in it, the same in both files, with a sound stream that matches.
+        let bad = String(Self.sha("a").dropLast()) + "\u{FFFD}"
+        let output = "0,v,SHA256=\(bad)\n1,a,SHA256=\(Self.sha("c"))\n"
+        #expect(!PairCompareLogic.streamContentMatches(PairCompareLogic.parseStreamHashes(output),
+                                                       PairCompareLogic.parseStreamHashes(output)))
     }
 }
 

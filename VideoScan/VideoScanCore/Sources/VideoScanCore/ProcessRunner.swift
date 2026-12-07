@@ -173,6 +173,19 @@ public enum ProcessRunner {
         /// not be started" — the task's cancellation flag cannot say, since
         /// a Stop may land after a genuine launch failure (Codex r1 P2).
         public var cancelledBeforeLaunch: Bool = false
+        /// True when `stdoutLimitBytes` dropped at least one byte the child
+        /// wrote: `stdout` is then NOT all of it. The only way to know — the
+        /// text's length cannot say, because a character the cap cut in half
+        /// is left out whole, so a capped stream can be up to three bytes
+        /// SHORTER than its cap (GH #547 review). A consumer that needs the
+        /// whole stream (a log that must end with a closing line) refuses on
+        /// this. With `stdoutLimitBytes: 0` (a caller that streams through
+        /// `stdoutLine` / `stdoutData`) it is true as soon as the child writes
+        /// anything. False when there was no child to read. (C++: the
+        /// `truncated` flag `snprintf`'s return value gives you.)
+        public var stdoutTruncated: Bool = false
+        /// The same for `stderrLimitBytes` and `stderr`.
+        public var stderrTruncated: Bool = false
 
         public var succeeded: Bool { exitCode == 0 && stdout != nil }
 
@@ -181,8 +194,11 @@ public enum ProcessRunner {
         /// mints a Result — a sensor forbids `ProcessRunner.Result(` in the
         /// app sources. Same fields and defaults as the memberwise init.
         @_spi(Testing) public init(stdout: String?, stderr: String, exitCode: Int32,
-                    timedOut: Bool = false, launched: Bool = false, cancelledBeforeLaunch: Bool = false) {
+                    timedOut: Bool = false, launched: Bool = false, cancelledBeforeLaunch: Bool = false,
+                    stdoutTruncated: Bool = false, stderrTruncated: Bool = false) {
             self.cancelledBeforeLaunch = cancelledBeforeLaunch
+            self.stdoutTruncated = stdoutTruncated
+            self.stderrTruncated = stderrTruncated
             self.stdout = stdout
             self.stderr = stderr
             self.exitCode = exitCode
@@ -506,7 +522,9 @@ public enum ProcessRunner {
                     stderr: stderrCollector.string,
                     exitCode: process.terminationStatus,
                     timedOut: deadlineFlag.didFire,
-                    launched: true
+                    launched: true,
+                    stdoutTruncated: stdoutCollector.truncated,
+                    stderrTruncated: stderrCollector.truncated
                 )
             )
         }
@@ -912,8 +930,17 @@ public enum ProcessRunner {
     ///   * otherwise each byte that is not UTF-8 is U+FFFD in place and the
     ///     text around it is kept — the rule `LineStreamer` follows (GH #261);
     ///   * when the cap dropped bytes, a character it cut in half is left out
-    ///     whole (that cut is the runner's, not the child's). A stream the
-    ///     CHILD ended mid-character is not trimmed: its cut is shown as U+FFFD.
+    ///     whole (that cut is the runner's, not the child's) — and ONLY that:
+    ///     the last one to three bytes must be the valid start of a longer
+    ///     character (a lead C2…DF, E0…EF or F0…F4, then continuation bytes
+    ///     its second-byte range allows). Bytes at the cap that start nothing
+    ///     — C0, C1, F5…FF, a stray continuation byte, E0 80 (over-long),
+    ///     ED A0 (a surrogate), F4 90 (past U+10FFFF) — are the CHILD's bad
+    ///     bytes and are shown as U+FFFD like any other. A stream the CHILD
+    ///     ended mid-character is not trimmed either: its cut is shown.
+    ///   * `truncated` says whether the cap dropped anything
+    ///     (`Result.stdoutTruncated` / `.stderrTruncated`): after the trim a
+    ///     capped stream can be shorter than its cap, so a length cannot say.
     /// (C++: `std::string` bytes you keep, and a decoder told to substitute
     /// instead of throw.)
     ///
@@ -949,6 +976,13 @@ public enum ProcessRunner {
             lock.unlock()
         }
 
+        /// True once the cap dropped at least one byte: `string` is not all the child wrote.
+        var truncated: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return cutByCap
+        }
+
         var string: String {
             lock.lock()
             let bytes = cutByCap ? Self.withoutACharacterCutAtTheEnd(data) : data
@@ -964,24 +998,36 @@ public enum ProcessRunner {
 
         /// `data` without a multibyte character whose first bytes are its last
         /// bytes (the cap fell inside it). Looks at the last three bytes only:
-        /// a lead byte (11xxxxxx) says how long its character is; if that runs
-        /// past the end, the character goes. Anything else at the end — a
-        /// complete character, a stray continuation byte, a byte that starts
-        /// nothing — is left for the decoder to keep or mark.
+        /// walks back over continuation bytes (10xxxxxx) to the byte before
+        /// them. If that is a lead byte of a character LONGER than what is
+        /// there, and the byte after it (when there is one) is in the range
+        /// that lead allows (Unicode table 3-7, well-formed UTF-8), the bytes
+        /// are a character the cap cut and they go. Anything else at the end
+        /// — a complete character, a stray continuation byte, a byte or pair
+        /// that starts nothing — is the child's and is left for the decoder
+        /// to keep or mark. (C++: the tail check of a strict UTF-8 validator.)
         static func withoutACharacterCutAtTheEnd(_ data: Data) -> Data {
             let count = data.count
             var back = 1                                    // how many bytes from the end `byte` is
             while back <= min(3, count) {
-                let byte = data[data.startIndex + count - back]
+                let at = data.startIndex + count - back
+                let byte = data[at]
                 if byte & 0xC0 == 0x80 { back += 1; continue }          // 10xxxxxx: a continuation byte
                 let length: Int
+                var second: ClosedRange<UInt8> = 0x80...0xBF            // what may follow this lead
                 switch byte {
-                case 0xC0...0xDF: length = 2
-                case 0xE0...0xEF: length = 3
-                case 0xF0...0xF7: length = 4
-                default: length = 1                                     // ASCII, or a byte that starts nothing
+                case 0xC2...0xDF: length = 2
+                case 0xE0: length = 3; second = 0xA0...0xBF             // below A0: over-long
+                case 0xED: length = 3; second = 0x80...0x9F             // above 9F: a surrogate
+                case 0xE1...0xEF: length = 3
+                case 0xF0: length = 4; second = 0x90...0xBF             // below 90: over-long
+                case 0xF4: length = 4; second = 0x80...0x8F             // above 8F: past U+10FFFF
+                case 0xF1...0xF3: length = 4
+                default: return data                                    // ASCII, or C0, C1, F5…FF: starts nothing
                 }
-                return length > back ? data.prefix(count - back) : data
+                guard length > back else { return data }                // all there (or too many bytes after it)
+                if back >= 2, !second.contains(data[at + 1]) { return data }
+                return data.prefix(count - back)
             }
             return data
         }

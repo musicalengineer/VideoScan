@@ -10078,6 +10078,7 @@
         "BalancedCopyProofRuleTests"
       ],
       "tests": [
+        "aDecodeLogCutInsideACharacterIsKnownToBeCut",
         "channelLayoutTable",
         "discardedChannelTable",
         "displayTable",
@@ -24954,6 +24955,7 @@
         "ShouldSkipForDurationMismatchTests"
       ],
       "tests": [
+        "aDigestIsHexOfItsAlgorithmsLength",
         "bothDurationsUnknownFailsOpenToFullCompare",
         "bytesTrueWithoutSizesTrueIsNotExact",
         "customThresholdIsRespected",
@@ -24964,22 +24966,23 @@
         "emptyVersusEmptyNotFlagged",
         "emptyVersusValueIsFlagged",
         "equalDuplicateMultiplicityMatches",
-        "equalsInsideDigestPreserved",
         "exactlyAtThresholdDoesNotSkip",
         "exactlyAtThresholdRunsFullCompare",
+        "ffmpegNineStreamHashFormatIsRefusedNotMisread",
         "fileSizeReturnsExactByteCount",
         "fileSizeThrowsForMissingFile",
         "fileTypeUsesExtensionFallback",
         "fullCompareLeavesNoDurationMismatch",
-        "garbageLinesAreSkipped",
         "identicalRecordsHaveNoDifferingRows",
         "identicalSetsMatch",
         "insideThresholdDoesNotSkip",
         "lineWithoutEqualsIsSkipped",
         "mismatchSummaryIsTruthfulAndFormatted",
         "negativeDurationFailsOpenToFullCompare",
+        "oneMalformedLineRefusesTheWholeOutput",
         "over5MinutesApartShortCircuitsToDifferentMedia",
         "pastThresholdSkips",
+        "realStreamHashOutputIsReadWholeOrRefused",
         "reorderedStreamsStillMatch",
         "sameBytesNotFlagged",
         "sameDigestsDifferentTypesDoNotMatch",
@@ -24995,6 +24998,7 @@
         "shortCircuitSubtitleIsNotTheGenericContentLine",
         "thresholdIsFiveMinutes",
         "truthTable",
+        "twoDifferentUndecodableAnswersAreNeverEqualDigests",
         "under5MinutesApartRunsFullCompare",
         "unknownDurationFailsOpenToFullCompare",
         "unknownDurationsFailOpen",
@@ -39695,6 +39699,20 @@
     },
     {
       "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/ProbeBadByteVerdictTruthTests.swift",
+      "stage": "regression",
+      "suites": [
+        "ProbeBadByteVerdictTruthTests"
+      ],
+      "tests": [
+        "checkMediaBlamedContentsIsUnopenableEitherWay",
+        "checkMediaNoVerdictEitherWay",
+        "verifyVideoBlamedContentsIsBrokenEitherWay",
+        "verifyVideoNoVerdictEitherWay"
+      ]
+    },
+    {
+      "kind": "xcode",
       "path": "VideoScan/VideoScanTests/PersistentLogRotationGzipTests.swift",
       "stage": "regression",
       "suites": [
@@ -41149,8 +41167,11 @@
       ],
       "tests": [
         "allowlist",
+        "bytesThatAreNotText",
         "exitZero",
-        "oneRule"
+        "noWordsAndExitZeroWithABadByte",
+        "oneRule",
+        "theAppAndTheSurveyAgreeOnWhetherItIsAVerdict"
       ]
     },
     {
@@ -41789,16 +41810,20 @@
         "ProcessRunnerCollectedOutputTests"
       ],
       "tests": [
+        "aByteThatStartsNothingAtTheCapIsShown",
         "aCapInsideACharacterCutsBeforeIt",
         "aCapOnABoundaryKeepsExactlyTheCap",
         "aCapThatLandsInsideACharacterKeepsWhatCameBeforeIt",
         "aLeadingByteOrderMarkIsNotText",
         "aMebibyteOfBadBytesIsAllShown",
+        "aResultSaysWhichStreamWasCut",
         "aStreamTheChildEndedMidCharacterShowsTheCut",
+        "aValidStartOfACharacterAtTheCapIsLeftOut",
         "anExitZeroRunThatSaidSomethingUndecodableStillSaidSomething",
         "anInvalidByteInTheMiddleKeepsTheText",
         "collectorsAreIndependent",
         "stdoutWithABadByteIsPresentAndAFailedRunStaysFailed",
+        "theCollectorSaysWhenItsCapDroppedBytes",
         "validTextIsUnchangedByteForByte",
         "whatTheLineCallbackWasShownIsAlsoInTheResult"
       ]
@@ -44736,7 +44761,7 @@
       ],
       "expected_floor": 4562,
       "name": "unit",
-      "package_expected_floor": 1450,
+      "package_expected_floor": 1453,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",
@@ -46138,9 +46163,9 @@
           "reason": "confinement: the Runner gives the test host HOME=CFFIXED_USER_HOME=<run>/home (Runner.swift prepareRoots/patch), so FileManager's Application Support is <run>/home/Library/Application Support, the live catalog.sqlite + catalog.cutover are absent, the suite's .enabled(if: LiveCatalogCopy.present) skips its test, and classify() fails the stage on any skip; runs in the nightly all-tests pass and scripts/run_catalog_tests.sh on Rick's Mac"
         }
       ],
-      "expected_floor": 1300,
+      "expected_floor": 1305,
       "name": "regression",
-      "package_expected_floor": 466,
+      "package_expected_floor": 470,
       "package_selectors": [
         "VideoScanCoreTests.GRDBCatalogRepositoryTests",
         "VideoScanCoreTests.GRDBCatalogRepositoryLedgerTests",
@@ -46448,7 +46473,8 @@
         "VideoScanTests/ScanCancelledProbeTruthTests",
         "VideoScanTests/CatalogLaunchWaitPriorityTests",
         "VideoScanTests/PreviewStreamStartTests",
-        "VideoScanTests/PreviewStreamStartSourceSensors"
+        "VideoScanTests/PreviewStreamStartSourceSensors",
+        "VideoScanTests/ProbeBadByteVerdictTruthTests"
       ]
     },
     {

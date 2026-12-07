@@ -360,17 +360,21 @@ public final class ScriptedExecutor: CommandExecutor, CommandEscapeSink, Sendabl
         if !stdout.isEmpty { request.stdoutData?(stdout) }
         deliverLines(stdout, to: request.stdoutLine)
         deliverLines(stderr, to: request.stderrLine)
-        return ProcessRunner.Result(stdout: collected(stdout, request.stdoutLimitBytes),
-                                    stderr: collected(stderr, request.stderrLimitBytes),
-                                    exitCode: exit, launched: true)
+        return collected(stdout: stdout, stderr: stderr, exit: exit, request)
     }
 
-    /// The copy a Result carries, made by the real runner's own collector —
-    /// its cap and its decoding (GH #547), not a second version of them.
-    private static func collected(_ data: Data, _ limit: Int?) -> String {
-        let collector = ProcessRunner.DataCollector(limitBytes: limit)
-        collector.append(data)
-        return collector.string
+    /// The Result of a child that wrote `stdout` / `stderr` and then ended
+    /// with `exit`: the copies are made by the real runner's own collector —
+    /// its cap, its decoding and its "the cap cut this" flags (GH #547), not
+    /// a second version of them.
+    private static func collected(stdout: Data, stderr: Data, exit: Int32, timedOut: Bool = false,
+                                  _ request: CommandRequest) -> ProcessRunner.Result {
+        let out = ProcessRunner.DataCollector(limitBytes: request.stdoutLimitBytes)
+        let err = ProcessRunner.DataCollector(limitBytes: request.stderrLimitBytes)
+        out.append(stdout)
+        err.append(stderr)
+        return ProcessRunner.Result(stdout: out.string, stderr: err.string, exitCode: exit, timedOut: timedOut,
+                                    launched: true, stdoutTruncated: out.truncated, stderrTruncated: err.truncated)
     }
 
     private static func deliverLines(_ data: Data, to handler: (@Sendable (String) -> Void)?) {
@@ -398,9 +402,7 @@ public final class ScriptedExecutor: CommandExecutor, CommandEscapeSink, Sendabl
             let timedOut = deadline.map { clock.now >= $0 } ?? false
             if Task.isCancelled || timedOut {
                 // The runner's SIGTERM: a child that does not trap it exits 15.
-                return ProcessRunner.Result(stdout: Self.collected(out, request.stdoutLimitBytes),
-                                            stderr: Self.collected(err, request.stderrLimitBytes),
-                                            exitCode: SIGTERM, timedOut: timedOut, launched: true)
+                return Self.collected(stdout: out, stderr: err, exit: SIGTERM, timedOut: timedOut, request)
             }
             let bytes = Data((line + "\n").utf8)
             if toStderr {
@@ -412,8 +414,6 @@ public final class ScriptedExecutor: CommandExecutor, CommandEscapeSink, Sendabl
                 Self.deliverLines(bytes, to: request.stdoutLine)
             }
         }
-        return ProcessRunner.Result(stdout: Self.collected(out, request.stdoutLimitBytes),
-                                    stderr: Self.collected(err, request.stderrLimitBytes),
-                                    exitCode: exit, launched: true)
+        return Self.collected(stdout: out, stderr: err, exit: exit, request)
     }
 }

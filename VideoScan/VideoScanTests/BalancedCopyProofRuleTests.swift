@@ -3,11 +3,13 @@
 // channel, how a picture is displayed, the channel layout, whether a decode
 // pass was whole, the two folds (the packet pass's lines, the decode pass's
 // frame lines) and the decode pass's log. No file, no subprocess — the same
-// rules on real media are in the media suites.
+// rules on real media are in the media suites. (One exception, scripted: the
+// decode log's cap is asked of the runner's own Result, GH #547.)
 
 import CryptoKit
 import Foundation
 import Testing
+import VideoScanCore
 @testable import VideoScan
 
 @Suite("Balanced copy proof — the measuring rules")
@@ -19,6 +21,45 @@ struct BalancedCopyProofRuleTests {
     private func unchecked(_ outcome: Proof.Outcome) -> String? {
         if case .couldNotCheck(let why) = outcome { return why }
         return nil
+    }
+
+    // MARK: The decode log's cap
+
+    /// REVIEW RED 2026-12-07 (GH #547 round 2). The collector leaves out a
+    /// character its cap cut in half, so a capped log can be up to three
+    /// bytes SHORTER than the cap; "is it as long as the cap?" then reads it
+    /// as complete. (Refused all the same by the report's "must end with the
+    /// clean-exit line" — one guard where there were two.) The runner now
+    /// says the cap cut the log, and the length test is kept beside it.
+    @Test("REVIEW RED 12/07: a decode log the cap cut is known to be cut — also when the cut fell inside a character")
+    func aDecodeLogCutInsideACharacterIsKnownToBeCut() async {
+        let cap = Proof.decodeLogLimitBytes
+        #expect(cap == 256 * 1024)
+        /// The Result of a decode pass whose ffmpeg wrote `stderr`, under the pass's own limits.
+        func pass(_ stderr: String) async -> ProcessRunner.Result {
+            await ScriptedExecutor().on("ffmpeg", .output(stderr: stderr)).scoped {
+                await ProcessRunner.runProcess(executable: "/opt/homebrew/bin/ffmpeg", arguments: ["-i", "x"],
+                                               stdoutLimitBytes: 0, stderrLimitBytes: cap)
+            }
+        }
+        func filler(_ count: Int) -> String { String(repeating: "x", count: count) }
+
+        // The cap falls after the first byte of é: cap - 1 bytes of text come back.
+        let inside = await pass(filler(cap - 1) + "é and ffmpeg's closing lines\n")
+        #expect(inside.exitCode == 0 && inside.stderr.utf8.count == cap - 1)
+        #expect(Proof.decodeLogWasCut(inside), "\(inside.stderr.utf8.count) bytes under a cap of \(cap): read as complete")
+        // … and inside a four-byte character, three bytes short.
+        let deep = await pass(filler(cap - 3) + "🎞 and ffmpeg's closing lines\n")
+        #expect(deep.stderr.utf8.count == cap - 3)
+        #expect(Proof.decodeLogWasCut(deep))
+        // Cut on a character boundary, and a log that exactly fills the cap: refused, as before.
+        #expect(Proof.decodeLogWasCut(await pass(filler(cap) + "more\n")))
+        #expect(Proof.decodeLogWasCut(await pass(filler(cap))), "the stricter of the two rules is kept")
+        // A whole log under the cap is read — the same length as the log cut inside é.
+        let whole = await pass(filler(cap - 2) + "\n")
+        #expect(whole.stderr.utf8.count == cap - 1 && !Proof.decodeLogWasCut(whole))
+        #expect(!Proof.decodeLogWasCut(await pass("")))
+        #expect(!Proof.decodeLogWasCut(await pass("[info] a few lines\n")))
     }
 
     // MARK: The discarded channel

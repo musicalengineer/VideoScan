@@ -71,7 +71,11 @@ struct IssuesStructureSurveyDriver {
     /// How a finished (or unfinished) process is read. Pure. A process
     /// that ran to its exit is read by the app's one rule
     /// (`IssuesHeaderReading.read`); the endings only this driver meets —
-    /// its own deadline, a signal, words that are not text — are its own.
+    /// its own deadline, a signal — are its own. Its bytes become text the
+    /// way the app's runner makes text of them (`text`), so a complaint with
+    /// one byte that is not UTF-8 is read by the same rule in both (GH #547
+    /// review, 2026-12-07: this driver used to call it "not text", the
+    /// tool's trouble, while the app read the words around the byte).
     enum Ending: Equatable { case exited(Int32), killed(Int32), timedOut(seconds: Double) }
 
     static func classify(_ ending: Ending, stdout: Data, stderr: Data) -> ProbeResult {
@@ -81,13 +85,19 @@ struct IssuesStructureSurveyDriver {
         case .killed(let signal):
             return .toolFailed(reason: "ffprobe was ended by signal \(signal)")
         case .exited(0):
-            return IssuesHeaderReading.read(exitStatus: 0, stdout: String(bytes: stdout, encoding: .utf8), stderr: "")
+            return IssuesHeaderReading.read(exitStatus: 0, stdout: text(stdout), stderr: "")
         case .exited(let status):
-            guard let words = String(bytes: stderr, encoding: .utf8) else {
-                return .toolFailed(reason: "ffprobe exited \(status) and wrote something that is not text")
-            }
-            return IssuesHeaderReading.read(exitStatus: status, stdout: nil, stderr: words)
+            return IssuesHeaderReading.read(exitStatus: status, stdout: nil, stderr: text(stderr))
         }
+    }
+
+    /// A pipe's bytes as the app's runner reports them in `Result.stdout` /
+    /// `.stderr`: its own collector, uncapped — valid text as it is, a byte
+    /// that is not UTF-8 as U+FFFD in place. Not a second decoder.
+    static func text(_ bytes: Data) -> String {
+        let collector = ProcessRunner.DataCollector()
+        collector.append(bytes)
+        return collector.string
     }
 
     /// One ffprobe header pass. Both pipes are drained on their own threads

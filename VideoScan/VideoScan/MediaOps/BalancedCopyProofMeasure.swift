@@ -901,7 +901,18 @@ extension BalancedCopyProof {
 
     /// Cap on a decode pass's collected log. The log is a few KiB plus the
     /// file's metadata; one that fills the cap has lost its closing lines.
-    private static let decodeLogLimitBytes = 256 * 1024
+    static let decodeLogLimitBytes = 256 * 1024
+
+    /// True when a decode pass's log may not be all ffmpeg said: such a log
+    /// is never read as a report (COULD NOT CHECK). The runner says when its
+    /// cap dropped bytes (`stderrTruncated`, GH #547): the length alone
+    /// cannot, because a character the cap cut in half is left out whole and
+    /// the text is then up to three bytes SHORTER than the cap. The length
+    /// test is kept beside it — the stricter of the two: a log that exactly
+    /// fills the cap is refused as it always was.
+    static func decodeLogWasCut(_ result: ProcessRunner.Result) -> Bool {
+        result.stderrTruncated || result.stderr.utf8.count >= decodeLogLimitBytes
+    }
 
     /// One decode pass over one file: ffmpeg's account of the read, joined
     /// with what its frames folded to.
@@ -923,7 +934,7 @@ extension BalancedCopyProof {
             let tail = failureLines(fromStderr: result.stderr)
             throw Unchecked(reason: "\(name) could not be decoded to the end (ffmpeg status \(result.exitCode)\(tail.isEmpty ? "" : " — \(tail)"))")
         }
-        guard result.stderr.utf8.count < decodeLogLimitBytes else {
+        guard !decodeLogWasCut(result) else {
             throw Unchecked(reason: "\(name) could not be decoded to the end (ffmpeg said more than can be checked)")
         }
         var read: ReadReport

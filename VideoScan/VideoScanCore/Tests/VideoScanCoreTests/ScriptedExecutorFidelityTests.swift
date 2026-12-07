@@ -28,11 +28,13 @@ struct ScriptedExecutorFidelityTests {
         var exitCode: Int32
         var timedOut: Bool
         var launched: Bool
+        var outTruncated = false
+        var errTruncated = false
         var outLines: [String]
         var errLines: [String]
         var dataBytes: Int
         var description: String {
-            "stdout=\(stdout.debugDescription) stderr=\(stderr.debugDescription) exit=\(exitCode) timedOut=\(timedOut) launched=\(launched) out=\(outLines) err=\(errLines) data=\(dataBytes)"
+            "stdout=\(stdout.debugDescription) stderr=\(stderr.debugDescription) exit=\(exitCode) timedOut=\(timedOut) launched=\(launched) cut=\(outTruncated)/\(errTruncated) out=\(outLines) err=\(errLines) data=\(dataBytes)"
         }
     }
 
@@ -46,6 +48,7 @@ struct ScriptedExecutorFidelityTests {
             stdoutLimitBytes: stdoutLimit, stderrLimitBytes: stderrLimit,
             deadlineSeconds: deadline, killGraceSeconds: grace)
         return Shape(stdout: r.stdout, stderr: r.stderr, exitCode: r.exitCode, timedOut: r.timedOut, launched: r.launched,
+                     outTruncated: r.stdoutTruncated, errTruncated: r.stderrTruncated,
                      outLines: out.all, errLines: err.all, dataBytes: bytes.total)
     }
 
@@ -85,10 +88,17 @@ struct ScriptedExecutorFidelityTests {
         let mock = await Self.mocked(.output(stdout: "café x\n", stderr: "ab— y\n", exit: 2), stdoutLimit: 4, stderrLimit: 4)
         #expect(mock == real, "mock: \(mock)\nreal: \(real)")
         #expect(real.stdout == "caf" && real.stderr == "ab", "real: \(real)")
+        // Review round 2: and both say the cap cut them (the text is shorter than the cap).
+        #expect(real.outTruncated && real.errTruncated && mock.outTruncated && mock.errTruncated, "mock: \(mock)\nreal: \(real)")
 
         let realLines = await Self.sh("printf 'caf\\303\\251 x\\n'", stdoutLimit: 4)
         let mockLines = await Self.mocked(.streamLines(["café x"], interval: .zero), stdoutLimit: 4)
         #expect(mockLines == realLines, "mock: \(mockLines)\nreal: \(realLines)")
+        #expect(mockLines.outTruncated && !mockLines.errTruncated)
+        // A stream that exactly fills its cap was not cut, in either.
+        let realExact = await Self.sh("printf 'abcd'; printf 'wxyz' >&2", stdoutLimit: 4, stderrLimit: 4)
+        let mockExact = await Self.mocked(.output(stdout: "abcd", stderr: "wxyz"), stdoutLimit: 4, stderrLimit: 4)
+        #expect(mockExact == realExact && !realExact.outTruncated && !realExact.errTruncated, "mock: \(mockExact)\nreal: \(realExact)")
     }
 
     @Test(".garbage: exit 0 with the bytes on stdout — a success by exit code that a parser must still refuse")
