@@ -1389,3 +1389,20 @@ def test_a_failing_xcrun_is_red_by_name_never_a_relative_tools_path(tmp_path, mo
     cl.free_sealed_homes()
     assert rc == cl.EXIT_BUILD and "RED" in out.getvalue() and "xcrun" in out.getvalue(), (rc, out.getvalue())
     assert cl.main(["list", "--products", str(tmp_path / "products")]) == cl.EXIT_BUILD
+
+
+def test_a_core_home_named_with_a_number_no_pid_can_be_does_not_stop_the_lane(tmp_path, monkeypatch):
+    # Review of #555 (the shape sealed_home.free_dead_runs_homes had): os.kill(<a number past C int>, 0) raises
+    # OverflowError, not an OSError — one look-alike folder in the temp dir and no Core lane starts.
+    monkeypatch.setattr(cl, "homes_root", lambda: tmp_path)
+    huge = 10 ** 20
+    d = tmp_path / f"videoscan-core-home-{huge}-abc123"
+    (d / "Library").mkdir(parents=True)
+    (d / ".videoscan-sealed-home").write_text(f"{huge} sealed home\n")
+    try:
+        cl.sealed_home()
+    except OverflowError as e:
+        raise AssertionError(f"the sweep raised on a look-alike folder: {e}")
+    finally:
+        cl.free_sealed_homes()
+    assert d.is_dir(), "an unproven folder was freed"

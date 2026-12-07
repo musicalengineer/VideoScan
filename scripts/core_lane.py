@@ -227,7 +227,7 @@ def free_dead_lanes_homes() -> None:
             continue                         # alive (or not ours to signal): keep
         except ProcessLookupError:
             shutil.rmtree(d, ignore_errors=True)
-        except PermissionError:
+        except (PermissionError, OverflowError):     # OverflowError: a number no pid can be — not a lane's home
             continue
 
 
