@@ -135,6 +135,9 @@ final class AudioFingerprintBackfillJob: @MainActor MediaFileOperationJob, Media
     /// TEST SEAM: replaces the sidecar batch write. nil in production.
     var sidecarPutForTesting: (@MainActor ([AudioFingerprintStore.Entry]) throws -> Void)?
     var ffmpegPath = ToolLocator.ffmpegPath
+    /// Asked by the decoder when ffmpeg gives no sound — the only evidence
+    /// for a "no sound" stamp (MediaStreamPresence, GH #565).
+    var ffprobePath = ToolLocator.ffprobePath
     /// The fingerprint recipe; validated once at start (a bad recipe is a
     /// named refusal, never a trap inside a lane).
     var parameters = AudioFingerprintParameters.default
@@ -292,6 +295,9 @@ final class AudioFingerprintBackfillJob: @MainActor MediaFileOperationJob, Media
         }
         guard FileManager.default.isExecutableFile(atPath: ffmpegPath) else {
             return "ffmpeg was not found at \(ffmpegPath) — install it with Homebrew (brew install ffmpeg) or set \(FFmpegLocator.ffmpegEnvVar)"
+        }
+        guard FileManager.default.isExecutableFile(atPath: ffprobePath) else {
+            return "ffprobe was not found at \(ffprobePath) — install it with Homebrew (brew install ffmpeg) or set \(FFmpegLocator.ffprobeEnvVar)"
         }
         do { try parameters.validate() } catch {
             return "the fingerprint recipe is invalid (\(error)) — this build cannot fingerprint anything"
@@ -456,13 +462,22 @@ final class AudioFingerprintBackfillJob: @MainActor MediaFileOperationJob, Media
             let fingerprint = try await runPass(item)
             return Self.classify(fingerprint)
         } catch AudioPCMDecoder.Failure.noAudioStream {
-            // Zero samples (or a failed run where ffprobe lists no audio
-            // stream — never a phrase in stderr, GH #565) is a verdict
-            // only when the header agrees. 98 real files with pcm/aac/ac3
+            // ffmpeg gave no sound AND ffprobe's stream list positively
+            // shows no audio stream (never a phrase in stderr — GH #565,
+            // Codex #437). Still a verdict only when the header agrees. 98 real files with pcm/aac/ac3
             // streams were stamped "no sound" this way before 2026-10-17;
             // 9 of 10 decoded fine when retried.
             guard item.headerHasAudio else { return .noAudio(fromCatalog: false) }
             return .decodeFailed(Self.decodeGaveNoSamplesWords(codec: item.audioCodec))
+        } catch AudioPCMDecoder.Failure.decodedNothing {
+            // A clean exit with zero samples while the stream list does not
+            // rule sound out: the FILE's sound did not decode (a try), never
+            // "no sound" (Codex #437).
+            return .decodeFailed(item.headerHasAudio ? Self.decodeGaveNoSamplesWords(codec: item.audioCodec)
+                                                     : Self.decodedNothingWords)
+        } catch AudioPCMDecoder.Failure.streamListUnavailable(let reason) {
+            // ffprobe could not be asked: the tool's fault, not the file's.
+            return .failed("could not tell whether it has sound — \(reason) — not counted as a try")
         } catch AudioPCMDecoder.Failure.decodeFailed(let code, let tail) where code < 0 {
             // ProcessRunner's -1: ffmpeg was never started — the tool's
             // fault, not the file's (Codex #219 F3).
@@ -485,7 +500,8 @@ final class AudioFingerprintBackfillJob: @MainActor MediaFileOperationJob, Media
     /// AudioFingerprint), or the test seam.
     private func runPass(_ item: AudioFingerprintBackfillItem) async throws -> AudioFingerprint {
         if let passForTesting { return try await passForTesting(item) }
-        return try await Self.fingerprintOffMain(path: item.path, ffmpegPath: ffmpegPath, parameters: parameters,
+        return try await Self.fingerprintOffMain(path: item.path, ffmpegPath: ffmpegPath, ffprobePath: ffprobePath,
+                                                 parameters: parameters,
                                                  maxSeconds: decoderMaxSeconds,
                                                  deadlineSeconds: Self.decodeDeadline(sizeBytes: item.sizeBytes))
     }
@@ -523,6 +539,11 @@ final class AudioFingerprintBackfillJob: @MainActor MediaFileOperationJob, Media
 
     /// The FAILED words for a decode that produced no samples from a file
     /// whose header names an audio codec — not a stamp, so the plan retries.
+    /// Zero samples from a row with no audio codec, while ffprobe's stream
+    /// list does not rule sound out (Codex #437).
+    nonisolated static let decodedNothingWords =
+        "could not decode the sound (0 samples) — the file's stream list does not rule sound out; retried next run"
+
     nonisolated static func decodeGaveNoSamplesWords(codec: String) -> String {
         "could not decode the sound (0 samples) — the header says \(codec) sound is there; retried next run"
     }
@@ -544,10 +565,11 @@ final class AudioFingerprintBackfillJob: @MainActor MediaFileOperationJob, Media
     #if compiler(>=6.2)
     @concurrent
     #endif
-    nonisolated static func fingerprintOffMain(path: String, ffmpegPath: String, parameters: AudioFingerprintParameters,
+    nonisolated static func fingerprintOffMain(path: String, ffmpegPath: String, ffprobePath: String,
+                                               parameters: AudioFingerprintParameters,
                                                maxSeconds: Double, deadlineSeconds: Double) async throws -> AudioFingerprint {
         let decoder = AudioPCMDecoder(ffmpegPath: ffmpegPath, sampleRate: parameters.sampleRate,
-                                      maxSeconds: maxSeconds, deadlineSeconds: deadlineSeconds)
+                                      maxSeconds: maxSeconds, deadlineSeconds: deadlineSeconds, ffprobePath: ffprobePath)
         let pcm = try await decoder.decode(path: path)
         try Task.checkCancellation()
         return AudioFingerprint.compute(pcm, parameters: parameters)

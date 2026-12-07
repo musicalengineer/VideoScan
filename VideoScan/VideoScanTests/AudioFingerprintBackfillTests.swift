@@ -377,7 +377,7 @@ struct AudioFingerprintBackfillLogicTests {
         #expect(job.storedCount == 1)
     }
 
-    @Test("refused on a read-only catalog and when ffmpeg is missing (naming the Homebrew path) — nothing read")
+    @Test("refused on a read-only catalog and when ffmpeg or ffprobe is missing (naming the Homebrew path) — nothing read")
     func refusals() async throws {
         let sb = try ShowAgainSandbox.make("afb_refuse"); defer { sb.cleanup() }
         try sb.sound("a.mov")
@@ -388,6 +388,13 @@ struct AudioFingerprintBackfillLogicTests {
         if case .failed(let msg) = missing.state {
             #expect(msg.contains("ffmpeg was not found at /opt/homebrew/bin/ffmpeg-not-here") && msg.contains("brew install ffmpeg"), Comment(rawValue: msg))
         } else { Issue.record("expected failed, got \(missing.state)") }
+        // Review F2 (#565): ffprobe is the only "no sound" evidence, so the
+        // job refuses without it rather than charge files for a missing tool.
+        let noProbe = await runJob(sb.model, pass: pass, configure: { $0.ffprobePath = "/opt/homebrew/bin/ffprobe-not-here-\(UUID().uuidString.prefix(4))" })
+        #expect(noProbe.wasRefused)
+        if case .failed(let msg) = noProbe.state {
+            #expect(msg.contains("ffprobe was not found at /opt/homebrew/bin/ffprobe-not-here") && msg.contains("brew install ffmpeg"), Comment(rawValue: msg))
+        } else { Issue.record("expected failed, got \(noProbe.state)") }
         sb.model.applyReadOnlyMode(true)
         let readOnly = await runJob(sb.model, pass: pass)
         #expect(readOnly.wasRefused)
@@ -859,6 +866,72 @@ struct AudioFingerprintBackfillMediaMatrixTests {
         #expect(job.totals[.noAudio] == 0 && job.totals[.failed] == 1, Comment(rawValue: job.totals.line))
         #expect(forged.audioFingerprint == nil, "a forged phrase became a persisted 'no sound' stamp: \(String(describing: forged.audioFingerprint))")
         #expect(job.problems.first { $0.path == forgedPath }?.result == .failed)
+    }
+
+    /// Review F2 (#565): the production pass carries the job's ffprobe path;
+    /// one that cannot be asked is a named tool fault, never "no sound".
+    @Test("the production pass with ffprobe gone: a picture-only file throws 'stream list unavailable' naming ffprobe, not 'no audio stream'",
+          .timeLimit(.minutes(1)))
+    func productionPassWithoutFFprobe() async throws {
+        try #require(CleanupTestMedia.toolsAvailable)
+        let dir = try CleanupTestMedia.makeScratchDir("afb_noprobe")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let path = dir.appendingPathComponent("test_afb_pictureonly.mp4").path
+        try CleanupTestMedia.runFFmpeg(Self.picture + ["-an", "-c:v", "libx264", "-preset", "ultrafast"], output: path)
+        let missing = "/nonexistent/test_ffprobe"
+        do {
+            _ = try await AudioFingerprintBackfillJob.fingerprintOffMain(path: path, ffmpegPath: ToolLocator.ffmpegPath, ffprobePath: missing,
+                                                                         parameters: .default, maxSeconds: 60, deadlineSeconds: 60)
+            Issue.record("a picture-only file printed sound")
+        } catch AudioPCMDecoder.Failure.streamListUnavailable(let reason) {
+            #expect(reason.contains(missing))
+        }
+        await #expect(throws: AudioPCMDecoder.Failure.noAudioStream) {
+            _ = try await AudioFingerprintBackfillJob.fingerprintOffMain(path: path, ffmpegPath: ToolLocator.ffmpegPath,
+                                                                         ffprobePath: ToolLocator.ffprobePath,
+                                                                         parameters: .default, maxSeconds: 60, deadlineSeconds: 60)
+        }
+    }
+
+    /// Codex #437 (RED before the fix): a fragmented mp4 cut after its moov
+    /// HEADER (ffprobe exits 0 listing no streams; ffmpeg fails) and one cut
+    /// after the whole moov (ffprobe lists sound; ffmpeg exits 0 with zero
+    /// samples) both got "no sound" stamps on rows with no audio codec.
+    @Test("RED #565/#437: an incomplete fragmented mp4 (no streams listed, or sound listed but 0 samples) is a failed decode, never a 'no sound' stamp",
+          .timeLimit(.minutes(1)))
+    func incompleteFragmentNeverStampsNoSound() async throws {
+        try #require(CleanupTestMedia.toolsAvailable)
+        let dir = try CleanupTestMedia.makeScratchDir("afb_fragment")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let model = Self.model(in: dir)
+        let source = dir.appendingPathComponent("test_afb_fragmented.mp4").path
+        try CleanupTestMedia.runFFmpeg(Self.picture + Self.sound(6)
+                                       + ["-shortest", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac",
+                                          "-movflags", "frag_keyframe+empty_moov", "-f", "mp4"], output: source)
+        let bytes = [UInt8](try Data(contentsOf: URL(fileURLWithPath: source)))
+        try FileManager.default.removeItem(atPath: source)
+        var offset = 0
+        var moov: (start: Int, size: Int)?
+        while offset + 8 <= bytes.count {
+            let size = bytes[offset..<offset + 4].reduce(0) { $0 << 8 | Int($1) }
+            if String(decoding: bytes[offset + 4..<offset + 8], as: UTF8.self) == "moov" { moov = (offset, size); break }
+            guard size >= 8 else { break }
+            offset += size
+        }
+        let box = try #require(moov)
+        let headerOnlyPath = dir.appendingPathComponent("test_afb_cut_header.mp4").path
+        try Data(bytes.prefix(box.start + 8)).write(to: URL(fileURLWithPath: headerOnlyPath))
+        let moovOnlyPath = dir.appendingPathComponent("test_afb_cut_moov.mp4").path
+        try Data(bytes.prefix(box.start + box.size)).write(to: URL(fileURLWithPath: moovOnlyPath))
+        let headerOnly = try Self.record(headerOnlyPath, seconds: 6, in: model)
+        let moovOnly = try Self.record(moovOnlyPath, seconds: 6, in: model)
+        #expect(headerOnly.audioCodec.isEmpty && moovOnly.audioCodec.isEmpty)
+
+        let job = await runJob(model, pass: nil, configure: { $0.ffmpegPath = ToolLocator.ffmpegPath })
+        #expect(job.totals[.noAudio] == 0 && job.totals[.failed] == 2,
+                Comment(rawValue: job.problems.map { "\($0.filename): \($0.detail)" }.joined(separator: " | ")))
+        #expect(headerOnly.audioFingerprint == nil, "no streams listed became a 'no sound' stamp")
+        #expect(moovOnly.audioFingerprint == nil, "0 samples beside a listed sound stream became a 'no sound' stamp")
     }
 
     @Test("a decoder cap shorter than the recording → a PARTIAL stamp that says how much was analysed; a rerun does not retry it",

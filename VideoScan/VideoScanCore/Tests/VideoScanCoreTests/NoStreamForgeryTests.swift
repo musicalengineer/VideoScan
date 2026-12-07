@@ -92,6 +92,92 @@ struct NoStreamForgeryTests {
         #expect(times.count >= 70)
     }
 
+    // MARK: Truth — incomplete files and empty decodes (Codex #437, RED before the fix)
+
+    /// A fragmented mp4 (empty moov + fragments) cut two ways: right after
+    /// the moov box HEADER (ffprobe: exit 0, no streams; ffmpeg fails), and
+    /// right after the whole moov (ffprobe lists picture and sound; the sound
+    /// decode exits 0 with zero bytes). Both still hold no media.
+    static func fragmentCuts(in dir: URL) async throws -> (headerOnly: URL, moovOnly: URL) {
+        let source = dir.appendingPathComponent("fragmented.mp4")
+        try await AVSyncFixtures.run(["-nostdin", "-v", "error",
+                                      "-f", "lavfi", "-i", "testsrc=duration=1:size=64x36:rate=25",
+                                      "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
+                                      "-shortest", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac",
+                                      "-movflags", "frag_keyframe+empty_moov", "-f", "mp4", "-y", source.path])
+        let bytes = [UInt8](try Data(contentsOf: source))
+        var offset = 0
+        var moov: (start: Int, size: Int)?
+        while offset + 8 <= bytes.count {
+            let size = bytes[offset..<offset + 4].reduce(0) { $0 << 8 | Int($1) }
+            if String(decoding: bytes[offset + 4..<offset + 8], as: UTF8.self) == "moov" { moov = (offset, size); break }
+            guard size >= 8 else { break }
+            offset += size
+        }
+        let box = try #require(moov, "the fragmented mp4 has a top-level moov box")
+        let headerOnly = dir.appendingPathComponent("cut after moov header.mp4")
+        try Data(bytes.prefix(box.start + 8)).write(to: headerOnly)
+        let moovOnly = dir.appendingPathComponent("cut after moov.mp4")
+        try Data(bytes.prefix(box.start + box.size)).write(to: moovOnly)
+        return (headerOnly, moovOnly)
+    }
+
+    @Test("a fragmented mp4 cut after its moov header (ffprobe: no streams at all) is never 'no sound' or 'no picture'",
+          .enabled(if: FFmpegLocator.ffmpegIsAvailable()))
+    func headerOnlyFragmentIsNotNoStream() async throws {
+        let dir = try TestScratch.unique("test_nostream_fraghdr_")
+        let (headerOnly, _) = try await Self.fragmentCuts(in: dir)
+        #expect(await MediaStreamPresence.probe(.audio, path: headerOnly.path) != .absent)
+        do {
+            _ = try await AudioPCMDecoder().decode(path: headerOnly.path)
+            Issue.record("a header-only file decoded")
+        } catch let failure as AudioPCMDecoder.Failure {
+            #expect(failure != .noAudioStream, "an empty stream list became a 'no sound' verdict")
+            guard case .decodeFailed = failure else { Issue.record("expected decodeFailed, got \(failure)"); return }
+        }
+        do {
+            _ = try await AVSyncSignalReader().readPicture(path: headerOnly.path, expectedDurationSeconds: 1,
+                                                           control: nil, throttle: nil)
+            Issue.record("a header-only file decoded a picture")
+        } catch let failure as AVSyncSignalReader.Failure {
+            #expect(failure != .noPicture, "an empty stream list became a 'no picture' verdict")
+            guard case .pictureDecodeFailed = failure else { Issue.record("expected pictureDecodeFailed, got \(failure)"); return }
+        }
+    }
+
+    @Test("a clean ffmpeg exit with zero sound samples, from a file whose stream list HAS sound, is never .noAudioStream",
+          .enabled(if: FFmpegLocator.ffmpegIsAvailable()))
+    func cleanExitWithNoSamplesIsNotNoAudioStream() async throws {
+        let dir = try TestScratch.unique("test_nostream_fragmoov_")
+        let (_, moovOnly) = try await Self.fragmentCuts(in: dir)
+        #expect(await MediaStreamPresence.probe(.audio, path: moovOnly.path) == .present(count: 1))
+        do {
+            _ = try await AudioPCMDecoder().decode(path: moovOnly.path)
+            Issue.record("a file with no media fragments decoded sound")
+        } catch let failure as AudioPCMDecoder.Failure {
+            #expect(failure != .noAudioStream, "zero samples beside a listed sound stream became a 'no sound' verdict")
+            #expect(failure == .decodedNothing)
+        }
+    }
+
+    @Test("a clean ffmpeg exit with zero frames, from a file whose stream list HAS a picture, is never .noPicture",
+          .enabled(if: FFmpegLocator.ffmpegIsAvailable()))
+    func cleanExitWithNoFramesIsNotNoPicture() async throws {
+        let dir = try TestScratch.unique("test_nopicture_zeroavi_")
+        let avi = dir.appendingPathComponent("zero frames.avi")
+        try await AVSyncFixtures.run(["-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc=duration=1:size=64x36:rate=25",
+                                      "-c:v", "rawvideo", "-pix_fmt", "bgr24", "-t", "0", "-f", "avi", "-y", avi.path])
+        #expect(await MediaStreamPresence.probe(.video, path: avi.path) == .present(count: 1))
+        do {
+            _ = try await AVSyncSignalReader().readPicture(path: avi.path, expectedDurationSeconds: 1,
+                                                           control: nil, throttle: nil)
+            Issue.record("a zero-frame file gave frames")
+        } catch let failure as AVSyncSignalReader.Failure {
+            #expect(failure != .noPicture, "zero frames beside a listed picture stream became a 'no picture' verdict")
+            #expect(failure == .pictureDecodedNothing)
+        }
+    }
+
     // MARK: Logic — ffprobe's answer, read structurally
 
     @Test("the probe argv: header only, stream kinds as JSON, the path after -i")
@@ -107,10 +193,16 @@ struct NoStreamForgeryTests {
         #expect(MediaStreamPresence.reading(.video, stdout: both, exitCode: 0) == .present(count: 1))
         let video = #"{"streams":[{"index":0,"codec_type":"video"}]}"#
         #expect(MediaStreamPresence.reading(.audio, stdout: video, exitCode: 0) == .absent)
-        #expect(MediaStreamPresence.reading(.audio, stdout: #"{"streams":[]}"#, exitCode: 0) == .absent)
+        let typed = #"{"streams":[{"index":0,"codec_type":"video"},{"index":1,"codec_type":"subtitle"},{"index":2,"codec_type":"data"},{"index":3,"codec_type":"attachment"}]}"#
+        #expect(MediaStreamPresence.reading(.audio, stdout: typed, exitCode: 0) == .absent)
+        // Absence needs positive evidence (Codex #437 F1): an EMPTY list, or
+        // any stream ffprobe could not type, is no evidence of "no sound".
+        let untyped = #"{"streams":[{"index":0,"codec_type":"video"},{"index":1}]}"#
+        let unknownType = #"{"streams":[{"index":0,"codec_type":"video"},{"index":1,"codec_type":"unknown"}]}"#
         // ffprobe's output for a file it could not open: exit 1, "{ }".
         for (out, code) in [("{\n\n}\n", Int32(1)), ("{\n\n}\n", 0), ("", 0), ("does not contain any stream", 0),
-                            (video, 1), (video, -1)] {
+                            (video, 1), (video, -1), (#"{"streams":[]}"#, 0), ("{\n    \"streams\": [\n\n    ]\n}\n", 0),
+                            (untyped, 0), (unknownType, 0)] {
             guard case .unknown = MediaStreamPresence.reading(.audio, stdout: out, exitCode: code) else {
                 Issue.record("\(out.debugDescription) exit \(code) is not evidence"); continue
             }
@@ -122,7 +214,7 @@ struct NoStreamForgeryTests {
 
     // MARK: Isolation — no ffprobe, no verdict
 
-    @Test("with no ffprobe, a file with truly no sound is a failed decode, never .noAudioStream (refuse rather than guess)",
+    @Test("with no ffprobe, a file with truly no sound or picture is 'stream list unavailable' (a tool fault), never a verdict",
           .enabled(if: FFmpegLocator.ffmpegIsAvailable()))
     func missingFFprobeRefuses() async throws {
         let dir = try TestScratch.unique("test_nostream_noprobe_")
@@ -130,15 +222,18 @@ struct NoStreamForgeryTests {
         let pictureOnly = dir.appendingPathComponent("picture only.mp4")
         try await AVSyncFixtures.run(["-nostdin", "-v", "error", "-i", whole.path, "-an", "-c:v", "copy",
                                       "-f", "mp4", "-y", pictureOnly.path])
-        guard case .unknown = await MediaStreamPresence.probe(.audio, path: pictureOnly.path,
-                                                              ffprobePath: "/nonexistent/test_ffprobe") else {
+        guard case .unavailable = await MediaStreamPresence.probe(.audio, path: pictureOnly.path,
+                                                                  ffprobePath: "/nonexistent/test_ffprobe") else {
             Issue.record("a missing ffprobe answered"); return
         }
         do {
             _ = try await AudioPCMDecoder(ffprobePath: "/nonexistent/test_ffprobe").decode(path: pictureOnly.path)
             Issue.record("a picture-only file decoded sound")
         } catch let failure as AudioPCMDecoder.Failure {
-            guard case .decodeFailed = failure else { Issue.record("expected decodeFailed, got \(failure)"); return }
+            guard case .streamListUnavailable(let reason) = failure else {
+                Issue.record("expected streamListUnavailable, got \(failure)"); return
+            }
+            #expect(reason.contains("/nonexistent/test_ffprobe"))
         }
         let soundOnly = dir.appendingPathComponent("sound only.m4a")
         try await AVSyncFixtures.run(["-nostdin", "-v", "error", "-i", whole.path, "-vn", "-c:a", "copy",
@@ -148,7 +243,10 @@ struct NoStreamForgeryTests {
                 .readPicture(path: soundOnly.path, expectedDurationSeconds: 3, control: nil, throttle: nil)
             Issue.record("a sound-only file decoded a picture")
         } catch let failure as AVSyncSignalReader.Failure {
-            guard case .pictureDecodeFailed = failure else { Issue.record("expected pictureDecodeFailed, got \(failure)"); return }
+            guard case .streamListUnavailable(let reason) = failure else {
+                Issue.record("expected streamListUnavailable, got \(failure)"); return
+            }
+            #expect(reason.contains("/nonexistent/test_ffprobe"))
         }
     }
 

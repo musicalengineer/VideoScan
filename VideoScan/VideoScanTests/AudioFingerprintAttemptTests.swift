@@ -174,6 +174,29 @@ struct AudioFingerprintAttemptTests {
         #expect(AttemptScene.planned(scene.model).contains(r.id))
     }
 
+    /// Review F2 (#565): ffprobe missing or timed out is the tool's fault —
+    /// never a try, never a stamp, and the reason reaches the problem row.
+    @Test("ffprobe that cannot be asked is not an attempt and never a stamp; its reason is in the problem row")
+    func streamListUnavailableIsNotAnAttempt() async throws {
+        let scene = try CutoverScene.make("attempt_noprobe"); defer { scene.cleanup() }
+        try await scene.launchOnSQLite()
+        let (r, _) = try AttemptScene.soundFile(scene, label: "noprobe1")
+        r.audioCodec = ""   // the header guard cannot save it
+        let reason = "ffprobe is not installed at /nonexistent/test_ffprobe"
+        for _ in 1...4 {
+            let job = await AttemptScene.run(scene.model, pass: { _ in
+                throw AudioPCMDecoder.Failure.streamListUnavailable(reason: reason)
+            })
+            #expect(job.totals[.failed] == 1 && job.totals[.noAudio] == 0, Comment(rawValue: job.totals.line))
+            let row = job.problems.first { $0.path == r.fullPath }
+            #expect(row?.detail.contains(reason) == true, Comment(rawValue: job.problems.map(\.detail).joined(separator: " | ")))
+        }
+        #expect(r.audioFingerprintAttempt == nil, "a missing ffprobe is not the file's fault")
+        #expect(r.audioFingerprint == nil, "an unanswered stream question is never 'no sound'")
+        try await scene.relaunch()
+        #expect(AttemptScene.planned(scene.model).contains(r.id))
+    }
+
     @Test("a record with only a sampled v1: hash never gets a try (it is tried every run, as before)")
     func aSampledOnlyRecordNeverGetsATry() async throws {
         let sb = try ShowAgainSandbox.make("attempt_v1"); defer { sb.cleanup() }

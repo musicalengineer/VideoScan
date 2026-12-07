@@ -3623,13 +3623,29 @@
         "NoStreamForgeryTests"
       ],
       "tests": [
+        "cleanExitWithNoFramesIsNotNoPicture",
+        "cleanExitWithNoSamplesIsNotNoAudioStream",
         "forgedNameIsNotNoAudioStream",
         "forgedNameIsNotNoPicture",
         "forgedNameOnHealthyFileDecodes",
+        "headerOnlyFragmentIsNotNoStream",
         "honestNoStream",
         "missingFFprobeRefuses",
         "probeArguments",
         "probeReading"
+      ]
+    },
+    {
+      "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/NoStreamReviewRedTests.swift",
+      "stage": "regression",
+      "suites": [
+        "NoStreamReviewRedTests"
+      ],
+      "tests": [
+        "emptyStreamListIsNotEvidence",
+        "trackHeadersGoneIsNotNoAudioStream",
+        "unknownProbeReasonIsSurfaced"
       ]
     },
     {
@@ -9385,6 +9401,7 @@
         "missingIsNotAnAttempt",
         "noPrintIsStoredBeforeItsBytes",
         "planningAt100kWithCappedTries",
+        "streamListUnavailableIsNotAnAttempt",
         "theWordsSayIt"
       ]
     },
@@ -9434,6 +9451,7 @@
         "failedSidecarPutUndoes",
         "filesUntouched",
         "forgedNoStreamName",
+        "incompleteFragmentNeverStampsNoSound",
         "invalidRecipeRefused",
         "matrix",
         "missingFile",
@@ -9448,6 +9466,7 @@
         "planSelection",
         "planningAt100k",
         "poisonedSidecarRefuses",
+        "productionPassWithoutFFprobe",
         "quitCutsAndSaves",
         "readOnlySidecarFolderRefuses",
         "refusals",
@@ -46270,9 +46289,9 @@
           "reason": "confinement: the Runner gives the test host HOME=CFFIXED_USER_HOME=<run>/home (Runner.swift prepareRoots/patch), so FileManager's Application Support is <run>/home/Library/Application Support, the live catalog.sqlite + catalog.cutover are absent, the suite's .enabled(if: LiveCatalogCopy.present) skips its test, and classify() fails the stage on any skip; runs in the nightly all-tests pass and scripts/run_catalog_tests.sh on Rick's Mac"
         }
       ],
-      "expected_floor": 1300,
+      "expected_floor": 1301,
       "name": "regression",
-      "package_expected_floor": 461,
+      "package_expected_floor": 467,
       "package_selectors": [
         "VideoScanCoreTests.GRDBCatalogRepositoryTests",
         "VideoScanCoreTests.GRDBCatalogRepositoryLedgerTests",
@@ -46345,7 +46364,8 @@
         "VideoScanCoreTests.CatalogIssueRunsTests",
         "VideoScanCoreTests.CatalogIssueRunsMigrationTests",
         "VideoScanCoreTests.ProcessRunnerLineStreamTests",
-        "VideoScanCoreTests.NoStreamForgeryTests"
+        "VideoScanCoreTests.NoStreamForgeryTests",
+        "VideoScanCoreTests.NoStreamReviewRedTests"
       ],
       "requires_tools": [
         "/opt/homebrew/bin/ffmpeg",
