@@ -495,6 +495,9 @@ import os, plistlib, subprocess, sys
 args = sys.argv[1:]
 with open(os.environ["M4RUN_TEST_LAUNCHCTL_LOG"], "a") as f:
     f.write(" ".join(args) + "\n")
+if args[:1] == ["bootstrap"] and os.environ.get("M4RUN_TEST_BOOTSTRAP_RC"):
+    sys.stderr.write("Bootstrap failed: 5: Input/output error\n")       # launchctl's own words
+    sys.exit(int(os.environ["M4RUN_TEST_BOOTSTRAP_RC"]))
 if args[:1] == ["bootstrap"]:
     with open(args[2], "rb") as f:
         plist = plistlib.load(f)
@@ -618,6 +621,18 @@ class CallerMutationTests(unittest.TestCase):
         self.wait_for(lambda: any('OUTCOME GREEN' in l for l in self.run_logs().values()), "B's run to finish")
         self.assertEqual(self.head(), self.sha_b)
         self.assertEqual([l for l in self.run_logs().values() if 'START' in l and 'OUTCOME GREEN' in l].__len__(), 1)
+
+    def test_a_bootstrap_that_fails_is_said_and_the_caller_does_not_report_a_started_run(self):
+        # #555: the bootstrap snippet's status was its final echo, so a failed `launchctl bootstrap` still
+        # printed "bootstrapped" and the caller "started" — and --wait then sat out its budget for nothing.
+        p = self.caller(self.sha_a, M4RUN_TEST_BOOTSTRAP_RC='5')
+        out = p.communicate(timeout=60)[0]
+        self.assertEqual(self.launchctl_log.read_text().count('bootstrap'), 1, out)
+        self.assertNotEqual(p.returncode, 0, out)
+        self.assertIn('could not bootstrap the LaunchAgent', out)
+        self.assertNotIn('bootstrapped in gui/', out)
+        self.assertNotIn('m4_run: started', out)
+        self.assertEqual(self.run_logs(), {}, 'no agent ran')
 
 
 if __name__ == '__main__':
