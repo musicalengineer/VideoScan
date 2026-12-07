@@ -543,7 +543,7 @@ class Seal:
 
     def home_device(self) -> int:
         """The device of the home folder (the account database's): the one volume the harness writes and removes on."""
-        return os.lstat(str(self.home)).st_dev
+        return os.stat(str(self.home)).st_dev     # followed: a home that is a link is on the volume it names (#555)
 
     def on_home_volume(self, path: Path) -> bool:
         """True when what `path` resolves to is on the home volume: its deepest existing part (the

@@ -297,6 +297,19 @@ class SealTests(unittest.TestCase):
                 cr.Seal(home, 'ricksm4', root).check()
         cr.Seal(home, 'ricksm4', self.scene.corpus / 'state' / 'nested').check()     # under it: allowed
 
+    def test_a_home_that_is_a_link_to_another_volume_is_measured_where_it_resolves(self):
+        # #555: home_device lstat-ed the home PATH — a link's own device (the volume the link is written on),
+        # not the home's. /dev is another device than the temp folder on every Mac; nothing is written there.
+        other = os.stat('/dev').st_dev
+        if other == os.lstat(self.tmp.name).st_dev:
+            self.skipTest('/dev is on the temp folder device')
+        link = pathlib.Path(self.tmp.name, 'linked-home')
+        os.symlink('/dev', link)
+        seal = cr.Seal(link, 'ricksm4')
+        self.assertEqual(seal.home_device(), other, 'the device of the link, not of the home it names')
+        self.assertTrue(seal.on_home_volume(link / 'null'), 'a file in the home is not on the home volume')
+        self.assertFalse(seal.on_home_volume(pathlib.Path(self.tmp.name, 'beside the link')))
+
     def test_no_marker_is_not_the_corpus(self):
         (self.scene.corpus / cr.MARKER).unlink()
         with self.assertRaises(cr.Refused) as refused:
