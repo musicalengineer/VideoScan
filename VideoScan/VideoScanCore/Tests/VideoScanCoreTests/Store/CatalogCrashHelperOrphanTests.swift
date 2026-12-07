@@ -149,8 +149,10 @@ struct CatalogCrashHelperOrphanTests {
     static func killHelperIfAlive(pidFile: URL, helper: URL) {
         guard let pid = pid(in: pidFile), pid > 1, isAlive(pid) else { return }
         var buffer = [CChar](repeating: 0, count: 4096)   // PROC_PIDPATHINFO_MAXSIZE
-        guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return }
-        let path = URL(fileURLWithPath: String(cString: buffer)).resolvingSymlinksInPath().path
+        let length = Int(proc_pidpath(pid, &buffer, UInt32(buffer.count)))
+        guard length > 0 else { return }
+        guard let name = String(bytes: buffer.prefix(length).map { UInt8(bitPattern: $0) }, encoding: .utf8) else { return }
+        let path = URL(fileURLWithPath: name).resolvingSymlinksInPath().path
         guard path == helper.resolvingSymlinksInPath().path else { return }
         kill(pid, SIGKILL)
     }
