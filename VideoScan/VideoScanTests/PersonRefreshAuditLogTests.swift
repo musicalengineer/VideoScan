@@ -299,6 +299,53 @@ struct PersonRefreshAuditSinkTests {
         #expect(rig.captured.consoleMatchesVideoscan)
     }
 
+    /// GH #555: `outcomeNoted` was never reset by `launch()`, so on a
+    /// coordinator whose earlier run had settled, a second run cancelled
+    /// while waiting left `started` and no OUTCOME (rule 5).
+    @Test func aRunCancelledAfterAnEarlierSettledRunStillSaysCancelled() async throws {
+        let rig = try Rig("relaunch-cancel")
+        defer { rig.remove() }
+        let coordinator = rig.coordinator()
+
+        // Run 1 settles: the answer is another person, refused.
+        coordinator.launch()
+        try rig.answer(coordinator, with: AF.onePerson(fsid: "WXYZ-999"))
+        #expect(await AF.waitUntil { isRefused(coordinator) })
+        #expect(rig.captured.console.all.filter(isOutcome).count == 1)
+
+        // Run 2 on the same coordinator, cancelled while waiting.
+        let before = rig.captured.console.all.count
+        coordinator.launch()
+        coordinator.cancel()
+        let run = Array(rig.captured.console.all.dropFirst(before))
+        #expect(run.filter { $0.contains(" — started") }.count == 1, "\(run)")
+        #expect(run.filter(isOutcome) == [walter + "cancelled while waiting for Terminal; nothing was changed"], "\(run)")
+        coordinator.cancel()                 // a second Cancel says nothing more
+        #expect(rig.captured.console.all.count == before + run.count)
+        #expect(rig.captured.consoleMatchesVideoscan)
+    }
+
+    /// The other side of the reset: a relaunch that is REFUSED at the gate
+    /// leaves exactly its own `failed: could not start`, and the Cancel that
+    /// dismisses it is not a cancellation.
+    @Test func aRefusedRelaunchLeavesOneOutcomeAndItsDismissalIsSilent() async throws {
+        let rig = try Rig("relaunch-refused")
+        defer { rig.remove() }
+        let coordinator = rig.coordinator()
+        coordinator.launch()
+        try rig.answer(coordinator, with: AF.onePerson(fsid: "WXYZ-999"))
+        #expect(await AF.waitUntil { isRefused(coordinator) })
+
+        let before = rig.captured.console.all.count
+        coordinator.writeMode = { .readOnly(.viewer) }
+        coordinator.launch()
+        coordinator.cancel()
+        let run = Array(rig.captured.console.all.dropFirst(before))
+        #expect(run.filter(isOutcome).count == 1, "\(run)")
+        #expect(run.last?.hasPrefix(walter + "failed: could not start — ") == true, "\(run)")
+        #expect(!run.contains { $0.contains("cancelled") })
+    }
+
     @Test func aRefusalAndTheFailuresCarryTheReason() async throws {
         let rig = try Rig("refuse")
         defer { rig.remove() }
