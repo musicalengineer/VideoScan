@@ -635,5 +635,51 @@ class CallerMutationTests(unittest.TestCase):
         self.assertEqual(self.run_logs(), {}, 'no agent ran')
 
 
+class WatchdogTests(unittest.TestCase):
+    """run_bounded past its budget (#555): TERM stops the leader at once; a descendant in the group that
+    ignores TERM was never sent KILL (it went only when the LEADER outlived TERM) and kept fd 9 — the
+    testbed lock — for as long as it lived. The function's own text is run, as test_corpus_run does."""
+
+    def test_a_descendant_that_ignores_term_is_killed_with_the_group_and_the_lock_is_freed(self):
+        text = SCRIPT.read_text()
+        function = text[text.index('run_bounded() {'):text.index('\n}\n', text.index('run_bounded() {')) + 3]
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            lock, pidfile, log = tmp / 'lock', tmp / 'descendant.pid', tmp / 'plan.log'
+            lock.mkdir()
+            (tmp / 'stubborn.py').write_text(
+                "import os, signal, sys, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                "open(sys.argv[1], 'w').write(str(os.getpid()) + '\\n')\ntime.sleep(300)\n")
+            # The leader (sh) dies on TERM; its child ignores it. Both are in run_bounded's process group.
+            (tmp / 'leader.sh').write_text(f'"{sys.executable}" "{tmp}/stubborn.py" "{pidfile}" &\nwait\n')
+            script = (function + f'\nH_DD="{tmp}/dd"\nexec 9>>"{lock}/flock"\n'
+                      f'python3 "{LOCK_HELPER}" hold 9 "{lock}" "watchdog test" >/dev/null\n'
+                      f'run_bounded 3 "{log}" "{tmp}" /bin/sh "{tmp}/leader.sh"\n' 'rc=$?\nexec 9>&-\nexit "$rc"\n')
+            pid = None
+            try:
+                p = subprocess.run(['/bin/bash', '-c', script], capture_output=True, text=True, timeout=120)
+                pid = int(pidfile.read_text())
+                self.assertEqual(p.returncode, 124, p.stdout + p.stderr)
+                self.assertIn('WATCHDOG: 3s budget exceeded', log.read_text())
+                deadline = time.monotonic() + 10
+                alive = True
+                while alive and time.monotonic() < deadline:
+                    try:
+                        os.kill(pid, 0)
+                        time.sleep(0.05)
+                    except ProcessLookupError:
+                        alive = False
+                probe = subprocess.run([sys.executable, str(LOCK_HELPER), 'probe', str(lock)],
+                                       capture_output=True, text=True, timeout=20).stdout.strip()
+                self.assertFalse(alive, f'the descendant {pid} outlived the watchdog; lock: {probe}')
+                self.assertEqual(probe, 'FREE', 'the stopped plan still holds the testbed lock')
+            finally:
+                if pid is not None:
+                    try:
+                        os.kill(pid, 9)                  # this test's own descendant, when the watchdog left it
+                    except ProcessLookupError:
+                        pass
+
+
 if __name__ == '__main__':
     unittest.main()

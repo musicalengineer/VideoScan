@@ -604,11 +604,15 @@ with os.fdopen(fd, "ab") as f:
         try:
             os.killpg(p.pid, signal.SIGTERM)
             p.wait(timeout=30)
-        except subprocess.TimeoutExpired:
-            os.killpg(p.pid, signal.SIGKILL)
-            p.wait()
-        except ProcessLookupError:
+        except (subprocess.TimeoutExpired, ProcessLookupError):
             pass
+        # KILL the group ALWAYS, not only when the leader outlived TERM (#555): a descendant that ignored
+        # TERM after the leader went kept fd 9 — the testbed lock — for as long as it lived.
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):     # nobody left (macOS: EPERM for a group of zombies)
+            pass
+        p.wait()
         if reap:
             ps = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout
             for row in ps.splitlines():
