@@ -569,15 +569,26 @@ struct TranscodeTests {
                 == "d41d8cd98f00b204e9800998ecf8427e")
     }
 
-    @Test("parseStreamMD5 finds the MD5 line amid ffmpeg banner/progress noise")
-    func parseStreamMD5_ignoresSurroundingLines() {
-        let out = """
-        frame=  100 fps=0.0 q=-0.0 size=N/A time=00:00:04.00
-        progress=continue
-        MD5=0123456789abcdef0123456789abcdef
-        progress=end
-        """
-        #expect(TranscodeJob.parseStreamMD5(out) == "0123456789abcdef0123456789abcdef")
+    /// 2026-12-07 (Codex #547 r3 #1; this test used to find the MD5 line
+    /// AMID other lines): the md5 muxer's stdout is one line — progress and
+    /// banner go to stderr — so an answer with anything else in it is not a
+    /// digest. The first `MD5=` line used to win and the rest was ignored.
+    @Test("parseStreamMD5 reads the answer whole: one MD5= line of 32 hex digits, or no digest")
+    func parseStreamMD5_readsTheAnswerWhole() {
+        let a = String(repeating: "a", count: 32), b = String(repeating: "b", count: 32)
+        #expect(TranscodeJob.parseStreamMD5("MD5=\(a)\n") == a)
+        #expect(TranscodeJob.parseStreamMD5("\n  md5=\(a.uppercased())  \r\n\n") == a, "blank lines, a CRLF, case")
+        let refused = [
+            "frame=  100\nprogress=continue\nMD5=\(a)\nprogress=end\n",   // other words around it
+            "MD5=\(a)\nMD5=\(a)\n",                                       // a second record, even the same
+            "MD5=\(a)\nMD5=\(String(b.dropLast()))\u{FFFD}\n",            // Codex's red: a damaged second record
+            "MD5=\(String(a.dropLast()))\u{FFFD}\n", "\u{FFFD}MD5=\(a)\n", "MD5=\(a)\n\u{FFFD}\n",
+            "MD5=\(a) x\n", "MD5=\(a)0\n", "MD5=\(String(a.dropLast()))\n", "MD5=\(String(repeating: "g", count: 32))\n",
+            "MD5 =\(a)\n", "SHA256=\(a)\n", "MD5=garbage\n",
+        ]
+        for out in refused {
+            #expect(TranscodeJob.parseStreamMD5(out).isEmpty, "\(out.debugDescription)")
+        }
     }
 
     @Test("parseStreamMD5 returns empty string when no MD5 line is present (decode failure → loud fail)")

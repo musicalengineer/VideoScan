@@ -16573,6 +16573,7 @@
         "HumanReadableDiagnosisTests"
       ],
       "tests": [
+        "aPathIsNotTheDiagnosis",
         "audioOnlyClassifiedCorrectly",
         "audioWithAttachedCoverArtClassifiedAudioOnly",
         "coverArtBeforeRealVideoDoesNotShadowRealStream",
@@ -24996,6 +24997,7 @@
         "sha256ThrowsForMissingFile",
         "shortCircuitPublishesTheDurationMismatchReason",
         "shortCircuitSubtitleIsNotTheGenericContentLine",
+        "streamTypeVocabulary",
         "thresholdIsFiveMinutes",
         "truthTable",
         "twoDifferentUndecodableAnswersAreNeverEqualDigests",
@@ -31542,7 +31544,7 @@
         "parseStreamMD5_emptyDoesNotFalseMatch",
         "parseStreamMD5_emptyWhenAbsent",
         "parseStreamMD5_extractsDigest",
-        "parseStreamMD5_ignoresSurroundingLines",
+        "parseStreamMD5_readsTheAnswerWhole",
         "pcmCodecForProbe_byBits",
         "pcmCodecForProbe_byFmtFallback",
         "pcmCodecForProbe_defaults",
@@ -39672,6 +39674,7 @@
       "tests": [
         "cancelStopsIt",
         "exitZeroWithoutATranscript",
+        "ffprobeNoiseIsNotAnAudioStream",
         "hangToTheDeadline",
         "launchFailure",
         "nonzeroExit",
@@ -39707,8 +39710,10 @@
       "tests": [
         "checkMediaBlamedContentsIsUnopenableEitherWay",
         "checkMediaNoVerdictEitherWay",
+        "checkMediaReasonIsNotTheFolders",
         "verifyVideoBlamedContentsIsBrokenEitherWay",
-        "verifyVideoNoVerdictEitherWay"
+        "verifyVideoNoVerdictEitherWay",
+        "verifyVideoReasonIsNotTheFolders"
       ]
     },
     {
@@ -39896,6 +39901,7 @@
         "aSourceDecodeThatMisbehavesIsNeverAPass",
         "aVideoMismatchIsNotPublishedWithoutReplace",
         "aVideoMismatchNeverReplaces",
+        "anAudioAnswerIsReadWhole",
         "anAudioDecodeThatMisbehavesIsNeverAPass",
         "anAudioMismatchNeverReplaces",
         "carriageReturnSeparatedRecordsAreComparedOneByOne",
@@ -41171,6 +41177,7 @@
         "exitZero",
         "noWordsAndExitZeroWithABadByte",
         "oneRule",
+        "rawStderrLosesItsPathsFirst",
         "theAppAndTheSurveyAgreeOnWhetherItIsAVerdict"
       ]
     },
@@ -44761,7 +44768,7 @@
       ],
       "expected_floor": 4562,
       "name": "unit",
-      "package_expected_floor": 1453,
+      "package_expected_floor": 1454,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",
@@ -46163,7 +46170,7 @@
           "reason": "confinement: the Runner gives the test host HOME=CFFIXED_USER_HOME=<run>/home (Runner.swift prepareRoots/patch), so FileManager's Application Support is <run>/home/Library/Application Support, the live catalog.sqlite + catalog.cutover are absent, the suite's .enabled(if: LiveCatalogCopy.present) skips its test, and classify() fails the stage on any skip; runs in the nightly all-tests pass and scripts/run_catalog_tests.sh on Rick's Mac"
         }
       ],
-      "expected_floor": 1305,
+      "expected_floor": 1309,
       "name": "regression",
       "package_expected_floor": 470,
       "package_selectors": [

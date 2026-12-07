@@ -219,7 +219,23 @@ private func ffprobeReportsAudioStream(at videoPath: String) async -> Bool {
                     videoPath],
         deadlineSeconds: 30)
     guard result.exitCode == 0, let out = result.stdout else { return false }
-    return !out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    return ffprobeAudioIndexRowsProveAudio(out)
+}
+
+/// True when `stdout` of `ffprobe -select_streams a -show_entries
+/// stream=index -of csv=p=0` names at least one audio stream: every
+/// non-blank line is one stream index (ASCII digits, nothing else) and
+/// there is at least one. Anything else — binary noise, a U+FFFD where a
+/// byte was not UTF-8, another tool's words — is not evidence of sound.
+/// Until 2026-12-07 any non-blank answer was (Codex #547 r3 #4: `FF 0A`
+/// became "\u{FFFD}\n" and admitted the file for transcription).
+func ffprobeAudioIndexRowsProveAudio(_ stdout: String) -> Bool {
+    let rows = stdout.split(whereSeparator: \.isNewline)
+        .map { $0.trimmingCharacters(in: .whitespaces) }
+        .filter { !$0.isEmpty }
+    return !rows.isEmpty && rows.allSatisfy { row in
+        row.utf8.count <= 6 && row.utf8.allSatisfy { $0 >= 48 && $0 <= 57 }
+    }
 }
 
 // MARK: - MLX Whisper engine (stub awaiting upstream Swift port)

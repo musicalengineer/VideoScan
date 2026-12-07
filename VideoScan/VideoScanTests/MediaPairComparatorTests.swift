@@ -205,6 +205,30 @@ struct ParseStreamHashesTests {
         let output = "0,v,SHA256=\(bad)\n1,a,SHA256=\(Self.sha("c"))\n"
         #expect(!PairCompareLogic.streamContentMatches(PairCompareLogic.parseStreamHashes(output),
                                                        PairCompareLogic.parseStreamHashes(output)))
+
+        // REVIEW RED (Codex #547 r3 #3): the bad byte in the TYPE field, the
+        // digest well formed — `0,<E9>,SHA256=<64 a>` and `0,<FF>,…`.
+        let digest = Self.sha("a")
+        let ta = await ProcessRunner.runProcess(executable: "/bin/sh", arguments: ["-c", "printf '0,\\351,SHA256=\(digest)\\n'"])
+        let tb = await ProcessRunner.runProcess(executable: "/bin/sh", arguments: ["-c", "printf '0,\\377,SHA256=\(digest)\\n'"])
+        #expect(ta.exitCode == 0 && tb.exitCode == 0)
+        #expect(ta.stdout == "0,\u{FFFD},SHA256=\(digest)\n" && ta.stdout == tb.stdout, "different bytes, one text")
+        let typedA = PairCompareLogic.parseStreamHashes(ta.stdout ?? ""), typedB = PairCompareLogic.parseStreamHashes(tb.stdout ?? "")
+        #expect(typedA.isEmpty && typedB.isEmpty, "a: \(typedA)  b: \(typedB)")
+        #expect(!PairCompareLogic.streamContentMatches(typedA, typedB))
+    }
+
+    /// The stream type is one of the letters streamhash v1 writes (video,
+    /// audio, data, subtitle, attachment); anything else refuses the answer.
+    @Test("a stream type that is not v/a/d/s/t refuses the whole answer")
+    func streamTypeVocabulary() {
+        let good = "0,v,SHA256=\(Self.sha("a"))\n"
+        for type in ["v", "a", "d", "s", "t", "V"] {
+            #expect(PairCompareLogic.parseStreamHashes("1,\(type),SHA256=\(Self.sha("b"))\n" + good).count == 2, "\(type)")
+        }
+        for type in ["x", "video", "va", "\u{FFFD}", "é", "1", "?", "v\u{FFFD}"] {
+            #expect(PairCompareLogic.parseStreamHashes("1,\(type),SHA256=\(Self.sha("b"))\n" + good).isEmpty, "\(type.debugDescription)")
+        }
     }
 }
 

@@ -31,7 +31,18 @@ struct ProbeBadByteVerdictTruthTests {
     static let blamesNothing = ["/Volumes/Synthetic/café.mov: Cannot allocate memory\n",
                                 "/Volumes/Synthetic/café.mov: Input/output error\n",
                                 "/Volumes/Synthetic/café Invalid data found.mov: Input/output error\n",
-                                "é\n"]
+                                "é\n",
+                                // REVIEW RED (Codex #547 r3 #2): a FOLDER named like a content
+                                // complaint, and a complaint that blames memory — the path is
+                                // removed before the words are read, as Check for Issues does.
+                                "/Volumes/Invalid data found/café.mov: Cannot allocate memory\n",
+                                "/Volumes/Synthetic/moov atom not found/End of file/café.mov: Cannot allocate memory\n"]
+    /// REVIEW RED (Codex #547 r3 #2): the complaint blames the contents and a
+    /// folder on the way is named like ANOTHER complaint — the reason given
+    /// is the tool's, never the folder's.
+    static let blamesContentUnderAFolderNamedLikeAComplaint =
+        "/Volumes/moov atom not found/café.mov: Invalid data found when processing input\n"
+    static let contentsNotReadable = "the contents are not a readable video — damaged or not really a video"
     static let verifyNoVerdict = VideoVerifyProbeError.probeFailed(
         "ffprobe could not read the file (exit 1) and the drive may be unavailable — no verdict was recorded")
     static let checkNoVerdict = CheckMediaProbe.ProbeError.couldNotRead(
@@ -115,7 +126,34 @@ struct ProbeBadByteVerdictTruthTests {
         }
     }
 
+    @Test("REVIEW RED 12/07 (Verify Video): the reason is read with the path removed — a folder named like a complaint gives no reason")
+    func verifyVideoReasonIsNotTheFolders() async throws {
+        let b = try Self.bench()
+        defer { try? FileManager.default.removeItem(at: b.dir) }
+        for latin1 in [false, true] {
+            let mock = Self.ffprobe(saying: Self.bytes(Self.blamesContentUnderAFolderNamedLikeAComplaint, latin1: latin1),
+                                    claiming: b.dir)
+            let diagnosis = try await mock.scoped { try await VerifyVideoProbe.diagnose(path: b.path) }
+            #expect(diagnosis.verdict == .broken)
+            #expect(diagnosis.findings == [.unopenable(detail: Self.contentsNotReadable)], "latin1=\(latin1)")
+        }
+    }
+
     // MARK: Check Media (quick tier)
+
+    @Test("REVIEW RED 12/07 (Check Media): the reason is read with the path removed — a folder named like a complaint gives no reason")
+    func checkMediaReasonIsNotTheFolders() async throws {
+        let b = try Self.bench()
+        defer { try? FileManager.default.removeItem(at: b.dir) }
+        for latin1 in [false, true] {
+            let mock = Self.ffprobe(saying: Self.bytes(Self.blamesContentUnderAFolderNamedLikeAComplaint, latin1: latin1),
+                                    claiming: b.dir)
+            switch try await mock.scoped({ try await CheckMediaProbe.quick(path: b.path) }) {
+            case .unopenable(let detail, _): #expect(detail == Self.contentsNotReadable, "latin1=\(latin1)")
+            case .measured: Issue.record("measured")
+            }
+        }
+    }
 
     @Test("TRUTH (Check Media): ffprobe blames the contents — cannot be opened, the same words with a bad byte in the path as with a valid one")
     func checkMediaBlamedContentsIsUnopenableEitherWay() async throws {

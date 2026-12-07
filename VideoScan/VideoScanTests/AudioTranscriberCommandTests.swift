@@ -221,4 +221,33 @@ struct AudioTranscriberCommandTests {
         #expect(sink.contains("whisper[tape.mkv]: window 3/9"))
         #expect(sink.contains("AudioTranscriber(Python) transcribed tape.mkv — 5 chars"))
     }
+
+    /// REVIEW RED (Codex #547 r3 #4). The preflight asks ffprobe for the
+    /// audio streams' index rows when AVFoundation cannot see sound; any
+    /// non-blank answer used to be proof. Since #547 the runner keeps the
+    /// text around a byte that is not UTF-8 (`FF 0A` → "\u{FFFD}\n"), so
+    /// binary noise admitted the file. ffprobe is a REAL child here (`/bin/sh`
+    /// printf): the bytes cross a real pipe into the real collector.
+    @Test("REVIEW RED 12/07: ffprobe's answer proves an audio stream only as index rows — noise and a damaged row do not",
+          arguments: [
+            ([0xFF, 0x0A], false),                                  // Codex's bytes
+            (Array("1\n".utf8) + [0xFF, 0x0A], false),              // a good row and a damaged one
+            (Array("1\n2\n".utf8), true), (Array("1\n".utf8), true), (Array(" 3 \r\n".utf8), true),
+            (Array("\n".utf8), false), (Array("audio\n".utf8), false), (Array("-1\n".utf8), false),
+            (Array("1,\n".utf8), false), (Array("\u{FF11}\n".utf8), false),
+          ] as [([UInt8], Bool)])
+    func ffprobeNoiseIsNotAnAudioStream(_ bytes: [UInt8], _ admitted: Bool) async throws {
+        guard let b = try bench() else { return }
+        defer { b.cleanup() }
+        let octal = bytes.map { "\\" + String($0, radix: 8) }.joined()
+        let mock = ScriptedExecutor(claiming: [b.dir.path]).on("ffprobe", .custom { request in
+            var child = request
+            child.executable = "/bin/sh"
+            child.arguments = ["-c", "printf '\(octal)'"]
+            return await ScriptedExecutor().on("*", .passThrough).run(child)
+        })
+        let present = await mock.scoped { (try? await audioTrackIsPresent(at: b.video)) ?? false }
+        #expect(present == admitted, "\(bytes)")
+        #expect(mock.calls(to: "ffprobe").count >= 1, "AVFoundation cannot open the tape, so ffprobe is asked")
+    }
 }

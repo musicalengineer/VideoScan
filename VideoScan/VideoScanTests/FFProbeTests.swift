@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import VideoScanCore
 @testable import VideoScan
 
 // MARK: - FFProbe JSON Decoding Tests
@@ -634,5 +635,31 @@ struct HumanReadableDiagnosisTests {
     @Test func priorityMoovBeforeTruncated() {
         let d = ScanEngine.humanReadableDiagnosis(stderr: "moov atom not found; stream appears truncated")
         #expect(d.label == "Damaged file")
+    }
+
+    /// REVIEW RED (GH #547 r3 — the class of Codex's #2, found by the
+    /// consumer sweep): ffprobe's stderr carries the file's PATH, and a folder
+    /// can be named like a complaint. Since #547 a path holding a byte that
+    /// is not UTF-8 reaches this reader (it used to be "" — "Unreadable
+    /// file"); the scan then stored "Damaged file" for a file whose probe
+    /// blamed memory. The path is removed before the words are read (the
+    /// Issues rule, `StructureDetector.wordsWithoutPaths`). The stderr comes
+    /// from a real child through the real collector.
+    @Test("REVIEW RED 12/07: a folder named like a complaint is not the diagnosis — the path is removed first")
+    func aPathIsNotTheDiagnosis() async {
+        let r = await ProcessRunner.runProcess(executable: "/bin/sh", arguments: [
+            "-c", "printf '/Volumes/Invalid data found/caf\\351.mov: Cannot allocate memory\\n' 1>&2; exit 1"])
+        #expect(r.stderr.contains("\u{FFFD}"), "\(r.stderr.debugDescription)")
+        let raw = ScanEngine.humanReadableDiagnosis(stderr: r.stderr.trimmingCharacters(in: .whitespacesAndNewlines))
+        #expect(raw.label == "Unreadable file", "\(raw)")
+        for stderr in ["/Volumes/moov atom not found/a.mov: Input/output error",
+                       "/Volumes/End of file/a.mov: Cannot allocate memory",
+                       "/Volumes/Truncated/a.mov: Cannot allocate memory"] {
+            #expect(ScanEngine.humanReadableDiagnosis(stderr: stderr).label == "Unreadable file", "\(stderr)")
+        }
+        // The tool's own words still classify, path or not.
+        #expect(ScanEngine.humanReadableDiagnosis(stderr: "/Volumes/x/a.mov: Invalid data found when processing input").label == "Damaged file")
+        #expect(ScanEngine.humanReadableDiagnosis(stderr: "[mov,mp4 @ 0x1] moov atom not found\n/Volumes/x/a.mov: Invalid data found when processing input").label == "Damaged file")
+        #expect(ScanEngine.humanReadableDiagnosis(stderr: "/Volumes/moov/a.mov: Input/output error").label == "Unreadable file")
     }
 }

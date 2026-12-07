@@ -833,7 +833,11 @@ enum VerifyVideoRules {
     }
 
     /// Plain-words reason from ffprobe's stderr when it cannot open a file.
-    static func unopenableDetail(fromProbeStderr stderr: String) -> String {
+    /// Read with its paths removed (the Issues rule, `StructureDetector`):
+    /// a folder named "moov atom not found" picks no reason, and a path is
+    /// never quoted into a stored sentence (Codex #547 r3 #2).
+    static func unopenableDetail(fromProbeStderr raw: String) -> String {
+        let stderr = StructureDetector.wordsWithoutPaths(raw)
         let s = stderr.lowercased()
         if s.contains("moov atom not found") {
             return "its index is missing — typically a truncated copy or an interrupted recording"
@@ -851,8 +855,9 @@ enum VerifyVideoRules {
     /// Does ffprobe's failure point at the FILE (a verdict) rather than the
     /// I/O path (no verdict)? Only content complaints count. The allowlist
     /// lives in Core (`IssuesHeaderReading`) so Verify, Check for Issues and
-    /// the Issues survey read ffprobe's words with one list.
+    /// the Issues survey read ffprobe's words with one list — and with one
+    /// path rule: the paths come out before the list is read.
     static func stderrBlamesContent(_ stderr: String) -> Bool {
-        IssuesHeaderReading.stderrBlamesContent(stderr)
+        IssuesHeaderReading.probeStderrBlamesContent(stderr)
     }
 }

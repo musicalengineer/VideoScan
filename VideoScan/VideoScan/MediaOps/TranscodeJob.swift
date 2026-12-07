@@ -802,19 +802,26 @@ final class TranscodeJob: @MainActor MediaFileOperationJob {
         }
     }
 
-    /// Parse the hex digest out of ffmpeg's md5-muxer output. The muxer
-    /// prints a single `MD5=<hex>` line; we scan for it case-insensitively,
-    /// lower-case the digest, and return "" when absent (decode failure) so
-    /// the verify fails loudly rather than silently "matching" two empties.
-    /// Pure — fixture-testable, no subprocess. Rick 2026-06-18.
+    /// Parse the hex digest out of ffmpeg's md5-muxer output: the lower-cased
+    /// digest, or "" — no digest, which `audioMD5Evidence` refuses (two
+    /// empties never "match"). Pure — fixture-testable, no subprocess.
+    ///
+    /// The muxer's stdout is ONE line, `MD5=<32 hex>` (progress and banner go
+    /// to stderr; measured on ffmpeg 9.1). So the answer is read WHOLE: it is
+    /// a digest only when the one non-blank line is `MD5=` and exactly 32 hex
+    /// digits. A second record, any other non-blank line, or a U+FFFD
+    /// anywhere (a byte that was not UTF-8 — the runner keeps the text around
+    /// it since GH #547) is no digest. Until 2026-12-07 the first `MD5=` line
+    /// won and the rest was ignored: `MD5=<a…>\nMD5=<b…><FF>\n` from the
+    /// source "matched" a master's `MD5=<a…>` (Codex #547 r3 #1).
     nonisolated static func parseStreamMD5(_ output: String) -> String {
-        for raw in output.split(separator: "\n") {
-            let line = raw.trimmingCharacters(in: .whitespaces)
-            if line.uppercased().hasPrefix("MD5=") {
-                return String(line.dropFirst(4)).lowercased()
-            }
-        }
-        return ""
+        guard !output.unicodeScalars.contains("\u{FFFD}") else { return "" }
+        let lines = output.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        guard lines.count == 1, let line = lines.first, line.prefix(4).uppercased() == "MD5=" else { return "" }
+        let digest = String(line.dropFirst(4))
+        return isMD5(digest) ? digest.lowercased() : ""
     }
 
     /// Shared decode runner: spawns ffmpeg, drives the progress bar off its

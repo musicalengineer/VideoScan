@@ -125,7 +125,8 @@ enum PairCompareLogic {
     struct StreamHash: Hashable, Sendable {
         let index: Int
         /// Stream type letter as ffmpeg emits it: "v" video, "a" audio,
-        /// "s" subtitle, "d" data. Lowercased by the parser.
+        /// "s" subtitle, "d" data, "t" attachment (`streamHashTypes`).
+        /// Lowercased by the parser.
         let type: String
         /// Hex digest, lowercased by the parser.
         let digest: String
@@ -137,6 +138,13 @@ enum PairCompareLogic {
     static let streamHashHexDigits: [String: Int] = [
         "MD5": 32, "SHA160": 40, "SHA224": 56, "SHA256": 64, "SHA384": 96, "SHA512": 128,
     ]
+
+    /// The stream-type letters streamhash version 1 writes: the first letter
+    /// of `av_get_media_type_string` — video, audio, data, subtitle,
+    /// attachment. Anything else is not a type (Codex #547 r3 #3: two
+    /// different bad bytes are both U+FFFD, so a type that was only checked
+    /// non-empty made `0,<E9>,…` and `0,<FF>,…` the same stream kind).
+    static let streamHashTypes: Set<String> = ["v", "a", "d", "s", "t"]
 
     /// Parse the stdout of
     /// `ffmpeg -nostdin -i <path> -map 0 -c copy -f streamhash -hash sha256 -`.
@@ -173,7 +181,7 @@ enum PairCompareLogic {
         let parts = line.split(separator: ",", maxSplits: 2, omittingEmptySubsequences: false)
         guard parts.count == 3, let index = Int(parts[0].trimmingCharacters(in: .whitespaces)) else { return nil }
         let type = parts[1].trimmingCharacters(in: .whitespaces).lowercased()
-        guard !type.isEmpty, let eq = parts[2].firstIndex(of: "=") else { return nil }
+        guard streamHashTypes.contains(type), let eq = parts[2].firstIndex(of: "=") else { return nil }
         let algorithm = parts[2][..<eq].trimmingCharacters(in: .whitespaces).uppercased()
         let digest = parts[2][parts[2].index(after: eq)...].trimmingCharacters(in: .whitespaces)
         guard let digits = streamHashHexDigits[algorithm], isHex(digest, digits: digits) else { return nil }

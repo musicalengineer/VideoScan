@@ -59,9 +59,13 @@ struct IssuesReviewFindingsTests {
     @Test("3: no issue sentence ever holds a path — not from a report card's own words, not from the structure detector")
     func noPathInASentence() {
         let stderr = "/Volumes/Synthetic/1998 Christmas/clip.mkv: End of file\n"
-        let detail = VerifyVideoRules.unopenableDetail(fromProbeStderr: stderr)
+        // Since 2026-12-07 (Codex #547 r3 #2) the reason is read with the path
+        // removed, so a NEW card no longer carries one; a card stored before
+        // that still does, and the adapter must not show it.
+        #expect(VerifyVideoRules.unopenableDetail(fromProbeStderr: stderr) == "End of file")
+        let detail = "/Volumes/Synthetic/1998 Christmas/clip.mkv: End of file"
         let card = CheckMediaRules.unopenableCard(detail: detail, sizeBytes: 1_000, at: F.when)
-        #expect(card.checks.contains { $0.sentence.contains("/Volumes/") }, "the card really does carry the path (the finding)")
+        #expect(card.checks.contains { $0.sentence.contains("/Volumes/") }, "the stored card really does carry the path (the finding)")
         let run = CheckMediaIssueAdapter.run(card, fileSizeBytes: 1_000)
         #expect(run.issues.count == 1 && run.worst == .broken)
         for issue in run.issues {

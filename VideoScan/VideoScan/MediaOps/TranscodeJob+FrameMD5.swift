@@ -265,7 +265,7 @@ extension TranscodeJob {
     nonisolated private static func audioMD5Malformed(_ hash: String, whose: String) -> String? {
         guard !isMD5(hash) else { return nil }
         return "\(whose) audio MD5 could not be computed: ffmpeg's answer was not an MD5 "
-            + (hash.isEmpty ? "(it printed none)" : "(“\(evidenceHash(hash))”)")
+            + (hash.isEmpty ? "(it printed no single MD5= line of 32 hex digits)" : "(“\(evidenceHash(hash))”)")
     }
 
     /// Why two whole-stream audio MD5s are not proof, or nil when both ARE

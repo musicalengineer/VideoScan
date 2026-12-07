@@ -298,7 +298,7 @@ struct TranscodePreservationProofMatrixTests {
         let job = await mx.run(b, m, preset: .preservation)
         expectProofFailed(b, job, m, catalogBefore: before,
                           evidence: fault == .crash ? ["the new master's audio MD5 could not be computed: ffmpeg stopped with exit code \(SIGSEGV)"]
-                                                    : ["the new master's audio MD5 could not be computed: ffmpeg's answer was not an MD5 (it printed none)"])
+                                                    : ["the new master's audio MD5 could not be computed: ffmpeg's answer was not an MD5 (it printed no single MD5= line of 32 hex digits)"])
     }
 
     // MARK: - Codex r1 #3: identical garbage is not a match
@@ -326,6 +326,41 @@ struct TranscodePreservationProofMatrixTests {
         let m = try mock(b, sourceAudio: .output(stdout: reply), masterAudio: .output(stdout: reply))
         let job = await mx.run(b, m, preset: .preservation)
         expectProofFailed(b, job, m, catalogBefore: before, evidence: ["the source's audio MD5 could not be computed", "not an MD5"])
+    }
+
+    /// ffmpeg as a REAL child (`/bin/sh` printf) that writes exactly `bytes`
+    /// on stdout and exits 0: the bytes cross a real pipe into the real
+    /// collector, as the app's would.
+    nonisolated static func rawStdout(_ bytes: [UInt8]) -> Behaviour {
+        let octal = bytes.map { "\\" + String($0, radix: 8) }.joined()
+        return .custom { request in
+            var child = request
+            child.executable = "/bin/sh"
+            child.arguments = ["-c", "printf '\(octal)'"]
+            return await ScriptedExecutor().on("*", .passThrough).run(child)
+        }
+    }
+
+    /// REVIEW RED (Codex #547 r3 #1, P0). Since #547 the runner keeps the
+    /// text around a byte that is not UTF-8 (U+FFFD in its place) where it
+    /// used to hand back nil — and the audio parser took the FIRST `MD5=`
+    /// line and ignored the rest. A source answer of a good record followed
+    /// by a damaged one "matched" the master's good record: Verified, then
+    /// Replace. The answer is now read whole.
+    @Test("REVIEW RED 12/07: an audio answer with a second (damaged) record or other words is no digest — FAILED, nothing trashed",
+          arguments: [
+            Array("MD5=\(hashA)\nMD5=\(String(hashB.dropLast()))".utf8) + [0xFF, 0x0A],   // Codex's bytes
+            Array("MD5=\(hashA)\nMD5=\(hashA)\n".utf8),
+            Array("MD5=\(hashA)\n".utf8) + [0xE9, 0x0A],
+            Array("MD5=\(hashA)\nprogress=end\n".utf8),
+          ])
+    func anAudioAnswerIsReadWhole(_ sourceBytes: [UInt8]) async throws {
+        let b = try mx.bench("proof_aud_whole", preset: .preservation); defer { b.sb.cleanup() }
+        let before = b.catalogSnapshot()
+        let m = try mock(b, sourceAudio: Self.rawStdout(sourceBytes), masterAudio: Self.audio(Self.hashA))
+        let job = await mx.run(b, m, preset: .preservation)
+        expectProofFailed(b, job, m, catalogBefore: before,
+                          evidence: ["the source's audio MD5 could not be computed: ffmpeg's answer was not an MD5"])
     }
 
     // MARK: - The proof hangs; Stop
@@ -455,7 +490,8 @@ struct TranscodePreservationProofMatrixTests {
         #expect(J.audioMD5Evidence(source: a, output: b, pcmCodec: "pcm_s16le")
                 == "the audio whole-stream MD5s differ, both decoded as pcm_s16le (source \(a), new master \(b))")
         #expect(J.audioMD5Evidence(source: "", output: "", pcmCodec: "pcm_s24le")
-                == "the source's audio MD5 could not be computed: ffmpeg's answer was not an MD5 (it printed none)", "two empty hashes are not a match")
+                == "the source's audio MD5 could not be computed: ffmpeg's answer was not an MD5 (it printed no single MD5= line of 32 hex digits)",
+                "two empty hashes are not a match")
         #expect(J.audioMD5Evidence(source: "garbage", output: "garbage", pcmCodec: "pcm_s24le")
                 == "the source's audio MD5 could not be computed: ffmpeg's answer was not an MD5 (“garbage”)", "two identical non-hashes are not a match")
         #expect(J.audioMD5Evidence(source: a, output: "garbage", pcmCodec: "pcm_s24le")?.hasPrefix("the new master's audio MD5 could not be computed") == true)

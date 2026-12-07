@@ -178,4 +178,14 @@ struct IssuesHeaderReadingTests {
         #expect(!IssuesHeaderReading.stderrBlamesContent("error reading header"))
         #expect(!IssuesHeaderReading.stderrBlamesContent("Invalid data found … Input/output error"))
     }
+
+    /// Codex #547 r3 #2: Verify Video and Check Media read raw stderr, path
+    /// and all. The entry they now share with `read` removes the path first.
+    @Test("raw stderr is read with its paths removed — a folder named like a complaint is not one")
+    func rawStderrLosesItsPathsFirst() {
+        #expect(!IssuesHeaderReading.probeStderrBlamesContent("/Volumes/Invalid data found/caf\u{FFFD}.mov: Cannot allocate memory\n"))
+        #expect(!IssuesHeaderReading.probeStderrBlamesContent("/Volumes/moov atom not found/End of file/a.mov: No such file or directory\n"))
+        #expect(IssuesHeaderReading.probeStderrBlamesContent("/Volumes/No such file/caf\u{FFFD}.mov: Invalid data found when processing input\n"))
+        #expect(IssuesHeaderReading.probeStderrBlamesContent("[mov,mp4 @ 0x1] moov atom not found\n"))
+    }
 }

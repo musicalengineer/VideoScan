@@ -56,7 +56,7 @@ public enum IssuesHeaderReading {
         if stderr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return .toolFailed(reason: "ffprobe exited \(exitStatus) and gave no reason")
         }
-        guard stderrBlamesContent(StructureDetector.wordsWithoutPaths(stderr)) else {
+        guard probeStderrBlamesContent(stderr) else {
             // Its first words, when they can be quoted without a path ("Input/output error" cannot: a slash).
             let said = StructureDetector.firstWords(stderr).map { ": \($0)" } ?? ""
             return .toolFailed(reason: "ffprobe exited \(exitStatus) and did not blame the file\(said)")
@@ -69,8 +69,20 @@ public enum IssuesHeaderReading {
         "the drive did not answer in \(Int(deadlineSeconds)) s"
     }
 
+    /// Does ffprobe's stderr, AS IT WROTE IT, blame the file's contents? Its
+    /// paths are removed first (a folder can be named "Invalid data found"),
+    /// then `stderrBlamesContent` reads what is left. The one entry for every
+    /// header-probe surface — Check for Issues here, Verify Video and Check
+    /// Media through `VerifyVideoRules` (hard rule 4; Codex #547 r3 #2: those
+    /// two read the raw words, path and all).
+    public static func probeStderrBlamesContent(_ stderr: String) -> Bool {
+        stderrBlamesContent(StructureDetector.wordsWithoutPaths(stderr))
+    }
+
     /// Does ffprobe's failure point at the FILE (a verdict) rather than the
-    /// I/O path (no verdict)? Only content complaints count. (Moved from the
+    /// I/O path (no verdict)? Only content complaints count. Reads words
+    /// whose paths are ALREADY removed — callers holding raw stderr use
+    /// `probeStderrBlamesContent`. (Moved from the
     /// app's VerifyVideoRules, which forwards here: Verify and Issues read
     /// ffprobe's words with one allowlist.)
     public static func stderrBlamesContent(_ stderr: String) -> Bool {

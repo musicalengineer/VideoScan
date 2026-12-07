@@ -1,4 +1,5 @@
 import Foundation
+import VideoScanCore
 
 /// Shared scan helpers used by the live scanner and tests.
 ///
@@ -31,8 +32,13 @@ enum ScanEngine {
     /// Used to classify failed probes (damaged file, truncated, access denied, timeout…)
     /// for display in the catalog's "Is Playable" and "Notes" columns.
     /// Pure — no I/O, no globals. Safe to call from any actor.
+    ///
+    /// The label is read from ffprobe's words with its PATHS removed (the
+    /// Issues rule, `StructureDetector.wordsWithoutPaths`): a folder named
+    /// "Invalid data found" is not a damaged file (GH #547 r3 — since #547 a
+    /// path with a byte that is not UTF-8 reaches here instead of "").
     static func humanReadableDiagnosis(stderr: String) -> (label: String, detail: String) {
-        let lower = stderr.lowercased()
+        let lower = StructureDetector.wordsWithoutPaths(stderr).lowercased()
 
         if lower.contains("moov atom not found") {
             return ("Damaged file",
