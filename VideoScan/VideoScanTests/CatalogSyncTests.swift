@@ -1384,6 +1384,16 @@ private final class SyncLogLines: @unchecked Sendable {
     var all: [String] { lock.withLock { lines } }
 }
 
+/// A switch a test flips between syncs.
+private final class RecoveryGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    var open: Bool {
+        get { lock.withLock { value } }
+        set { lock.withLock { value = newValue } }
+    }
+}
+
 /// Every file named `name` anywhere under `root`.
 private func filesNamed(_ name: String, under root: URL) -> [URL] {
     guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) else { return [] }
@@ -1478,11 +1488,15 @@ extension SyncRoundTripTests {
         #expect(changes.posts == 1)
     }
 
-    /// Recovery folders are bounded: after five swaps whose rollback failed,
-    /// only the newest `recoveryKeep` remain.
+    /// Codex round 2, P1 #2. RED before the fix: recovery folders were
+    /// pruned to the newest three. The old People folder went to the FIRST
+    /// one; later failures (a reader having re-created an EMPTY live POI/)
+    /// made recovery folders holding nothing, and the fourth pruned the only
+    /// real copy. Seeded once; the rounds are a second apart so the first
+    /// copy is the oldest by name.
     @Test
-    func recoveryFoldersAreBounded() async throws {
-        let root = scratchDir("c564-recovery-bound")
+    func theOnlyOldCopySurvivesRepeatedFailedSwaps() async throws {
+        let root = scratchDir("c564-recovery-keep")
         defer { try? FileManager.default.removeItem(at: root) }
         let (viewer, paths) = try viewerOverMaster(
             root: root,
@@ -1493,15 +1507,46 @@ extension SyncRoundTripTests {
             },
             changes: PeopleChangeCounter().center)
         let livePOI = paths.liveDir.appendingPathComponent("POI", isDirectory: true)
-        for _ in 0..<5 {
-            // Each round starts with a live POI/ to move aside (the last one went to recovery).
-            try FileManager.default.createDirectory(at: livePOI, withIntermediateDirectories: true)
-            try Data("OLD-FACE".utf8).write(to: livePOI.appendingPathComponent("face_old.jpg"))
+        for round in 0..<4 {
+            if round > 0 {
+                try? await Task.sleep(for: .milliseconds(1_100))
+                // A reader re-creates the live POI/, EMPTY.
+                try FileManager.default.createDirectory(at: livePOI, withIntermediateDirectories: true)
+            }
             await viewer.syncFromMaster()
         }
-        let recoveries = ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [])
-            .filter { $0.hasPrefix(CatalogSync.recoveryPrefix) }
-        #expect(recoveries.count == CatalogSync.recoveryKeep, "\(recoveries)")
+        let survivors = filesNamed("face_old.jpg", under: root).filter { !$0.path.contains("/staging/") }
+        #expect(!survivors.isEmpty, "the only old People folder was deleted after repeated failed swaps")
+    }
+
+    /// Codex round 2, P1 #1. RED before the fix: when moving the staging dir
+    /// to a recovery folder ALSO failed, the old generation stayed in the
+    /// staging dir and the next sync's rsync reused (wiped) it. Now that
+    /// staging dir is poisoned: the next sync retries the evacuation and
+    /// refuses to rsync while it fails; once it works, the old copy is in a
+    /// recovery folder.
+    @Test
+    func aStagingDirThatCouldNotBeEvacuatedIsNeverReused() async throws {
+        let root = scratchDir("c564-poisoned")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let gate = RecoveryGate()
+        let (viewer, _) = try viewerOverMaster(
+            root: root,
+            move: { from, to in
+                if Self.isStagedPOI(from) || from.lastPathComponent.hasPrefix(".POI.old-") { throw POSIXError(.EIO) }
+                if to.lastPathComponent.hasPrefix(".sync-recovery-"), !gate.open { throw POSIXError(.EIO) }
+                try CatalogSync.renameIntoPlace(from, to)
+            },
+            changes: PeopleChangeCounter().center)
+
+        await viewer.syncFromMaster()   // swap, rollback AND evacuation fail
+        await viewer.syncFromMaster()   // must not rsync over the old copy
+        #expect(!filesNamed("face_old.jpg", under: root).isEmpty, "the next sync wiped the only old People folder")
+
+        gate.open = true
+        await viewer.syncFromMaster()   // evacuation now works
+        let kept = filesNamed("face_old.jpg", under: root).filter { $0.path.contains("/.sync-recovery-") }
+        #expect(!kept.isEmpty, "the old People folder is in a recovery folder")
     }
 
     /// Codex P1 #3. RED before the fix: .sync-previous was deleted (here: its

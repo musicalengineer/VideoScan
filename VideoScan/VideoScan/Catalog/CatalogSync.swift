@@ -903,6 +903,12 @@ final class CatalogSync: ObservableObject {
         }
         state.phase = .syncing
         state.refusal = nil
+        guard stagingIsSafeToReuse() else {
+            let reason = "the staging dir holds an old generation that could not be moved to a recovery folder — not syncing over it"
+            log("CatalogSync: \(reason)")
+            state.phase = .failed(reason: reason)
+            return
+        }
         log("CatalogSync: starting rsync from \(masterHostname)")
 
         // 1. rsync into staging.
@@ -1125,7 +1131,8 @@ final class CatalogSync: ObservableObject {
     /// journal, last move first. If an undo fails too, the old generation is
     /// (partly) still in the staging dir, which the next sync's rsync would
     /// wipe — so the whole staging dir is moved to a `.sync-recovery-*`
-    /// folder no sync touches (`protectLeftovers`).
+    /// folder no sync touches (`protectLeftovers`; if even that fails, the
+    /// staging dir is poisoned and never rsync'd into until it is moved).
     ///
     /// When every path is done, the staging dir — now exactly the old live
     /// set — becomes .sync-previous (`publishPrevious`): the older previous
@@ -1205,48 +1212,78 @@ final class CatalogSync: ObservableObject {
 
     /// The staging dir holds (part of) a generation that is no longer live
     /// and that the next sync's rsync would wipe: move all of it to
-    /// `.sync-recovery-<epoch>-<id>` beside it, which no sync touches, and
-    /// keep the newest `recoveryKeep` of those.
+    /// `.sync-recovery-<epoch>-<id>` beside it, which no sync touches.
+    /// Returns where it went, or nil when that move failed — the staging dir
+    /// is then POISONED (`stagingPoisoned`, plus a `<staging>.poisoned`
+    /// marker beside it for the next launch) and no sync rsyncs into it until
+    /// it has been moved out (`stagingIsSafeToReuse`).
     ///
-    /// Why a bounded keep rather than refusing every later sync until a human
-    /// clears it: the viewer's set is a read-only mirror of the master's (the
-    /// master holds the truth), there is no viewer UI to "handle" a refusal,
-    /// and a refused viewer would sit on stale data indefinitely. A recovery
-    /// folder appears only when a swap AND its rollback both failed.
-    /// Worst-case disk: `recoveryKeep` copies of the mirrored set (catalog +
-    /// POI photos + family tree), e.g. 3 x ~2 GB.
-    private func protectLeftovers(why: String) {
-        let fm = FileManager.default
-        let parent = paths.stagingDir.deletingLastPathComponent()
+    /// Never pruned automatically (Codex round 2: a later failure can make a
+    /// recovery folder holding only an empty POI/, and keep-newest-N then
+    /// deleted the only real copy). One appears only when a swap AND its
+    /// rollback both failed; every sync logs how many there are. Removing
+    /// them is a user action (follow-up issue). Worst-case disk: one copy of
+    /// the mirrored set per double failure.
+    @discardableResult
+    private func protectLeftovers(why: String) -> URL? {
         let name = String(format: "%@%012d-%@", Self.recoveryPrefix, Int(Date().timeIntervalSince1970),
                           String(UUID().uuidString.prefix(8)))
-        let recovery = parent.appendingPathComponent(name, isDirectory: true)
+        let recovery = paths.stagingDir.deletingLastPathComponent().appendingPathComponent(name, isDirectory: true)
         do {
             try move(paths.stagingDir, recovery)
-            log("CatalogSync: \(why) — the old generation is kept at \(recovery.path); no sync touches it")
         } catch {
-            log("CatalogSync: \(why), and the old generation could NOT be moved out of \(paths.stagingDir.path): "
-                + "\(error.localizedDescription) — the next sync's rsync may remove it")
-            return
+            stagingPoisoned = true
+            FileManager.default.createFile(atPath: poisonMarker.path, contents: Data(why.utf8))
+            log("CatalogSync: \(why), and the old generation could NOT be moved out of \(paths.stagingDir.path) "
+                + "(\(error.localizedDescription)) — no sync will use that staging dir until it is")
+            return nil
         }
-        let kept = ((try? fm.contentsOfDirectory(atPath: parent.path)) ?? [])
-            .filter { $0.hasPrefix(Self.recoveryPrefix) }.sorted()
-        for old in kept.dropLast(Self.recoveryKeep) {
-            do { try fm.removeItem(at: parent.appendingPathComponent(old)) } catch {
-                log("CatalogSync: could not drop the older recovery copy \(old): \(error.localizedDescription)")
-            }
-        }
+        clearPoison()
+        log("CatalogSync: \(why) — the old generation is kept at \(recovery.path); no sync touches it")
+        return recovery
     }
 
     static let recoveryPrefix = ".sync-recovery-"
-    static let recoveryKeep = 3
+    /// Set when the staging dir could not be evacuated; mirrored on disk by
+    /// `poisonMarker` so a relaunch also refuses to rsync into it.
+    private var stagingPoisoned = false
+    private var poisonMarker: URL {
+        paths.stagingDir.deletingLastPathComponent().appendingPathComponent("\(paths.stagingDir.lastPathComponent).poisoned")
+    }
+
+    private func clearPoison() {
+        stagingPoisoned = false
+        guard FileManager.default.fileExists(atPath: poisonMarker.path) else { return }
+        do { try FileManager.default.removeItem(at: poisonMarker) } catch {
+            log("CatalogSync: could not remove \(poisonMarker.path): \(error.localizedDescription)")
+        }
+    }
+
+    /// Before any rsync: a poisoned staging dir is moved to a recovery folder
+    /// first; while that fails, the sync must not run (rsync would wipe the
+    /// old generation in it). Also logs how many recovery folders exist.
+    private func stagingIsSafeToReuse() -> Bool {
+        let parent = paths.stagingDir.deletingLastPathComponent()
+        let recoveries = ((try? FileManager.default.contentsOfDirectory(atPath: parent.path)) ?? [])
+            .filter { $0.hasPrefix(Self.recoveryPrefix) }.count
+        if recoveries > 0 {
+            log("CatalogSync: \(recoveries) recovery folder(s) (\(Self.recoveryPrefix)*) in \(parent.path) hold older generations; none is removed automatically")
+        }
+        guard stagingPoisoned || FileManager.default.fileExists(atPath: poisonMarker.path) else { return true }
+        guard FileManager.default.fileExists(atPath: paths.stagingDir.path) else { clearPoison(); return true }
+        return protectLeftovers(why: "the staging dir still holds an old generation") != nil
+    }
 
     /// Why a swap that put the new set live still did not end cleanly.
     struct PreviousNotKept: LocalizedError {
         let underlying: String
+        /// The recovery folder the retired generation went to, or nil when
+        /// that move failed too (it is then in the poisoned staging dir).
+        let keptAt: URL?
         var errorDescription: String? {
             "the new set is live, but the previous set could not be kept as .sync-previous (\(underlying)); "
-                + "it is in a .sync-recovery folder"
+                + (keptAt.map { "it is at \($0.path)" }
+                   ?? "it is still in the staging dir, which no sync will use until it has been moved out")
         }
     }
 
@@ -1271,8 +1308,8 @@ final class CatalogSync: ObservableObject {
                 throw error
             }
         } catch {
-            protectLeftovers(why: "the retired generation could not become .sync-previous")
-            throw PreviousNotKept(underlying: error.localizedDescription)
+            let keptAt = protectLeftovers(why: "the retired generation could not become .sync-previous")
+            throw PreviousNotKept(underlying: error.localizedDescription, keptAt: keptAt)
         }
         if hadPrevious {
             do { try fm.removeItem(at: older) } catch {

@@ -535,8 +535,9 @@ struct ArchiveVolumeProtectionSourceSensor {
         "VideoScan/App/BundleImporter.swift": 2, "VideoScan/Media/CaptionRunner.swift": 2,
         // CatalogSync 3, re-reviewed (GH #564 Codex round): the viewer swap no longer deletes
         // .sync-previous up front or the staging dir at the end. Now: the OLDER .sync-previous,
-        // only after the new one is in place; recovery copies beyond the newest 3 (viewer mirror
-        // of the master's set, App Support); and the master's own external-sources file.
+        // only after the new one is in place; its own `.sync-staging.poisoned` marker file once
+        // the staging dir has been evacuated; and the master's own external-sources file.
+        // Recovery folders are never removed automatically (Codex round 2).
         "VideoScan/Catalog/CatalogStore.swift": 1, "VideoScan/Catalog/CatalogSync.swift": 3,
         "VideoScan/Catalog/CatalogWriteError.swift": 1, "VideoScan/MediaOps/CleanupJob.swift": 4,
         // CombineOutputPublish.swift: 2 → 1 (fix/one-partial-registry,
