@@ -50,6 +50,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 from pathlib import Path
 
 
@@ -328,8 +329,9 @@ def codec_class(video_codec: str) -> str:
 
 
 def open_readonly(path: Path) -> sqlite3.Connection:
-    """URI mode=ro: the connection cannot write, even by accident."""
-    return sqlite3.connect("file:{}?mode=ro".format(Path(path).resolve()), uri=True)
+    """URI mode=ro: the connection cannot write, even by accident. The path is percent-encoded: bare, a '#' or
+    '?' in it ended the URI before mode=ro was read and the open CREATED another file, read-write (#555)."""
+    return sqlite3.connect("file:{}?mode=ro".format(urllib.parse.quote(str(Path(path).resolve()))), uri=True)
 
 
 def _first_reachable(paths: Sequence[str], exists: Callable[[str], bool]) -> Optional[str]:
