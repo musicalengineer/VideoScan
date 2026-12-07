@@ -1,7 +1,7 @@
 {
  "schemaVersion": 1,
- "ts": "2026-12-06T14:05:28Z",
- "sha": "ae45fb74",
+ "ts": "2026-12-07T16:31:46Z",
+ "sha": "1e514906",
  "new": [
   {
    "key": "VideoScan/VideoScan/Analyze/AnalysisResultsSheet.swift::AnalysisResultsSheet.analyzerName",
@@ -3910,13 +3910,6 @@
    "classification": "could-be-private"
   },
   {
-   "key": "VideoScan/VideoScan/Hallie/LLM/AnthropicBrain.swift::AnthropicBrain.structuredRequest",
-   "file": "VideoScan/VideoScan/Hallie/LLM/AnthropicBrain.swift",
-   "name": "AnthropicBrain.structuredRequest",
-   "kind": "func",
-   "classification": "could-be-private"
-  },
-  {
    "key": "VideoScan/VideoScan/Hallie/LLM/AnthropicBrain.swift::AnthropicBrain.textBlocks",
    "file": "VideoScan/VideoScan/Hallie/LLM/AnthropicBrain.swift",
    "name": "AnthropicBrain.textBlocks",
@@ -4043,16 +4036,37 @@
    "classification": "could-be-private"
   },
   {
-   "key": "VideoScan/VideoScan/Hallie/LLM/RemoteSerializer.swift::RemoteSerializer.base64RunLimit",
+   "key": "VideoScan/VideoScan/Hallie/LLM/RemoteSerializer.swift::RemoteSerializer.Base64RunScan",
    "file": "VideoScan/VideoScan/Hallie/LLM/RemoteSerializer.swift",
-   "name": "RemoteSerializer.base64RunLimit",
+   "name": "RemoteSerializer.Base64RunScan",
+   "kind": "struct",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/Hallie/LLM/RemoteSerializer.swift::RemoteSerializer.Base64RunScan.isBase64",
+   "file": "VideoScan/VideoScan/Hallie/LLM/RemoteSerializer.swift",
+   "name": "RemoteSerializer.Base64RunScan.isBase64",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/Hallie/LLM/RemoteSerializer.swift::RemoteSerializer.Base64RunScan.reachesLimit",
+   "file": "VideoScan/VideoScan/Hallie/LLM/RemoteSerializer.swift",
+   "name": "RemoteSerializer.Base64RunScan.reachesLimit",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/Hallie/LLM/RemoteSerializer.swift::RemoteSerializer.systemSeparator",
+   "file": "VideoScan/VideoScan/Hallie/LLM/RemoteSerializer.swift",
+   "name": "RemoteSerializer.systemSeparator",
    "kind": "let",
    "classification": "could-be-private"
   },
   {
-   "key": "VideoScan/VideoScan/Hallie/LLM/RemoteSerializer.swift::RemoteSerializer.smugglingReason",
+   "key": "VideoScan/VideoScan/Hallie/LLM/RemoteSerializer.swift::RemoteSerializer.systemText",
    "file": "VideoScan/VideoScan/Hallie/LLM/RemoteSerializer.swift",
-   "name": "RemoteSerializer.smugglingReason",
+   "name": "RemoteSerializer.systemText",
    "kind": "func",
    "classification": "could-be-private"
   },
@@ -5230,13 +5244,6 @@
    "file": "VideoScan/VideoScan/MediaOps/CheckMedia/CheckMediaLayout.swift",
    "name": "MediaLayoutMeasure.distanceBytes",
    "kind": "var",
-   "classification": "could-be-private"
-  },
-  {
-   "key": "VideoScan/VideoScan/MediaOps/CheckMedia/CheckMediaLayout.swift::MediaLayoutMeasure.longestRun",
-   "file": "VideoScan/VideoScan/MediaOps/CheckMedia/CheckMediaLayout.swift",
-   "name": "MediaLayoutMeasure.longestRun",
-   "kind": "func",
    "classification": "could-be-private"
   },
   {
@@ -10586,6 +10593,41 @@
    "name": "VideoRecord.migrationLoadDate",
    "kind": "let",
    "classification": "widened-for-split"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/catalog-crash-helper/main.swift::commitCeiling",
+   "file": "VideoScan/VideoScanCore/Sources/catalog-crash-helper/main.swift",
+   "name": "commitCeiling",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/catalog-crash-helper/main.swift::loopStarted",
+   "file": "VideoScan/VideoScanCore/Sources/catalog-crash-helper/main.swift",
+   "name": "loopStarted",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/catalog-crash-helper/main.swift::maxCommits",
+   "file": "VideoScan/VideoScanCore/Sources/catalog-crash-helper/main.swift",
+   "name": "maxCommits",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/catalog-crash-helper/main.swift::maxRunSeconds",
+   "file": "VideoScan/VideoScanCore/Sources/catalog-crash-helper/main.swift",
+   "name": "maxRunSeconds",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/catalog-crash-helper/main.swift::parentAtStart",
+   "file": "VideoScan/VideoScanCore/Sources/catalog-crash-helper/main.swift",
+   "name": "parentAtStart",
+   "kind": "let",
+   "classification": "could-be-private"
   }
  ],
  "fixed": 233,

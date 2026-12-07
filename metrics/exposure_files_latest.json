@@ -1,7 +1,7 @@
 {
  "schemaVersion": 1,
- "ts": "2026-12-06T14:05:28Z",
- "sha": "ae45fb74",
+ "ts": "2026-12-07T16:31:46Z",
+ "sha": "1e514906",
  "files": {
   "VideoScan/VideoScan/Analyze/AnalysisResultsSheet.swift": {
    "lines": 288,
@@ -3794,7 +3794,7 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/FamilyTree/FamilySearchPersonRefreshCoordinator.swift": {
-   "lines": 755,
+   "lines": 761,
    "decls": 42,
    "could_be_private": [
     "PersonRefreshCoordinator.launchScratch",
@@ -5935,7 +5935,6 @@
     "AnthropicBrain.apiVersion",
     "AnthropicBrain.transientRetries",
     "AnthropicBrain.composeEffort",
-    "AnthropicBrain.structuredRequest",
     "AnthropicBrain.textBlocks"
    ],
    "widened_for_split": []
@@ -6085,12 +6084,15 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/Hallie/LLM/RemoteSerializer.swift": {
-   "lines": 139,
-   "decls": 12,
+   "lines": 282,
+   "decls": 19,
    "could_be_private": [
     "RemotePart.kindName",
-    "RemoteSerializer.base64RunLimit",
-    "RemoteSerializer.smugglingReason"
+    "RemoteSerializer.systemSeparator",
+    "RemoteSerializer.systemText",
+    "RemoteSerializer.Base64RunScan",
+    "RemoteSerializer.Base64RunScan.isBase64",
+    "RemoteSerializer.Base64RunScan.reachesLimit"
    ],
    "widened_for_split": []
   },
@@ -7326,7 +7328,6 @@
    "could_be_private": [
     "MediaLayoutMeasure.distanceBytes",
     "MediaLayoutMeasure.medianSeparation",
-    "MediaLayoutMeasure.longestRun",
     "MediaLayoutSample.worstDistanceBytes",
     "MediaLayoutSample.worstWindow",
     "CheckMediaRules.separatedSentence"
@@ -11403,7 +11404,7 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScanCore/Sources/VideoScanCore/Background/JobSupervisor.swift": {
-   "lines": 1027,
+   "lines": 1032,
    "decls": 8,
    "could_be_private": [
     "FailureStreak.lastWords"
@@ -14072,9 +14073,15 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScanCore/Sources/catalog-crash-helper/main.swift": {
-   "lines": 120,
-   "decls": 4,
-   "could_be_private": [],
+   "lines": 175,
+   "decls": 10,
+   "could_be_private": [
+    "parentAtStart",
+    "maxRunSeconds",
+    "maxCommits",
+    "commitCeiling",
+    "loopStarted"
+   ],
    "widened_for_split": []
   },
   "VideoScan/VideoScanCore/Sources/videoscan-audio-match/main.swift": {

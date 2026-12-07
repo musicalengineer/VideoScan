@@ -1,9 +1,9 @@
 {
  "schemaVersion": 1,
- "ts": "2026-12-06T14:05:36Z",
- "sha": "ae45fb74",
+ "ts": "2026-12-07T16:31:52Z",
+ "sha": "1e514906",
  "formula_version": 1,
- "files_scored": 930,
+ "files_scored": 931,
  "rows": [
   {
    "file": "VideoScan/VideoScan/App/ContentView.swift",
@@ -26,17 +26,6 @@
    "widened_for_split": 0,
    "churn_7d": 0,
    "score": 41.4
-  },
-  {
-   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
-   "offenders": 0,
-   "worst_ccn": 0,
-   "new_or_worse": 0,
-   "lines": 818,
-   "could_be_private": 39,
-   "widened_for_split": 0,
-   "churn_7d": 5,
-   "score": 39.2
   },
   {
    "file": "VideoScan/VideoScan/Hallie/HallieTurnExecutor+Conversation.swift",
@@ -72,17 +61,6 @@
    "score": 30.5
   },
   {
-   "file": "VideoScan/VideoScan/Catalog/CatalogHelpers.swift",
-   "offenders": 1,
-   "worst_ccn": 11,
-   "new_or_worse": 1,
-   "lines": 2006,
-   "could_be_private": 4,
-   "widened_for_split": 1,
-   "churn_7d": 4,
-   "score": 27.5
-  },
-  {
    "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/Store/GRDBCatalogRepository.swift",
    "offenders": 0,
    "worst_ccn": 0,
@@ -105,15 +83,15 @@
    "score": 24.7
   },
   {
-   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundQualityGrader.swift",
-   "offenders": 0,
-   "worst_ccn": 0,
-   "new_or_worse": 0,
-   "lines": 603,
-   "could_be_private": 16,
-   "widened_for_split": 0,
-   "churn_7d": 14,
-   "score": 24.0
+   "file": "VideoScan/VideoScan/Catalog/CatalogHelpers.swift",
+   "offenders": 1,
+   "worst_ccn": 11,
+   "new_or_worse": 1,
+   "lines": 2006,
+   "could_be_private": 4,
+   "widened_for_split": 1,
+   "churn_7d": 3,
+   "score": 24.4
   },
   {
    "file": "VideoScan/VideoScan/FamilyTree/FamilyTreeView.swift",
@@ -169,6 +147,28 @@
    "widened_for_split": 0,
    "churn_7d": 3,
    "score": 21.1
+  },
+  {
+   "file": "VideoScan/VideoScan/Hallie/Voice/PronunciationVariations.swift",
+   "offenders": 6,
+   "worst_ccn": 28,
+   "new_or_worse": 0,
+   "lines": 739,
+   "could_be_private": 12,
+   "widened_for_split": 0,
+   "churn_7d": 0,
+   "score": 20.6
+  },
+  {
+   "file": "VideoScan/VideoScan/FamilyTree/FamilyTreeLiveModel.swift",
+   "offenders": 2,
+   "worst_ccn": 20,
+   "new_or_worse": 0,
+   "lines": 2981,
+   "could_be_private": 9,
+   "widened_for_split": 0,
+   "churn_7d": 0,
+   "score": 20.4
   }
  ]
 }
