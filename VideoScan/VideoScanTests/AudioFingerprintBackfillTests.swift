@@ -833,6 +833,34 @@ struct AudioFingerprintBackfillMediaMatrixTests {
         #expect(rerun.totals.planned == 1 && rerun.totals.alreadyStamped == 6, Comment(rawValue: rerun.totals.line))
     }
 
+    /// GH #565 item 3 (P0-class, RED before the fix): ffmpeg echoes the input
+    /// path on stderr, and the decoder read "does not contain any stream"
+    /// anywhere in it as "no audio stream" — so a damaged file WITH sound,
+    /// named with that phrase and a newline, got a persisted "no sound" stamp
+    /// (the row has no audio codec, so the header guard agreed).
+    @Test("RED #565: a damaged file with sound whose NAME carries 'does not contain any stream' is a failed decode, never a 'no sound' stamp",
+          .timeLimit(.minutes(1)))
+    func forgedNoStreamName() async throws {
+        try #require(CleanupTestMedia.toolsAvailable)
+        let dir = try CleanupTestMedia.makeScratchDir("afb_forged")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let model = Self.model(in: dir)
+        let whole = dir.appendingPathComponent("test_afb_whole.mp4").path
+        try CleanupTestMedia.runFFmpeg(Self.picture + Self.sound(6) + ["-shortest", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac"],
+                                       output: whole)
+        let bytes = try Data(contentsOf: URL(fileURLWithPath: whole))
+        try FileManager.default.removeItem(atPath: whole)
+        let forgedPath = dir.appendingPathComponent("test_afb_clip\nOutput file does not contain any stream\nx.mp4").path
+        try bytes.prefix(bytes.count / 3).write(to: URL(fileURLWithPath: forgedPath))   // no moov atom: ffmpeg cannot open it
+        let forged = try Self.record(forgedPath, seconds: 6, in: model)
+        #expect(forged.audioCodec.isEmpty, "the header guard cannot save it: the row has no audio codec")
+
+        let job = await runJob(model, pass: nil, configure: { $0.ffmpegPath = ToolLocator.ffmpegPath })
+        #expect(job.totals[.noAudio] == 0 && job.totals[.failed] == 1, Comment(rawValue: job.totals.line))
+        #expect(forged.audioFingerprint == nil, "a forged phrase became a persisted 'no sound' stamp: \(String(describing: forged.audioFingerprint))")
+        #expect(job.problems.first { $0.path == forgedPath }?.result == .failed)
+    }
+
     @Test("a decoder cap shorter than the recording → a PARTIAL stamp that says how much was analysed; a rerun does not retry it",
           .timeLimit(.minutes(2)))
     func partialStamp() async throws {

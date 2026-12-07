@@ -26,7 +26,9 @@
 //
 // SAFETY: a file with no audio stream, a 0-byte file, a damaged file, a
 // missing ffmpeg and a dead volume are each a named `Failure` — never a
-// crash, never a misread as "silence".
+// crash, never a misread as "silence". "No audio stream" after a failed run
+// is ffprobe's parsed stream list (MediaStreamPresence), never free text in
+// stderr, where ffmpeg echoes the filename (GH #565).
 //
 // MEMORY: `-t` always caps the decode at `maxSeconds` (default 4 h) AND the
 // sink drops samples past the cap. Each pipe chunk (≤ 64 KB) is converted
@@ -128,9 +130,10 @@ public struct AudioPCMDecoder: Sendable {
     public enum Failure: Error, Equatable, Sendable {
         /// No executable at the resolved ffmpeg path — an environment fact.
         case ffmpegMissing(path: String)
-        /// ffmpeg opened the file but found nothing to decode as audio
-        /// (its "does not contain any stream", or a clean exit with zero
-        /// bytes — an empty audio stream has nothing to fingerprint).
+        /// Nothing to decode as audio: ffmpeg failed AND ffprobe's stream
+        /// list has no audio stream (never a phrase in stderr — GH #565), or
+        /// a clean exit with zero bytes (an empty audio stream has nothing
+        /// to fingerprint).
         case noAudioStream
         /// ffmpeg failed (0-byte file, damaged container, unsupported
         /// codec…). `stderrTail` is the last part of ffmpeg's stderr.
@@ -168,12 +171,18 @@ public struct AudioPCMDecoder: Sendable {
     /// at file time i / rate. Off by default: the sound print is unchanged.
     public var alignToFileStart: Bool
 
+    /// Asked only after ffmpeg fails, for the one "no sound" evidence
+    /// (MediaStreamPresence, GH #565).
+    public var ffprobePath: String
+
     public init(ffmpegPath: String = FFmpegLocator.ffmpegPath,
                 sampleRate: Int = AudioPCMDecoder.defaultSampleRate,
                 maxSeconds: Double = AudioPCMDecoder.defaultMaxSeconds,
                 deadlineSeconds: Double = AudioPCMDecoder.defaultDeadlineSeconds,
-                alignToFileStart: Bool = false) {
+                alignToFileStart: Bool = false,
+                ffprobePath: String = FFmpegLocator.ffprobePath) {
         self.ffmpegPath = ffmpegPath
+        self.ffprobePath = ffprobePath
         self.sampleRate = sampleRate
         self.maxSeconds = maxSeconds
         self.deadlineSeconds = deadlineSeconds
@@ -228,7 +237,15 @@ public struct AudioPCMDecoder: Sendable {
         try Task.checkCancellation()
         if result.exitCode != 0 {
             if result.timedOut { throw Failure.timedOut }
-            if result.stderr.contains("does not contain any stream") { throw Failure.noAudioStream }
+            // "No sound" is ffprobe's stream list, never a phrase in stderr:
+            // ffmpeg echoes the path there, and a filename can say anything
+            // (GH #565). Unknown → the decode failure stands.
+            if await MediaStreamPresence.probe(.audio, path: path, ffprobePath: ffprobePath,
+                                               control: control) == .absent {
+                try Task.checkCancellation()
+                throw Failure.noAudioStream
+            }
+            try Task.checkCancellation()
             throw Failure.decodeFailed(exitCode: result.exitCode,
                                        stderrTail: String(result.stderr.suffix(Self.stderrTailLength)))
         }

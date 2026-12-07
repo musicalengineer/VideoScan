@@ -456,7 +456,8 @@ final class AudioFingerprintBackfillJob: @MainActor MediaFileOperationJob, Media
             let fingerprint = try await runPass(item)
             return Self.classify(fingerprint)
         } catch AudioPCMDecoder.Failure.noAudioStream {
-            // Zero samples (or "does not contain any stream") is a verdict
+            // Zero samples (or a failed run where ffprobe lists no audio
+            // stream — never a phrase in stderr, GH #565) is a verdict
             // only when the header agrees. 98 real files with pcm/aac/ac3
             // streams were stamped "no sound" this way before 2026-10-17;
             // 9 of 10 decoded fine when retried.

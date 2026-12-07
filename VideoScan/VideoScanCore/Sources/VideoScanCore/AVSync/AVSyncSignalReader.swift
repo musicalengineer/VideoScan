@@ -22,6 +22,9 @@
 // "[showinfo@vsmotion @ " prefix are read. `-fps_mode passthrough` keeps one
 // output frame per decoded frame (no duplication to a constant rate), so the
 // n-th time belongs to the n-th frame on stdout.
+// When a run fails, "no picture" / "no sound" is ffprobe's parsed stream list
+// (MediaStreamPresence), never a phrase in stderr, where ffmpeg echoes the
+// filename (GH #565).
 //
 // MEMORY (worst case): the sound decode holds the file's PCM until its onset
 // envelope and print are made — 8 kHz Int16, 57.6 MB per hour of sound (the
@@ -85,9 +88,15 @@ public struct AVSyncSignalReader: Sendable {
         "avsync-signals v\(Self.signalVersion) grid=\(gridSeconds) thumb=\(Self.thumbnailWidth)x\(Self.thumbnailHeight)"
     }
 
-    public init(ffmpegPath: String = FFmpegLocator.ffmpegPath, gridSeconds: Double = AVSyncPolicy.default.gridSeconds) {
+    /// Asked only after an ffmpeg run fails, for the one "no picture" / "no
+    /// sound" evidence (MediaStreamPresence, GH #565).
+    public var ffprobePath: String
+
+    public init(ffmpegPath: String = FFmpegLocator.ffmpegPath, gridSeconds: Double = AVSyncPolicy.default.gridSeconds,
+                ffprobePath: String = FFmpegLocator.ffprobePath) {
         self.ffmpegPath = ffmpegPath
         self.gridSeconds = gridSeconds
+        self.ffprobePath = ffprobePath
     }
 
     /// The picture decode's exact argv (pure, pinned by a test).
@@ -148,7 +157,7 @@ public struct AVSyncSignalReader: Sendable {
                    activity: (@Sendable () -> Void)? = nil) async throws -> ([Float], AudioFingerprint) {
         let decoder = AudioPCMDecoder(ffmpegPath: ffmpegPath,
                                       deadlineSeconds: Self.deadline(expectedDurationSeconds: expectedDurationSeconds),
-                                      alignToFileStart: true)
+                                      alignToFileStart: true, ffprobePath: ffprobePath)
         let pcm: AudioPCM
         do {
             pcm = try await decoder.decode(path: path, control: control, activity: activity)
@@ -180,9 +189,15 @@ public struct AVSyncSignalReader: Sendable {
         try Task.checkCancellation()
         if result.exitCode != 0 {
             if result.timedOut { throw Failure.pictureTimedOut }
-            if result.stderr.contains("matches no streams") || result.stderr.contains("does not contain any stream") {
+            // "No picture" is ffprobe's stream list, never a phrase in stderr:
+            // ffmpeg echoes the path there, and a filename can say anything
+            // (GH #565). Unknown → the decode failure stands.
+            if await MediaStreamPresence.probe(.video, path: path, ffprobePath: ffprobePath,
+                                               control: control) == .absent {
+                try Task.checkCancellation()
                 throw Failure.noPicture
             }
+            try Task.checkCancellation()
             throw Failure.pictureDecodeFailed(exitCode: result.exitCode,
                                               stderrTail: String(result.stderr.suffix(Self.stderrTailLength)))
         }

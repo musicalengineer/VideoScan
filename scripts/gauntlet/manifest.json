@@ -3617,6 +3617,23 @@
     },
     {
       "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/NoStreamForgeryTests.swift",
+      "stage": "regression",
+      "suites": [
+        "NoStreamForgeryTests"
+      ],
+      "tests": [
+        "forgedNameIsNotNoAudioStream",
+        "forgedNameIsNotNoPicture",
+        "forgedNameOnHealthyFileDecodes",
+        "honestNoStream",
+        "missingFFprobeRefuses",
+        "probeArguments",
+        "probeReading"
+      ]
+    },
+    {
+      "kind": "package",
       "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/Observations/FrameIndexTests.swift",
       "stage": "unit",
       "suites": [
@@ -9416,6 +9433,7 @@
         "failedSaveUndoes",
         "failedSidecarPutUndoes",
         "filesUntouched",
+        "forgedNoStreamName",
         "invalidRecipeRefused",
         "matrix",
         "missingFile",
@@ -46254,7 +46272,7 @@
       ],
       "expected_floor": 1300,
       "name": "regression",
-      "package_expected_floor": 454,
+      "package_expected_floor": 461,
       "package_selectors": [
         "VideoScanCoreTests.GRDBCatalogRepositoryTests",
         "VideoScanCoreTests.GRDBCatalogRepositoryLedgerTests",
@@ -46326,7 +46344,8 @@
         "VideoScanCoreTests.CatalogAudioStatusMigrationTests",
         "VideoScanCoreTests.CatalogIssueRunsTests",
         "VideoScanCoreTests.CatalogIssueRunsMigrationTests",
-        "VideoScanCoreTests.ProcessRunnerLineStreamTests"
+        "VideoScanCoreTests.ProcessRunnerLineStreamTests",
+        "VideoScanCoreTests.NoStreamForgeryTests"
       ],
       "requires_tools": [
         "/opt/homebrew/bin/ffmpeg",
