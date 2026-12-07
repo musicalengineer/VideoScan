@@ -27120,9 +27120,14 @@
         "PersonRefreshAuditLineTests",
         "PersonRefreshAuditSinkTests",
         "PersonRefreshAuditIsolationTests",
-        "PersonRefreshAuditSensorTests"
+        "PersonRefreshAuditSensorTests",
+        "PersonRefreshCancelDuringApplyTests"
       ],
       "tests": [
+        "aCancelAtReviewBeforeApplyIsStillOneCancelledOutcomeAndNothingIsWritten",
+        "aCancelDuringApplyNeverSaysNothingWasChangedOnceTheOverlayIsWritten",
+        "aCancelDuringTheWriteIsIgnoredAndTheApplyIsTheRunsOneOutcome",
+        "aCancelOfARelaunchedRunDuringTheEarlierRunsWriteIsHonoured",
         "aCancelWhileWaitingAndACancelAtReviewSayWhatWasPending",
         "aJournalWrittenBeforeThisChangeStillDecodes",
         "aMissingValueIsADashAndAnUndoNamesEveryRestoredField",
@@ -27132,13 +27137,16 @@
         "aRunCancelledAfterAnEarlierSettledRunStillSaysCancelled",
         "aSummaryNeedsTheOverlayToStillCarryThePerson",
         "anAppliedRunTellsTheWholeStoryInBothPlaces",
+        "anApplyThatFailsAfterAnIgnoredCancelLeavesOneTruthfulFailure",
         "anUndoIsOneLineNamingEveryRestoredField",
         "anUnreadableJournalStillLogsAndTheCardShowsNothing",
+        "beginningAnotherPersonDuringAnApplyLeavesEachRunItsOwnOneOutcome",
         "elapsedReadsLikeAPerson",
         "everyLineNamesThePersonAndTheID",
         "everyRunLeavesExactlyOneStartAndOneOutcomeInBothDestinations",
         "homeIsAbbreviatedOnlyAsAPrefix",
         "noConsoleStillReachesVideoscanLog",
+        "theBannersCancelDuringAnApplyDropsTheBannerAndTheApplyStillReportsOnce",
         "theCardSummaryIsTheJournalReplayed",
         "theCenterFansOutToAppLogAndTheAttachedConsole",
         "theEllenRonanRunReadsAsRickAskedFor"

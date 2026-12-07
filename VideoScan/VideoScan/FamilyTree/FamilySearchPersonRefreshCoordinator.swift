@@ -263,7 +263,26 @@ final class PersonRefreshCoordinator: ObservableObject, Identifiable {
 
     /// Stop watching. The Terminal process is not ours to kill; the staging
     /// folder stays as the record of what was asked for.
+    ///
+    /// A Cancel that arrives while an Apply's write is in flight is IGNORED
+    /// (GH #558): the fsync'd overlay write is not interruptible and is not
+    /// rolled back, so the run is no longer cancellable — "cancelled at
+    /// review; nothing was changed" would be false the moment the write
+    /// lands. The run stays this run (no generation bump, phase untouched);
+    /// the Apply finishes, sets `.applied` / `.failed`, and its own line is
+    /// the run's one outcome. One `note:` line (never an outcome) records
+    /// that a Cancel came and was not acted on. (≈ a C++ commit section
+    /// that masks the cancel signal until the write is durable.)
+    /// Only the run that is applying is uncancellable: after a relaunch
+    /// during the write, the Cancel is the NEW run's and is honoured.
     func cancel() {
+        if isApplying, applyingGeneration == generation {
+            if !cancelDuringApplyNoted {
+                cancelDuringApplyNoted = true
+                note(PersonRefreshAuditLines.cancelIgnoredDuringApply())
+            }
+            return
+        }
         watchTask?.cancel(); watchTask = nil
         parseTask?.cancel(); parseTask = nil
         generation &+= 1
@@ -501,8 +520,14 @@ final class PersonRefreshCoordinator: ObservableObject, Identifiable {
             ?? "The refresh record can't be read, so nothing was changed — it's left in place as \(PersonFactOverlayStore.fileName)."
     }
 
-    /// True while an Apply's write is in flight — a second click is ignored.
+    /// True while an Apply's write is in flight — a second click is ignored,
+    /// and so is a Cancel (see `cancel()`, GH #558).
     private(set) var isApplying = false
+    /// One "a Cancel came during the write" note per Apply, however many
+    /// Cancels arrive. Cleared when an Apply begins its write.
+    private var cancelDuringApplyNoted = false
+    /// `generation` as it was when the Apply in flight began its write.
+    private var applyingGeneration = 0
 
     /// Write the ticked facts to the overlay. Returns false (and says why
     /// in `phase`) when nothing could be written. Relationship notes are
@@ -526,14 +551,16 @@ final class PersonRefreshCoordinator: ObservableObject, Identifiable {
             phase = .applied(fields: 0)
             return true
         }
-        isApplying = true
-        defer { isApplying = false }
         let fsid = target.familySearchID, name = target.personName, at = now()
         // This run, as it was when Apply began (codex closing 2): a relaunch
         // or cancel during the write moves `generation`, and then the phase
         // and the outcome belong to the newer run — this Apply only records
         // what it did, under its own answer file.
         let token = generation
+        isApplying = true
+        applyingGeneration = token
+        cancelDuringApplyNoted = false
+        defer { isApplying = false }
         let source = stagingFolder.map { $0.lastPathComponent + "/" + PersonRefreshPaths.outputFileName }
         let outcome = await Self.writeOverlay(overlayStore, now: at, mode: writeMode) { overlay -> Bool? in
             overlay.record(chosen, familySearchID: fsid, displayName: name, at: at)
@@ -698,7 +725,10 @@ final class PersonRefreshCenter: ObservableObject {
     var sink: PersonRefreshNoteSink { .production(console: console) }
 
     /// Start a refresh (one at a time: a new one replaces an unfinished one,
-    /// which is cancelled and logged).
+    /// which is cancelled and logged). An earlier refresh whose Apply is
+    /// writing is not cancellable (GH #558): it is replaced here all the
+    /// same, finishes its write on its own coordinator and logs its own
+    /// outcome under its own person.
     @discardableResult
     func begin(target: PersonRefreshCoordinator.Target,
                installedFacts: @escaping @MainActor () -> PersonFacts?,
