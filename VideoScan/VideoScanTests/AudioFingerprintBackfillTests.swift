@@ -934,6 +934,59 @@ struct AudioFingerprintBackfillMediaMatrixTests {
         #expect(moovOnly.audioFingerprint == nil, "0 samples beside a listed sound stream became a 'no sound' stamp")
     }
 
+    /// Codex round 2 (cycle #439, RED before the fix): a file cut INSIDE its
+    /// header lists a complete-looking typed set of streams that lacks the
+    /// sound — fragmented, cut after the picture trak ([video]) or at the sound
+    /// trak's header ([video, data]); moov at the end, cut after the picture
+    /// trak ([video], 50 packets). Each got a "no sound" stamp.
+    @Test("RED #565 round 2: files cut inside their header (a typed list without the sound trak) are never stamped 'no sound'",
+          .timeLimit(.minutes(1)))
+    func headerCutNeverStampsNoSound() async throws {
+        try #require(CleanupTestMedia.toolsAvailable)
+        let dir = try CleanupTestMedia.makeScratchDir("afb_trakcut")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let model = Self.model(in: dir)
+        /// The byte offset just past the moov's first trak (ffmpeg's boxes: 32-bit sizes).
+        func endOfFirstTrak(_ bytes: [UInt8]) throws -> Int {
+            func boxes(_ from: Int, _ to: Int) -> [(type: String, start: Int, size: Int)] {
+                var found: [(type: String, start: Int, size: Int)] = []
+                var offset = from
+                while offset + 8 <= to {
+                    let size = bytes[offset..<offset + 4].reduce(0) { $0 << 8 | Int($1) }
+                    found.append((String(decoding: bytes[offset + 4..<offset + 8], as: UTF8.self), offset, size))
+                    guard size >= 8 else { break }
+                    offset += size
+                }
+                return found
+            }
+            let moov = try #require(boxes(0, bytes.count).first { $0.type == "moov" })
+            let trak = try #require(boxes(moov.start + 8, moov.start + moov.size).first { $0.type == "trak" })
+            return trak.start + trak.size
+        }
+        var cuts: [VideoRecord] = []
+        for (label, flags) in [("frag", ["-movflags", "frag_keyframe+empty_moov"]), ("end", [])] {
+            let source = dir.appendingPathComponent("test_afb_\(label)_source.mp4").path
+            try CleanupTestMedia.runFFmpeg(Self.picture + Self.sound(6)
+                                           + ["-shortest", "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac"]
+                                           + flags + ["-f", "mp4"], output: source)
+            let bytes = [UInt8](try Data(contentsOf: URL(fileURLWithPath: source)))
+            try FileManager.default.removeItem(atPath: source)
+            let end = try endOfFirstTrak(bytes)
+            for (suffix, length) in [("after_trak", end), ("trak_header", end + 8)] where label == "frag" || suffix == "after_trak" {
+                let path = dir.appendingPathComponent("test_afb_\(label)_cut_\(suffix).mp4").path
+                try Data(bytes.prefix(length)).write(to: URL(fileURLWithPath: path))
+                cuts.append(try Self.record(path, seconds: 6, in: model))
+            }
+        }
+        #expect(cuts.count == 3 && cuts.allSatisfy { $0.audioCodec.isEmpty })
+
+        let job = await runJob(model, pass: nil, configure: { $0.ffmpegPath = ToolLocator.ffmpegPath })
+        #expect(job.totals[.noAudio] == 0, Comment(rawValue: job.problems.map { "\($0.filename): \($0.detail)" }.joined(separator: " | ")))
+        for cut in cuts {
+            #expect(cut.audioFingerprint == nil, "\(cut.filename): a header cut became a 'no sound' stamp")
+        }
+    }
+
     @Test("a decoder cap shorter than the recording → a PARTIAL stamp that says how much was analysed; a rerun does not retry it",
           .timeLimit(.minutes(2)))
     func partialStamp() async throws {

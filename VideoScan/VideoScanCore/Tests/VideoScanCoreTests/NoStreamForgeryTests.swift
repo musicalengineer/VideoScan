@@ -180,10 +180,12 @@ struct NoStreamForgeryTests {
 
     // MARK: Logic — ffprobe's answer, read structurally
 
-    @Test("the probe argv: header only, stream kinds as JSON, the path after -i")
+    @Test("the probe argv: packets counted, stream kinds and the demuxer as JSON, the path after -i")
     func probeArguments() {
         #expect(MediaStreamPresence.arguments(path: "-x.mov")
-                == ["-v", "error", "-show_entries", "stream=index,codec_type", "-of", "json", "-i", "-x.mov"])
+                == ["-v", "error", "-count_packets",
+                    "-show_entries", "stream=index,codec_type,nb_read_packets:format=format_name",
+                    "-of", "json", "-i", "-x.mov"])
     }
 
     @Test("only a clean exit with a parseable stream list is an answer; everything else is unknown")
@@ -191,10 +193,29 @@ struct NoStreamForgeryTests {
         let both = #"{"streams":[{"index":0,"codec_type":"video"},{"index":1,"codec_type":"audio"},{"index":2,"codec_type":"audio"}]}"#
         #expect(MediaStreamPresence.reading(.audio, stdout: both, exitCode: 0) == .present(count: 2))
         #expect(MediaStreamPresence.reading(.video, stdout: both, exitCode: 0) == .present(count: 1))
-        let video = #"{"streams":[{"index":0,"codec_type":"video"}]}"#
+        let video = #"{"streams":[{"index":0,"codec_type":"video","nb_read_packets":"50"}],"format":{"format_name":"matroska,webm"}}"#
         #expect(MediaStreamPresence.reading(.audio, stdout: video, exitCode: 0) == .absent)
-        let typed = #"{"streams":[{"index":0,"codec_type":"video"},{"index":1,"codec_type":"subtitle"},{"index":2,"codec_type":"data"},{"index":3,"codec_type":"attachment"}]}"#
+        let typed = #"{"streams":[{"index":0,"codec_type":"video","nb_read_packets":"50"},{"index":1,"codec_type":"subtitle","nb_read_packets":"3"},{"index":2,"codec_type":"data","nb_read_packets":1},{"index":3,"codec_type":"attachment","nb_read_packets":"1"}]}"#
         #expect(MediaStreamPresence.reading(.audio, stdout: typed, exitCode: 0) == .absent)
+        // Codex #439: every listed stream must have packets, and ISO media
+        // must tile — the default refuses, the walk's answer decides.
+        let iso = #"{"streams":[{"index":0,"codec_type":"video","nb_read_packets":"50"}],"format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2"}}"#
+        #expect(MediaStreamPresence.reading(.audio, stdout: iso, exitCode: 0, isoBoxesTile: { true }) == .absent)
+        var walked = false
+        _ = MediaStreamPresence.reading(.audio, stdout: video, exitCode: 0, isoBoxesTile: { walked = true; return false })
+        #expect(!walked, "a non-ISO file is not box-walked")
+        let noPackets = #"{"streams":[{"index":0,"codec_type":"video","nb_read_packets":"0"}],"format":{"format_name":"matroska,webm"}}"#
+        let missingPackets = #"{"streams":[{"index":0,"codec_type":"video"}],"format":{"format_name":"matroska,webm"}}"#
+        let dataWithoutPackets = #"{"streams":[{"index":0,"codec_type":"video","nb_read_packets":"50"},{"index":1,"codec_type":"data","nb_read_packets":"0"}],"format":{"format_name":"matroska,webm"}}"#
+        for (label, out, tiles) in [("ISO, boxes do not tile", iso, false), ("no packets", noPackets, true),
+                                    ("packets not counted", missingPackets, true), ("a data stream with no packets", dataWithoutPackets, true)] {
+            guard case .unknown = MediaStreamPresence.reading(.audio, stdout: out, exitCode: 0, isoBoxesTile: { tiles }) else {
+                Issue.record("\(label) is not proof of absence"); continue
+            }
+        }
+        guard case .unknown = MediaStreamPresence.reading(.audio, stdout: iso, exitCode: 0) else {
+            Issue.record("the default box answer must refuse"); return
+        }
         // Absence needs positive evidence (Codex #437 F1): an EMPTY list, or
         // any stream ffprobe could not type, is no evidence of "no sound".
         let untyped = #"{"streams":[{"index":0,"codec_type":"video"},{"index":1}]}"#

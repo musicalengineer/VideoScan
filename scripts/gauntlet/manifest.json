@@ -3637,6 +3637,24 @@
     },
     {
       "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/NoStreamHeaderCutTests.swift",
+      "stage": "regression",
+      "suites": [
+        "NoStreamHeaderCutTests"
+      ],
+      "tests": [
+        "boxWalk",
+        "deadlineScales",
+        "fragmentedTrakCutsAreNotNoSound",
+        "moovAtEndTrakCutIsNotNoSound",
+        "paddedTrailerIsUnknown",
+        "reversedTrakCutIsNotNoPicture",
+        "timecodeTrackWithoutSoundIsStillAbsent",
+        "wholeSingleStreamFilesAreStillAbsent"
+      ]
+    },
+    {
+      "kind": "package",
       "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/NoStreamReviewRedTests.swift",
       "stage": "regression",
       "suites": [
@@ -9451,6 +9469,7 @@
         "failedSidecarPutUndoes",
         "filesUntouched",
         "forgedNoStreamName",
+        "headerCutNeverStampsNoSound",
         "incompleteFragmentNeverStampsNoSound",
         "invalidRecipeRefused",
         "matrix",
@@ -46291,7 +46310,7 @@
       ],
       "expected_floor": 1301,
       "name": "regression",
-      "package_expected_floor": 467,
+      "package_expected_floor": 475,
       "package_selectors": [
         "VideoScanCoreTests.GRDBCatalogRepositoryTests",
         "VideoScanCoreTests.GRDBCatalogRepositoryLedgerTests",
@@ -46365,7 +46384,8 @@
         "VideoScanCoreTests.CatalogIssueRunsMigrationTests",
         "VideoScanCoreTests.ProcessRunnerLineStreamTests",
         "VideoScanCoreTests.NoStreamForgeryTests",
-        "VideoScanCoreTests.NoStreamReviewRedTests"
+        "VideoScanCoreTests.NoStreamReviewRedTests",
+        "VideoScanCoreTests.NoStreamHeaderCutTests"
       ],
       "requires_tools": [
         "/opt/homebrew/bin/ffmpeg",
