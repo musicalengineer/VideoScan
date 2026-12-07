@@ -360,6 +360,12 @@ enum PersonRefreshAuditLines {
         return line
     }
 
+    /// A Cancel that arrived while Apply's write was in flight (GH #558).
+    /// A `note:`, never an outcome: the Apply's own line is the outcome.
+    static func cancelIgnoredDuringApply() -> String {
+        "note: Cancel came while Apply was writing; the write was not interrupted and its outcome follows"
+    }
+
     static func overlayUnreadable(action: String, reason: String, keptAs: String?, setAsideError: String?) -> String {
         "\(action) failed: \(PersonFactOverlayStore.fileName) can't be read (\(reason)); nothing was changed; "
             + (keptAs.map { "the file is set aside as \($0)" }

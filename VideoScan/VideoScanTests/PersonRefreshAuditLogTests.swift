@@ -17,6 +17,9 @@
 //   SENSOR    PersonRefreshAuditSensorTests — every run kind leaves exactly
 //             one `started` and exactly one outcome in BOTH destinations,
 //             and the two destinations carry the same sentences
+//   SAFETY    PersonRefreshCancelDuringApplyTests (GH #558) — a Cancel while
+//             Apply's overlay write is in flight: one outcome per run, and
+//             "nothing was changed" never beside a written overlay
 //   SCALE     n/a (one person per run; the journal replay is O(entries)
 //             once per Apply/Undo, never per card)
 //   MEDIA     n/a (no media files are opened)
@@ -471,7 +474,8 @@ struct PersonRefreshAuditSensorTests {
         (lines.filter { $0.contains(" — started") }.count, lines.filter(isOutcome).count)
     }
 
-    @Test(arguments: ["applied", "no-diff", "cancel-waiting", "cancel-review", "refused", "no-tool", "not-in-tree", "nothing-ticked"])
+    @Test(arguments: ["applied", "no-diff", "cancel-waiting", "cancel-review", "cancel-during-apply", "refused", "no-tool",
+                      "not-in-tree", "nothing-ticked"])
     func everyRunLeavesExactlyOneStartAndOneOutcomeInBothDestinations(_ kind: String) async throws {
         let rig = try Rig("sensor-\(kind)")
         defer { rig.remove() }
@@ -524,6 +528,15 @@ struct PersonRefreshAuditSensorTests {
             guard case .ready(let diff) = coordinator.phase else { return }
             if kind == "cancel-review" {
                 coordinator.cancel()
+            } else if kind == "cancel-during-apply" {
+                // GH #558: the Cancel lands while the overlay write is off the main actor.
+                let keys = Set(diff.changes.map(\.field.key))
+                let applying = Task { @MainActor in await coordinator.apply(selectedFieldKeys: keys) }
+                var spins = 0
+                while !coordinator.isApplying, spins < 10_000 { await Task.yield(); spins += 1 }
+                try #require(coordinator.isApplying, "Apply never reached its write")
+                coordinator.cancel()
+                _ = await applying.value
             } else {
                 await coordinator.apply(selectedFieldKeys: kind == "nothing-ticked" ? [] : Set(diff.changes.map(\.field.key)))
             }
@@ -566,5 +579,337 @@ struct PersonRefreshAuditSensorTests {
         #expect(console.all.first?.hasPrefix(walter + "started") == true)
         #expect(console.all.last == walter + "cancelled while waiting for Terminal; nothing was changed")
         #expect(appLogLines.lines == console.all.map { "[fs-refresh] " + $0 })
+    }
+}
+
+// MARK: - SAFETY: a Cancel while Apply is writing (GH #558)
+
+/// Holds an Apply's overlay write at its first OFF-main question to the
+/// write mode (the write primitive asks it on the worker thread, before the
+/// write), so a test can act on the main actor while the write is in flight.
+/// Every answer after `release()` is `after` — `.full` lets the write land,
+/// a read-only mode revokes it at the write.
+private final class WriteHold: @unchecked Sendable {
+    private let entered = DispatchSemaphore(value: 0), released = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var armed = true
+    private var answer: FamilyTreeAccessMode = .full
+
+    var mode: @Sendable () -> FamilyTreeAccessMode {
+        { [self] in
+            if !Thread.isMainThread, lock.withLock({ let was = armed; armed = false; return was }) {
+                entered.signal(); released.wait()
+            }
+            return lock.withLock { answer }
+        }
+    }
+
+    /// Returns once the write is held on its worker thread.
+    func waitUntilHeld() async {
+        await withCheckedContinuation { (k: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global().async { self.entered.wait(); k.resume() }
+        }
+    }
+
+    func release(answering after: FamilyTreeAccessMode = .full) {
+        lock.withLock { answer = after }
+        released.signal()
+    }
+}
+
+private let cancelNote = "note: Cancel came while Apply was writing; the write was not interrupted and its outcome follows"
+private let mae = "Refresh from FamilySearch: Mae Lamb (MMMM-222) — "
+
+/// THE INVARIANT (GH #558): one run, exactly one `started` and exactly one
+/// OUTCOME line, in both destinations — and "nothing was changed" is never
+/// written for a run whose overlay was written.
+@MainActor
+private func expectOneTruthfulOutcome(_ run: [String], overlayWritten: Bool, _ rig: Rig,
+                                      sourceLocation: SourceLocation = #_sourceLocation) {
+    #expect(run.filter { $0.contains(" — started") }.count == 1, "\(run)", sourceLocation: sourceLocation)
+    #expect(run.filter(isOutcome).count == 1, "one run, \(run.filter(isOutcome).count) OUTCOME lines: \(run)",
+            sourceLocation: sourceLocation)
+    #expect(!(overlayWritten && run.contains { $0.contains("nothing was changed") }),
+            "the log says nothing was changed, and overlay.json was written: \(run)", sourceLocation: sourceLocation)
+    #expect(rig.captured.consoleMatchesVideoscan, sourceLocation: sourceLocation)
+}
+
+@Suite("Refresh from FamilySearch — a Cancel while Apply is writing (GH #558)", .serialized)
+@MainActor
+struct PersonRefreshCancelDuringApplyTests {
+
+    /// A coordinator at review, its write mode routed through `hold`.
+    private func atReview(_ rig: Rig, hold: WriteHold? = nil) async throws -> (PersonRefreshCoordinator, Set<String>) {
+        let coordinator = rig.coordinator()
+        if let hold { coordinator.writeMode = hold.mode }
+        coordinator.launch()
+        try rig.answer(coordinator, with: AF.onePerson())
+        #expect(await AF.waitUntil { isReady(coordinator) })
+        guard case .ready(let diff) = coordinator.phase else { throw CancellationError() }
+        return (coordinator, Set(diff.changes.map(\.field.key)))
+    }
+
+    /// The review's red test (reviewer agent, 2026-12-07, on the #555 Swift
+    /// fixes), adopted: no hold, the real fsync'd write — Cancel lands
+    /// between Apply's hop off the main actor and its return.
+    @Test func aCancelDuringApplyNeverSaysNothingWasChangedOnceTheOverlayIsWritten() async throws {
+        let rig = try Rig("review-cancel-during-apply")
+        defer { rig.remove() }
+        let coordinator = rig.coordinator()
+        coordinator.launch()
+        try rig.answer(coordinator, with: AF.onePerson())
+        #expect(await AF.waitUntil { isReady(coordinator) })
+        guard case .ready(let diff) = coordinator.phase else { return }
+        let keys = Set(diff.changes.map(\.field.key))
+        let applying = Task { @MainActor in await coordinator.apply(selectedFieldKeys: keys) }
+        // Let Apply reach its off-main write, then Cancel before it is back on the main actor.
+        var spins = 0
+        while !coordinator.isApplying, spins < 10_000 { await Task.yield(); spins += 1 }
+        try #require(coordinator.isApplying, "Apply never reached its write")
+        coordinator.cancel()                 // the banner's Cancel, or PersonRefreshCenter.begin for another person
+        _ = await applying.value
+
+        let run = rig.captured.console.all
+        let outcomes = run.filter(isOutcome)
+        let overlayWritten = !rig.layout.overlayStore.load().entries.isEmpty
+        #expect(outcomes.count == 1, "one run, \(outcomes.count) OUTCOME lines: \(outcomes)")
+        #expect(!(overlayWritten && run.contains { $0.contains("cancelled at review; nothing was changed") }),
+                "the log says nothing was changed, and overlay.json was written: \(run)")
+    }
+
+    /// The whole story of the chosen behaviour: the Cancel is ignored, the
+    /// write lands exactly as an uncancelled Apply's would, the phase ends
+    /// where the Apply puts it, and the only trace of the Cancel is one
+    /// `note:` line (however many Cancels came).
+    @Test func aCancelDuringTheWriteIsIgnoredAndTheApplyIsTheRunsOneOutcome() async throws {
+        let rig = try Rig("cancel-held")
+        defer { rig.remove() }
+        let hold = WriteHold()
+        let (coordinator, keys) = try await atReview(rig, hold: hold)
+        let applying = Task { @MainActor in await coordinator.apply(selectedFieldKeys: keys) }
+        await hold.waitUntilHeld()
+        #expect(coordinator.isApplying)
+        #expect(rig.layout.overlayStore.load().entries.isEmpty, "precondition: the write is held, nothing is on disk yet")
+
+        coordinator.cancel()
+        coordinator.cancel()                 // a second Cancel during the same write says nothing more
+        #expect(isReady(coordinator), "a Cancel during the write moved the phase to \(coordinator.phase)")
+        #expect(!rig.captured.console.all.contains(where: isOutcome), "an outcome was written before the write finished")
+
+        hold.release()
+        #expect(await applying.value, "the Apply the Cancel could not stop reports what it did")
+        #expect(coordinator.phase == .applied(fields: 3))
+        #expect(!coordinator.isApplying)
+
+        let run = rig.captured.console.all
+        let stamp = PersonRefreshAuditLines.dateStamp(rig.clock.now())
+        expectOneTruthfulOutcome(run, overlayWritten: true, rig)
+        #expect(run.count == 8, "\(run)")
+        #expect(run[3] == walter + cancelNote)
+        #expect(run[4] == walter + "applied birthDate '21 Feb 1928' → '21 Feb 1929' (from FamilySearch, \(stamp))")
+        #expect(run[7].hasPrefix(walter + "done: 3 fields changed, 0 relationship notes. Overlay: "))
+        #expect(!run.contains { $0.contains("cancelled") })
+
+        // What is on disk is what an uncancelled Apply writes: the overlay and one journal entry.
+        #expect(rig.layout.overlayStore.load().entries.keys.sorted() == ["WWWW-111"])
+        let journal = PersonRefreshAudit.entries(directory: rig.layout.refreshRoot)
+        #expect(journal.count == 1)
+        #expect(journal.first.map { PersonRefreshAudit.lines($0, overlayPath: rig.layout.overlayStore.fileURL.path) }
+                == Array(run[4...7]), "the journal entry and the log tell one story")
+
+        // A Cancel AFTER the Apply finished is the banner's dismissal: silent.
+        coordinator.cancel()
+        #expect(coordinator.phase == .idle)
+        #expect(rig.captured.console.all == run, "a Cancel after the outcome wrote: \(rig.captured.console.all.dropFirst(run.count))")
+    }
+
+    /// The Apply FAILS after a Cancel was ignored: one truthful failure, the
+    /// phase says so, nothing is on disk — and no `cancelled` beside it.
+    ///   write-error  the refresh root goes read-only while the write is held
+    ///   revoked      the Family Tree goes read-only while the write is held
+    @Test(arguments: ["write-error", "revoked"])
+    func anApplyThatFailsAfterAnIgnoredCancelLeavesOneTruthfulFailure(_ fault: String) async throws {
+        let rig = try Rig("cancel-fail-\(fault)")
+        let fm = FileManager.default
+        defer {
+            try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: rig.layout.refreshRoot.path)
+            rig.remove()
+        }
+        let hold = WriteHold()
+        let (coordinator, keys) = try await atReview(rig, hold: hold)
+        let applying = Task { @MainActor in await coordinator.apply(selectedFieldKeys: keys) }
+        await hold.waitUntilHeld()
+        coordinator.cancel()
+        if fault == "write-error" {
+            try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: rig.layout.refreshRoot.path)
+            hold.release()
+        } else {
+            hold.release(answering: .readOnly(.viewer))
+        }
+        #expect(await applying.value == false)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: rig.layout.refreshRoot.path)
+
+        let run = rig.captured.console.all
+        expectOneTruthfulOutcome(run, overlayWritten: false, rig)
+        #expect(isFailed(coordinator), "the failure is this run's to show: \(coordinator.phase)")
+        #expect(run.last?.hasPrefix(walter + "failed: ") == true, "\(run)")
+        if fault == "write-error" {
+            #expect(run.last?.hasPrefix(walter + "failed: could not save the refreshed facts — ") == true, "\(run)")
+        }
+        #expect(run.filter { $0 == walter + cancelNote }.count == 1, "\(run)")
+        #expect(!run.contains { $0.contains("cancelled") }, "\(run)")
+        #expect(!run.contains { $0.contains(" — applied ") }, "\(run)")
+        #expect(rig.layout.overlayStore.load().entries.isEmpty, "a failed Apply left facts in the overlay")
+        #expect(PersonRefreshAudit.entries(directory: rig.layout.refreshRoot).isEmpty)
+
+        coordinator.cancel()                 // dismissing the failure banner
+        #expect(rig.captured.console.all == run)
+    }
+
+    private func makeCenter(_ rig: Rig) -> PersonRefreshCenter {
+        let layout = rig.layout, sink = rig.captured.sink, clock = rig.clock
+        return PersonRefreshCenter(
+            root: layout.refreshRoot, overlayStore: layout.overlayStore,
+            makeCoordinator: { target, facts, _ in
+                PersonRefreshCoordinator(
+                    target: target, root: layout.refreshRoot, overlayStore: layout.overlayStore, installedFacts: facts,
+                    locator: FamilySearchToolLocator(overridePath: layout.tool.path, candidatePaths: []),
+                    launcher: AF.SilentLauncher(), pollInterval: .milliseconds(20), sink: sink, now: { clock.now() })
+            })
+    }
+
+    /// `PersonRefreshCenter.begin` for ANOTHER person while the first
+    /// person's Apply is writing: the first run finishes and logs exactly its
+    /// own outcome; the second starts cleanly and is untouched by it.
+    @Test func beginningAnotherPersonDuringAnApplyLeavesEachRunItsOwnOneOutcome() async throws {
+        let rig = try Rig("begin-during-apply")
+        defer { rig.remove() }
+        let model = rig.model
+        let center = makeCenter(rig)
+        let hold = WriteHold()
+        let walterTarget = try #require(model.personRefreshTarget(for: "@I1@"))
+        let maeTarget = try #require(model.personRefreshTarget(for: "@I2@"))
+
+        let first = center.begin(target: walterTarget, installedFacts: { model.personFacts(familySearchID: "WWWW-111") },
+                                 writeMode: hold.mode)
+        try rig.answer(first, with: AF.onePerson())
+        #expect(await AF.waitUntil { isReady(first) })
+        guard case .ready(let diff) = first.phase else { return }
+        let keys = Set(diff.changes.map(\.field.key))
+        let applying = Task { @MainActor in await first.apply(selectedFieldKeys: keys) }
+        await hold.waitUntilHeld()
+
+        // Right-click Mae ▸ Refresh from FamilySearch…, while Walter's write is in flight.
+        let second = center.begin(target: maeTarget, installedFacts: { model.personFacts(familySearchID: "MMMM-222") },
+                                  writeMode: { .full })
+        #expect(center.coordinator === second)
+        guard case .waiting(let maeOutput) = second.phase else { Issue.record("Mae not waiting: \(second.phase)"); return }
+
+        hold.release()
+        #expect(await applying.value, "Walter's write landed")
+        #expect(first.phase == .applied(fields: 3))
+        #expect(second.phase == .waiting(output: maeOutput), "Walter's Apply moved Mae's run: \(second.phase)")
+        #expect(FileManager.default.fileExists(atPath: maeOutput.deletingLastPathComponent().path),
+                "Walter's Apply freed Mae's scratch")
+
+        let all = rig.captured.console.all
+        let walterRun = all.filter { $0.hasPrefix(walter) }
+        expectOneTruthfulOutcome(walterRun, overlayWritten: true, rig)
+        #expect(walterRun.last?.hasPrefix(walter + "done: 3 fields changed") == true, "\(walterRun)")
+        #expect(walterRun.filter { $0 == walter + cancelNote }.count == 1, "\(walterRun)")
+        #expect(!walterRun.contains { $0.contains("cancelled") }, "\(walterRun)")
+        #expect(rig.layout.overlayStore.load().entries.keys.sorted() == ["WWWW-111"])
+        center.noteApplied()                 // what the review sheet does when its Apply returns true
+        #expect(center.hasRefresh(for: "WWWW-111"))
+
+        // Mae's run: started, no outcome yet; her own Cancel is her one outcome.
+        #expect(all.filter { $0.hasPrefix(mae) }.count == 1, "\(all)")
+        #expect(all.filter { $0.hasPrefix(mae) }.first?.hasPrefix(mae + "started") == true)
+        center.cancel()
+        let maeRun = rig.captured.console.all.filter { $0.hasPrefix(mae) }
+        expectOneTruthfulOutcome(maeRun, overlayWritten: false, rig)
+        #expect(maeRun.last == mae + "cancelled while waiting for Terminal; nothing was changed")
+        #expect(rig.captured.console.all.filter { $0.hasPrefix(walter) } == walterRun, "Mae's Cancel wrote under Walter")
+    }
+
+    /// The banner's Cancel (`PersonRefreshCenter.cancel`) during the write:
+    /// the center lets go of the coordinator, and the Apply still finishes
+    /// and logs its one outcome.
+    @Test func theBannersCancelDuringAnApplyDropsTheBannerAndTheApplyStillReportsOnce() async throws {
+        let rig = try Rig("center-cancel-during-apply")
+        defer { rig.remove() }
+        let model = rig.model
+        let center = makeCenter(rig)
+        let hold = WriteHold()
+        let target = try #require(model.personRefreshTarget(for: "@I1@"))
+        let coordinator = center.begin(target: target, installedFacts: { model.personFacts(familySearchID: "WWWW-111") },
+                                       writeMode: hold.mode)
+        try rig.answer(coordinator, with: AF.onePerson())
+        #expect(await AF.waitUntil { isReady(coordinator) })
+        guard case .ready(let diff) = coordinator.phase else { return }
+        let keys = Set(diff.changes.map(\.field.key))
+        let applying = Task { @MainActor in await coordinator.apply(selectedFieldKeys: keys) }
+        await hold.waitUntilHeld()
+
+        center.cancel()
+        #expect(center.coordinator == nil)
+        hold.release()
+        #expect(await applying.value)
+        #expect(coordinator.phase == .applied(fields: 3))
+
+        let run = rig.captured.console.all
+        expectOneTruthfulOutcome(run, overlayWritten: true, rig)
+        #expect(run.last?.hasPrefix(walter + "done: 3 fields changed") == true, "\(run)")
+        #expect(!run.contains { $0.contains("cancelled") }, "\(run)")
+        #expect(!rig.layout.overlayStore.load().entries.isEmpty)
+    }
+
+    /// The edge of the rule (a control, green before and after): only the
+    /// run that is applying is uncancellable. A relaunch on the same
+    /// coordinator during the write starts run B; B's Cancel is honoured and
+    /// is B's one outcome, and A's Apply is A's.
+    @Test func aCancelOfARelaunchedRunDuringTheEarlierRunsWriteIsHonoured() async throws {
+        let rig = try Rig("relaunch-cancel-during-apply")
+        defer { rig.remove() }
+        let hold = WriteHold()
+        let (coordinator, keys) = try await atReview(rig, hold: hold)
+        let applying = Task { @MainActor in await coordinator.apply(selectedFieldKeys: keys) }
+        await hold.waitUntilHeld()
+        let beforeB = rig.captured.console.all.count
+        coordinator.launch()                 // run B, while run A's write is held
+        coordinator.cancel()                 // B's Cancel
+        #expect(coordinator.phase == .idle)
+        let runB = Array(rig.captured.console.all.dropFirst(beforeB))
+        #expect(runB.count == 2, "\(runB)")
+        #expect(runB.first?.hasPrefix(walter + "started") == true)
+        #expect(runB.last == walter + "cancelled while waiting for Terminal; nothing was changed")
+        hold.release()
+        #expect(await applying.value)
+        #expect(coordinator.phase == .idle, "A's Apply set B's phase: \(coordinator.phase)")
+        let all = rig.captured.console.all
+        let runA = Array(all.prefix(beforeB)) + Array(all.dropFirst(beforeB + 2))
+        #expect(runA.filter { $0.contains(" — started") }.count == 1, "\(runA)")
+        #expect(runA.filter(isOutcome).count == 1, "\(runA)")
+        #expect(runA.last?.hasPrefix(walter + "done: 3 fields changed") == true, "\(runA)")
+        #expect(!runA.contains { $0.contains("nothing was changed") }, "\(runA)")
+        #expect(rig.captured.consoleMatchesVideoscan)
+    }
+
+    /// Unchanged by #558 (the control): a Cancel at review, BEFORE Apply, is
+    /// a cancellation — one `cancelled at review` outcome, nothing written,
+    /// and an Apply click after it does nothing.
+    @Test func aCancelAtReviewBeforeApplyIsStillOneCancelledOutcomeAndNothingIsWritten() async throws {
+        let rig = try Rig("cancel-before-apply")
+        defer { rig.remove() }
+        let (coordinator, keys) = try await atReview(rig)
+        coordinator.cancel()
+        #expect(coordinator.phase == .idle)
+        #expect(await coordinator.apply(selectedFieldKeys: keys) == false, "an Apply after Cancel wrote")
+        let run = rig.captured.console.all
+        expectOneTruthfulOutcome(run, overlayWritten: false, rig)
+        #expect(run.last == walter + "cancelled at review; nothing was changed (pending review: birthDate, deathPlace, marriageDate:MMMM-222)")
+        #expect(!run.contains { $0.contains("note: Cancel came") })
+        #expect(rig.layout.overlayStore.load().entries.isEmpty)
+        #expect(PersonRefreshAudit.entries(directory: rig.layout.refreshRoot).isEmpty)
     }
 }
