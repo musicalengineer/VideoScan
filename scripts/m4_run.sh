@@ -450,7 +450,7 @@ uid=\$(id -u)
 launchctl list 2>/dev/null | awk -v p='$H_LABEL.' 'index(\$3, p) == 1 && \$1 == "-" { print \$3 }' | while read -r done_label; do
   [ "\$done_label" = '$label' ] || launchctl bootout "gui/\$uid/\$done_label" 2>/dev/null || true
 done
-launchctl bootstrap gui/\$uid '$H_ROOT/$label.plist'
+launchctl bootstrap gui/\$uid '$H_ROOT/$label.plist' || exit 1   # the snippet's status was this echo's (#555)
 echo "LaunchAgent $label bootstrapped in gui/\$uid"
 SH
 )" || die "could not bootstrap the LaunchAgent on $H_NAME"

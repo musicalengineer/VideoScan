@@ -156,13 +156,21 @@ class Bundle:
 
 def open_bundle(products: str, environ: Optional[Dict[str, str]] = None) -> Optional[Bundle]:
     """The built test bundle under `products` and the toolchain helpers that run it, or None when
-    it was never built. Same environment SwiftPM gives the bundle (run_tests.py core_exec, 2026-11-20)."""
+    it was never built; ListingError when xcrun cannot name the toolchain. Same environment SwiftPM gives
+    the bundle (run_tests.py core_exec, 2026-11-20)."""
     prod = Path(products)
     bundle = prod / BUNDLE
     exe = bundle / "Contents" / "MacOS" / "VideoScanCoreTests"
     if not exe.exists():
         return None
-    xrun = lambda *a: subprocess.run(["xcrun"] + list(a), capture_output=True, text=True).stdout.strip()
+
+    def xrun(*a: str) -> str:
+        # A failed xcrun is said (#555): its empty output became Path("") and `pm` a RELATIVE libexec/swift/pm.
+        p = subprocess.run(["xcrun"] + list(a), capture_output=True, text=True)
+        if p.returncode != 0 or not p.stdout.strip():
+            raise ListingError(f"xcrun {' '.join(a)} failed (exit {p.returncode}): "
+                               f"{p.stderr.strip()[:200] or 'no output'} — is a toolchain selected (xcode-select -p)?")
+        return p.stdout.strip()
     plat = xrun("--sdk", "macosx", "--show-sdk-platform-path")
     pm = Path(xrun("--find", "swift")).parent.parent / "libexec" / "swift" / "pm"
     home = sealed_home()
@@ -219,7 +227,7 @@ def free_dead_lanes_homes() -> None:
             continue                         # alive (or not ours to signal): keep
         except ProcessLookupError:
             shutil.rmtree(d, ignore_errors=True)
-        except PermissionError:
+        except (PermissionError, OverflowError):     # OverflowError: a number no pid can be — not a lane's home
             continue
 
 
@@ -1164,7 +1172,11 @@ def run_lane(products: str, regex: Optional[str] = None, out: Optional[Output] =
     `quiet_jobs`: phase B's strands (1: the single serial pass; main passes --quiet-jobs or the default);
     `timings`: the cache the deal reads and writes (None: no cache, every test weighs the same)."""
     out = out or Output()
-    b = open_bundle(products)
+    try:
+        b = open_bundle(products)
+    except ListingError as exc:
+        out.line(f"core-lane: RED — {exc}; no test ran")
+        return EXIT_BUILD
     if b is None:
         out.line(f"core-lane: no built test bundle at {Path(products) / BUNDLE} (did the Core build run?)")
         return EXIT_FAILED
@@ -1511,7 +1523,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 1 if scan.violations else 0
 
     if a.cmd == "list":
-        b = open_bundle(a.products)
+        try:
+            b = open_bundle(a.products)
+        except ListingError as exc:
+            print(f"core-lane: {exc}", file=sys.stderr)
+            return EXIT_BUILD
         if b is None:
             print(f"core-lane: no built test bundle at {Path(a.products) / BUNDLE}", file=sys.stderr)
             return EXIT_FAILED

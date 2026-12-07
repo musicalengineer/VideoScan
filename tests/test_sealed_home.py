@@ -292,3 +292,63 @@ def test_a_stopped_run_frees_its_home_and_stops_its_child(tmp_path):
 def test_run_without_a_command_is_a_usage_error(tmp_path):
     p = _subprocess.run([sys.executable, str(SCRIPT), "run", "--"], capture_output=True, text=True, timeout=30)
     assert p.returncode == 2 and "usage" in p.stderr
+
+
+# ---- #555: the source path in the read-only URI ----
+
+def test_a_live_database_under_a_folder_with_uri_characters_is_backed_up_and_nothing_is_made_beside_it(tmp_path):
+    # #555: the read-only URI was built from the bare path. '?' ended the path, '#' ended the query (so mode=ro
+    # was never read), '%' began an escape: the open failed — or made a new empty file in the SOURCE.
+    real = tmp_path / "real" / "Library" / "Application Support" / "VideoScan"
+    odd = real / "100% mine? #1"
+    keep = live_db(odd / "notes.sqlite", 5)
+    before = sorted(str(q.relative_to(real)) for q in real.rglob("*"))
+    home = sh.prepare(tmp_path / "run" / "home", real_home=tmp_path / "real")
+    after = sorted(str(q.relative_to(real)) for q in real.rglob("*"))
+    keep.close()
+    assert after == before, f"the copy wrote in the source: {sorted(set(after) - set(before))}"
+    copy = home / "Library" / "Application Support" / "VideoScan" / "100% mine? #1" / "notes.sqlite"
+    assert not Path(str(copy) + "-wal").exists(), "the live database was cloned, not backed up"
+    with sqlite3.connect(str(copy)) as c:
+        assert c.execute("SELECT count(*) FROM r").fetchone()[0] == 5
+
+
+
+# ---- review of 214ca932d's neighbours (#555 review D): three other read-only SQLite URI builders had the hole ----
+# A '#' in the path ends the URI before ?mode=ro is read: SQLite opens (and CREATES, read-write) the path cut at
+# the '#'. Kept here, beside sealed_home's own case of it. Nothing outside tmp_path is touched.
+
+import pytest as _pytest
+
+CASES = [("scripts/provenance_harvest.py", "load_catalog", 255),
+         ("tools/video-llm-bench/bench.py", "open_readonly", 332),
+         ("tools/household-roster/roster.py", "open_ro", 550)]
+
+
+@_pytest.mark.parametrize("rel,name,line", CASES, ids=[f"{c[0]}:{c[2]}" for c in CASES])
+def test_a_hash_in_the_path_does_not_open_and_create_another_file_read_write(tmp_path, rel, name, line, monkeypatch):
+    monkeypatch.syspath_prepend(str((ROOT / rel).parent))
+    monkeypatch.syspath_prepend(str(ROOT / "scripts"))
+    spec = importlib.util.spec_from_file_location("under_review_" + name, ROOT / rel)
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, module)      # dataclasses look the module up by name
+    try:
+        spec.loader.exec_module(module)
+    except ImportError as e:
+        _pytest.skip(f"{rel} needs a module this interpreter lacks: {e}")
+    folder = tmp_path / "backups" / "catalog #2"
+    folder.mkdir(parents=True)
+    db = folder / "catalog.sqlite"
+    with sqlite3.connect(str(db)) as c:
+        c.execute("CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT)")
+        c.execute("INSERT INTO files (path) VALUES ('a.mov')")
+    before = sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*"))
+    try:
+        got = getattr(module, name)(db if name == "open_readonly" else str(db))
+        if isinstance(got, sqlite3.Connection):
+            got.close()
+    except sqlite3.Error:
+        pass                                                 # load_catalog goes on to tables this fixture lacks
+    after = sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*"))
+    assert after == before, (f"{rel}:{line} opened another path, read-write, and created it: "
+                             f"{sorted(set(after) - set(before))}")

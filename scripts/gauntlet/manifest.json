@@ -35216,6 +35216,7 @@
         "test_m4_run.py"
       ],
       "tests": [
+        "test_a_bootstrap_that_fails_is_said_and_the_caller_does_not_report_a_started_run",
         "test_a_contender_paused_over_a_stale_lock_never_reclaims_a_live_owner",
         "test_a_dead_holders_lock_needs_no_reclaim",
         "test_a_killed_shells_live_work_keeps_the_lock_and_frees_it_when_done",
@@ -36264,6 +36265,7 @@
         "test_nightly_hallie_live.py"
       ],
       "tests": [
+        "test_a_missing_gedcom_on_a_real_run_loads_nothing",
         "test_explicit_output_and_strict_failure_preserved",
         "test_help_and_missing_value",
         "test_interrupted_harness_does_not_print_done_or_run_next_lane",
@@ -36276,6 +36278,7 @@
         "test_row_says_unreadable_when_the_helper_cannot_run",
         "test_run_failure_is_not_hidden_by_successful_grading",
         "test_speech_implies_live_and_is_forwarded_to_both_lanes",
+        "test_the_live_suite_never_asks_who_listens_on_the_real_ollama_port",
         "test_unknown_yellow_is_not_reported_as_zero"
       ]
     },
@@ -37131,7 +37134,9 @@
         "test_R4_view_a_failure_that_is_not_a_timing_budget_is_not_given_a_second_run",
         "test_a_child_that_dies_without_a_failed_test_is_red_by_phase",
         "test_a_core_home_is_made_in_the_per_user_temp_dir_never_under_tmpdir",
+        "test_a_core_home_named_with_a_number_no_pid_can_be_does_not_stop_the_lane",
         "test_a_core_home_whose_lane_died_is_freed_by_the_next_lane_and_a_live_ones_is_kept",
+        "test_a_failing_xcrun_is_red_by_name_never_a_relative_tools_path",
         "test_a_failure_names_its_phase_and_the_lane_is_red",
         "test_a_filter_narrows_both_phases_and_a_part_class_is_named_by_method",
         "test_a_filter_that_selects_only_loud_xctest_runs_no_other_process_and_is_green",
@@ -37188,7 +37193,9 @@
         "test_sealed_home.py"
       ],
       "tests": [
+        "test_a_hash_in_the_path_does_not_open_and_create_another_file_read_write",
         "test_a_home_that_is_itself_a_symlink_is_refused_and_nothing_is_written_through_it",
+        "test_a_live_database_under_a_folder_with_uri_characters_is_backed_up_and_nothing_is_made_beside_it",
         "test_a_prepared_home_carries_its_owner_proof",
         "test_a_sealed_home_under_the_real_caches_is_allowed",
         "test_a_stopped_run_frees_its_home_and_stops_its_child",

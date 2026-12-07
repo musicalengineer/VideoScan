@@ -1359,3 +1359,50 @@ def test_a_folder_named_like_a_dead_lanes_home_but_not_proven_one_is_kept(tmp_pa
     (unowned / "precious" / "sentinel.txt").write_text("keep me")
     cl.sealed_home()
     assert (unowned / "precious" / "sentinel.txt").read_text() == "keep me", "an unproven folder was deleted"
+
+
+def test_a_failing_xcrun_is_red_by_name_never_a_relative_tools_path(tmp_path, monkeypatch):
+    # #555: xcrun's exit was not checked; its empty output became Path("") and the helpers' folder the RELATIVE
+    # path libexec/swift/pm (and DYLD paths starting "/Developer"). A broken toolchain is said, and nothing runs.
+    exe = tmp_path / "products" / cl.BUNDLE / "Contents" / "MacOS" / "VideoScanCoreTests"
+    exe.parent.mkdir(parents=True)
+    exe.write_text("")
+    real_run = subprocess.run
+
+    def no_toolchain(cmd, **kw):
+        if list(cmd[:1]) == ["xcrun"]:
+            return subprocess.CompletedProcess(cmd, 72, "", 'xcrun: error: unable to find utility "swift", not a developer tool or in PATH\n')
+        return real_run(cmd, **kw)
+    monkeypatch.setattr(cl.subprocess, "run", no_toolchain)
+    monkeypatch.setattr(cl, "homes_root", lambda: tmp_path)      # the unfixed lane went on to make a home
+    try:
+        b = cl.open_bundle(str(tmp_path / "products"), {"PATH": "/usr/bin:/bin"})
+    except cl.ListingError as exc:
+        assert "xcrun" in str(exc) and "exit 72" in str(exc), exc
+    else:
+        raise AssertionError(f"a bundle was opened with no toolchain: pm = {b.pm!s} (absolute: {b.pm.is_absolute()})")
+    finally:
+        cl.free_sealed_homes()
+    out = io.StringIO()
+    rc = cl.run_lane(str(tmp_path / "products"), None, cl.Output(out),
+                     lister=lambda b: pytest.fail("the lane listed tests with no toolchain"))
+    cl.free_sealed_homes()
+    assert rc == cl.EXIT_BUILD and "RED" in out.getvalue() and "xcrun" in out.getvalue(), (rc, out.getvalue())
+    assert cl.main(["list", "--products", str(tmp_path / "products")]) == cl.EXIT_BUILD
+
+
+def test_a_core_home_named_with_a_number_no_pid_can_be_does_not_stop_the_lane(tmp_path, monkeypatch):
+    # Review of #555 (the shape sealed_home.free_dead_runs_homes had): os.kill(<a number past C int>, 0) raises
+    # OverflowError, not an OSError — one look-alike folder in the temp dir and no Core lane starts.
+    monkeypatch.setattr(cl, "homes_root", lambda: tmp_path)
+    huge = 10 ** 20
+    d = tmp_path / f"videoscan-core-home-{huge}-abc123"
+    (d / "Library").mkdir(parents=True)
+    (d / ".videoscan-sealed-home").write_text(f"{huge} sealed home\n")
+    try:
+        cl.sealed_home()
+    except OverflowError as e:
+        raise AssertionError(f"the sweep raised on a look-alike folder: {e}")
+    finally:
+        cl.free_sealed_homes()
+    assert d.is_dir(), "an unproven folder was freed"

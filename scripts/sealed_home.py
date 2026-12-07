@@ -40,6 +40,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import urllib.parse
 from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional
 
@@ -111,7 +112,9 @@ def _open_source(src: Path) -> sqlite3.Connection:
     tests/test_no_script_writes_catalog.py); catalog_db.CatalogUnavailable when the door refuses it."""
     if _is_catalog(src):
         return catalog_db.connect(src)
-    return sqlite3.connect(f"file:{src}?mode=ro", uri=True, timeout=30)
+    # The path percent-encoded (#555): bare, a '?' ended it, a '#' ended the query before mode=ro was read (the
+    # open could then CREATE a file in the source), and a '%' began an escape.
+    return sqlite3.connect(f"file:{urllib.parse.quote(str(src))}?mode=ro", uri=True, timeout=30)
 
 
 def _backup(src: Path, dst: Path) -> None:
