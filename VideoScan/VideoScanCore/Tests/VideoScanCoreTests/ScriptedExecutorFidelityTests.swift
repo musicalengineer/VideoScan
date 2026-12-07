@@ -76,6 +76,21 @@ struct ScriptedExecutorFidelityTests {
         #expect(mock == real, "mock: \(mock)\nreal: \(real)")
     }
 
+    /// GH #547: the real collectors leave out a character the cap cut in half
+    /// (they used to return nothing at all); the mock's copies must too.
+    @Test(".output and .streamLines under a cap that lands inside a character: what came before it, like the real collectors")
+    func aCapInsideACharacterMatchesReal() async {
+        // "caf" + the first byte of é on stdout; "ab" + two of —'s three bytes on stderr.
+        let real = await Self.sh("printf 'caf\\303\\251 x\\n'; printf 'ab\\342\\200\\224 y\\n' >&2; exit 2", stdoutLimit: 4, stderrLimit: 4)
+        let mock = await Self.mocked(.output(stdout: "café x\n", stderr: "ab— y\n", exit: 2), stdoutLimit: 4, stderrLimit: 4)
+        #expect(mock == real, "mock: \(mock)\nreal: \(real)")
+        #expect(real.stdout == "caf" && real.stderr == "ab", "real: \(real)")
+
+        let realLines = await Self.sh("printf 'caf\\303\\251 x\\n'", stdoutLimit: 4)
+        let mockLines = await Self.mocked(.streamLines(["café x"], interval: .zero), stdoutLimit: 4)
+        #expect(mockLines == realLines, "mock: \(mockLines)\nreal: \(realLines)")
+    }
+
     @Test(".garbage: exit 0 with the bytes on stdout — a success by exit code that a parser must still refuse")
     func garbageMatchesReal() async {
         let real = await Self.sh("printf '{\"streams\": [ {\"codec'")

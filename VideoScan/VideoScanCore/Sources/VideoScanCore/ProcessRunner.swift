@@ -133,7 +133,17 @@ public final class ProcessControl: @unchecked Sendable {
 /// are terminated immediately when the parent task is cancelled.
 public enum ProcessRunner {
     public struct Result: Sendable {
+        /// What the child wrote to stdout, as far as `stdoutLimitBytes`
+        /// allowed. nil ONLY when there was no child to read to its end: it
+        /// never launched, the task was cancelled first, or it was abandoned
+        /// as unkillable. Since GH #547 a byte that is not UTF-8 no longer
+        /// makes this nil (it is U+FFFD in place) — so non-nil says "the child
+        /// ran and exited", never "the output is well formed": a consumer
+        /// judges `exitCode` and parses strictly.
         public let stdout: String?
+        /// The same for stderr; "" when it wrote nothing (or nothing was kept).
+        /// When there was no child to read, the runner's own reason instead
+        /// ("cancelled", the launch error, "timed out …; abandoned").
         public let stderr: String
         public let exitCode: Int32
         /// True when THIS run's `deadlineSeconds` expired and the runner
@@ -493,7 +503,7 @@ public enum ProcessRunner {
             completion.resume(
                 Result(
                     stdout: stdoutCollector.string,
-                    stderr: stderrCollector.string ?? "",
+                    stderr: stderrCollector.string,
                     exitCode: process.terminationStatus,
                     timedOut: deadlineFlag.didFire,
                     launched: true
@@ -887,11 +897,39 @@ public enum ProcessRunner {
         }
     }
 
-    /// Thread-safe collector for pipe data arriving via readabilityHandler.
-    private final class DataCollector: @unchecked Sendable {
+    /// Thread-safe collector for pipe data arriving via readabilityHandler:
+    /// the copy of a stream that `Result.stdout` / `Result.stderr` return.
+    ///
+    /// `string` is always what the child wrote, as far as the cap allowed
+    /// (GH #547). It used to decode the whole buffer strictly, so ONE byte
+    /// that is not UTF-8 (a Latin-1 file name a tool echoes), or a cap that
+    /// cut inside a multibyte character, turned the whole stream into nil —
+    /// `Result.stderr` "" — while the line callback showed the complaint. A
+    /// failure tail quoted nothing, and a proof path's "one word on stderr is
+    /// an error" saw no word. Now:
+    ///   * valid text is returned exactly as before (the strict decode is
+    ///     still tried first, so nothing changes for it, byte for byte);
+    ///   * otherwise each byte that is not UTF-8 is U+FFFD in place and the
+    ///     text around it is kept — the rule `LineStreamer` follows (GH #261);
+    ///   * when the cap dropped bytes, a character it cut in half is left out
+    ///     whole (that cut is the runner's, not the child's). A stream the
+    ///     CHILD ended mid-character is not trimmed: its cut is shown as U+FFFD.
+    /// (C++: `std::string` bytes you keep, and a decoder told to substitute
+    /// instead of throw.)
+    ///
+    /// Memory: the collected bytes are at most the cap (stderr's default is
+    /// 256 KiB; a nil cap is unbounded, as it always was — a caller streaming
+    /// binary through `stdoutData` passes `stdoutLimitBytes: 0`). `string` is
+    /// one more copy of them; when it has to substitute, at most 3× (U+FFFD is
+    /// three bytes, one per bad byte).
+    /// Internal, not private, for ProcessRunnerCollectedOutputTests.
+    final class DataCollector: @unchecked Sendable {
+        private static let byteOrderMark: [UInt8] = [0xEF, 0xBB, 0xBF]
         private let lock = NSLock()
         private let limitBytes: Int?
         private var data = Data()
+        /// True once the cap dropped at least one byte the child wrote.
+        private var cutByCap = false
 
         init(limitBytes: Int? = nil) {
             self.limitBytes = limitBytes
@@ -901,6 +939,7 @@ public enum ProcessRunner {
             lock.lock()
             if let limitBytes {
                 let remaining = max(0, limitBytes - data.count)
+                if chunk.count > remaining { cutByCap = true }
                 if remaining > 0 {
                     data.append(chunk.prefix(remaining))
                 }
@@ -910,11 +949,41 @@ public enum ProcessRunner {
             lock.unlock()
         }
 
-        var string: String? {
+        var string: String {
             lock.lock()
-            let result = String(data: data, encoding: .utf8)
+            let bytes = cutByCap ? Self.withoutACharacterCutAtTheEnd(data) : data
             lock.unlock()
-            return result
+            if let exact = String(data: bytes, encoding: .utf8) { return exact }
+            // Not UTF-8 somewhere: substitute, never drop. The strict decode above swallows a leading
+            // byte-order mark; do the same here so one stream reads one way with or without a bad byte.
+            let text = bytes.starts(with: Self.byteOrderMark) ? bytes.dropFirst(Self.byteOrderMark.count) : bytes
+            // Lossy on purpose: the failable initializer is what emptied the Result (GH #547).
+            // swiftlint:disable:next optional_data_string_conversion
+            return String(decoding: text, as: UTF8.self)
+        }
+
+        /// `data` without a multibyte character whose first bytes are its last
+        /// bytes (the cap fell inside it). Looks at the last three bytes only:
+        /// a lead byte (11xxxxxx) says how long its character is; if that runs
+        /// past the end, the character goes. Anything else at the end — a
+        /// complete character, a stray continuation byte, a byte that starts
+        /// nothing — is left for the decoder to keep or mark.
+        static func withoutACharacterCutAtTheEnd(_ data: Data) -> Data {
+            let count = data.count
+            var back = 1                                    // how many bytes from the end `byte` is
+            while back <= min(3, count) {
+                let byte = data[data.startIndex + count - back]
+                if byte & 0xC0 == 0x80 { back += 1; continue }          // 10xxxxxx: a continuation byte
+                let length: Int
+                switch byte {
+                case 0xC0...0xDF: length = 2
+                case 0xE0...0xEF: length = 3
+                case 0xF0...0xF7: length = 4
+                default: length = 1                                     // ASCII, or a byte that starts nothing
+                }
+                return length > back ? data.prefix(count - back) : data
+            }
+            return data
         }
     }
 

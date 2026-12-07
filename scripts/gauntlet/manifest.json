@@ -4334,6 +4334,7 @@
         "ScriptedExecutorFidelityTests"
       ],
       "tests": [
+        "aCapInsideACharacterMatchesReal",
         "afterDelaysThenBehaves",
         "crashMatchesReal",
         "garbageMatchesReal",
@@ -41781,6 +41782,28 @@
       ]
     },
     {
+      "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/ProcessRunnerCollectedOutputTests.swift",
+      "stage": "regression",
+      "suites": [
+        "ProcessRunnerCollectedOutputTests"
+      ],
+      "tests": [
+        "aCapInsideACharacterCutsBeforeIt",
+        "aCapOnABoundaryKeepsExactlyTheCap",
+        "aCapThatLandsInsideACharacterKeepsWhatCameBeforeIt",
+        "aLeadingByteOrderMarkIsNotText",
+        "aMebibyteOfBadBytesIsAllShown",
+        "aStreamTheChildEndedMidCharacterShowsTheCut",
+        "anExitZeroRunThatSaidSomethingUndecodableStillSaidSomething",
+        "anInvalidByteInTheMiddleKeepsTheText",
+        "collectorsAreIndependent",
+        "stdoutWithABadByteIsPresentAndAFailedRunStaysFailed",
+        "validTextIsUnchangedByteForByte",
+        "whatTheLineCallbackWasShownIsAlsoInTheResult"
+      ]
+    },
+    {
       "kind": "xcode",
       "path": "VideoScan/VideoScanTests/ScanCancelBeforeFirstFileTests.swift",
       "stage": "regression",
@@ -44713,7 +44736,7 @@
       ],
       "expected_floor": 4562,
       "name": "unit",
-      "package_expected_floor": 1449,
+      "package_expected_floor": 1450,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",
@@ -46117,7 +46140,7 @@
       ],
       "expected_floor": 1300,
       "name": "regression",
-      "package_expected_floor": 454,
+      "package_expected_floor": 466,
       "package_selectors": [
         "VideoScanCoreTests.GRDBCatalogRepositoryTests",
         "VideoScanCoreTests.GRDBCatalogRepositoryLedgerTests",
@@ -46189,7 +46212,8 @@
         "VideoScanCoreTests.CatalogAudioStatusMigrationTests",
         "VideoScanCoreTests.CatalogIssueRunsTests",
         "VideoScanCoreTests.CatalogIssueRunsMigrationTests",
-        "VideoScanCoreTests.ProcessRunnerLineStreamTests"
+        "VideoScanCoreTests.ProcessRunnerLineStreamTests",
+        "VideoScanCoreTests.ProcessRunnerCollectedOutputTests"
       ],
       "requires_tools": [
         "/opt/homebrew/bin/ffmpeg",

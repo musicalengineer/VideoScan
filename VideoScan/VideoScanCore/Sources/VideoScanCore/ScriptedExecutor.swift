@@ -360,14 +360,17 @@ public final class ScriptedExecutor: CommandExecutor, CommandEscapeSink, Sendabl
         if !stdout.isEmpty { request.stdoutData?(stdout) }
         deliverLines(stdout, to: request.stdoutLine)
         deliverLines(stderr, to: request.stderrLine)
-        return ProcessRunner.Result(stdout: String(data: capped(stdout, request.stdoutLimitBytes), encoding: .utf8),
-                                    stderr: String(data: capped(stderr, request.stderrLimitBytes), encoding: .utf8) ?? "",
+        return ProcessRunner.Result(stdout: collected(stdout, request.stdoutLimitBytes),
+                                    stderr: collected(stderr, request.stderrLimitBytes),
                                     exitCode: exit, launched: true)
     }
 
-    private static func capped(_ data: Data, _ limit: Int?) -> Data {
-        guard let limit else { return data }
-        return data.prefix(max(0, limit))
+    /// The copy a Result carries, made by the real runner's own collector —
+    /// its cap and its decoding (GH #547), not a second version of them.
+    private static func collected(_ data: Data, _ limit: Int?) -> String {
+        let collector = ProcessRunner.DataCollector(limitBytes: limit)
+        collector.append(data)
+        return collector.string
     }
 
     private static func deliverLines(_ data: Data, to handler: (@Sendable (String) -> Void)?) {
@@ -395,8 +398,8 @@ public final class ScriptedExecutor: CommandExecutor, CommandEscapeSink, Sendabl
             let timedOut = deadline.map { clock.now >= $0 } ?? false
             if Task.isCancelled || timedOut {
                 // The runner's SIGTERM: a child that does not trap it exits 15.
-                return ProcessRunner.Result(stdout: String(data: Self.capped(out, request.stdoutLimitBytes), encoding: .utf8),
-                                            stderr: String(data: Self.capped(err, request.stderrLimitBytes), encoding: .utf8) ?? "",
+                return ProcessRunner.Result(stdout: Self.collected(out, request.stdoutLimitBytes),
+                                            stderr: Self.collected(err, request.stderrLimitBytes),
                                             exitCode: SIGTERM, timedOut: timedOut, launched: true)
             }
             let bytes = Data((line + "\n").utf8)
@@ -409,8 +412,8 @@ public final class ScriptedExecutor: CommandExecutor, CommandEscapeSink, Sendabl
                 Self.deliverLines(bytes, to: request.stdoutLine)
             }
         }
-        return ProcessRunner.Result(stdout: String(data: Self.capped(out, request.stdoutLimitBytes), encoding: .utf8),
-                                    stderr: String(data: Self.capped(err, request.stderrLimitBytes), encoding: .utf8) ?? "",
+        return ProcessRunner.Result(stdout: Self.collected(out, request.stdoutLimitBytes),
+                                    stderr: Self.collected(err, request.stderrLimitBytes),
                                     exitCode: exit, launched: true)
     }
 }
