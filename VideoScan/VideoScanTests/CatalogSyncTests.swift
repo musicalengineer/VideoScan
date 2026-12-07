@@ -1384,6 +1384,16 @@ private final class SyncLogLines: @unchecked Sendable {
     var all: [String] { lock.withLock { lines } }
 }
 
+/// An rsync that gets part way (creates the staging dir, writes a file)
+/// and then fails — what a master going offline mid-sync looks like.
+private struct PartialThenFailRsync: RsyncRunner {
+    func run(args: [String], destDir: URL) async -> RsyncOutcome {
+        try? FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
+        try? Data("partial".utf8).write(to: destDir.appendingPathComponent("catalog.json"))
+        return RsyncOutcome(succeeded: false, exitCode: 255, stderr: "ssh: connect to host: Host is down")
+    }
+}
+
 /// A switch a test flips between syncs.
 private final class RecoveryGate: @unchecked Sendable {
     private let lock = NSLock()
@@ -1547,6 +1557,87 @@ extension SyncRoundTripTests {
         await viewer.syncFromMaster()   // evacuation now works
         let kept = filesNamed("face_old.jpg", under: root).filter { $0.path.contains("/.sync-recovery-") }
         #expect(!kept.isEmpty, "the old People folder is in a recovery folder")
+    }
+
+    /// Codex round 3. RED before the fix: the swap AND its rollback failed,
+    /// and so did evacuating the staging dir AND writing the poison marker
+    /// (the staging dir's parent had become unwritable). A relaunch — a
+    /// fresh CatalogSync, no in-memory flag, no marker — rsync'd into that
+    /// staging dir and deleted the retired generation. No reseeding.
+    @Test
+    func aRelaunchNeverRsyncsOverAStagingDirThatHoldsTheOldGeneration() async throws {
+        let root = scratchDir("c564-relaunch")
+        let fm = FileManager.default
+        defer {
+            try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path)
+            try? fm.removeItem(at: root)
+        }
+        let rootPath = root.path
+        let (viewer, paths) = try viewerOverMaster(
+            root: root,
+            move: { from, to in
+                if Self.isStagedPOI(from) {
+                    // From here on the parent of the staging dir is read-only:
+                    // no recovery folder, no marker can be made.
+                    try? FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: rootPath)
+                    throw POSIXError(.EIO)
+                }
+                if from.lastPathComponent.hasPrefix(".POI.old-") { throw POSIXError(.EIO) }
+                try CatalogSync.renameIntoPlace(from, to)
+            },
+            changes: PeopleChangeCounter().center)
+        await viewer.syncFromMaster()
+        #expect(!viewer.state.isSynced)
+
+        // Relaunch: a fresh engine over the same folders.
+        let relaunched = CatalogSync(
+            paths: paths,
+            hostnameSource: FixedHostname(value: "ricksmacbookpro.local"),
+            rsyncRunner: StubRsync(sourceTree: root.appendingPathComponent("master", isDirectory: true)),
+            masterHostname: "RicksM4.local",
+            remoteUser: "rickb",
+            log: { _ in })
+        await relaunched.syncFromMaster()
+
+        #expect(!relaunched.state.isSynced, "a staging dir holding an old generation must not be synced over")
+        #expect(!filesNamed("face_old.jpg", under: root).isEmpty, "the relaunched sync's rsync deleted the retired generation")
+    }
+
+    /// The other side of round 3's rule ("a staging dir found at the start
+    /// of a sync may hold an old generation"): the ordinary failures drop
+    /// their staging dir, so they never make a recovery folder. An offline
+    /// master, retried, leaves none; nor does a cleanly rolled-back swap
+    /// followed by a good sync.
+    @Test
+    func ordinaryFailuresNeverMakeARecoveryFolder() async throws {
+        let root = scratchDir("c564-no-spurious-recovery")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fm = FileManager.default
+        let paths = makePaths(under: root)
+        let offline = CatalogSync(
+            paths: paths, hostnameSource: FixedHostname(value: "ricksmacbookpro.local"),
+            rsyncRunner: PartialThenFailRsync(), masterHostname: "RicksM4.local", remoteUser: "rickb", log: { _ in })
+        for _ in 0..<3 { await offline.syncFromMaster() }
+        #expect(!offline.state.isSynced)
+
+        let gate = RecoveryGate()   // closed: the staged POI/ cannot move in (the rollback is clean)
+        let (viewer, viewerPaths) = try viewerOverMaster(
+            root: root.appendingPathComponent("v", isDirectory: true),
+            move: { from, to in
+                if Self.isStagedPOI(from), !gate.open { throw POSIXError(.EIO) }
+                try CatalogSync.renameIntoPlace(from, to)
+            },
+            changes: PeopleChangeCounter().center)
+        await viewer.syncFromMaster()
+        #expect(!viewer.state.isSynced)
+        gate.open = true
+        await viewer.syncFromMaster()
+        #expect(viewer.state.isSynced, "\(viewer.state.phase)")
+
+        for dir in [root, viewerPaths.liveDir.deletingLastPathComponent()] {
+            let recoveries = ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).filter { $0.hasPrefix(CatalogSync.recoveryPrefix) }
+            #expect(recoveries.isEmpty, "spurious recovery folders in \(dir.path): \(recoveries)")
+        }
     }
 
     /// Codex P1 #3. RED before the fix: .sync-previous was deleted (here: its
