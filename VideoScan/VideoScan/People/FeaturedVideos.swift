@@ -233,17 +233,27 @@ enum FeaturedVideos {
 
 /// "Show in People tab ▸ Donna / Dan / …" — one submenu for every
 /// right-click menu that offers it (Catalog, Archive, People panel).
+///
+/// The body reads `roster.snapshot` and nothing else (GH #550): the people,
+/// the families and their picks are held in memory by PeopleTabMenuRoster,
+/// which re-reads the People folder when a writer says it changed. No disk
+/// read and no sort happens here, however often the menu is drawn.
 struct ShowInPeopleTabMenu: View {
     let records: [VideoRecord]
+    @ObservedObject private var roster: PeopleTabMenuRoster
+
+    /// `roster` — the app's by default; a test hands in its own.
+    init(records: [VideoRecord], roster: PeopleTabMenuRoster? = nil) {
+        self.records = records
+        self.roster = roster ?? .shared
+    }
 
     var body: some View {
+        let snapshot = roster.snapshot
         Menu("Show in People tab") {
-            let families = FamilyGroupStore.listAll()
             Section("Families") {
-                ForEach(families) { family in
-                    let allIn = !records.isEmpty && records.allSatisfy {
-                        FeaturedVideos.isFeatured($0, in: family.featuredVideos)
-                    }
+                ForEach(snapshot.families) { family in
+                    let allIn = Self.allFeatured(records, in: family.featuredVideos)
                     Toggle(family.name, isOn: Binding(
                         get: { allIn },
                         set: { FeaturedVideos.set(records, on: $0, forFamily: family.uuid) }))
@@ -252,22 +262,25 @@ struct ShowInPeopleTabMenu: View {
                 // Hudson Family", without a trip to the People tab.
                 Button("New Family\u{2026}") { Self.addToNewFamily(records) }
             }
-            let profiles = POIProfile.listAll().sorted {
-                $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
-            }
-            let labels = PersonPickerNames.labels(profiles)
-            if profiles.isEmpty {
-                Text("No people in the People tab yet")
+            if snapshot.people.isEmpty {
+                // Only once the folder has been read: an unread roster knows
+                // nothing, and must not say there is nobody.
+                if snapshot.isLoaded { Text("No people in the People tab yet") }
             } else {
-                ForEach(profiles, id: \.uuid) { profile in
-                    let allIn = !records.isEmpty && records.allSatisfy { FeaturedVideos.isFeatured($0, in: profile) }
-                    Toggle(labels[profile.uuid] ?? profile.displayName, isOn: Binding(
+                ForEach(snapshot.people) { person in
+                    let allIn = Self.allFeatured(records, in: person.featuredVideos)
+                    Toggle(person.label, isOn: Binding(
                         get: { allIn },
-                        set: { FeaturedVideos.set(records, on: $0, for: profile.uuid) }))
+                        set: { FeaturedVideos.set(records, on: $0, for: person.uuid) }))
                 }
             }
         }
         .disabled(records.isEmpty)
+    }
+
+    /// The tick: every selected video is already on that page.
+    static func allFeatured(_ records: [VideoRecord], in picks: [FeaturedVideo]) -> Bool {
+        !records.isEmpty && records.allSatisfy { FeaturedVideos.isFeatured($0, in: picks) }
     }
 
     /// Ask for a family name, create the family card (People tab), and put

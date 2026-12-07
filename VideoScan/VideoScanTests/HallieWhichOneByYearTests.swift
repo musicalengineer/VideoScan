@@ -358,6 +358,7 @@ struct HallieCommonAncestorWhichOneClientTests {
         let graph = fixtureGraph()
         let translations = LockedCounter()
         let dependencies = HallieAppTurnCoordinator.Dependencies(
+            assetCenter: FamilyAssetConfigurationCenter(),
             startLocalBrain: { hosts in hosts },
             translateAST: { _, _, _ in
                 translations.increment()

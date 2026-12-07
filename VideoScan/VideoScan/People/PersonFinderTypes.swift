@@ -963,6 +963,7 @@ struct POIProfile: Codable, Identifiable, Equatable {
         copy.normalizeNameFields()
         let data = try JSONEncoder().encode(copy)
         try data.write(to: url, options: .atomic)
+        PeopleStoreChange.post()   // GH #550: in-memory projections re-read
     }
 
     /// Load the profile stored in `folder` (its profile.json). The folder is
@@ -1152,6 +1153,7 @@ struct POIProfile: Codable, Identifiable, Equatable {
     }
 
     static func listAll() -> [POIProfile] {
+        PeopleStoreReads.note("POIProfile.listAll")
         // Trigger both lazy migrations on first read (allPOIFolders does).
         let decoded = decodeProfilesTrackingLegacyUUIDs(in: POIStorage.allPOIFolders())
         // uuid migration (codex #791): a profile.json written before `uuid`

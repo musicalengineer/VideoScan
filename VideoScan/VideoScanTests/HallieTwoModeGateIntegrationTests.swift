@@ -41,6 +41,7 @@ struct HallieTwoModeGateIntegrationTests {
     ) -> HallieAppTurnCoordinator.Dependencies {
         let graph = self.graph
         return HallieAppTurnCoordinator.Dependencies(
+            assetCenter: FamilyAssetConfigurationCenter(),
             startLocalBrain: { hosts in hosts },
             translateAST: { question, _, _ in
                 recorder.translated.append(question)

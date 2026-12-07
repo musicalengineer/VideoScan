@@ -103,6 +103,7 @@ struct HallieWebTests {
     @MainActor
     private func bridge(_ recorder: Recorder, passphrase: String = "") -> HallieWebBridge {
         let deps = HallieAppTurnCoordinator.Dependencies(
+            assetCenter: FamilyAssetConfigurationCenter(),
             startLocalBrain: { $0 },
             translateAST: { [recorder] question, _, _ in
                 recorder.questions.append(question)
@@ -278,6 +279,7 @@ struct HallieWebTests {
             roots: .init(assets: familyRoot, thumbnailCache: base.appendingPathComponent("thumbs", isDirectory: true)),
             access: .readOnly, legacyGEDCOMDirectory: nil)
         let deps = HallieAppTurnCoordinator.Dependencies(
+            assetCenter: FamilyAssetConfigurationCenter(),
             startLocalBrain: { $0 },
             translateAST: { _, _, _ in .init(ast: .presence(.init(people: ["Donna"])), responderHost: "fixture") },
             loadProfiles: { [] }, loadGraph: { nil }, loadCyberBrain: { nil },
@@ -341,6 +343,7 @@ struct HallieWebTests {
             roots: .init(assets: familyRoot, thumbnailCache: thumbs),
             access: .readOnly, legacyGEDCOMDirectory: nil)
         let deps = HallieAppTurnCoordinator.Dependencies(
+            assetCenter: FamilyAssetConfigurationCenter(),
             startLocalBrain: { $0 },
             translateAST: { _, _, _ in .init(ast: .presence(.init(people: ["Donna"])), responderHost: "fixture") },
             loadProfiles: { [] }, loadGraph: { nil }, loadCyberBrain: { nil },

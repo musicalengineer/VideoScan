@@ -113,6 +113,91 @@ struct BundleImportFieldMergeTests {
                         localDir: localDir, bundleDir: bundleDir)
     }
 
+    // MARK: - GH #550: a failed swap-in still changed the People folder
+
+    /// A FileManager whose move of the staged `<name>.import-<UUID>` folder
+    /// into place fails — the swap-in step, AFTER the local folder went to
+    /// the trash. Every other call is the real one.
+    private final class SwapInFailingFileManager: FileManager {
+        override func moveItem(at srcURL: URL, to dstURL: URL) throws {
+            if srcURL.lastPathComponent.contains(POIStorage.importStagingMarker) {
+                throw CocoaError(.fileWriteNoPermission)
+            }
+            try super.moveItem(at: srcURL, to: dstURL)
+        }
+    }
+
+    /// Counts PeopleStoreChange on a centre of the test's own.
+    private final class ChangeCounter: @unchecked Sendable {
+        let center = NotificationCenter()
+        private let lock = NSLock()
+        private var count = 0
+        private var token: NSObjectProtocol?
+        init() {
+            token = center.addObserver(forName: PeopleStoreChange.notification, object: nil, queue: nil) { [weak self] _ in
+                guard let self else { return }
+                self.lock.lock(); self.count += 1; self.lock.unlock()
+            }
+        }
+        deinit { if let token { center.removeObserver(token) } }
+        var posts: Int { lock.lock(); defer { lock.unlock() }; return count }
+    }
+
+    /// RED before the fix: the post was gated on `installed` / `fieldMerged`,
+    /// so a swap-in that failed after the local folder had gone to the trash
+    /// — a person GONE from the People folder — told nobody.
+    @Test func aSwapInThatFailsAfterTheLocalFolderWasTrashedStillPostsTheChange() async throws {
+        let sc = try makeScenario(
+            local: POIProfile(name: "donna", referencePath: "/local"), localPhotos: 1,
+            bundle: POIProfile(name: "donna", referencePath: "/bundle", birthdate: date(1959)), bundlePhotos: 3,
+            bundleMtime: Date(timeIntervalSinceNow: -86_400))
+        defer { sc.cleanup() }
+        let changes = ChangeCounter()
+
+        let result = await BundleImporter.installPOIs(
+            from: [sc.bundleDir], bundleExportedAt: Date(timeIntervalSinceNow: -86_400),
+            storeDir: sc.store, trashDir: sc.trash,
+            fileManager: SwapInFailingFileManager(), changes: changes.center)
+
+        #expect(result.installed.isEmpty)
+        #expect(result.failed.map(\.name) == ["donna"])
+        #expect(result.failed.first?.reason.contains("swap-in failed") == true)
+        // The fault really is "after the trash": the local folder is gone
+        // from the store and sits in the test's trash.
+        #expect(!FileManager.default.fileExists(atPath: sc.localDir.path))
+        let trashed = (try? FileManager.default.contentsOfDirectory(atPath: sc.trash.path)) ?? []
+        #expect(trashed.contains { $0.hasPrefix("POI-donna-") })
+        #expect(changes.posts == 1, "the People folder lost a person and PeopleStoreChange was posted \(changes.posts) time(s)")
+    }
+
+    /// The other side: an import that touched nothing posts nothing, and a
+    /// clean install posts once — on the centre it was handed.
+    @Test func anImportPostsOnceWhenItTouchedTheStoreAndNotWhenItDidNot() async throws {
+        // Refused before any copy: the staged copy fails validation (no profile.json in the bundle folder).
+        let store = try makeTempDir("store550"), trash = try makeTempDir("trash550"), people = try makeTempDir("people550")
+        defer { for dir in [store, trash, people] { try? FileManager.default.removeItem(at: dir) } }
+        let hollow = people.appendingPathComponent("nobody", isDirectory: true)
+        try FileManager.default.createDirectory(at: hollow, withIntermediateDirectories: true)
+        let untouched = ChangeCounter()
+        let refused = await BundleImporter.installPOIs(
+            from: [hollow], bundleExportedAt: Date(), storeDir: store, trashDir: trash, changes: untouched.center)
+        #expect(refused.installed.isEmpty)
+        #expect(refused.failed.count == 1)
+        #expect(untouched.posts == 0, "nothing in the People folder changed")
+
+        let sc = try makeScenario(
+            local: POIProfile(name: "donna", referencePath: "/local"), localPhotos: 1,
+            bundle: POIProfile(name: "donna", referencePath: "/bundle", birthdate: date(1959)), bundlePhotos: 3,
+            bundleMtime: Date(timeIntervalSinceNow: -86_400))
+        defer { sc.cleanup() }
+        let changes = ChangeCounter()
+        let result = await BundleImporter.installPOIs(
+            from: [sc.bundleDir], bundleExportedAt: Date(timeIntervalSinceNow: -86_400),
+            storeDir: sc.store, trashDir: sc.trash, changes: changes.center)
+        #expect(result.installed == ["donna"])
+        #expect(changes.posts == 1)
+    }
+
     // MARK: - Pure merge function (logic dimension)
 
     @Test func pureMergeFillsEveryNilIdentityFieldFromLoser() {

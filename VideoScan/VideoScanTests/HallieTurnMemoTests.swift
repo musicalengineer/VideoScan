@@ -43,6 +43,7 @@ struct HallieTurnMemoTests {
     private func dependencies(profileReads: Counter, brainReads: Counter,
                               written: Counter) -> HallieAppTurnCoordinator.Dependencies {
         HallieAppTurnCoordinator.Dependencies(
+            assetCenter: FamilyAssetConfigurationCenter(),
             startLocalBrain: { $0 },
             translateAST: { _, _, _ in .init(ast: .presence(.init(people: ["donna"])), responderHost: "fixture") },
             loadProfiles: { profileReads.bump(); return [.init(stableID: "rick", canonicalName: "Rick")] },

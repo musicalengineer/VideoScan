@@ -508,6 +508,7 @@ struct HallieGroundedCompositionClientTests {
         reply: String = "Just one, Donna at the cape in donna_cape.mov [c1][c2]."
     ) -> HallieAppTurnCoordinator.Dependencies {
         HallieAppTurnCoordinator.Dependencies(
+            assetCenter: FamilyAssetConfigurationCenter(),
             startLocalBrain: { hosts in hosts },
             translateAST: { _, _, _ in .init(ast: ast, responderHost: "fixture-host") },
             loadProfiles: { [] },
@@ -590,6 +591,7 @@ struct HallieGroundedCompositionClientTests {
     @Test func coordinatorSlowComposerFallsBackWithoutBlocking() async throws {
         let result = listResult()
         let deps = HallieAppTurnCoordinator.Dependencies(
+            assetCenter: FamilyAssetConfigurationCenter(),
             startLocalBrain: { hosts in hosts },
             translateAST: { _, _, _ in .init(ast: .presence(.init(people: ["donna"])), responderHost: "h") },
             loadProfiles: { [] },

@@ -195,6 +195,7 @@ struct HallieTellingIntegrationTests {
 
     private func coordinatorDependencies(_ recorder: Recorder) -> HallieAppTurnCoordinator.Dependencies {
         HallieAppTurnCoordinator.Dependencies(
+            assetCenter: FamilyAssetConfigurationCenter(),
             startLocalBrain: { hosts in hosts },
             translateAST: { [recorder] question, _, _ in
                 recorder.translatedQuestions.append(question)

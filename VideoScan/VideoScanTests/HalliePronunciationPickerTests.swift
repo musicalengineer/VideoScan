@@ -48,6 +48,7 @@ struct HalliePronunciationPickerTests {
 
     private func dependencies(_ recorder: Recorder) -> HallieAppTurnCoordinator.Dependencies {
         HallieAppTurnCoordinator.Dependencies(
+            assetCenter: FamilyAssetConfigurationCenter(),
             startLocalBrain: { $0 },
             translateAST: { _, _, _ in
                 Issue.record("translation must not run in the picker")
@@ -100,6 +101,7 @@ struct HalliePronunciationPickerTests {
         result: HallieTurnExecutor.Result
     ) -> HallieAppTurnCoordinator.Dependencies {
         HallieAppTurnCoordinator.Dependencies(
+            assetCenter: FamilyAssetConfigurationCenter(),
             startLocalBrain: { _ in probe.hit("startLocalBrain"); return ["brain"] },
             translateAST: { _, _, _ in
                 probe.hit("translateAST")

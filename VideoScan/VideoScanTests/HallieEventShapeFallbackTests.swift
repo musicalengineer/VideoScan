@@ -235,6 +235,7 @@ struct HallieEventShapeModeGateTests {
         translatorReturns ast: ArchivistQueryAST, recorder: Recorder
     ) -> HallieAppTurnCoordinator.Dependencies {
         HallieAppTurnCoordinator.Dependencies(
+            assetCenter: FamilyAssetConfigurationCenter(),
             startLocalBrain: { hosts in hosts },
             translateAST: { _, _, _ in .init(ast: ast, responderHost: "fixture-host") },
             loadProfiles: { [] },

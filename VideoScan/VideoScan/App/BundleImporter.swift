@@ -86,15 +86,24 @@ enum BundleImporter {
     /// `storeDir` / `trashDir` default to the real POI store and the repo
     /// .trash/ — tests point both at temp dirs (same storeOverride pattern
     /// as POIStorage) so they never touch Rick's real profiles.
+    ///
+    /// `fileManager` does the copy-validate-swap moves and `changes` is where
+    /// PeopleStoreChange is posted (GH #550): the app's by default; a test
+    /// hands in a FileManager whose swap-in fails and a centre of its own.
     static func installPOIs(from poiFoldersInBundle: [URL],
                             bundleExportedAt: Date,
                             storeDir: URL = POIStorage.storeDir,
-                            trashDir: URL? = nil) async -> POIInstallResult {
+                            trashDir: URL? = nil,
+                            fileManager: FileManager = .default,
+                            changes: NotificationCenter = .default) async -> POIInstallResult {
         var installed: [String] = []
         var skipped: [(String, String)] = []
         var failed: [(String, String)] = []
         var fieldMerged: [(String, [String])] = []
         var auditLines: [String] = []
+        // GH #550: true once anything under `storeDir` a reader can see has
+        // changed — including a swap that failed half way.
+        var storeTouched = false
 
         for src in poiFoldersInBundle {
             // -- Part 1.A: materialize iCloud-evicted contents --
@@ -171,7 +180,8 @@ enum BundleImporter {
             // -- Part 1.C: copy-then-rename with .trash/ safe-swap + 1.D validate --
             do {
                 try safeInstallPOI(src: src, dest: dest, folderName: folderName,
-                                   trashDir: trashDir)
+                                   trashDir: trashDir, fileManager: fileManager,
+                                   storeTouched: &storeTouched)
                 installed.append(folderName)
                 // A legacy bundle profile without a uuid adopts the one its
                 // folder is now keyed by (the local person's, or a minted
@@ -193,6 +203,12 @@ enum BundleImporter {
             }
         }
 
+        // GH #550: folders were swapped (and profile.json merged) below
+        // profile.json's one writer, so say so here — whenever the People
+        // folder was touched, not only when a person was installed: a
+        // swap-in that failed after the local folder went to the trash has
+        // REMOVED a person from the folder.
+        if storeTouched || !fieldMerged.isEmpty { PeopleStoreChange.post(to: changes) }
         return POIInstallResult(installed: installed,
                                 skipped: skipped,
                                 failed: failed,
@@ -416,9 +432,14 @@ enum BundleImporter {
     /// On any failure between copy and swap, the temp dir is removed and
     /// `dest` is left untouched. This is what was missing before — the old
     /// path destroyed `dest` first and then a no-op copy left an empty hole.
+    ///
+    /// `storeTouched` is set the moment the People folder a reader sees has
+    /// changed: when the existing `dest` has been moved aside, and when the
+    /// new one is in place. It stays set if the swap-in then fails.
     private static func safeInstallPOI(src: URL, dest: URL, folderName: String,
-                                       trashDir: URL? = nil) throws {
-        let fm = FileManager.default
+                                       trashDir: URL? = nil,
+                                       fileManager fm: FileManager = .default,
+                                       storeTouched: inout Bool) throws {
         // `<name>.import-<UUID>` — the one spelling POIStorage.poiFolders
         // excludes, so a temp left behind below is never listed as a person.
         let temp = dest.deletingLastPathComponent()
@@ -462,9 +483,11 @@ enum BundleImporter {
                     "could not move existing POI aside to \(trashURL.path): \(error.localizedDescription)"
                 )
             }
+            storeTouched = true     // the person is out of the People folder
         }
         do {
             try fm.moveItem(at: temp, to: dest)
+            storeTouched = true
         } catch {
             // Catastrophic but recoverable: temp still exists at its sibling
             // path; the prior dest is in .trash/. Surface both paths in the

@@ -436,6 +436,7 @@ struct HallieKindWordsIsolationTests {
         #expect(HallieKindWordsStore(directory: KindFixture.scratchDirectory(), log: { _ in }).book().isEmpty)
         // Client defaults are inert: no kind words unless injected.
         let coordinator = HallieAppTurnCoordinator.Dependencies(
+            assetCenter: FamilyAssetConfigurationCenter(),
             startLocalBrain: { $0 },
             translateAST: { _, _, _ in throw CancellationError() },
             loadProfiles: { nil }, loadGraph: { nil },
@@ -559,6 +560,7 @@ struct HallieKindWordsSensorTests {
             clarification: clarification, context: context, responderHost: "fixture",
             capturedReferentID: nil, composition: .off)
         let dependencies = HallieAppTurnCoordinator.Dependencies(
+            assetCenter: FamilyAssetConfigurationCenter(),
             startLocalBrain: { $0 },
             translateAST: { _, _, _ in throw CancellationError() },
             loadProfiles: { profiles }, loadGraph: { nil },
@@ -604,6 +606,7 @@ struct HallieKindWordsSensorTests {
 
     @Test func coordinatorGreetingOffersTheSpeakersLine() async throws {
         let dependencies = HallieAppTurnCoordinator.Dependencies(
+            assetCenter: FamilyAssetConfigurationCenter(),
             startLocalBrain: { $0 },
             translateAST: { _, _, _ in throw CancellationError() },
             loadProfiles: { [KindFixture.ellenProfile(), KindFixture.bethProfile()] },
@@ -649,6 +652,7 @@ struct HallieKindWordsOwnerGreetingTests {
         ) async throws -> HallieTurnExecutor.Result = { _, _, _ in throw CancellationError() }
     ) -> HallieAppTurnCoordinator.Dependencies {
         HallieAppTurnCoordinator.Dependencies(
+            assetCenter: FamilyAssetConfigurationCenter(),
             startLocalBrain: { $0 },
             translateAST: { _, _, _ in throw CancellationError() },
             loadProfiles: { Self.profiles },
@@ -686,6 +690,7 @@ struct HallieKindWordsOwnerGreetingTests {
         // No loadAppOwner: the owner defaults to loadSpeakers (desktop
         // semantics) — still no self-compliment, and no UserDefaults read.
         let dependencies = HallieAppTurnCoordinator.Dependencies(
+            assetCenter: FamilyAssetConfigurationCenter(),
             startLocalBrain: { $0 },
             translateAST: { _, _, _ in throw CancellationError() },
             loadProfiles: { Self.profiles }, loadGraph: { nil },

@@ -4,7 +4,7 @@ import Foundation
 /// Labels can carry birth years; those decorations never become tag keys.
 /// UUIDs identify menu rows even when profiles share a formal name.
 enum PersonPickerNames {
-    struct Option: Identifiable {
+    struct Option: Identifiable, Equatable, Sendable {
         let id: UUID
         let label: String
         let tagName: String?

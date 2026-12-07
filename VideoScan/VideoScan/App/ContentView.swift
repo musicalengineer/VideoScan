@@ -178,6 +178,9 @@ struct ContentView: View {
         .background(WindowReader { tableClickFocus.window = $0 })
         .onAppear { tableClickFocus.install() }
         .onDisappear { tableClickFocus.remove() }
+        // GH #550: the right-click People menus read this roster, never the
+        // disk — have it read the People folder before the first right-click.
+        .task { PeopleTabMenuRoster.shared.warm() }
         // Master Archive (docs/archive_promotion_workflow.md). All three
         // are MODEL-driven so the Volumes-window right-click, the catalog
         // right-click, the Archive tab and the File ▸ Archive menu share ONE

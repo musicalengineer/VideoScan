@@ -292,8 +292,11 @@ final class FamilyTreeLiveModel: ObservableObject {
     /// The role guard every CyberBrain write here checks. Production = the
     /// process-wide center; a test injects its own so it can play a viewer
     /// without flipping the whole test process into viewer mode.
-    /// Where the published archive authority is read from. Production =
-    /// the process-wide center; a test injects its own.
+    /// Where the published archive authority is read from, and where this
+    /// model publishes the installed tree's group-photo identity (GH #514).
+    /// The app's one tree model = the process-wide center; a test injects
+    /// its own, and a model built in a unit-test process without one gets a
+    /// private center (`forNewModel`, the factory VideoScanModel uses).
     let configurationCenter: FamilyAssetConfigurationCenter
     var viewerCenter: ViewerModeCenter = .shared {
         didSet { refreshAccessMode() }
@@ -515,7 +518,9 @@ final class FamilyTreeLiveModel: ObservableObject {
         // `sourceConfiguration` (tests): resolve the sources from THIS
         // configuration exactly as production resolves them from the
         // published snapshot, with everything else still isolated.
-        let center = configurationCenter ?? .shared
+        // GH #514: `.shared` in the app; a private centre per model in a
+        // unit-test process, so a test's tree never writes the singleton.
+        let center = configurationCenter ?? .forNewModel()
         let production = sourceConfiguration ?? center.snapshot()
         self.configurationCenter = center
         // Production = nothing injected; any injection keeps the model off
@@ -1196,7 +1201,8 @@ final class FamilyTreeLiveModel: ObservableObject {
         }
         // Group-photo attribution follows the tree (2026-08-26); a Hallie
         // turn later enriches it with CyberBrain / People-tab aliases.
-        FamilyAssetConfigurationCenter.shared.publishIdentity(ready?.identity)
+        // Into this model's own centre (GH #514) — `.shared` in the app.
+        configurationCenter.publishIdentity(ready?.identity)
         if let ready {
             // Sidebar order comes from the compiled index (surname, name,
             // id — the `sorted` comparator, computed once per compile).

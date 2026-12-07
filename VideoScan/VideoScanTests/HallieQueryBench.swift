@@ -252,6 +252,7 @@ enum HallieBenchDependencies {
         ledger: HalliePhaseLedger
     ) -> HallieAppTurnCoordinator.Dependencies {
         HallieAppTurnCoordinator.Dependencies(
+            assetCenter: FamilyAssetConfigurationCenter(),
             startLocalBrain: { hosts in hosts },
             translateAST: { _, _, _ in throw ModelRequired(stage: "translateAST") },
             interpretTurn: { _, _, _ in throw ModelRequired(stage: "interpretTurn") },

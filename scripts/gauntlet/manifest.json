@@ -10304,6 +10304,8 @@
         "BundleImportFieldMergeTests"
       ],
       "tests": [
+        "aSwapInThatFailsAfterTheLocalFolderWasTrashedStillPostsTheChange",
+        "anImportPostsOnceWhenItTouchedTheStoreAndNotWhenItDidNot",
         "bundleWinsInstall_localOnlyFieldsSurvive",
         "conflictingBirthdates_winnerValueKept_noMergeReported",
         "localNewerEqualPhotos_bundleBirthdateStillLands",
@@ -41906,6 +41908,26 @@
     },
     {
       "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/FamilyAssetIdentityIsolationTests.swift",
+      "stage": "unit",
+      "suites": [
+        "FamilyAssetIdentityIsolationTests"
+      ],
+      "tests": [
+        "aDependenciesValueCannotBeBuiltWithoutNamingItsCentre",
+        "aHallieBiographyTurnPublishesIntoItsOwnCentre",
+        "aPoisonedIdentityNeverReachesTheNextModel",
+        "anInjectedCentreReceivesThePublish",
+        "anInstalledTreeLeavesTheProcessCentreAlone",
+        "dependenciesRebuiltForAWebSpeakerKeepTheirCentre",
+        "noAppSourcePublishesIdentityIntoTheSharedCentre",
+        "oneHundredModelsWithThreeHundredPeopleLeaveTheProcessCentreAlone",
+        "theAppProcessStillPublishesIntoTheSharedCentre",
+        "twoModelsInOneProcessDoNotSeeEachOthersIdentity"
+      ]
+    },
+    {
+      "kind": "xcode",
       "path": "VideoScan/VideoScanTests/PreviewStreamStartTests.swift",
       "stage": "regression",
       "suites": [
@@ -41934,6 +41956,55 @@
         "theNotStartedLineNamesTheFileAndTheReason",
         "thePaneCancelsWhenItDisappears",
         "thePaneHasNoUnownedPrepareTask"
+      ]
+    },
+    {
+      "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/PeopleRosterReloadTests.swift",
+      "stage": "unit",
+      "suites": [
+        "PeopleRosterReloadTests",
+        "PeopleStoreWriterSensorTests"
+      ],
+      "tests": [
+        "aStaleReadNeverReplacesANewerSnapshot",
+        "aStaleRowForATrashedPersonWritesNothing",
+        "changesDuringAReadOweExactlyOneMoreReadAndTheLastOneIsNotDropped",
+        "everyFileThatWritesUnderThePeopleFolderPostsTheChange",
+        "readingTheOptionsReadsNoDisk",
+        "theCatalogMenusOptionsAreExactlyWhatTheDiskReadGave",
+        "theCatalogPeopleMenuThatHostsTheSubmenuReadsNoDiskEither",
+        "theLoaderNeverRunsOnTheMainThread",
+        "theMainActorIsNotBlockedWhileThreeHundredPeopleAreRead",
+        "warmAndReloadDoNotWaitForTheSettleWindow",
+        "writesAFewMillisecondsApartAreNotOneReadEach"
+      ]
+    },
+    {
+      "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/ShowInPeopleTabMenuRosterTests.swift",
+      "stage": "unit",
+      "suites": [
+        "ShowInPeopleTabMenuRosterTests",
+        "ShowInPeopleTabMenuSourceSensorTests"
+      ],
+      "tests": [
+        "aBurstOfChangesIsOneRead",
+        "aLargeRosterAndSelectionDrawInsideTheBudgetWithNoRead",
+        "aPersonAddedThenRemovedShowsThenGoes",
+        "aSavedFamilyAndItsPickReachTheRoster",
+        "aSavedPersonAPickAndATrashedPersonReachTheRoster",
+        "anUnreadRosterDrawsWithoutReadingOrClaimingNobody",
+        "blankAndSharedNamesStillGetALabelEach",
+        "evaluatingTheMenuBodyPerformsNoDiskRead",
+        "readingTheSnapshotNeverReadsTheStore",
+        "theMenuBodyNamesNeitherReader",
+        "theProbeSeesBothReaders",
+        "theProjectionIsTheMenusRowsInTheMenusOrder",
+        "theTickIsEverySelectedVideoOnThePage",
+        "twoRostersOnTwoCentresDoNotHearEachOther",
+        "twoThousandPeopleProjectInsideTheBudget",
+        "warmReadsOnceAndOnlyUntilLoaded"
       ]
     },
     {
@@ -44768,7 +44839,7 @@
           "reason": "python adapter needs separate component build/count extraction and confinement audit"
         }
       ],
-      "expected_floor": 4562,
+      "expected_floor": 4599,
       "name": "unit",
       "package_expected_floor": 1449,
       "package_selectors": [
@@ -45690,7 +45761,12 @@
         "VideoScanTests/IssuesNoStampTests",
         "VideoScanTests/IssuesSilentPreliminaryTests",
         "VideoScanTests/IssuesRound2ClosingTests",
-        "VideoScanTests/AnalyzeReclaimableWorkingCopyRuleTests"
+        "VideoScanTests/AnalyzeReclaimableWorkingCopyRuleTests",
+        "VideoScanTests/ShowInPeopleTabMenuRosterTests",
+        "VideoScanTests/ShowInPeopleTabMenuSourceSensorTests",
+        "VideoScanTests/FamilyAssetIdentityIsolationTests",
+        "VideoScanTests/PeopleRosterReloadTests",
+        "VideoScanTests/PeopleStoreWriterSensorTests"
       ]
     },
     {
