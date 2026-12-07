@@ -209,6 +209,11 @@ enum HallieAppTurnCoordinator {
         /// for the `[hallie] turn brain=` line. Default nil: a test with
         /// stub dependencies asks no real brain, so it names none.
         var selectedBrainLabel: @Sendable (String) -> String? = { _ in nil }
+        /// The family-asset centre this turn reads its photo store from and
+        /// publishes its group-photo identity directory into (GH #514). A
+        /// centre of its own by default, so a turn run on stub dependencies
+        /// never writes the process-wide one; `makeLive` names the app's.
+        var assetCenter = FamilyAssetConfigurationCenter()
 
         init(
             startLocalBrain: @escaping @Sendable ([String]) async throws -> [String],
@@ -499,6 +504,10 @@ enum HallieAppTurnCoordinator {
             loadKindWords: { HallieKindWordsStore.shared.book() },
             loadAppOwner: { HallieTurnExecutor.Speakers.fromDefaults() })
             live.selectedBrainLabel = { HallieBrainLog.selectedLabel(localModel: $0) }
+            // GH #514: the app's turns publish group-photo identity where
+            // the app's model does — `.shared` in the app, a private centre
+            // in a unit-test process (the factory VideoScanModel uses).
+            live.assetCenter = .forNewModel()
             return live
         }
     }
@@ -1302,7 +1311,9 @@ enum HallieAppTurnCoordinator {
                let canonicalName = result.catalogPersonName {
                 photo = dependencies.resolveBiographyPhoto(canonicalName)
                 if photo == nil, result.outcome == .answered {
-                    var assets = FamilyAssetConfigurationCenter.shared
+                    // The turn's own centre (GH #514): `.shared` for the
+                    // app's `.live`, a private one for stub dependencies.
+                    var assets = dependencies.assetCenter
                         .snapshot().makeStore()
                     if let graph = context.graph {
                         // Identity-aware group folders (2026-08-26): who
@@ -1314,7 +1325,7 @@ enum HallieAppTurnCoordinator {
                             graph: graph, speakers: context.speakers,
                             cyberBrain: context.cyberBrain, profiles: context.profiles)
                         assets.identity = directory
-                        FamilyAssetConfigurationCenter.shared.publishIdentity(directory)
+                        dependencies.assetCenter.publishIdentity(directory)
                     }
                     let graphMatches = context.graph?.visiblePeople.filter {
                         $0.name.compare(
@@ -1355,7 +1366,8 @@ enum HallieAppTurnCoordinator {
                     if let subject = HallieGalleryOffer.subject(
                         canonicalName: canonicalName, graphMatches: graphMatches,
                         profiles: context.profiles) {
-                        let assets = FamilyAssetConfigurationCenter.shared.snapshot().makeStore()
+                        // Same centre the identity above was published into.
+                        let assets = dependencies.assetCenter.snapshot().makeStore()
                         let gallery: ArchivistProfileGallery?
                         if case .profile = subject {
                             gallery = HallieTurnExecutor.Dependencies.production

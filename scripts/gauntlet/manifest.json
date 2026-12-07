@@ -41849,6 +41849,25 @@
     },
     {
       "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/FamilyAssetIdentityIsolationTests.swift",
+      "stage": "unit",
+      "suites": [
+        "FamilyAssetIdentityIsolationTests"
+      ],
+      "tests": [
+        "aHallieBiographyTurnPublishesIntoItsOwnCentre",
+        "aPoisonedIdentityNeverReachesTheNextModel",
+        "anInjectedCentreReceivesThePublish",
+        "anInstalledTreeLeavesTheProcessCentreAlone",
+        "dependenciesRebuiltForAWebSpeakerKeepTheirCentre",
+        "noAppSourcePublishesIdentityIntoTheSharedCentre",
+        "oneHundredModelsWithThreeHundredPeopleLeaveTheProcessCentreAlone",
+        "theAppProcessStillPublishesIntoTheSharedCentre",
+        "twoModelsInOneProcessDoNotSeeEachOthersIdentity"
+      ]
+    },
+    {
+      "kind": "xcode",
       "path": "VideoScan/VideoScanTests/PreviewStreamStartTests.swift",
       "stage": "regression",
       "suites": [
@@ -44739,7 +44758,7 @@
           "reason": "python adapter needs separate component build/count extraction and confinement audit"
         }
       ],
-      "expected_floor": 4579,
+      "expected_floor": 4588,
       "name": "unit",
       "package_expected_floor": 1449,
       "package_selectors": [
@@ -45663,7 +45682,8 @@
         "VideoScanTests/IssuesRound2ClosingTests",
         "VideoScanTests/AnalyzeReclaimableWorkingCopyRuleTests",
         "VideoScanTests/ShowInPeopleTabMenuRosterTests",
-        "VideoScanTests/ShowInPeopleTabMenuSourceSensorTests"
+        "VideoScanTests/ShowInPeopleTabMenuSourceSensorTests",
+        "VideoScanTests/FamilyAssetIdentityIsolationTests"
       ]
     },
     {
