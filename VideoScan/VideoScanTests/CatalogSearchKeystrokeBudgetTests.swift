@@ -15,9 +15,12 @@
 //
 // Budgets (Release only — a Debug run is not a perf measurement, so the
 // timing assertions compile out):
-//   * 50 ms  — word-fast-path queries and yearRange queries (PR D moved
-//     yearRange from 952 ms/pass to set-membership). This is the
-//     search_profile_2026-07-20.md sensor-spec budget.
+//   * 60 ms  — word-fast-path queries and yearRange queries (PR D moved
+//     yearRange from 952 ms/pass to set-membership). The product target is
+//     still the search_profile_2026-07-20.md 50 ms; the gate allows 20 %
+//     over it (Rick 2026-12-07, GH #536): quiet Ultra runs measured
+//     36.5-50 ms, so 50 ms itself had no margin and the 2 AM strict run
+//     missed by 0.4 ms at load 11.9.
 //   * 165 ms — INTERIM budget for linear-regime queries (partial words,
 //     phrases, infix-defeated needles). The linear memmem scan over 100k
 //     multi-KB haystacks costs ~60-75 ms/pass on the M4 Max and PR B
@@ -49,9 +52,9 @@ struct CatalogSearchKeystrokeBudgetTests {
 
         // (query, budget ms) — see header for the two-tier rationale.
         let budgets: [(String, Double)] = [
-            ("donna", 50),                // word fast-path
-            ("mark dan grampa", 50),      // word fast-path, 3-token AND
-            ("1990s", 50),                // yearRange — PR D's precomputed sets
+            ("donna", 60),                // word fast-path (target 50, +20 % margin)
+            ("mark dan grampa", 60),      // word fast-path, 3-token AND
+            ("1990s", 60),                // yearRange — PR D's precomputed sets
             ("donna 1990s", 165),         // MIXED substring+yearRange: any yearRange
                                           // token bails tryIndexLookup, so the whole
                                           // query walks the linear matcher (~60 ms
