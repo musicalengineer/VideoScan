@@ -11,8 +11,9 @@ too). This is the shell scripts' way in:
   python3 scripts/nightly_rota.py analysis RicksM4 ->  "on 4 30"       (the Swift 6 analysis lane's slot)
   python3 scripts/nightly_rota.py gauntlet RicksM4 ->  "yes"           (the full testbed: suite + gauntlet)
   python3 scripts/nightly_rota.py machine RicksM4  ->  "m4"            (the gauntlet's machine label on the page)
+  python3 scripts/nightly_rota.py strict RicksUltra ->  "yes"          (its scheduled run pins strict timing budgets)
 
-Exit 0 always for `slot` / `label` / `analysis` / `gauntlet` / `machine` (the answer is in stdout); a
+Exit 0 always for `slot` / `label` / `analysis` / `gauntlet` / `machine` / `strict` (the answer is in stdout); a
 broken rota file reads as "unknown" for every host, which makes the installer
 refuse and the guard run as before — never silently drop a Mac that should run.
 """
@@ -67,6 +68,24 @@ def gauntlet(host: str, rota_path: Path = ROTA) -> str:
     return "yes" if lab and isinstance(listed, list) and lab in listed and lab not in off else "no"
 
 
+def strict(host: str, rota_path: Path = ROTA) -> str:
+    """"yes" when this Mac's SCHEDULED run pins strict timing budgets (the rota's
+    "strict_timing" list: the 02:00 host; DECISIONS 2026-10-31 and 2026-11-28,
+    GH #536); "no" when the rota was read and does not name it (or it is off).
+    "unknown" when the rota cannot say — unreadable, or no such list: the nightly
+    then keeps the pin, so a broken file never silently removes the one gate."""
+    try:
+        rota = json.loads(rota_path.read_text())
+    except (OSError, ValueError):
+        return "unknown"
+    listed = rota.get("strict_timing") if isinstance(rota, dict) else None
+    if not isinstance(listed, list):
+        return "unknown"
+    lab = label(host)
+    off = rota.get("off") or {}
+    return "yes" if lab and lab in listed and lab not in off else "no"
+
+
 # The gauntlet runner's machine labels (scripts/run_gauntlet.sh --machine
 # m4|m5|m1; the published row's "machine" field). One table for
 # nightly_gauntlet.sh (which label to run as) and nightly_guarded.sh (which
@@ -80,7 +99,7 @@ def machine(host: str) -> str:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 2 or argv[0] not in ("slot", "label", "analysis", "gauntlet", "machine"):
+    if len(argv) != 2 or argv[0] not in ("slot", "label", "analysis", "gauntlet", "machine", "strict"):
         print(__doc__, file=sys.stderr)
         return 2
     if argv[0] == "label":
@@ -89,6 +108,8 @@ def main(argv: list[str]) -> int:
         print(gauntlet(argv[1]))
     elif argv[0] == "machine":
         print(machine(argv[1]))
+    elif argv[0] == "strict":
+        print(strict(argv[1]))
     else:
         print(slot(argv[1], key="on" if argv[0] == "slot" else "analysis"))
     return 0

@@ -549,6 +549,23 @@ class RotaGauntletTests(unittest.TestCase):
         self.assertEqual(nightly_rota.gauntlet("RicksM4", self.rota("{broken")), "no")
         self.assertEqual(nightly_rota.gauntlet("RicksM4", self.rota('{"gauntlet": "M4"}')), "no")
 
+    def test_only_the_02_00_host_pins_strict_timing(self):
+        # GH #536, DECISIONS 2026-11-28: the Ultra's 02:00 nightly; not the M4's 14:00 testbed, a laptop, a stranger.
+        self.assertEqual(nightly_rota.strict("RicksUltra"), "yes")
+        for host in ("RicksM4", "RicksM1", "RicksM5", "Elsewhere", ""):
+            self.assertEqual(nightly_rota.strict(host), "no", host)
+
+    def test_strict_is_unknown_when_the_rota_cannot_say_and_off_wins(self):
+        for body in ("{broken", "[]", '{"on": {"Ultra": "02:00"}}', '{"strict_timing": "Ultra"}', '{"strict_timing": null}'):
+            self.assertEqual(nightly_rota.strict("RicksUltra", self.rota(body)), "unknown", body)
+        p = self.rota(json.dumps({"strict_timing": ["Ultra", "M1"], "off": {"M1": "laptop"}}))
+        self.assertEqual(nightly_rota.strict("RicksUltra", p), "yes")
+        self.assertEqual(nightly_rota.strict("RicksM1", p), "no")
+        self.assertEqual(nightly_rota.strict("RicksM4", self.rota('{"strict_timing": []}')), "no")
+        out = subprocess.run([sys.executable, str(REPO / "scripts/nightly_rota.py"), "strict", "RicksUltra"],
+                             capture_output=True, text=True, check=True).stdout.strip()
+        self.assertEqual(out, "yes")
+
     def test_cli(self):
         out = subprocess.run([sys.executable, str(REPO / "scripts/nightly_rota.py"), "gauntlet", "RicksM4"],
                              capture_output=True, text=True, check=True).stdout.strip()
