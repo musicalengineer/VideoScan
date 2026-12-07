@@ -635,3 +635,176 @@ def test_a_hash_in_the_path_does_not_open_and_create_another_file_read_write(tmp
     after = sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*"))
     assert after == before, (f"{rel}:{line} opened another path, read-write, and created it: "
                              f"{sorted(set(after) - set(before))}")
+
+
+# ---- round 2 of the review (af3bf3c83): what the removal reaches; whose group is written ----
+
+@_pytest.fixture
+def attach_volume(tmp_path):
+    """attach_volume(mount_point) -> True: a 4 MB disk image this test makes, mounted -nobrowse at `mount_point`.
+    Every image attached is detached (-force) when the test ends, pass or fail; no hdiutil = the test is skipped."""
+    mounted = []
+
+    def attach(mount):
+        mount.mkdir(parents=True, exist_ok=True)
+        image = tmp_path / f"volume-{len(mounted)}.dmg"
+        made = _vol_run(["/usr/bin/hdiutil", "create", "-size", "4m", "-fs", "HFS+", "-volname", "review555", str(image)])
+        if made.returncode != 0:
+            _pytest.skip(f"hdiutil create: {made.stderr.strip()[:200]}")
+        mounted.append(mount)                                # before the attach: a half-made mount is detached too
+        at = _vol_run(["/usr/bin/hdiutil", "attach", str(image), "-nobrowse", "-mountpoint", str(mount)])
+        if at.returncode != 0:
+            _pytest.skip(f"hdiutil attach: {at.stderr.strip()[:200]}")
+        return True
+    try:
+        yield attach
+    finally:
+        for mount in mounted:
+            _vol_run(["/usr/bin/hdiutil", "detach", str(mount), "-force"])
+
+
+def _vol_run(cmd):
+    import subprocess
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+
+
+def test_a_volume_mounted_inside_a_dead_home_is_not_emptied(tmp_path, attach_volume, capsys):
+    # _remove_home's rmtree did not stop at a mount point: a volume a test attached inside its sealed home (a disk
+    # image under tmp/) was EMPTIED by the sweep; only the final rmdir of the mount point failed.
+    # scripts/corpus_run.py has the rule for its own removals (_one_device, Codex #332 F2); the sweep follows it.
+    pid = _dead_pid()
+    d = _fake_run_home(tmp_path, f"{pid}-abc12345", pid)
+    mount = d / "tmp" / "attached"
+    attach_volume(mount)
+    assert os.stat(mount).st_dev != os.stat(d).st_dev
+    keep = mount / "on-the-volume.mov"
+    keep.write_text("not the home's")
+    sh.free_dead_runs_homes(tmp_path)
+    assert keep.exists(), "the sweep crossed a mount point inside the dead home and deleted a file on ANOTHER volume"
+    assert (d / ".videoscan-sealed-home").is_file() and (d / "keep.txt").exists(), "refused, yet part of the home went"
+    said = capsys.readouterr().err
+    assert d.name in said and "volume" in said, f"the refusal was not said: {said!r}"
+
+
+def test_a_volume_a_test_left_mounted_in_its_home_is_not_emptied_when_the_run_ends(tmp_path, attach_volume):
+    # The same trait in run()'s own `finally` (older than #555): shutil.rmtree(home) when the command has ended.
+    # The command here leaves the volume this test attaches for it mounted under its sealed tmp.
+    marker, go = tmp_path / "home.txt", tmp_path / "go"
+    child = (f"import os, time; open({str(marker)!r}, 'w').write(os.environ['TEST_RUNNER_HOME'] + '\\n')\n"
+             f"while not os.path.exists({str(go)!r}): time.sleep(0.05)")
+    p = _subprocess.Popen([sys.executable, str(SCRIPT), "run", "--empty", "--", sys.executable, "-c", child],
+                          stderr=_subprocess.PIPE, text=True)
+    import shutil
+    home = None
+    try:
+        for _ in range(400):
+            if marker.exists() and marker.read_text().endswith("\n"):
+                break
+            _time.sleep(0.05)
+        home = Path(marker.read_text().strip())
+        mount = home / "tmp" / "attached"
+        attach_volume(mount)
+        keep = mount / "on-the-volume.mov"
+        keep.write_text("not the home's")
+        go.touch()                                           # the command ends; the run frees its home
+        err = p.communicate(timeout=60)[1]
+        assert p.returncode == 0, err
+        assert keep.exists(), "the run's own cleanup crossed a mount point in its home and deleted a file on ANOTHER volume"
+        assert home.name in err and "volume" in err, f"the home was kept and nothing said why: {err!r}"
+    finally:
+        go.touch()
+        if p.poll() is None:
+            p.kill()                                         # this test's own runner
+            p.wait()
+        _vol_run(["/usr/bin/hdiutil", "detach", str(home / "tmp" / "attached"), "-force"]) if home else None
+        if home is not None and home.name.startswith("videoscan-sealed-home-"):
+            shutil.rmtree(home, ignore_errors=True)          # detached above: only the test's own folder is left
+
+
+def test_the_one_device_rule_is_the_corpus_harness_rule(tmp_path):
+    # One rule, two homes (as the testbed lock text is): sealed_home.one_device is corpus_run._one_device.
+    import inspect
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import corpus_run
+    body = lambda f: inspect.getsource(f).split('"""', 2)[2]         # noqa: E731  (the code after the docstring)
+    assert body(sh.one_device) == body(corpus_run._one_device)
+    (tmp_path / "a" / "b").mkdir(parents=True)
+    (tmp_path / "a" / "link").symlink_to("/dev")                     # a link is not followed
+    assert sh.one_device(str(tmp_path / "a")) and not sh.one_device(str(tmp_path / "absent"))
+
+
+def test_links_inside_a_dead_home_never_lead_the_removal_out(tmp_path):
+    # Reviewer's probe (held off, adopted): a symlink to a folder, to a file, a hard link, a '..' in a link's target.
+    outside = tmp_path / "outside"
+    (outside / "sub").mkdir(parents=True)
+    (outside / "sub" / "keep.txt").write_text("keep")
+    (outside / "one.txt").write_text("keep")
+    pid = _dead_pid()
+    d = _fake_run_home(tmp_path, f"{pid}-abc12345", pid)
+    (d / "dirlink").symlink_to(outside)
+    (d / "Library" / "deep").mkdir()
+    (d / "Library" / "deep" / "dirlink").symlink_to("../../../outside/sub")
+    (d / "filelink").symlink_to(outside / "one.txt")
+    os.link(outside / "one.txt", d / "hard.txt")
+    sh.free_dead_runs_homes(tmp_path)
+    assert not d.exists()
+    assert (outside / "sub" / "keep.txt").read_text() == "keep" and (outside / "one.txt").read_text() == "keep"
+
+
+@_pytest.mark.parametrize("owner", ["{pid} x\npgid 0\n", "{pid} x\npgid 1\n", "{pid} x\npgid -5\n", "{pid} x\npgid\n",
+                                    "{pid} x\npgid abc\n", "{pid} x\npgid 99999999999999999999\n", "{pid} pgid\n",
+                                    "{pid} x\npgid {mine}\n", "{pid} x\npgid \u0662\n"])
+def test_a_crafted_group_line_only_ever_keeps_the_home(tmp_path, owner, monkeypatch):
+    # Reviewer's probe (held off, adopted): 0, 1, negative, missing, non-numeric, huge, a non-ASCII digit, this
+    # test's own (live) group. And the kernel is only ever ASKED (signal 0), never for group 0 or 1.
+    pid = _dead_pid()
+    d = _fake_run_home(tmp_path, f"{pid}-abc12345", None)
+    (d / ".videoscan-sealed-home").write_text(owner.replace("{pid}", str(pid)).replace("{mine}", str(os.getpgrp())))
+    asked = []
+    real = os.killpg
+
+    def spy(pgid, sig):
+        asked.append((pgid, sig))
+        return real(pgid, sig)
+    monkeypatch.setattr(sh.os, "killpg", spy)
+    sh.free_dead_runs_homes(tmp_path)
+    assert d.is_dir(), "freed on a group line that proves nothing"
+    assert all(sig == 0 and pgid > 1 for pgid, sig in asked), asked
+
+
+def test_a_killed_runs_home_is_kept_while_the_caller_that_started_it_lives_a_known_limit(tmp_path):
+    # KNOWN LIMIT, pinned (reviewer's round-2 test, asserting the keep): the owner file's `pgid` is the CALLER's
+    # process group — the runner makes none of its own, and must not (setpgid would take it out of the m4_run
+    # watchdog's group KILL). The next run started by the same still-living caller is itself in that group, so a
+    # script that runs lane after lane keeps a killed lane's home until it ends. Safe side: a keep, never a delete.
+    marker = tmp_path / "child.txt"
+    child = (f"import os, time; open({str(marker)!r}, 'w').write(os.environ['TEST_RUNNER_HOME'] + '\\n' + "
+             f"str(os.getpid()) + '\\n'); time.sleep(120)")
+    (tmp_path / "no-real-home").mkdir()
+    env = dict(os.environ, VIDEOSCAN_SEAL_SOURCE_HOME=str(tmp_path / "no-real-home"))
+    runner = _subprocess.Popen([sys.executable, str(SCRIPT), "run", "--empty", "--", sys.executable, "-c", child],
+                               stderr=_subprocess.DEVNULL, env=env)          # same group as this test: one caller
+    for _ in range(400):
+        if marker.exists() and marker.read_text().count("\n") == 2:
+            break
+        _time.sleep(0.05)
+    home, child_pid = Path(marker.read_text().split("\n")[0]), int(marker.read_text().split("\n")[1])
+    import shutil
+    try:
+        os.kill(runner.pid, _signal.SIGKILL)          # this test's own runner
+        runner.wait(30)
+        os.kill(child_pid, _signal.SIGKILL)           # this test's own child
+        _gone(child_pid)
+        nxt = _subprocess.run([sys.executable, str(SCRIPT), "run", "--empty", "--", "/usr/bin/true"],
+                              capture_output=True, text=True, timeout=60, env=env)
+        assert nxt.returncode == 0, nxt.stderr
+        assert (home / ".videoscan-sealed-home").read_text().split()[-2:] == ["pgid", str(os.getpgrp())], "whose group is written"
+        assert home.exists(), ("the limit moved: the next run of the same caller now frees a killed run's home — "
+                               "rewrite this test as the reviewer wrote it (assert not home.exists())")
+    finally:
+        try:
+            os.kill(child_pid, _signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        if home.name.startswith("videoscan-sealed-home-"):
+            shutil.rmtree(home, ignore_errors=True)

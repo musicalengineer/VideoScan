@@ -157,7 +157,7 @@ def prepare(home: Path, real_home: Optional[Path] = None, copy: bool = True) -> 
             raise Refused(f"{home / sub} is (or passes through) a symlink — not preparing a sealed home through it")
         (home / sub).mkdir(parents=True, exist_ok=True)
     _ensure_regular_file(home / OWNER_FILE, f"{os.getpid()} sealed home made by scripts/sealed_home.py\n"
-                                            f"pgid {os.getpgrp()}\n")     # the maker's process group: free_dead_runs_homes
+                                            f"pgid {os.getpgrp()}\n")     # the CALLER's process group (this process makes none): free_dead_runs_homes
     _ensure_regular_file(home / "tmp" / TMP_MARKER, "the runner's sealed test temp root (scripts/sealed_home.py)\n")
     if not copy:
         return home
@@ -284,6 +284,40 @@ def hold_home(home: Path) -> int:
     return fd
 
 
+def one_device(root: str) -> bool:
+    """True when every entry under `root` (links not followed) is on `root`'s own device and the whole tree
+    could be read. THE rule of scripts/corpus_run.py `_one_device` (Codex #332 F2), the same code
+    (tests/test_sealed_home.py pins them equal): shutil.rmtree does not stop at a mount point, so a home with a
+    volume mounted anywhere inside it (a disk image a test attached under tmp/) is never handed to it — the
+    volume would be emptied. Checked just before the removal; a mount made between the two is not seen.
+    Cost: one lstat per entry, nothing kept."""
+    unreadable = []
+    try:
+        dev = os.lstat(root).st_dev
+    except OSError:
+        return False
+    for parent, dirs, names in os.walk(root, onerror=unreadable.append):
+        for name in dirs + names:
+            try:
+                if os.lstat(os.path.join(parent, name)).st_dev != dev:
+                    return False
+            except OSError:
+                return False
+    return not unreadable
+
+
+def free_home(home: Path, who: str = "sealed-home") -> bool:
+    """Remove a sealed home its owner is done with (the run's own `finally`; the Core lane's). Refused, and said
+    on stderr, when a volume is mounted inside it or part of it cannot be read (one_device): the home is KEPT
+    whole. True when the removal was attempted. shutil.rmtree never follows a symlink out of the home."""
+    if os.path.lexists(home) and not one_device(str(home)):
+        print(f"{who}: NOT freed {home}: a volume is mounted inside it, or part of it cannot be read — kept whole; "
+              f"detach the volume and remove the folder", file=sys.stderr, flush=True)
+        return False
+    shutil.rmtree(home, ignore_errors=True)
+    return True
+
+
 def _group_is_empty(pgid: int) -> bool:
     """True only when the kernel says no process is in group `pgid` (signal 0: a question, nothing is sent)."""
     if pgid <= 1:
@@ -302,6 +336,8 @@ def _remove_home(d: Path) -> List[str]:
     (a read-only folder a test left) keeps its proof, so the next sweep tries again. What could not be removed
     ([] = the home is gone). Never follows a symlink out of the home (shutil.rmtree does not; a link is unlinked)."""
     failed: List[str] = []
+    if not one_device(str(d)):               # rmtree would not stop at the mount point: nothing is removed
+        return ["a volume is mounted inside it, or part of it cannot be read — nothing was removed"]
     try:
         entries = sorted(d.iterdir())
     except OSError as e:
@@ -331,13 +367,18 @@ def free_dead_runs_homes(parent: Optional[Path] = None) -> None:
     removed only when ALL of these hold — anything else is kept, never guessed at (CLAUDE.md rule 2 in spirit):
       1. it is a real folder (not a link), ours, named <RUN_PREFIX><pid>-<tail>;
       2. its owner file is a regular file (opened O_NOFOLLOW|O_NONBLOCK: a link is refused, a FIFO cannot hang
-         the open) whose first word is that same pid and which names the run's process group (prepare wrote both);
+         the open) whose first word is that same pid and which names a process group (prepare wrote both);
       3. that pid is not running (a pid reused by another process reads as running: kept);
-      4. nobody is left in the run's process group — its child, and whatever the child started, stay in it
-         whether or not they kept a file descriptor (a reused group number reads as in use: kept);
-      5. nobody holds the owner file's lock — the run's child inherited it (hold_home), also in a group of its own.
-    KNOWN LIMIT: a descendant that closed the lock AND left the group (its own session: a daemon, a test host
-    started through launchd) is seen by neither 4 nor 5; finding it would take a scan of every process.
+      4. nobody is left in that process group. It is the group the run was STARTED IN — its caller's: the runner
+         makes none of its own, and must not (setpgid would take it out of the m4_run watchdog's group KILL). The
+         run's child, and whatever the child started, stay in it whether or not they kept a file descriptor
+         (a reused group number reads as in use: kept);
+      5. nobody holds the owner file's lock — the run's child inherited it (hold_home), also in a group of its own;
+      6. no volume is mounted inside it and all of it can be read (one_device) — else nothing is removed.
+    KNOWN LIMITS: a descendant that closed the lock AND left the group (its own session: a daemon, a test host
+    started through launchd) is seen by neither 4 nor 5; finding it would take a scan of every process. And by 4
+    the next run from the same still-living caller (a script running lane after lane) KEEPS a killed run's home
+    until that caller's group is gone — a later caller frees it.
     The lock is kept for the length of the removal; the owner file goes last (_remove_home). One line on stderr
     per home freed and per home that could not be finished. Cost: one listing of the temp dir; no memory to speak of."""
     import fcntl
@@ -425,7 +466,7 @@ def run(cmd: List[str], copy: bool = True, plain: bool = False) -> int:
         line = leftovers_line(home / "tmp")
         if line:
             print(f"sealed-home: {line}", file=sys.stderr, flush=True)
-        shutil.rmtree(home, ignore_errors=True)    # never follows a symlink out of the home
+        free_home(home)                      # refused (and said) when a volume is mounted inside it
         if held >= 0:
             os.close(held)
 
