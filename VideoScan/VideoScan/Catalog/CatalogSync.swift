@@ -432,6 +432,13 @@ final class CatalogSync: ObservableObject {
     /// viewer auto-refresh) are no-ops. Set by production() in test hosts.
     let isInert: Bool
 
+    /// Does the swap's moves (GH #564): `.default` in the app; a test hands
+    /// in one whose move fails half way through the swap.
+    private let fileManager: FileManager
+    /// Where the swap posts PeopleStoreChange (GH #564): the app's centre by
+    /// default; a test listens on a centre of its own.
+    private let peopleChanges: NotificationCenter
+
     init(
         paths: CatalogSyncPaths,
         hostnameSource: HostnameSource,
@@ -441,9 +448,13 @@ final class CatalogSync: ObservableObject {
         isInert: Bool = false,
         scope: CatalogSyncScope = .phase1,
         externalSources: @escaping @Sendable () -> [String: URL] = { [:] },
+        fileManager: FileManager = .default,
+        peopleChanges: NotificationCenter = .default,
         log: @escaping (String) -> Void
     ) {
         self.paths = paths
+        self.fileManager = fileManager
+        self.peopleChanges = peopleChanges
         self.hostnameSource = hostnameSource
         self.rsyncRunner = rsyncRunner
         self.masterHostname = masterHostname
@@ -942,7 +953,8 @@ final class CatalogSync: ObservableObject {
             state.phase = .failed(reason: reason)
             return
         }
-        PeopleStoreChange.post()   // GH #550: the swap replaced POI/ under the app
+        // PeopleStoreChange is posted by atomicSwap itself, on success AND on
+        // a swap that threw after moving something (GH #564).
 
         let now = Date()
         state.phase = .synced(at: now)
@@ -1107,7 +1119,17 @@ final class CatalogSync: ObservableObject {
     /// master, and the viewer is read-only so there's nothing user-typed
     /// to lose.
     func atomicSwap() throws {
-        let fm = FileManager.default
+        let fm = fileManager
+        // GH #550/#564: the swap replaces POI/ (and the family-tree People
+        // folder) under the app. Tell the in-memory People projections
+        // whenever the live folder MAY have changed — set before each move,
+        // so a swap that throws half way (live POI/ already moved aside, the
+        // staged one not yet in) still posts. A swap that fails before its
+        // first move changed nothing and posts nothing.
+        // C++ analogy: an RAII guard whose destructor fires the signal on
+        // every exit path, armed by the first mutation.
+        var liveTouched = false
+        defer { if liveTouched { PeopleStoreChange.post(to: peopleChanges) } }
 
         // Reset .sync-previous each time — we only keep one generation back.
         if fm.fileExists(atPath: paths.previousDir.path) {
@@ -1123,11 +1145,13 @@ final class CatalogSync: ObservableObject {
             // 1. Stash the old live copy if present.
             if fm.fileExists(atPath: liveItem.path) {
                 try fm.createDirectory(at: prevItem.deletingLastPathComponent(), withIntermediateDirectories: true)
+                liveTouched = true
                 try fm.moveItem(at: liveItem, to: prevItem)
             }
             // 2. Move the new copy into place if rsync produced one.
             if fm.fileExists(atPath: stagedItem.path) {
                 try fm.createDirectory(at: liveItem.deletingLastPathComponent(), withIntermediateDirectories: true)
+                liveTouched = true
                 try fm.moveItem(at: stagedItem, to: liveItem)
             }
         }

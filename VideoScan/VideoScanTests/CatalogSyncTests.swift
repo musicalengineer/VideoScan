@@ -912,6 +912,148 @@ struct SyncRoundTripTests {
         #expect(runner.invocations == 0,
                 "master must never rsync from itself")
     }
+
+    // MARK: GH #564 — a swap that throws half way still says People changed
+
+    /// A FileManager whose move of the STAGED `POI` tree into the live dir
+    /// fails — after the live POI/ has already been moved aside. Every other
+    /// call is the real one. (C++: a mock overriding one virtual.)
+    private final class StagedPOIMoveFailingFileManager: FileManager {
+        let stagingDir: URL
+        init(stagingDir: URL) { self.stagingDir = stagingDir.standardizedFileURL }
+        override func moveItem(at srcURL: URL, to dstURL: URL) throws {
+            let src = srcURL.standardizedFileURL
+            if src.lastPathComponent == "POI", src.deletingLastPathComponent().path == stagingDir.path {
+                throw CocoaError(.fileWriteNoPermission)
+            }
+            try super.moveItem(at: srcURL, to: dstURL)
+        }
+    }
+
+    /// Counts PeopleStoreChange on a centre of the test's own (no other
+    /// suite's writes can reach it).
+    private final class PeopleChangeCounter: @unchecked Sendable {
+        let center = NotificationCenter()
+        private let lock = NSLock()
+        private var count = 0
+        private var token: NSObjectProtocol?
+        init() {
+            token = center.addObserver(forName: PeopleStoreChange.notification, object: nil, queue: nil) { [weak self] _ in
+                guard let self else { return }
+                self.lock.withLock { self.count += 1 }
+            }
+        }
+        deinit { if let token { center.removeObserver(token) } }
+        var posts: Int { lock.withLock { count } }
+    }
+
+    /// A master tree with its manifest, and a viewer over `root` whose swap
+    /// uses `fileManager` and posts to `changes`. The viewer's live dir holds
+    /// an old POI/ so the swap has something to move aside.
+    private func viewerOverMaster(root: URL, fileManager: (CatalogSyncPaths) -> FileManager,
+                                  changes: NotificationCenter) throws -> (CatalogSync, CatalogSyncPaths) {
+        let masterRoot = root.appendingPathComponent("master", isDirectory: true)
+        try populateMasterTree(at: masterRoot)
+        let masterPaths = CatalogSyncPaths(
+            liveDir: masterRoot,
+            stagingDir: root.appendingPathComponent("master-staging"),
+            previousDir: root.appendingPathComponent("master-previous"),
+            lastSyncFile: root.appendingPathComponent("master-last_sync.txt"))
+        makeSync(paths: masterPaths, localHost: "RicksM4.local", masterHost: "RicksM4.local",
+                 runner: StubRsync(sourceTree: masterRoot)).writeManifestIfMaster()
+
+        let viewerPaths = makePaths(under: root)
+        let livePOI = viewerPaths.liveDir.appendingPathComponent("POI", isDirectory: true)
+        try FileManager.default.createDirectory(at: livePOI, withIntermediateDirectories: true)
+        try Data("OLD-FACE".utf8).write(to: livePOI.appendingPathComponent("face_old.jpg"))
+        let viewer = CatalogSync(
+            paths: viewerPaths,
+            hostnameSource: FixedHostname(value: "ricksmacbookpro.local"),
+            rsyncRunner: StubRsync(sourceTree: masterRoot),
+            masterHostname: "RicksM4.local",
+            remoteUser: "rickb",
+            fileManager: fileManager(viewerPaths),
+            peopleChanges: changes,
+            log: { _ in })
+        return (viewer, viewerPaths)
+    }
+
+    /// RED before the fix: PeopleStoreChange was posted only after
+    /// atomicSwap() returned, so a swap that moved the live POI/ aside and
+    /// then failed to move the staged one in — a People folder that LOST
+    /// everyone — told no in-memory projection.
+    @Test
+    func aSwapThatThrowsHalfWayStillPostsThePeopleChange() async throws {
+        let root = scratchDir("rt-swap-halfway")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let changes = PeopleChangeCounter()
+        let (viewer, paths) = try viewerOverMaster(
+            root: root, fileManager: { StagedPOIMoveFailingFileManager(stagingDir: $0.stagingDir) },
+            changes: changes.center)
+
+        await viewer.syncFromMaster()
+
+        if case .failed(let reason) = viewer.state.phase {
+            #expect(reason.contains("swap failed"))
+        } else {
+            Issue.record("expected .failed phase, got \(viewer.state.phase)")
+        }
+        // The fault really is "half way": the old POI/ left the live dir.
+        #expect(!FileManager.default.fileExists(atPath: paths.liveDir.appendingPathComponent("POI").path))
+        #expect(FileManager.default.fileExists(
+            atPath: paths.previousDir.appendingPathComponent("POI/face_old.jpg").path))
+        #expect(changes.posts == 1,
+                "the live People folder changed and PeopleStoreChange was posted \(changes.posts) time(s)")
+    }
+
+    /// The other side: a clean swap posts exactly once, on the centre it
+    /// was handed (no double post from syncFromMaster and atomicSwap).
+    @Test
+    func aCleanSwapPostsThePeopleChangeOnce() async throws {
+        let root = scratchDir("rt-swap-once")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let changes = PeopleChangeCounter()
+        let (viewer, paths) = try viewerOverMaster(root: root, fileManager: { _ in .default },
+                                                   changes: changes.center)
+
+        await viewer.syncFromMaster()
+
+        #expect(viewer.state.isSynced, "expected .synced, got \(viewer.state.phase)")
+        #expect(FileManager.default.fileExists(atPath: paths.liveDir.appendingPathComponent("POI/face_a.jpg").path))
+        #expect(changes.posts == 1)
+    }
+
+    /// A swap that fails before its first move changed nothing: no post.
+    @Test
+    func aSwapThatFailsBeforeAnyMovePostsNothing() throws {
+        let root = scratchDir("rt-swap-nomove")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = makePaths(under: root)
+        // `previous` lives under a regular FILE, so creating it fails — the
+        // swap's first step, before anything in the live dir has moved.
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let blocker = root.appendingPathComponent("blocker")
+        try Data("x".utf8).write(to: blocker)
+        let blockedPaths = CatalogSyncPaths(
+            liveDir: paths.liveDir, stagingDir: paths.stagingDir,
+            previousDir: blocker.appendingPathComponent("previous", isDirectory: true),
+            lastSyncFile: paths.lastSyncFile)
+        try FileManager.default.createDirectory(at: paths.liveDir.appendingPathComponent("POI"),
+                                                withIntermediateDirectories: true)
+        let changes = PeopleChangeCounter()
+        let sync = CatalogSync(
+            paths: blockedPaths,
+            hostnameSource: FixedHostname(value: "ricksmacbookpro.local"),
+            rsyncRunner: StubRsync(sourceTree: root),
+            masterHostname: "RicksM4.local",
+            remoteUser: "rickb",
+            peopleChanges: changes.center,
+            log: { _ in })
+
+        #expect(throws: (any Error).self) { try sync.atomicSwap() }
+        #expect(FileManager.default.fileExists(atPath: paths.liveDir.appendingPathComponent("POI").path))
+        #expect(changes.posts == 0)
+    }
 }
 
 // MARK: - Atomic swap rotation

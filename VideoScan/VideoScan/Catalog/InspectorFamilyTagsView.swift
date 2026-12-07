@@ -12,7 +12,8 @@ import SwiftUI
 //
 // Edit-mode toggle keeps the UI calm during browsing — a stray click
 // on the inspector's tag chips shouldn't promote / reject anything.
-// Add Confirmed Tag picker offers names from POIProfile.listAll()
+// Add Confirmed Tag picker offers the People tab's names (the
+// in-memory PeopleTabMenuRoster, GH #564 — never a disk read in body)
 // so manual tags merge naturally with the POI gallery used by the
 // face-recognition engine.
 
@@ -33,8 +34,18 @@ struct InspectorFamilyTagsView: View {
     @State private var showNewPersonPrompt = false
     @State private var newPersonName = ""
 
+    /// GH #564 (rule 5): the picker's names come from the in-memory roster,
+    /// never the disk — this property is read from `body`. The options are
+    /// exactly `PersonPickerNames.options(POIProfile.listAll())`, built off
+    /// the main actor when the People folder last changed
+    /// (PeopleTabMenuRoster.project). Observed, so a person added while the
+    /// Inspector is open reaches the picker without a reselect.
+    /// C++ analogy: a non-owning pointer to a singleton cache, subscribed to
+    /// its changed() signal.
+    @ObservedObject private var roster = PeopleTabMenuRoster.shared
+
     private var people: [PersonPickerNames.Option] {
-        PersonPickerNames.options(POIProfile.listAll())
+        roster.snapshot.pickerOptions
     }
 
     var body: some View {

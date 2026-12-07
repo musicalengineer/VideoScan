@@ -1170,6 +1170,11 @@ struct POIProfile: Codable, Identifiable, Equatable {
                 continue
             }
             do {
+                // GH #564: the same guard as load's uuid write and save(). A
+                // viewer never writes its synced People folder — and listAll
+                // runs there on every app activation (PeopleTabMenuRoster).
+                // Refused = unpersisted: the anchor stays name-based.
+                try ViewerWriteGuard.check("POIProfile.save")
                 try profile.write(profileJSONAt: folder.appendingPathComponent("profile.json"),
                                   folder: folder)
                 identityLog.notice("POIProfile listAll: persisted a minted uuid for '\(profile.name, privacy: .public)'.")
