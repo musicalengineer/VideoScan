@@ -533,6 +533,12 @@ struct ArchiveVolumeProtectionSourceSensor {
         // reaches the Trash through MediaTrash.move, never this call.
         "VideoScan/Catalog/CatalogBackupRestore.swift": 1,
         "VideoScan/App/BundleImporter.swift": 2, "VideoScan/Media/CaptionRunner.swift": 2,
+        // CatalogSync 3, re-reviewed (GH #564 Codex round): the viewer swap no longer deletes
+        // .sync-previous up front or the staging dir at the end. Now: the OLDER .sync-previous,
+        // only after the new one is in place; the staging dir when it holds ONLY data rsync'd from
+        // the master (failed/refused sync, clean rollback — round 3); and the master's own
+        // external-sources file.
+        // Recovery folders are never removed automatically (Codex round 2).
         "VideoScan/Catalog/CatalogStore.swift": 1, "VideoScan/Catalog/CatalogSync.swift": 3,
         "VideoScan/Catalog/CatalogWriteError.swift": 1, "VideoScan/MediaOps/CleanupJob.swift": 4,
         // CombineOutputPublish.swift: 2 → 1 (fix/one-partial-registry,
@@ -660,6 +666,8 @@ struct ArchiveVolumeProtectionSourceSensor {
         // refuses.
         "VideoScan/Archive/MediaLedger.swift": Reviewed(count: 1, reason:
             "publishes the ledger's own index mirror from its own partial (dirfd-relative); app data"),
+        "VideoScan/Catalog/CatalogSync.swift": Reviewed(count: 1, reason:
+            "GH #564: the viewer sync swap's DIRECTORY moves within its read-only mirror under App Support; rename(2) replaces at most an EMPTY dir a People reader re-created (non-empty is ENOTEMPTY → rollback); files go no-clobber (RENAME_EXCL); never media, never the archive, never RENAME_SWAP"),
         "VideoScan/People/POIStorage.swift": Reviewed(count: 1, reason:
             "swaps a POI folder symlink to a fresh temp link; the link is app data, the target is untouched"),
         // RescueFileCopier 1 → 0 (2026-11-21, rule 2): the "repair a
@@ -687,6 +695,8 @@ struct ArchiveVolumeProtectionSourceSensor {
             "ExclusivePublish: a job's own `.vs-partial` → its final output name (Combine / Transcode / Reformat), outside the archive"),
         "VideoScan/People/POIStorage.swift": Reviewed(count: 2, reason:
             "POI folder moves under App Support (never media)"),
+        "VideoScan/Catalog/CatalogSync.swift": Reviewed(count: 1, reason:
+            "GH #564: the viewer sync swap's file moves within its read-only mirror under App Support; a taken name is refused (rollback), never replaced"),
         "VideoScan/App/CatalogRescueApply.swift": Reviewed(count: 1, reason:
             "GH #520: an applied quit rescue copy (catalog.recovery-*.json beside the catalog, App Support, never media) → catalog.applied-recovery-*.json; a taken name is refused, never replaced"),
         "VideoScan/MediaOps/RescueFileCopier.swift": Reviewed(count: 1, reason:

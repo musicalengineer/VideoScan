@@ -398,6 +398,20 @@ struct PeopleStoreWriterSensorTests {
         }
     }
 
+    /// GH #564. RED before the fix: the Inspector's Family Tags picker
+    /// (`people`, read from body) was `PersonPickerNames.options(POIProfile.listAll())`.
+    @Test func theInspectorFamilyTagsPickerReadsTheRosterNotTheDisk() throws {
+        let code = try SourceTree.strippingComments(SourceTree.appSource(named: "InspectorFamilyTagsView.swift"))
+        let start = try #require(code.range(of: "struct InspectorFamilyTagsView"))
+        let view = String(code[start.lowerBound...])
+        #expect(view.contains("var body: some View"), "the sensor must be reading the view")
+        for reader in ["listAll(", "POIProfile.load(", "FamilyGroupStore.load(", "FileManager", "contentsOf"] {
+            #expect(!view.contains(reader), "InspectorFamilyTagsView names a disk reader: \(reader)")
+        }
+        #expect(view.contains("PeopleTabMenuRoster.shared"), "the picker reads the in-memory roster")
+        #expect(view.contains("snapshot.pickerOptions"), "the picker shows the roster's options")
+    }
+
     // MARK: every writer posts
 
     /// What says "this code is working under the People folder".

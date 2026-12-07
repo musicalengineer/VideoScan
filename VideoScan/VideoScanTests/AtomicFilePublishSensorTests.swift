@@ -237,6 +237,11 @@ struct AtomicFilePublishSensorTests {
             // rename is gone — it publishes only with renamex_np RENAME_EXCL.)
             // rebases a symlink atomically (People #3, codex review 2026-09-13)
             "VideoScan/VideoScan/People/POIStorage.swift",
+            // the viewer sync swap moves verified mirror DIRECTORIES into the
+            // live set; rename(2) atomically replaces only an EMPTY folder a
+            // People reader re-created in the gap (GH #564 review). Not a
+            // data publish, so not AtomicFilePublish's shape; never RENAME_SWAP.
+            "VideoScan/VideoScan/Catalog/CatalogSync.swift",
             // publishes a validated CyberBrain archive (moved out of
             // CyberBrainWriter.swift by the 7b919780 split, 2026-10-07)
             "VideoScan/VideoScanCore/Sources/VideoScanCore/CyberBrainWriter+Persistence.swift",

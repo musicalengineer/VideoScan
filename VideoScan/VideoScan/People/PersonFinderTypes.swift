@@ -1161,7 +1161,20 @@ struct POIProfile: Codable, Identifiable, Equatable {
         // same atomic writer as save(), so the id other profiles anchor on
         // is the one on disk after restart — not a per-launch ephemeral.
         var unpersisted = Set<UUID>()
+        // GH #564: a viewer never writes its synced People folder — and
+        // listAll runs there on every app activation (PeopleTabMenuRoster).
+        // The role is checked before EACH write (a lock and a Bool), so a
+        // flip mid-loop stops the next one; refusals are counted and logged
+        // as one notice, not a refusal plus an error per profile. Refused
+        // uuids stay unpersisted, the anchors name-based, until the master
+        // persists them and the next sync brings them over.
+        var refusedOnViewer = 0
         for (profile, folder) in decoded.legacy {
+            if ViewerModeCenter.shared.isViewer {
+                unpersisted.insert(profile.uuid)
+                refusedOnViewer += 1
+                continue
+            }
             // Never mutate a pre-migration folder without a verified backup
             // (codex review 2026-09-12) — the anchor stays name-based.
             guard legacyWritePermitted(folder: folder) else {
@@ -1177,6 +1190,9 @@ struct POIProfile: Codable, Identifiable, Equatable {
                 unpersisted.insert(profile.uuid)
                 identityLog.error("POIProfile listAll: could not persist the minted uuid for '\(profile.name, privacy: .public)' — kinship anchors to it stay name-based this launch. \(String(describing: error), privacy: .public)")
             }
+        }
+        if refusedOnViewer > 0 {
+            identityLog.notice("POIProfile listAll: viewer — not persisting \(refusedOnViewer, privacy: .public) minted uuid(s); the master writes them.")
         }
         // The returned profiles CARRY the failure (codex #799): anyone
         // minting an anchor from them (the edit sheet's picker) goes through

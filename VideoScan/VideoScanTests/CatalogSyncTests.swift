@@ -912,6 +912,195 @@ struct SyncRoundTripTests {
         #expect(runner.invocations == 0,
                 "master must never rsync from itself")
     }
+
+    // MARK: GH #564 — a swap that throws half way still says People changed
+
+    /// Counts PeopleStoreChange on a centre of the test's own (no other
+    /// suite's writes can reach it).
+    private final class PeopleChangeCounter: @unchecked Sendable {
+        let center = NotificationCenter()
+        private let lock = NSLock()
+        private var count = 0
+        private var token: NSObjectProtocol?
+        init() {
+            token = center.addObserver(forName: PeopleStoreChange.notification, object: nil, queue: nil) { [weak self] _ in
+                guard let self else { return }
+                self.lock.withLock { self.count += 1 }
+            }
+        }
+        deinit { if let token { center.removeObserver(token) } }
+        var posts: Int { lock.withLock { count } }
+    }
+
+    /// A master tree with its manifest, and a viewer over `root` whose swap
+    /// makes every move with `move` and posts to `changes`. The
+    /// viewer's live dir holds an old POI/ and an old catalog.json, so the
+    /// swap replaces both (catalog.json first — a later POI fault must undo it).
+    func viewerOverMaster(root: URL, move: @escaping CatalogSync.Move = CatalogSync.renameIntoPlace,
+                          previousDir: URL? = nil, log: @escaping (String) -> Void = { _ in },
+                          changes: NotificationCenter) throws -> (CatalogSync, CatalogSyncPaths) {
+        let masterRoot = root.appendingPathComponent("master", isDirectory: true)
+        try populateMasterTree(at: masterRoot)
+        let masterPaths = CatalogSyncPaths(
+            liveDir: masterRoot,
+            stagingDir: root.appendingPathComponent("master-staging"),
+            previousDir: root.appendingPathComponent("master-previous"),
+            lastSyncFile: root.appendingPathComponent("master-last_sync.txt"))
+        makeSync(paths: masterPaths, localHost: "RicksM4.local", masterHost: "RicksM4.local",
+                 runner: StubRsync(sourceTree: masterRoot)).writeManifestIfMaster()
+
+        let defaults = makePaths(under: root)
+        let viewerPaths = CatalogSyncPaths(liveDir: defaults.liveDir, stagingDir: defaults.stagingDir,
+                                           previousDir: previousDir ?? defaults.previousDir,
+                                           lastSyncFile: defaults.lastSyncFile)
+        let livePOI = viewerPaths.liveDir.appendingPathComponent("POI", isDirectory: true)
+        try FileManager.default.createDirectory(at: livePOI, withIntermediateDirectories: true)
+        try Data("OLD-FACE".utf8).write(to: livePOI.appendingPathComponent("face_old.jpg"))
+        try Data("OLD-CATALOG".utf8).write(to: viewerPaths.liveDir.appendingPathComponent("catalog.json"))
+        let viewer = CatalogSync(
+            paths: viewerPaths,
+            hostnameSource: FixedHostname(value: "ricksmacbookpro.local"),
+            rsyncRunner: StubRsync(sourceTree: masterRoot),
+            masterHostname: "RicksM4.local",
+            remoteUser: "rickb",
+            peopleChanges: changes,
+            move: move,
+            log: log)
+        return (viewer, viewerPaths)
+    }
+
+    /// The staged POI/ (a path in the staging dir named POI).
+    nonisolated static func isStagedPOI(_ url: URL) -> Bool {
+        url.lastPathComponent == "POI" && url.deletingLastPathComponent().lastPathComponent == "staging"
+    }
+
+    /// The move of the staged POI/ into live fails — after catalog.json was
+    /// replaced and the live POI/ was moved aside. Every other move is real.
+    static let stagedPOIMoveInFails: CatalogSync.Move = { from, to in
+        if isStagedPOI(from) { throw POSIXError(.EIO) }
+        try CatalogSync.renameIntoPlace(from, to)
+    }
+
+    /// A People reader (POIStorage.storeDir's getter) re-creates the live
+    /// POI/, empty, in the gap — every time, right before the move in.
+    static let readerRecreatesLivePOI: CatalogSync.Move = { from, to in
+        if isStagedPOI(from) { try FileManager.default.createDirectory(at: to, withIntermediateDirectories: true) }
+        try CatalogSync.renameIntoPlace(from, to)
+    }
+
+    /// RED before the fix (twice over): PeopleStoreChange was posted only
+    /// after atomicSwap() returned, and the swap that failed half way left
+    /// the live POI/ in .sync-previous. Now the failed swap rolls back —
+    /// the last good POI/ and catalog.json are live — and, since the live
+    /// set did change in between (a reader may have seen it), it posts.
+    @Test
+    func aSwapThatThrowsHalfWayRollsBackAndStillPostsThePeopleChange() async throws {
+        let root = scratchDir("rt-swap-halfway")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let changes = PeopleChangeCounter()
+        let (viewer, paths) = try viewerOverMaster(
+            root: root, move: Self.stagedPOIMoveInFails, changes: changes.center)
+
+        await viewer.syncFromMaster()
+
+        if case .failed(let reason) = viewer.state.phase {
+            #expect(reason.contains("swap failed"))
+        } else {
+            Issue.record("expected .failed phase, got \(viewer.state.phase)")
+        }
+        let fm = FileManager.default
+        #expect(fm.fileExists(atPath: paths.liveDir.appendingPathComponent("POI/face_old.jpg").path),
+                "the last good People folder is live")
+        #expect(!fm.fileExists(atPath: paths.liveDir.appendingPathComponent("POI/face_a.jpg").path))
+        #expect(try Data(contentsOf: paths.liveDir.appendingPathComponent("catalog.json")) == Data("OLD-CATALOG".utf8),
+                "the catalog.json swapped before the fault was swapped back")
+        #expect(changes.posts == 1,
+                "the live set changed (and changed back) and PeopleStoreChange was posted \(changes.posts) time(s)")
+    }
+
+    /// The other side: a clean swap posts exactly once, on the centre it
+    /// was handed (no double post from syncFromMaster and atomicSwap), and
+    /// the old set becomes .sync-previous.
+    @Test
+    func aCleanSwapPostsThePeopleChangeOnce() async throws {
+        let root = scratchDir("rt-swap-once")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let changes = PeopleChangeCounter()
+        let (viewer, paths) = try viewerOverMaster(root: root, changes: changes.center)
+
+        await viewer.syncFromMaster()
+
+        #expect(viewer.state.isSynced, "expected .synced, got \(viewer.state.phase)")
+        let fm = FileManager.default
+        #expect(fm.fileExists(atPath: paths.liveDir.appendingPathComponent("POI/face_a.jpg").path))
+        #expect(!fm.fileExists(atPath: paths.liveDir.appendingPathComponent("POI/face_old.jpg").path))
+        #expect(fm.fileExists(atPath: paths.previousDir.appendingPathComponent("POI/face_old.jpg").path))
+        #expect(!fm.fileExists(atPath: paths.stagingDir.path))
+        #expect(changes.posts == 1)
+    }
+
+    /// A swap whose very first move (live catalog.json aside) fails never
+    /// touched live: no post, and live and the previous generation are
+    /// untouched. (Codex #5: moving live aside and back is NOT "nothing" —
+    /// that case posts, `aReplacementThatFailsAndIsRestoredStillPosts`.)
+    @Test
+    func aSwapWhoseFirstMoveFailsPostsNothing() throws {
+        let root = scratchDir("rt-swap-nomove")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = makePaths(under: root)
+        let fm = FileManager.default
+        for dir in [paths.liveDir, paths.stagingDir, paths.previousDir] {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        try Data("LIVE".utf8).write(to: paths.liveDir.appendingPathComponent("catalog.json"))
+        try Data("STAGED".utf8).write(to: paths.stagingDir.appendingPathComponent("catalog.json"))
+        try Data("PREVIOUS".utf8).write(to: paths.previousDir.appendingPathComponent("catalog.json"))
+        let changes = PeopleChangeCounter()
+        let sync = CatalogSync(
+            paths: paths,
+            hostnameSource: FixedHostname(value: "ricksmacbookpro.local"),
+            rsyncRunner: StubRsync(sourceTree: root),
+            masterHostname: "RicksM4.local",
+            remoteUser: "rickb",
+            peopleChanges: changes.center,
+            // The live catalog.json cannot be moved aside: the first move.
+            move: { from, to in
+                if from.lastPathComponent == "catalog.json", from.deletingLastPathComponent().lastPathComponent == "live" {
+                    throw POSIXError(.EIO)
+                }
+                try CatalogSync.renameIntoPlace(from, to)
+            },
+            log: { _ in })
+
+        #expect(throws: (any Error).self) { try sync.atomicSwap() }
+        #expect(try Data(contentsOf: paths.liveDir.appendingPathComponent("catalog.json")) == Data("LIVE".utf8))
+        #expect(try Data(contentsOf: paths.previousDir.appendingPathComponent("catalog.json")) == Data("PREVIOUS".utf8))
+        #expect(changes.posts == 0)
+    }
+
+    /// The move-in primitive itself: rename(2) replaces an EMPTY directory
+    /// (what a reader's mkdir leaves) and refuses a non-empty one, moving
+    /// nothing.
+    @Test
+    func renameIntoPlaceReplacesAnEmptyDirectoryAndRefusesAFullOne() throws {
+        let root = scratchDir("rt-renameintoplace")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fm = FileManager.default
+        let src = root.appendingPathComponent("src", isDirectory: true)
+        let empty = root.appendingPathComponent("empty", isDirectory: true)
+        let full = root.appendingPathComponent("full", isDirectory: true)
+        for dir in [src, empty, full] { try fm.createDirectory(at: dir, withIntermediateDirectories: true) }
+        try Data("NEW".utf8).write(to: src.appendingPathComponent("x"))
+        try Data("KEEP".utf8).write(to: full.appendingPathComponent("y"))
+
+        #expect(throws: POSIXError.self) { try CatalogSync.renameIntoPlace(src, full) }
+        #expect(try Data(contentsOf: full.appendingPathComponent("y")) == Data("KEEP".utf8), "a full folder is never replaced")
+        #expect(fm.fileExists(atPath: src.appendingPathComponent("x").path), "nothing moved")
+
+        try CatalogSync.renameIntoPlace(src, empty)
+        #expect(try Data(contentsOf: empty.appendingPathComponent("x")) == Data("NEW".utf8))
+        #expect(!fm.fileExists(atPath: src.path))
+    }
 }
 
 // MARK: - Atomic swap rotation
@@ -1106,5 +1295,403 @@ struct RsyncArgumentsSpaceEscapeTests {
         let staging = URL(fileURLWithPath: "/tmp/staging")
         let args = sync.rsyncArguments(stagingDir: staging)
         #expect(args.last == "/tmp/staging/")
+    }
+}
+
+// MARK: - GH #564 review: a failed swap keeps the last good set live
+
+extension SyncRoundTripTests {
+
+    /// RED at CatalogSync.swift:1149-1155. The live POI/ is moved aside
+    /// (1149) and, when the staged move (1155) throws, never moved back: the
+    /// viewer is left with NO People folder although the last good one is
+    /// sitting in .sync-previous. The branch's own test asserts that state
+    /// as expected and then announces it to every People projection.
+    /// Expected: a swap that fails leaves the last good set live.
+    /// (The fault moved from a FileManager override to the `move` seam with
+    /// the fix: every move of the swap now goes through it.)
+    @Test
+    func aSwapThatThrowsHalfWayLeavesTheLastGoodPeopleLive() async throws {
+        let root = scratchDir("rev564-rollback")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let changes = PeopleChangeCounter()
+        let (viewer, paths) = try viewerOverMaster(
+            root: root, move: Self.stagedPOIMoveInFails, changes: changes.center)
+
+        await viewer.syncFromMaster()
+
+        #expect(!viewer.state.isSynced, "the fault must have fired")
+        #expect(FileManager.default.fileExists(
+                    atPath: paths.liveDir.appendingPathComponent("POI/face_old.jpg").path),
+                "a failed swap must leave the last good People folder in place, not in .sync-previous")
+    }
+
+    /// RED at CatalogSync.swift:1135-1137. The retry begins by DELETING
+    /// .sync-previous — which, after one half-failed swap, holds the only
+    /// copy of the last good POI/. A second failure and the last good People
+    /// folder exists nowhere on the viewer.
+    /// Expected: the last good set survives any number of failed swaps.
+    @Test
+    func twoFailedSwapsInARowStillHoldTheLastGoodPeopleSomewhere() async throws {
+        let root = scratchDir("rev564-twice")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let changes = PeopleChangeCounter()
+        let (viewer, paths) = try viewerOverMaster(
+            root: root, move: Self.stagedPOIMoveInFails, changes: changes.center)
+
+        await viewer.syncFromMaster()
+        await viewer.syncFromMaster()   // the 90 s auto-refresh, same fault
+
+        #expect(!viewer.state.isSynced, "the fault must have fired")
+        let fm = FileManager.default
+        let live = fm.fileExists(atPath: paths.liveDir.appendingPathComponent("POI/face_old.jpg").path)
+        let previous = fm.fileExists(atPath: paths.previousDir.appendingPathComponent("POI/face_old.jpg").path)
+        #expect(live || previous,
+                "the last good People folder was deleted by the retry (live: \(live), .sync-previous: \(previous))")
+    }
+
+    /// RED at CatalogSync.swift:1149-1155. Between the two moves the live
+    /// POI/ does not exist; a concurrent reader's `storeDir` getter recreates
+    /// it empty, and `moveItem(staged -> live)` then fails with "file
+    /// exists". A healthy sync becomes "swap failed" and the viewer shows an
+    /// EMPTY People folder until the next sync.
+    /// Expected: a reader cannot make the swap fail (no window in which the
+    /// live folder is missing).
+    @Test
+    func aReaderRecreatingPOIBetweenTheTwoMovesDoesNotFailTheSwap() async throws {
+        let root = scratchDir("rev564-reader")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let changes = PeopleChangeCounter()
+        let (viewer, paths) = try viewerOverMaster(
+            root: root, move: Self.readerRecreatesLivePOI, changes: changes.center)
+
+        await viewer.syncFromMaster()
+
+        #expect(viewer.state.isSynced, "expected .synced, got \(viewer.state.phase)")
+        #expect(FileManager.default.fileExists(
+                    atPath: paths.liveDir.appendingPathComponent("POI/face_a.jpg").path),
+                "the master's People folder must be live after the sync")
+    }
+}
+
+// MARK: - GH #564 Codex round: rollback that fails, the third move, publishing .sync-previous, posting
+
+/// Log lines a CatalogSync wrote (its `log` sink), for assertions.
+private final class SyncLogLines: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lines: [String] = []
+    func append(_ line: String) { lock.withLock { lines.append(line) } }
+    var all: [String] { lock.withLock { lines } }
+}
+
+/// An rsync that gets part way (creates the staging dir, writes a file)
+/// and then fails — what a master going offline mid-sync looks like.
+private struct PartialThenFailRsync: RsyncRunner {
+    func run(args: [String], destDir: URL) async -> RsyncOutcome {
+        try? FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
+        try? Data("partial".utf8).write(to: destDir.appendingPathComponent("catalog.json"))
+        return RsyncOutcome(succeeded: false, exitCode: 255, stderr: "ssh: connect to host: Host is down")
+    }
+}
+
+/// A switch a test flips between syncs.
+private final class RecoveryGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    var open: Bool {
+        get { lock.withLock { value } }
+        set { lock.withLock { value = newValue } }
+    }
+}
+
+/// Every file named `name` anywhere under `root`.
+private func filesNamed(_ name: String, under root: URL) -> [URL] {
+    guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) else { return [] }
+    return walker.compactMap { $0 as? URL }.filter { $0.lastPathComponent == name }
+}
+
+extension SyncRoundTripTests {
+
+    /// Codex P1 #1. RED before the fix: a rollback that could not put the
+    /// old POI/ back left it in the staging dir, the next sync's rsync wiped
+    /// it, and the log still said "the last good set stays live".
+    @Test
+    func aRollbackThatFailsKeepsTheOldGenerationOutOfTheNextSyncsReach() async throws {
+        let root = scratchDir("c564-rollback-fails")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let lines = SyncLogLines()
+        let (viewer, paths) = try viewerOverMaster(
+            root: root,
+            move: { from, to in
+                // The staged POI/ cannot move in, and the old one cannot go back.
+                if Self.isStagedPOI(from) || from.lastPathComponent.hasPrefix(".POI.old-") { throw POSIXError(.EIO) }
+                try CatalogSync.renameIntoPlace(from, to)
+            },
+            log: { lines.append($0) }, changes: PeopleChangeCounter().center)
+
+        await viewer.syncFromMaster()
+        await viewer.syncFromMaster()   // the next sync: rsync mirrors (wipes) the staging dir
+
+        #expect(!viewer.state.isSynced)
+        let survivors = filesNamed("face_old.jpg", under: root).filter { !$0.path.contains("/staging/") }
+        #expect(!survivors.isEmpty, "the old People folder was destroyed by the next sync")
+        #expect(!lines.all.contains { $0.contains("last good set") && $0.contains("live") },
+                "a rollback that failed must not claim the last good set is live: \(lines.all)")
+        _ = paths
+    }
+
+    /// Codex P1 #2. RED before the fix: the third move (aside -> staged path)
+    /// was outside the entry's rollback; when it threw, the entry stayed new
+    /// while the earlier ones rolled back — a MIXED live set. Here a reader
+    /// re-creates the staged path (empty) right after the move in.
+    @Test
+    func aThirdMoveThatMeetsARecreatedPathNeverLeavesLiveMixed() async throws {
+        let root = scratchDir("c564-third-move")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (viewer, paths) = try viewerOverMaster(
+            root: root,
+            move: { from, to in
+                try CatalogSync.renameIntoPlace(from, to)
+                if Self.isStagedPOI(from) {
+                    try FileManager.default.createDirectory(at: from, withIntermediateDirectories: true)
+                }
+            },
+            changes: PeopleChangeCounter().center)
+
+        await viewer.syncFromMaster()
+
+        let fm = FileManager.default
+        let catalog = try Data(contentsOf: paths.liveDir.appendingPathComponent("catalog.json"))
+        let oldPOI = fm.fileExists(atPath: paths.liveDir.appendingPathComponent("POI/face_old.jpg").path)
+        let newPOI = fm.fileExists(atPath: paths.liveDir.appendingPathComponent("POI/face_a.jpg").path)
+        let allOld = catalog == Data("OLD-CATALOG".utf8) && oldPOI && !newPOI
+        let allNew = catalog != Data("OLD-CATALOG".utf8) && newPOI && !oldPOI
+        #expect(allOld || allNew, "live is mixed: old catalog \(catalog == Data("OLD-CATALOG".utf8)), old POI \(oldPOI), new POI \(newPOI)")
+    }
+
+    /// Codex P1 #2, driven through the seam: the THIRD move (aside -> staged
+    /// path) of POI/ fails. The entry's first two moves and catalog.json's
+    /// three are undone: live is the whole old set again, nothing is left
+    /// for a recovery folder, and the change is posted.
+    @Test
+    func aThirdMoveThatFailsRollsTheWholeEntryBack() async throws {
+        let root = scratchDir("c564-third-fails")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let changes = PeopleChangeCounter()
+        let (viewer, paths) = try viewerOverMaster(
+            root: root,
+            move: { from, to in
+                if from.lastPathComponent.hasPrefix(".POI.old-"), Self.isStagedPOI(to) { throw POSIXError(.EIO) }
+                try CatalogSync.renameIntoPlace(from, to)
+            },
+            changes: changes.center)
+
+        await viewer.syncFromMaster()
+
+        let fm = FileManager.default
+        #expect(!viewer.state.isSynced)
+        #expect(try Data(contentsOf: paths.liveDir.appendingPathComponent("catalog.json")) == Data("OLD-CATALOG".utf8))
+        #expect(fm.fileExists(atPath: paths.liveDir.appendingPathComponent("POI/face_old.jpg").path))
+        #expect(!fm.fileExists(atPath: paths.liveDir.appendingPathComponent("POI/face_a.jpg").path))
+        let recoveries = ((try? fm.contentsOfDirectory(atPath: root.path)) ?? []).filter { $0.hasPrefix(CatalogSync.recoveryPrefix) }
+        #expect(recoveries.isEmpty, "a clean rollback needs no recovery folder: \(recoveries)")
+        #expect(changes.posts == 1)
+    }
+
+    /// Codex round 2, P1 #2. RED before the fix: recovery folders were
+    /// pruned to the newest three. The old People folder went to the FIRST
+    /// one; later failures (a reader having re-created an EMPTY live POI/)
+    /// made recovery folders holding nothing, and the fourth pruned the only
+    /// real copy. Seeded once; the rounds are a second apart so the first
+    /// copy is the oldest by name.
+    @Test
+    func theOnlyOldCopySurvivesRepeatedFailedSwaps() async throws {
+        let root = scratchDir("c564-recovery-keep")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (viewer, paths) = try viewerOverMaster(
+            root: root,
+            move: { from, to in
+                // POI/ cannot move in, and the old one cannot go back.
+                if Self.isStagedPOI(from) || from.lastPathComponent.hasPrefix(".POI.old-") { throw POSIXError(.EIO) }
+                try CatalogSync.renameIntoPlace(from, to)
+            },
+            changes: PeopleChangeCounter().center)
+        let livePOI = paths.liveDir.appendingPathComponent("POI", isDirectory: true)
+        for round in 0..<4 {
+            if round > 0 {
+                try? await Task.sleep(for: .milliseconds(1_100))
+                // A reader re-creates the live POI/, EMPTY.
+                try FileManager.default.createDirectory(at: livePOI, withIntermediateDirectories: true)
+            }
+            await viewer.syncFromMaster()
+        }
+        let survivors = filesNamed("face_old.jpg", under: root).filter { !$0.path.contains("/staging/") }
+        #expect(!survivors.isEmpty, "the only old People folder was deleted after repeated failed swaps")
+    }
+
+    /// Codex round 2, P1 #1. RED before the fix: when moving the staging dir
+    /// to a recovery folder ALSO failed, the old generation stayed in the
+    /// staging dir and the next sync's rsync reused (wiped) it. Now that
+    /// staging dir is poisoned: the next sync retries the evacuation and
+    /// refuses to rsync while it fails; once it works, the old copy is in a
+    /// recovery folder.
+    @Test
+    func aStagingDirThatCouldNotBeEvacuatedIsNeverReused() async throws {
+        let root = scratchDir("c564-poisoned")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let gate = RecoveryGate()
+        let (viewer, _) = try viewerOverMaster(
+            root: root,
+            move: { from, to in
+                if Self.isStagedPOI(from) || from.lastPathComponent.hasPrefix(".POI.old-") { throw POSIXError(.EIO) }
+                if to.lastPathComponent.hasPrefix(".sync-recovery-"), !gate.open { throw POSIXError(.EIO) }
+                try CatalogSync.renameIntoPlace(from, to)
+            },
+            changes: PeopleChangeCounter().center)
+
+        await viewer.syncFromMaster()   // swap, rollback AND evacuation fail
+        await viewer.syncFromMaster()   // must not rsync over the old copy
+        #expect(!filesNamed("face_old.jpg", under: root).isEmpty, "the next sync wiped the only old People folder")
+
+        gate.open = true
+        await viewer.syncFromMaster()   // evacuation now works
+        let kept = filesNamed("face_old.jpg", under: root).filter { $0.path.contains("/.sync-recovery-") }
+        #expect(!kept.isEmpty, "the old People folder is in a recovery folder")
+    }
+
+    /// Codex round 3. RED before the fix: the swap AND its rollback failed,
+    /// and so did evacuating the staging dir AND writing the poison marker
+    /// (the staging dir's parent had become unwritable). A relaunch — a
+    /// fresh CatalogSync, no in-memory flag, no marker — rsync'd into that
+    /// staging dir and deleted the retired generation. No reseeding.
+    @Test
+    func aRelaunchNeverRsyncsOverAStagingDirThatHoldsTheOldGeneration() async throws {
+        let root = scratchDir("c564-relaunch")
+        let fm = FileManager.default
+        defer {
+            try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path)
+            try? fm.removeItem(at: root)
+        }
+        let rootPath = root.path
+        let (viewer, paths) = try viewerOverMaster(
+            root: root,
+            move: { from, to in
+                if Self.isStagedPOI(from) {
+                    // From here on the parent of the staging dir is read-only:
+                    // no recovery folder, no marker can be made.
+                    try? FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: rootPath)
+                    throw POSIXError(.EIO)
+                }
+                if from.lastPathComponent.hasPrefix(".POI.old-") { throw POSIXError(.EIO) }
+                try CatalogSync.renameIntoPlace(from, to)
+            },
+            changes: PeopleChangeCounter().center)
+        await viewer.syncFromMaster()
+        #expect(!viewer.state.isSynced)
+
+        // Relaunch: a fresh engine over the same folders.
+        let relaunched = CatalogSync(
+            paths: paths,
+            hostnameSource: FixedHostname(value: "ricksmacbookpro.local"),
+            rsyncRunner: StubRsync(sourceTree: root.appendingPathComponent("master", isDirectory: true)),
+            masterHostname: "RicksM4.local",
+            remoteUser: "rickb",
+            log: { _ in })
+        await relaunched.syncFromMaster()
+
+        #expect(!relaunched.state.isSynced, "a staging dir holding an old generation must not be synced over")
+        #expect(!filesNamed("face_old.jpg", under: root).isEmpty, "the relaunched sync's rsync deleted the retired generation")
+    }
+
+    /// The other side of round 3's rule ("a staging dir found at the start
+    /// of a sync may hold an old generation"): the ordinary failures drop
+    /// their staging dir, so they never make a recovery folder. An offline
+    /// master, retried, leaves none; nor does a cleanly rolled-back swap
+    /// followed by a good sync.
+    @Test
+    func ordinaryFailuresNeverMakeARecoveryFolder() async throws {
+        let root = scratchDir("c564-no-spurious-recovery")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fm = FileManager.default
+        let paths = makePaths(under: root)
+        let offline = CatalogSync(
+            paths: paths, hostnameSource: FixedHostname(value: "ricksmacbookpro.local"),
+            rsyncRunner: PartialThenFailRsync(), masterHostname: "RicksM4.local", remoteUser: "rickb", log: { _ in })
+        for _ in 0..<3 { await offline.syncFromMaster() }
+        #expect(!offline.state.isSynced)
+
+        let gate = RecoveryGate()   // closed: the staged POI/ cannot move in (the rollback is clean)
+        let (viewer, viewerPaths) = try viewerOverMaster(
+            root: root.appendingPathComponent("v", isDirectory: true),
+            move: { from, to in
+                if Self.isStagedPOI(from), !gate.open { throw POSIXError(.EIO) }
+                try CatalogSync.renameIntoPlace(from, to)
+            },
+            changes: PeopleChangeCounter().center)
+        await viewer.syncFromMaster()
+        #expect(!viewer.state.isSynced)
+        gate.open = true
+        await viewer.syncFromMaster()
+        #expect(viewer.state.isSynced, "\(viewer.state.phase)")
+
+        for dir in [root, viewerPaths.liveDir.deletingLastPathComponent()] {
+            let recoveries = ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).filter { $0.hasPrefix(CatalogSync.recoveryPrefix) }
+            #expect(recoveries.isEmpty, "spurious recovery folders in \(dir.path): \(recoveries)")
+        }
+    }
+
+    /// Codex P1 #3. RED before the fix: .sync-previous was deleted (here: its
+    /// files were, before the folder refused), the publish failure was only
+    /// logged, the sync said "synced", and the generation just retired from
+    /// live was left in the disposable staging dir.
+    @Test
+    func aPreviousThatCannotBeReplacedFailsTheSyncAndLosesNoGeneration() async throws {
+        let root = scratchDir("c564-previous")
+        let fm = FileManager.default
+        let locked = root.appendingPathComponent("locked", isDirectory: true)
+        let previous = locked.appendingPathComponent("previous", isDirectory: true)
+        try fm.createDirectory(at: previous, withIntermediateDirectories: true)
+        try Data("PREVIOUS-GENERATION".utf8).write(to: previous.appendingPathComponent("catalog.json"))
+        try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: locked.path)
+        defer {
+            try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path)
+            try? fm.removeItem(at: root)
+        }
+        let (viewer, paths) = try viewerOverMaster(root: root, previousDir: previous,
+                                                   changes: PeopleChangeCounter().center)
+
+        await viewer.syncFromMaster()
+
+        #expect(!viewer.state.isSynced, "a .sync-previous that could not be kept is not a clean sync")
+        #expect(try Data(contentsOf: previous.appendingPathComponent("catalog.json")) == Data("PREVIOUS-GENERATION".utf8),
+                "the previous generation must survive")
+        let retired = filesNamed("face_old.jpg", under: root).filter { !$0.path.hasPrefix(paths.stagingDir.path) }
+        #expect(!retired.isEmpty, "the generation just retired from live must be kept out of the staging dir")
+    }
+
+    /// Codex P2 #5. RED before the fix: the live catalog.json was moved
+    /// aside (a reader could see it missing) and put back after the staged
+    /// one failed to move in — and nothing was posted, because no "step"
+    /// had completed.
+    @Test
+    func aReplacementThatFailsAndIsRestoredStillPosts() async throws {
+        let root = scratchDir("c564-post-restored")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let changes = PeopleChangeCounter()
+        let (viewer, paths) = try viewerOverMaster(
+            root: root,
+            move: { from, to in
+                if from.lastPathComponent == "catalog.json", from.deletingLastPathComponent().lastPathComponent == "staging" {
+                    throw POSIXError(.EIO)
+                }
+                try CatalogSync.renameIntoPlace(from, to)
+            },
+            changes: changes.center)
+
+        await viewer.syncFromMaster()
+
+        #expect(!viewer.state.isSynced)
+        #expect(try Data(contentsOf: paths.liveDir.appendingPathComponent("catalog.json")) == Data("OLD-CATALOG".utf8))
+        #expect(changes.posts == 1, "live was moved aside and back; PeopleStoreChange was posted \(changes.posts) time(s)")
     }
 }

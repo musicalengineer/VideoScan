@@ -12655,6 +12655,18 @@
         "RsyncArgumentsSpaceEscapeTests"
       ],
       "tests": [
+        "aCleanSwapPostsThePeopleChangeOnce",
+        "aPreviousThatCannotBeReplacedFailsTheSyncAndLosesNoGeneration",
+        "aReaderRecreatingPOIBetweenTheTwoMovesDoesNotFailTheSwap",
+        "aRelaunchNeverRsyncsOverAStagingDirThatHoldsTheOldGeneration",
+        "aReplacementThatFailsAndIsRestoredStillPosts",
+        "aRollbackThatFailsKeepsTheOldGenerationOutOfTheNextSyncsReach",
+        "aStagingDirThatCouldNotBeEvacuatedIsNeverReused",
+        "aSwapThatThrowsHalfWayLeavesTheLastGoodPeopleLive",
+        "aSwapThatThrowsHalfWayRollsBackAndStillPostsThePeopleChange",
+        "aSwapWhoseFirstMoveFailsPostsNothing",
+        "aThirdMoveThatFailsRollsTheWholeEntryBack",
+        "aThirdMoveThatMeetsARecreatedPathNeverLeavesLiveMixed",
         "bareLocalEquivalence",
         "caseInsensitive",
         "clearlyDifferentHostsDoNotMatch",
@@ -12670,6 +12682,7 @@
         "observerDoesNotFireWhenReadOnlyRefusesWrite",
         "observerFiresOncePerSuccessfulWrite",
         "observerFiresPerCall",
+        "ordinaryFailuresNeverMakeARecoveryFolder",
         "rapidRequestsCoalesceAndConvergeOnLatestContent",
         "readOnlyDoesNotClobberExistingFile",
         "readOnlyStoreRefusesSaveNow",
@@ -12677,6 +12690,7 @@
         "readOnlyStoreRefusesWriteSnapshot",
         "remoteSourcePathEscapesTheSpaceInApplicationSupport",
         "remoteSourceTargetsMasterHostnameAndRemoteUser",
+        "renameIntoPlaceReplacesAnEmptyDirectoryAndRefusesAFullOne",
         "rsyncFailureLeavesLiveDirUnchanged",
         "scheduledRefreshIsNoOpOnViewer",
         "scheduledRefreshWritesSameManifestAsSyncPath",
@@ -12689,7 +12703,9 @@
         "syncIsNoOpInMasterMode",
         "theDefaultIsTheUltra",
         "theKeyStillWins",
+        "theOnlyOldCopySurvivesRepeatedFailedSwaps",
         "togglingReadOnlyOffReEnablesWrites",
+        "twoFailedSwapsInARowStillHoldTheLastGoodPeopleSomewhere",
         "verifyThrowsHashMismatchWhenFileWasTamperedWith",
         "verifyThrowsMalformedManifest",
         "verifyThrowsMissingFileWhenManifestEntryIsAbsent",
@@ -41974,10 +41990,25 @@
         "readingTheOptionsReadsNoDisk",
         "theCatalogMenusOptionsAreExactlyWhatTheDiskReadGave",
         "theCatalogPeopleMenuThatHostsTheSubmenuReadsNoDiskEither",
+        "theInspectorFamilyTagsPickerReadsTheRosterNotTheDisk",
         "theLoaderNeverRunsOnTheMainThread",
         "theMainActorIsNotBlockedWhileThreeHundredPeopleAreRead",
         "warmAndReloadDoNotWaitForTheSettleWindow",
         "writesAFewMillisecondsApartAreNotOneReadEach"
+      ]
+    },
+    {
+      "blocked_reason": "filesystem/global-state/subprocess isolation audit pending",
+      "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/PeopleStoreGapsTests.swift",
+      "stage": "unit",
+      "suites": [
+        "ListAllViewerWriteGuardTests"
+      ],
+      "tests": [
+        "aRoleFlipInsideTheLoopStopsTheLaterWrites",
+        "aViewersListAllDoesNotWriteTheMintedUUID",
+        "theMastersListAllStillPersistsTheMintedUUID"
       ]
     },
     {
@@ -43016,6 +43047,10 @@
         },
         {
           "name": "VideoScan/VideoScanTests/CatalogTrashPairGroupLiveCatalogTests.swift",
+          "reason": "filesystem/global-state/subprocess isolation audit pending"
+        },
+        {
+          "name": "VideoScan/VideoScanTests/PeopleStoreGapsTests.swift",
           "reason": "filesystem/global-state/subprocess isolation audit pending"
         },
         {
@@ -44839,7 +44874,7 @@
           "reason": "python adapter needs separate component build/count extraction and confinement audit"
         }
       ],
-      "expected_floor": 4599,
+      "expected_floor": 4600,
       "name": "unit",
       "package_expected_floor": 1449,
       "package_selectors": [

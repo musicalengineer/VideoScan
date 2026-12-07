@@ -158,13 +158,15 @@ struct CatalogPersonNamingSensorTests {
             let source = try SourceTree.strippingComments(SourceTree.appSource(named: file))
             #expect(!source.contains("POIProfile.listAll().map(\\.name)"), "\(file) discards nicknames and UUIDs")
         }
-        for file in ["PeopleTabMenuRoster.swift", "InspectorFamilyTagsView.swift"] {
-            let source = try SourceTree.strippingComments(SourceTree.appSource(named: file))
-            #expect(source.contains("PersonPickerNames.options("), "\(file) must use the shared naming rule")
-        }
+        let roster = try SourceTree.strippingComments(SourceTree.appSource(named: "PeopleTabMenuRoster.swift"))
+        #expect(roster.contains("PersonPickerNames.options("), "the roster must use the shared naming rule")
         let menu = try SourceTree.strippingComments(SourceTree.appSource(named: "CatalogRowContextMenu+Organize.swift"))
         #expect(menu.contains("PeopleTabMenuRoster.shared.snapshot"), "the Catalog People menu reads the roster")
         #expect(menu.contains("roster.pickerOptions"), "…and shows the roster's PersonPickerNames options")
+        // GH #564: the Inspector's Family Tags picker reads the same options.
+        let inspector = try SourceTree.strippingComments(SourceTree.appSource(named: "InspectorFamilyTagsView.swift"))
+        #expect(inspector.contains("PeopleTabMenuRoster.shared"), "the Inspector picker reads the roster")
+        #expect(inspector.contains("snapshot.pickerOptions"), "…and shows the roster's PersonPickerNames options")
     }
 
     @Test func galleryAndCatalogShareDisambiguation() throws {
