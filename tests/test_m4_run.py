@@ -652,7 +652,7 @@ class WatchdogTests(unittest.TestCase):
                 "open(sys.argv[1], 'w').write(str(os.getpid()) + '\\n')\ntime.sleep(300)\n")
             # The leader (sh) dies on TERM; its child ignores it. Both are in run_bounded's process group.
             (tmp / 'leader.sh').write_text(f'"{sys.executable}" "{tmp}/stubborn.py" "{pidfile}" &\nwait\n')
-            script = (function + f'\nH_DD="{tmp}/dd"\nexec 9>>"{lock}/flock"\n'
+            script = (function + f'\nH_DD="{tmp}/dd"\nexport VIDEOSCAN_M4RUN_TERM_GRACE=2\nexec 9>>"{lock}/flock"\n'
                       f'python3 "{LOCK_HELPER}" hold 9 "{lock}" "watchdog test" >/dev/null\n'
                       f'run_bounded 3 "{log}" "{tmp}" /bin/sh "{tmp}/leader.sh"\n' 'rc=$?\nexec 9>&-\nexit "$rc"\n')
             pid = None
@@ -677,6 +677,47 @@ class WatchdogTests(unittest.TestCase):
                 if pid is not None:
                     try:
                         os.kill(pid, 9)                  # this test's own descendant, when the watchdog left it
+                    except ProcessLookupError:
+                        pass
+
+    def test_a_descendant_that_cleans_up_on_term_is_given_time_before_the_kill(self):
+        # Review of d94b7f619 (adopted): p.wait(timeout=30) waited for the LEADER only. A leader that dies on TERM
+        # at once (bash, caffeinate) ended the wait in milliseconds and KILL followed immediately, so a descendant
+        # that was cleaning up on TERM (sealed_home.py run freeing its home, xcodebuild) got no grace. The wait is
+        # for the GROUP to empty, up to the grace; then KILL what is left.
+        text = SCRIPT.read_text()
+        function = text[text.index('run_bounded() {'):text.index('\n}\n', text.index('run_bounded() {')) + 3]
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            pidfile, cleaned, log = tmp / 'child.pid', tmp / 'cleaned', tmp / 'plan.log'
+            (tmp / 'tidy.py').write_text(
+                "import os, signal, sys, time\n"
+                "def stop(*_):\n"
+                "    time.sleep(1.5)                       # freeing what it allocated\n"
+                "    open(sys.argv[2], 'w').write('cleaned\\n')\n"
+                "    sys.exit(143)\n"
+                "signal.signal(signal.SIGTERM, stop)\n"
+                "open(sys.argv[1], 'w').write(str(os.getpid()) + '\\n')\n"
+                "time.sleep(300)\n")
+            (tmp / 'leader.sh').write_text(f'"{sys.executable}" "{tmp}/tidy.py" "{pidfile}" "{cleaned}" &\nwait\n')
+            script = function + f'\nH_DD="{tmp}/dd"\nrun_bounded 3 "{log}" "{tmp}" /bin/sh "{tmp}/leader.sh"\nexit $?\n'
+            pid = None
+            try:
+                started = time.monotonic()
+                p = subprocess.run(['/bin/bash', '-c', script], capture_output=True, text=True, timeout=120)
+                took = time.monotonic() - started
+                pid = int(pidfile.read_text())
+                self.assertEqual(p.returncode, 124, p.stdout + p.stderr)
+                deadline = time.monotonic() + 6
+                while not cleaned.exists() and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertTrue(cleaned.exists(), 'the descendant was KILLed while it cleaned up on TERM: the watchdog '
+                                                  'waited for the leader only, which had already gone')
+                self.assertLess(took, 20, 'the watchdog sat out the whole grace after the group had emptied')
+            finally:
+                if pid is not None:
+                    try:
+                        os.kill(pid, 9)                  # this test's own descendant
                     except ProcessLookupError:
                         pass
 

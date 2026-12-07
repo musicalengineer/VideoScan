@@ -573,7 +573,7 @@ out_put() {
 run_bounded() {
     local secs="$1" log="$2" cwd="$3"; shift 3
     M4RUN_REAP="${REAP_DD:-$H_DD}/Build/Products/" python3 - "$secs" "$log" "$cwd" "$@" <<'PY'
-import os, signal, subprocess, sys
+import os, signal, subprocess, sys, time
 secs, log, cwd, cmd = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4:]
 reap = os.environ.get("M4RUN_REAP", "")
 # fd 9 is the testbed lock (take_lock): Python closes inherited fds by default,
@@ -601,16 +601,24 @@ with os.fdopen(fd, "ab") as f:
     except subprocess.TimeoutExpired:
         f.write(f"\n[m4_run] WATCHDOG: {secs}s budget exceeded; stopping process group {p.pid}\n".encode())
         f.flush()
+        # TERM the group, then give the GROUP — not only its leader — the grace to finish: a shell leader dies
+        # on TERM at once while its descendants are still cleaning up (sealed_home.py freeing its home,
+        # xcodebuild). The wait ends when nobody is left in the group or the grace is over (30 s; tests shorten it).
+        grace = float(os.environ.get("VIDEOSCAN_M4RUN_TERM_GRACE", "30"))
         try:
             os.killpg(p.pid, signal.SIGTERM)
-            p.wait(timeout=30)
-        except (subprocess.TimeoutExpired, ProcessLookupError):
+            end = time.monotonic() + grace
+            while time.monotonic() < end:
+                p.poll()                                  # reap the leader: a zombie still counts as a member
+                os.killpg(p.pid, 0)                       # signal 0: is anyone left? ProcessLookupError: no
+                time.sleep(0.2)
+        except (ProcessLookupError, PermissionError):     # nobody left (macOS: EPERM for a group of zombies)
             pass
-        # KILL the group ALWAYS, not only when the leader outlived TERM (#555): a descendant that ignored
+        # Then KILL the group ALWAYS, not only when the leader outlived TERM (#555): a descendant that ignored
         # TERM after the leader went kept fd 9 — the testbed lock — for as long as it lived.
         try:
             os.killpg(p.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):     # nobody left (macOS: EPERM for a group of zombies)
+        except (ProcessLookupError, PermissionError):
             pass
         p.wait()
         if reap:
