@@ -4742,6 +4742,18 @@
     },
     {
       "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/Store/CatalogCrashHelperOrphanTests.swift",
+      "stage": "regression",
+      "suites": [
+        "CatalogCrashHelperOrphanTests"
+      ],
+      "tests": [
+        "commitCeilingEndsTheLoop",
+        "helperExitsWhenItsParentDies"
+      ]
+    },
+    {
+      "kind": "package",
       "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/Store/CatalogHardKillTests.swift",
       "stage": "regression",
       "suites": [
@@ -46078,7 +46090,7 @@
       ],
       "expected_floor": 1300,
       "name": "regression",
-      "package_expected_floor": 452,
+      "package_expected_floor": 454,
       "package_selectors": [
         "VideoScanCoreTests.GRDBCatalogRepositoryTests",
         "VideoScanCoreTests.GRDBCatalogRepositoryLedgerTests",
@@ -46107,6 +46119,7 @@
         "VideoScanCoreTests.CatalogCommitB24Tests",
         "VideoScanCoreTests.CatalogCommitB25Tests",
         "VideoScanCoreTests.CatalogCommitB26Tests",
+        "VideoScanCoreTests.CatalogCrashHelperOrphanTests",
         "VideoScanCoreTests.CatalogHardKillTests",
         "VideoScanCoreTests.CatalogRestoreHardKillTests",
         "VideoScanCoreTests.CatalogDatabaseRestoreTests",
