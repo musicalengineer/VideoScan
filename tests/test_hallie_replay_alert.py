@@ -119,3 +119,54 @@ def test_a_failing_runner_check_does_not_hide_the_verdict(tmp_path, monkeypatch,
     assert alert.main(["--logs", str(tmp_path)]) == 0
     out = capsys.readouterr().out.splitlines()
     assert out[0].startswith("🔴 Hallie replay, nightly of 2026-11-15") and out[1] == "🟡 Hallie replay runner check unavailable: boom"
+
+
+# Review of 9c0312b2b (GH #554): a runner that was signalled and then could not be looked at is neither
+# "still alive" nor "not killed". Its line has its own prefix; the banner must still be red for it.
+UNKNOWN_LINE = ('hallie replay: WARNING — runner state NOT KNOWN after the unload (a signal was sent, then the check failed; '
+                'whether it exited was not seen): [{"pid":501,"killed":false,"signal":"TERM"}]')
+
+
+def test_a_runner_whose_state_is_not_known_is_red_and_is_not_called_alive_or_not_killed(tmp_path):
+    night(tmp_path, "20261207_020006", UNKNOWN_LINE + "\n" + OK + "\n")
+    line = alert.runner_alert(tmp_path)
+    assert line.startswith("🔴 Hallie replay, nightly of 2026-12-07: "), line
+    assert "not known" in line and "still alive" not in line and "was not killed" not in line, line
+
+
+def test_the_not_known_line_outranks_a_kill_and_a_not_checked(tmp_path):
+    night(tmp_path, "20261207_020006", KILLED_LINE + "\n" + UNKNOWN_LINE + "\n"
+          "hallie replay: WARNING — orphaned runners NOT CHECKED: x\n" + OK + "\n")
+    line = alert.runner_alert(tmp_path)
+    assert line.startswith("🔴") and "not known" in line and "still alive" not in line, line
+
+
+def test_alive_and_not_known_together_say_both_and_each_word_is_true(tmp_path):
+    night(tmp_path, "20261207_020006", ALIVE_LINE + "\n" + UNKNOWN_LINE + "\n" + OK + "\n")
+    line = alert.runner_alert(tmp_path)
+    assert line.startswith("🔴 Hallie replay, nightly of 2026-12-07: an ollama runner is still alive after the unload"), line
+    assert "not known" in line
+    night(tmp_path, "20261208_020006", ALIVE_LINE + "\n" + OK + "\n")           # alive alone: the old words, unchanged
+    alone = alert.runner_alert(tmp_path)
+    assert alone.startswith("🔴 Hallie replay, nightly of 2026-12-08: an ollama runner is still alive") and "not known" not in alone
+
+
+def test_the_banner_reads_the_lines_the_check_really_prints(tmp_path):
+    """Truth, end to end on fakes: the prefixes are the ones ollama_orphans.report writes, not a copy."""
+    import ollama_orphans as oo
+    rows = [{"pid": 1, "comm": "ollama", "rss_gb": 1.0, "stat": "S", "killed": False, "note": "survived TERM and KILL (stuck exiting?)"}]
+    unknown = [{"pid": 2, "comm": "ollama", "rss_gb": 1.0, "stat": "S", "killed": False, "signal": "TERM", "outcome": "unknown",
+                "note": "after TERM: the check failed: ps timed out; whether it exited is not known"}]
+    for stamp, body, want, never in (("20261207_020006", rows, "still alive", "not known"),
+                                     ("20261208_020006", unknown, "not known", "still alive")):
+        text = "\n".join(oo.report("http://127.0.0.1:11434", "m", {"status": "left", "reason": "", "rows": body}))
+        night(tmp_path, stamp, text + "\n" + OK + "\n")
+        line = alert.runner_alert(tmp_path)
+        assert line.startswith("🔴") and want in line and never not in line, line
+
+
+def test_the_banner_keys_on_the_same_two_prefixes_the_check_prints():
+    import ollama_orphans as oo
+    assert alert.ALIVE == oo.ALIVE_LINE and alert.UNKNOWN == oo.UNKNOWN_LINE
+    assert ALIVE_LINE.startswith(oo.ALIVE_LINE) and UNKNOWN_LINE.startswith(oo.UNKNOWN_LINE)
+    assert not oo.UNKNOWN_LINE.startswith(alert.NOT_CHECKED) and not oo.ALIVE_LINE.startswith(oo.UNKNOWN_LINE)

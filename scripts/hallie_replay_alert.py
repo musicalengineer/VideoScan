@@ -17,6 +17,7 @@ and, separately (2026-12-03: ollama's stopped-but-never-exited runner ran the
 Ultra out of memory on 12/01 and 12/03), one line about its runners:
 
   🔴 Hallie replay, nightly of <day>: an ollama runner is still alive …   not killed
+  🔴 Hallie replay, nightly of <day>: an ollama runner was signalled …     the check then failed: not known if it exited
   🟡 Hallie replay, nightly of <day>: killed an orphaned ollama runner …  killed (memory back)
   🟡 Hallie replay, nightly of <day>: could not check for orphaned …       the check refused or failed
 
@@ -63,11 +64,15 @@ def alert(logs: Path) -> str:
 
 KILLED = "hallie replay: KILLED orphaned ollama runner(s) "
 ALIVE = "hallie replay: WARNING — a runner is still alive after the unload"
+# 2026-12-07 (GH #554 review): signalled, then the check failed. Nobody saw whether it exited, so it is
+# not printed as "still alive … not killed" any more; the same strings as ollama_orphans.ALIVE_LINE /
+# UNKNOWN_LINE (pinned equal by tests/test_hallie_replay_alert.py).
+UNKNOWN = "hallie replay: WARNING — runner state NOT KNOWN after the unload"
 NOT_CHECKED = "hallie replay: WARNING — orphaned runners NOT CHECKED: "
 
 
 def runner_alert(logs: Path) -> str:
-    """The newest nightly's orphaned-runner line, or "" (a WARNING outranks a KILLED)."""
+    """The newest nightly's orphaned-runner line, or "" (alive or not-known outranks a KILLED)."""
     nightlies = sorted(logs.glob("nightly_test_*.log"))
     if not nightlies:
         return ""
@@ -78,9 +83,15 @@ def runner_alert(logs: Path) -> str:
         lines = [l.strip() for l in Path(str(newest) + ".hallie-replay").read_text(encoding="utf-8", errors="replace").splitlines()]
     except OSError:
         return ""
-    if any(l.startswith(ALIVE) for l in lines):
+    alive, unknown = any(l.startswith(ALIVE) for l in lines), any(l.startswith(UNKNOWN) for l in lines)
+    if alive:
+        also = "; another was signalled and its state is not known" if unknown else ""
         return (f"🔴 Hallie replay, nightly of {day}: an ollama runner is still alive after the unload and was not "
-                f"killed — it holds memory until it goes (see the .hallie-replay log)")
+                f"killed — it holds memory until it goes{also} (see the .hallie-replay log)")
+    if unknown:
+        return (f"🔴 Hallie replay, nightly of {day}: an ollama runner was signalled after the unload and the check "
+                f"then failed — whether it exited is not known; if it did not, it holds memory until it goes "
+                f"(see the .hallie-replay log)")
     killed = next((l for l in lines if l.startswith(KILLED)), "")
     if killed:
         pids = killed[len(KILLED):].split(" — ")[0]

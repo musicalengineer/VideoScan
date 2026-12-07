@@ -444,3 +444,127 @@ def test_a_check_that_fails_before_any_signal_says_so_with_no_signal():
     f = Flaky(); f.runner(501)
     r = run(f)
     assert f.signals == [] and "signal" not in r["rows"][0] and r["rows"][0]["note"] == "the check failed: boom"
+
+
+# ── review of 9c0312b2b (GH #554): two more things the report said without evidence ──
+
+class GoneAtTheSignal(Fake):
+    """The runner exits by itself between orphan_refusal's last look and the signal: kill(2) says ESRCH.
+    `attempts` are the calls; `signals` stays what was DELIVERED. `esrch_on` = which signals find nothing."""
+
+    def __init__(self, esrch_on=(signal.SIGTERM, signal.SIGKILL)):
+        super().__init__()
+        self.attempts, self.esrch_on = [], esrch_on
+
+    def signal(self, pid, sig):
+        self.attempts.append((pid, sig))
+        if sig in self.esrch_on:
+            self.procs.pop(pid, None)
+            raise ProcessLookupError(3, "No such process")
+        super().signal(pid, sig)
+
+
+def test_a_signal_that_found_no_process_is_not_reported_as_a_kill():
+    """ESRCH means NO signal was delivered: the runner left by itself, the same fact as #554 fault 1 a few
+    ms later. The row said signal TERM / killed True, the log "KILLED orphaned ollama runner(s)
+    501(145.0 GB,TERM)", and the banner counted a kill."""
+    f = GoneAtTheSignal(); f.runner(501)
+    r = run(f)
+    assert f.attempts == [(501, signal.SIGTERM)] and f.signals == []          # one attempt, nothing delivered
+    lines = oo.report(HOST, "m", r)
+    assert not any(l.startswith("hallie replay: KILLED") for l in lines), lines
+    assert all(row.get("signal") is None for row in r["rows"]), r
+    assert r == {"status": "clean", "reason": "", "rows": []}, r
+    assert lines == [f"hallie replay: m unloaded from {HOST} (no runner from before the unload is left)"], lines
+
+
+def test_a_kill_that_found_no_process_leaves_the_kill_to_the_term_that_was_delivered():
+    """TERM was delivered and the runner outlived the grace period; the KILL then found no process. It was
+    killed, by TERM: the row keeps signal TERM (KILL was never delivered) and has no "survived" note."""
+    f = GoneAtTheSignal(esrch_on=(signal.SIGKILL,)); f.runner(501); f.on_signal[501] = "ignore"
+    r = run(f)
+    assert f.signals == [(501, signal.SIGTERM)] and f.attempts[-1] == (501, signal.SIGKILL)
+    assert r["status"] == "killed", r
+    assert r["rows"] == [{"pid": 501, "comm": "ollama", "rss_gb": 145.0, "stat": "S", "killed": True, "signal": "TERM"}], r
+    lines = oo.report(HOST, "m", r)
+    assert len(lines) == 1 and lines[0].startswith("hallie replay: KILLED orphaned ollama runner(s) 501(145.0 GB,TERM)"), lines
+
+
+def test_one_runner_gone_at_the_signal_and_the_other_killed():
+    """The one the signal did not find has no row; the orphan's row and line are unchanged."""
+    class OneGone(Fake):
+        def signal(self, pid, sig):
+            if pid == 500:
+                self.procs.pop(pid, None)
+                raise ProcessLookupError(3, "No such process")
+            super().signal(pid, sig)
+    f = OneGone(); f.runner(500); f.runner(501)
+    r = run(f)
+    assert f.signals == [(501, signal.SIGTERM)]
+    assert r["status"] == "killed" and [x["pid"] for x in r["rows"]] == [501], r
+
+
+class PsFailsAfterTheSignal(Fake):
+    def proc(self, pid):
+        if pid == 501 and any(p == 501 for p, _ in self.signals):
+            raise RuntimeError("ps timed out")
+        return super().proc(pid)
+
+
+def test_a_row_whose_outcome_is_unknown_is_not_printed_as_still_alive_and_not_killed():
+    """TERM was delivered (and in fact killed it), then ps failed. The row is honest ("whether it exited is
+    not known"); the line it was printed under stated two things nobody observed: "is still alive" and
+    "was not killed". It has its own line, which hallie_replay_alert.py keys on."""
+    import hallie_replay_alert as alert
+    f = PsFailsAfterTheSignal(); f.runner(501); f.on_signal[501] = "die"
+    r = run(f)
+    assert f.signals == [(501, signal.SIGTERM)] and 501 not in f.procs
+    row = r["rows"][0]
+    assert row["note"].endswith("whether it exited is not known") and row["killed"] is False and row["signal"] == "TERM", row
+    assert r["status"] == "left"                                      # never "clean", never "killed"
+    lines = oo.report(HOST, "m", r)
+    assert len(lines) == 1, lines
+    assert "is still alive" not in lines[0] and "was not killed" not in lines[0], lines[0]
+    assert lines[0].startswith("hallie replay: WARNING — runner state NOT KNOWN after the unload"), lines[0]
+    assert lines[0].startswith(alert.UNKNOWN) and not lines[0].startswith(alert.ALIVE)
+    assert '"pid":501' in lines[0] and '"signal":"TERM"' in lines[0]
+
+
+def test_a_survivor_an_unknown_and_a_kill_each_get_their_own_true_line():
+    """Three runners, three outcomes: each row is printed once, under the words that are true for it, and
+    every WARNING line starts with a prefix the banner keys on (nothing stops alerting)."""
+    import hallie_replay_alert as alert
+    f = PsFailsAfterTheSignal(); f.runner(500); f.runner(501); f.runner(502); f.on_signal[502] = "ignore"
+    r = run(f)
+    assert [(x["pid"], x["killed"]) for x in r["rows"]] == [(500, True), (501, False), (502, False)], r
+    assert r["status"] == "left"
+    lines = oo.report(HOST, "m", r)
+    killed, alive, unknown = lines
+    assert killed.startswith(alert.KILLED) and "500(" in killed and "501(" not in killed and "502(" not in killed
+    assert alive.startswith(alert.ALIVE) and '"pid":502' in alive and '"pid":501' not in alive
+    assert unknown.startswith(alert.UNKNOWN) and '"pid":501' in unknown and '"pid":502' not in unknown
+
+
+def test_every_row_that_was_not_killed_is_printed_under_a_prefix_the_banner_reads():
+    """Isolation: whatever a not-killed row holds (a note from an older script, no note, an odd outcome
+    value), it is printed, exactly once, under ALIVE or UNKNOWN."""
+    import hallie_replay_alert as alert
+    odd = [{"pid": 1, "comm": "ollama", "rss_gb": 1.0, "stat": "S", "killed": False},
+           {"pid": 2, "comm": "ollama", "rss_gb": 1.0, "stat": "S", "killed": False, "outcome": "unknown"},
+           {"pid": 3, "comm": "ollama", "rss_gb": 1.0, "stat": "S", "killed": False, "outcome": 7, "note": "x"},
+           {"pid": 4, "comm": "ollama", "rss_gb": 1.0, "stat": "S", "killed": False, "outcome": None}]
+    lines = oo.report(HOST, "m", {"status": "left", "reason": "", "rows": odd})
+    assert all(l.startswith((alert.ALIVE, alert.UNKNOWN)) for l in lines), lines
+    for pid in (1, 2, 3, 4):
+        assert sum(l.count(f'"pid":{pid},') for l in lines) == 1, (pid, lines)
+    assert [l.startswith(alert.UNKNOWN) for l in lines] == [False, True] and '"pid":2,' in lines[1]
+
+
+def test_a_hundred_thousand_rows_are_reported_inside_the_time_budget():
+    """Scale: the report is linear in the rows (it is built once a night, from a handful)."""
+    import time
+    rows = [{"pid": i, "comm": "ollama", "rss_gb": 1.0, "stat": "S", "killed": i % 3 == 0,
+             **({"outcome": "unknown"} if i % 3 == 1 else {})} for i in range(100_000)]
+    t = time.monotonic()
+    lines = oo.report(HOST, "m", {"status": "left", "reason": "", "rows": rows})
+    assert len(lines) == 3 and time.monotonic() - t < 5.0

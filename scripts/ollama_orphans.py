@@ -32,6 +32,10 @@ Two subcommands, used by nightly_hallie_replay.sh:
 
 Human lines go to stdout (the replay's log); the result JSON to --out. Its rows
 carry the executable's NAME only, never the argv (the row is published).
+A row says only what was seen: "signal" is the last signal DELIVERED (a kill(2)
+that answered "no such process" delivered nothing), "killed" is true only when
+the runner was seen gone after one, and "outcome": "unknown" marks a runner
+that was signalled and then could not be looked at.
 
 (For Rick: one predicate object holding every precondition, re-evaluated at the
 moment of use, the way you would re-validate a handle under a lock in C++.)
@@ -53,6 +57,14 @@ from typing import Optional
 LOOPBACK = re.compile(r"^http://(127\.0\.0\.1|localhost):([0-9]{1,5})/?$")
 SERVE_NAME = os.environ.get("VIDEOSCAN_HALLIE_REPLAY_SERVE_COMM", "ollama")   # tests: the stub's executable
 RUNNER_NAME = "ollama"
+# A row's "outcome": "unknown" = a signal was delivered and the check then failed, so nobody saw
+# whether the runner exited. Present only on such a row (the row is published).
+OUTCOME, UNKNOWN = "outcome", "unknown"
+# The two WARNING prefixes for a runner that was not (known to be) killed. hallie_replay_alert.py keys
+# its banner on the same two strings (ALIVE, UNKNOWN there; it stays import-free so it can never fail
+# to start); tests/test_hallie_replay_alert.py pins that they are equal, so a reworded line is a red test.
+ALIVE_LINE = "hallie replay: WARNING — a runner is still alive after the unload"
+UNKNOWN_LINE = "hallie replay: WARNING — runner state NOT KNOWN after the unload"
 
 
 @dataclass(frozen=True)
@@ -261,7 +273,12 @@ def reap_one(host: str, snap: dict, c: dict, sys_: System, *, grace_tenths: int,
             try:
                 sys_.signal(c["pid"], sig)
             except ProcessLookupError:
-                pass
+                # ESRCH: the kernel found no such process, so THIS signal was delivered to nobody and is
+                # not recorded (review of 9c0312b2b). It left between the last look and the call.
+                if "signal" not in row:
+                    return None                     # no signal ever reached it: it exited on its own, as above
+                row["killed"] = True                # the earlier signal, the one on the row, is what ended it
+                break
             except PermissionError as e:
                 row["note"] = f"{name} refused: {e.strerror or e}; not killed"
                 break
@@ -277,7 +294,13 @@ def reap_one(host: str, snap: dict, c: dict, sys_: System, *, grace_tenths: int,
         # The check failed part-way. A signal already sent stays on the row (GH #554): the old handler
         # in reap() replaced the row with one that had none. Whether the process then exited is not known.
         said = f"the check failed: {str(e)[:120]}"
-        row["note"] = said if "signal" not in row else f"after {row['signal']}: {said}; whether it exited is not known"
+        if "signal" in row:
+            # Signalled, then not seen again: neither "still alive" nor "not killed" is known. The mark
+            # sends the row to its own line in report() (review of 9c0312b2b).
+            row["note"] = f"after {row['signal']}: {said}; whether it exited is not known"
+            row[OUTCOME] = UNKNOWN
+        else:
+            row["note"] = said                      # no signal was sent: last seen alive, and not killed by us
         return row
     if not row["killed"] and "note" not in row:
         row["note"] = "survived TERM and KILL (stuck exiting?)"
@@ -302,9 +325,16 @@ def report(host: str, model: str, result: dict) -> list[str]:
     if killed:
         out.append(f"hallie replay: KILLED orphaned ollama runner(s) {describe(killed)} — ollama listed no model loaded, "
                    "so nothing was using them (Rick 2026-12-03)")
-    if any(not r["killed"] for r in rows):
-        out.append("hallie replay: WARNING — a runner is still alive after the unload and was not killed: "
-                   + json.dumps([r for r in rows if not r["killed"]], separators=(",", ":")))
+    # Every row that was not killed is printed exactly once, under words that are true for it:
+    # ALIVE_LINE for one last seen alive that no signal of ours ended; UNKNOWN_LINE for one that was
+    # signalled and then could not be looked at. Both are banner prefixes (hallie_replay_alert.py).
+    unknown = [r for r in rows if not r["killed"] and r.get(OUTCOME) == UNKNOWN]
+    alive_ = [r for r in rows if not r["killed"] and r.get(OUTCOME) != UNKNOWN]
+    if alive_:
+        out.append(ALIVE_LINE + " and was not killed: " + json.dumps(alive_, separators=(",", ":")))
+    if unknown:
+        out.append(UNKNOWN_LINE + " (a signal was sent, then the check failed; whether it exited was not seen): "
+                   + json.dumps(unknown, separators=(",", ":")))
     return out
 
 
