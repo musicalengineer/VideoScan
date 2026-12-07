@@ -68,8 +68,12 @@
 #      expected length, <root>/testbed.conf changes it; exit 5; --force
 #      overrides). The scheduled run does not wait for the lock — it runs its
 #      suite anyway — so a lane must be finished before it starts;
-#   3. M4 only: `git push ricksm4.local:dev/VideoScan <sha>:refs/m4run/<sha>`
+#   3. M4 only: `git push <m4>:dev/VideoScan <sha>:refs/m4run/<sha>`
 #      (a new ref per commit — never a forced update, never a branch);
+#      <m4> is the fastest link that answers (scripts/m4_host.sh, #566): m4-tb (Thunderbolt),
+#      else m4-10g (10 GbE), else ricksm4.local (Wi-Fi). Every ssh and the push carry
+#      -o HostKeyAlias=ricksm4.local; the caller's lines and the run's START line say
+#      link=tb|10g|wifi (local: no ssh). A --dry-run does not probe: its plan shows ricksm4.local.
 #   4. installs this script + m4_run_summary.py + testbed_lock.py under
 #      <root>/bin/<stamp>/ on the host (per run, so a live run's runner is
 #      never overwritten, and the runner does not depend on the commit under
@@ -200,6 +204,18 @@ host_config() {
     LOCK_HELPER="$SCRIPT_DIR/testbed_lock.py"
 }
 
+# The M4's links: one resolver (scripts/m4_host.sh), asked only when a real ssh is about to run.
+# known_hosts is keyed on ricksm4.local; it is the same Mac whichever link carries the bytes.
+M4_KEY_ALIAS="ricksm4.local"
+SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=15 -o "HostKeyAlias=$M4_KEY_ALIAS")
+H_LINK=local
+resolve_link() {   # sets H_SSH to the name that answers and H_LINK to tb|10g|wifi; a host with no ssh is "local"
+    [ -n "$H_SSH" ] && [ "$DRY" = 0 ] || return 0
+    local found
+    found="$(/bin/bash "$SCRIPT_DIR/m4_host.sh")" || die "cannot reach $H_NAME (m4-tb, m4-10g and ricksm4.local did not answer)"
+    read -r H_SSH H_LINK <<<"$found"
+}
+
 # ── Running a command on the host (or printing it under --dry-run) ────────
 on_host() {   # on_host <shell snippet>
     if [ "$DRY" = 1 ]; then
@@ -209,7 +225,7 @@ on_host() {   # on_host <shell snippet>
         return 0
     fi
     if [ -n "$H_SSH" ]; then
-        ssh -o BatchMode=yes -o ConnectTimeout=15 "$H_SSH" bash -s <<<"$1"
+        ssh "${SSH_OPTS[@]}" "$H_SSH" bash -s <<<"$1"
     else
         bash -s <<<"$1"
     fi
@@ -221,7 +237,7 @@ copy_to_host() {   # copy_to_host <local file> <host path>
         return 0
     fi
     if [ -n "$H_SSH" ]; then
-        ssh -o BatchMode=yes -o ConnectTimeout=15 "$H_SSH" "cat > '$2' && chmod +x '$2'" <"$1"
+        ssh "${SSH_OPTS[@]}" "$H_SSH" "cat > '$2' && chmod +x '$2'" <"$1"
     else
         cp "$1" "$2" && chmod +x "$2"
     fi
@@ -336,7 +352,13 @@ start_run() {
     stamp="$(date +%Y%m%d_%H%M%S)_$$"     # unique per caller: two callers in one second never share a run
     local out="$H_ROOT/out/$stamp-$LANE"
 
+    resolve_link
     echo "m4_run: $LANE on $H_NAME at $short ($REF)${ONLY:+, only $ONLY}"
+    if [ -n "$H_SSH" ] && [ "$DRY" = 1 ]; then
+        echo "+ (the link: scripts/m4_host.sh picks m4-tb, else m4-10g, else ricksm4.local; this plan shows ricksm4.local)"
+    elif [ -n "$H_SSH" ]; then
+        echo "m4_run: $H_NAME via $H_SSH (link=$H_LINK)"
+    fi
     [ "$H_MACHINE" = m5 ] && [ "$LANE" != ui ] && [ "$LANE" != suite ] && [ "$LANE" != testbed ] && \
         echo "m4_run: note — run_gauntlet.sh has no 'ultra' label; the Ultra runs as --machine m5 --queue-only"
 
@@ -381,9 +403,11 @@ start_run() {
     # mutation (Codex 2026-11-05 re-review 3: the probe is advisory only).
     if [ -n "$H_SSH" ]; then
         if [ "$DRY" = 1 ]; then
-            echo "+ git -C $REPO_ROOT push -q $H_SSH:dev/VideoScan $sha:refs/m4run/$sha"
+            echo "+ git -C $REPO_ROOT -c core.sshCommand='ssh -o HostKeyAlias=$M4_KEY_ALIAS' push -q $H_SSH:dev/VideoScan $sha:refs/m4run/$sha"
         else
-            git -C "$REPO_ROOT" push -q "$H_SSH:dev/VideoScan" "$sha:refs/m4run/$sha" \
+            # core.sshCommand, not GIT_SSH_COMMAND: it reaches only this one git, nothing it starts later.
+            git -C "$REPO_ROOT" -c core.sshCommand="ssh -o HostKeyAlias=$M4_KEY_ALIAS" \
+                push -q "$H_SSH:dev/VideoScan" "$sha:refs/m4run/$sha" \
                 || die "git push to $H_SSH failed (is the M4 awake?)"
         fi
     fi
@@ -428,7 +452,7 @@ start_run() {
         done
     fi
 
-    local args=("$bin/m4_run.sh" __host "$LANE" "$sha" "$stamp" --host "$HOST")
+    local args=("$bin/m4_run.sh" __host "$LANE" "$sha" "$stamp" --host "$HOST" --link "$H_LINK")
     [ -n "$ONLY" ] && args+=(--only "$ONLY")
     [ -n "$PLAN_TIMEOUT" ] && args+=(--plan-timeout "$PLAN_TIMEOUT")
     [ -n "$CORPUS_LANE" ] && args+=(--corpus-lane "$CORPUS_LANE")
@@ -953,7 +977,7 @@ host_main() {   # __host <lane> <sha> <stamp>
     else
         git -C "$H_REPO" worktree add -q --detach "$H_WT" "$sha" || { echo "OUTCOME REFUSED cannot add worktree $H_WT at $sha (from $H_REPO)"; exit 4; }
     fi
-    echo "START $(date '+%F %T') host=$H_NAME lane=$lane${CORPUS_LANE:+ corpus-lane=$CORPUS_LANE} sha=$sha${ONLY:+ only=$ONLY}"
+    echo "START $(date '+%F %T') host=$H_NAME lane=$lane${CORPUS_LANE:+ corpus-lane=$CORPUS_LANE} sha=$sha${ONLY:+ only=$ONLY}${LINK:+ link=$LINK}"
     if [ "$(git -C "$H_WT" rev-parse HEAD 2>/dev/null)" != "$sha" ]; then
         echo "OUTCOME RED testbed $H_WT is not at $sha"
         exit 1
@@ -1011,7 +1035,7 @@ host_main() {   # __host <lane> <sha> <stamp>
 # ── Arguments ─────────────────────────────────────────────────────────────
 LANE="${1:-}"; [ $# -gt 0 ] && shift
 HOST=m4; REF=main; DRY=0; FORCE=0; WAIT=0; ONLY=""; PLAN_TIMEOUT=""; JSON=0
-CORPUS_LANE=""; CORPUS_DEADLINE=""; CORPUS_LIMIT=""; COUT=""; START_BY=""; UNLESS_RAN=0; SMOKE=0
+CORPUS_LANE=""; CORPUS_DEADLINE=""; CORPUS_LIMIT=""; COUT=""; START_BY=""; UNLESS_RAN=0; SMOKE=0; LINK=""
 POS=()
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -1029,6 +1053,7 @@ while [ $# -gt 0 ]; do
         --start-by) START_BY="${2:-}"; shift 2 || usage ;;
         --unless-ran) UNLESS_RAN=1; shift ;;
         --smoke) SMOKE=1; shift ;;
+        --link) LINK="${2:-}"; shift 2 || usage ;;   # set by the caller for the host side's START line
         -h|--help) usage ;;
         --*) die "unknown option $1" 2 ;;
         *) POS+=("$1"); shift ;;
@@ -1039,6 +1064,7 @@ done
 [ -n "$CORPUS_DEADLINE" ] && ! [[ "$CORPUS_DEADLINE" =~ ^[0-9]+$ ]] && die "--deadline wants seconds" 2
 [ -n "$CORPUS_LIMIT" ] && ! [[ "$CORPUS_LIMIT" =~ ^[0-9]+$ ]] && die "--limit wants a number of files" 2
 [ -n "$START_BY" ] && ! [[ "$START_BY" =~ ^[0-9]+$ ]] && die "--start-by wants epoch seconds" 2
+[ -n "$LINK" ] && ! [[ "$LINK" =~ ^(tb|10g|wifi|local)$ ]] && die "--link wants tb|10g|wifi|local" 2
 # The corpus lane: the M4 only (never the Ultra, Rick's machine), and its options belong to it alone.
 corpus_args_ok() {
     [ "$H_MACHINE" = m4 ] || die "the corpus harness runs only on the M4 (--host $HOST refused)" 2
@@ -1076,6 +1102,12 @@ case "$LANE" in
         testbed_args_ok
         start_run ;;
     status)
+        resolve_link
+        if [ -n "$H_SSH" ] && [ "$DRY" = 0 ]; then
+            # stdout stays one JSON object under --json; the link goes to stderr there.
+            if [ "$JSON" = 1 ]; then echo "m4_run: $H_NAME via $H_SSH (link=$H_LINK)" >&2
+            else echo "m4_run: $H_NAME via $H_SSH (link=$H_LINK)"; fi
+        fi
         if [ "$JSON" = 1 ]; then
             on_host "$(host_tool_snippet status-json "$H_ROOT" "$H_NAME")" || die "cannot reach $H_NAME (${H_SSH:-local})"
             exit 0

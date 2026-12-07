@@ -57,7 +57,16 @@
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The M4's name: the fastest link that answers, asked only before a real ssh (scripts/m4_host.sh, #566).
+# A --dry-run does not probe and shows ricksm4.local. known_hosts is keyed on ricksm4.local.
 M4_SSH="ricksm4.local"
+SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=15 -o HostKeyAlias=ricksm4.local)
+resolve_m4() {
+    local link
+    read -r M4_SSH link < <(/bin/bash "$SCRIPT_DIR/m4_host.sh") \
+        || { echo "corpus_run: cannot reach the M4 (m4-tb, m4-10g and ricksm4.local did not answer)" >&2; exit 1; }
+    echo "corpus_run: M4 via $M4_SSH (link=$link)" >&2
+}
 
 usage() {
     sed -n '4,9p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
@@ -84,8 +93,9 @@ case "$VERB" in
         fi
         [ $# -eq 0 ] || usage
         /bin/bash "$SCRIPT_DIR/m4_run.sh" status --host m4 || exit 1
+        resolve_m4
         # The helper's own source on stdin: status never depends on what is installed on the host.
-        ssh -o BatchMode=yes -o ConnectTimeout=15 "$M4_SSH" "python3 - status" <"$SCRIPT_DIR/corpus_run.py" ;;
+        ssh "${SSH_OPTS[@]}" "$M4_SSH" "python3 - status" <"$SCRIPT_DIR/corpus_run.py" ;;
     accept)
         LANE="${1:-}"; [ $# -gt 0 ] && shift
         case "$LANE" in check|proof|verbs) ;; *) echo "corpus_run: accept wants check|proof|verbs" >&2; exit 2 ;; esac
@@ -97,7 +107,8 @@ case "$VERB" in
             exit 0
         fi
         [ $# -eq 0 ] || usage
-        ssh -o BatchMode=yes -o ConnectTimeout=15 "$M4_SSH" "python3 - accept $LANE --by $WHO" <"$SCRIPT_DIR/corpus_run.py" ;;
+        resolve_m4
+        ssh "${SSH_OPTS[@]}" "$M4_SSH" "python3 - accept $LANE --by $WHO" <"$SCRIPT_DIR/corpus_run.py" ;;
     adopt-volume)
         MOUNT="${1:-}"; [ $# -gt 0 ] && shift
         # One plain volume name directly in /Volumes: it goes into an ssh command line.
@@ -110,7 +121,8 @@ case "$VERB" in
             exit 0
         fi
         [ $# -eq 0 ] || usage
-        ssh -o BatchMode=yes -o ConnectTimeout=15 "$M4_SSH" "python3 - adopt-volume $MOUNT --by $WHO" <"$SCRIPT_DIR/corpus_run.py" ;;
+        resolve_m4
+        ssh "${SSH_OPTS[@]}" "$M4_SSH" "python3 - adopt-volume $MOUNT --by $WHO" <"$SCRIPT_DIR/corpus_run.py" ;;
     ""|-h|--help) usage ;;
     *) echo "corpus_run: unknown verb '$VERB' (prepare|run|status|accept|adopt-volume)" >&2; exit 2 ;;
 esac

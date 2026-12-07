@@ -595,6 +595,7 @@ def drive_remote(monkeypatch, tmp_path, argv, host_text, host_rc):
     monkeypatch.setattr(rt, "CACHE", tmp_path / "cache")
     monkeypatch.setattr(rt.subprocess, "run", lambda *a, **k: FakeDone())
     monkeypatch.setattr(rt.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(rt, "resolve_m4", lambda: ("m4-tb", "tb"))     # the link probe (#566; tests/test_m4_host.py)
     return rt.main(argv), calls
 
 

@@ -35851,6 +35851,33 @@
     {
       "blocked_reason": "Python script-test adapter pending (GH #436: the gauntlet has no Python kind; a gauntlet-wide gap). Run directly: venv/bin/python3 -m pytest <file>",
       "kind": "python",
+      "path": "tests/test_m4_host.py",
+      "stage": "regression",
+      "suites": [
+        "test_m4_host.py"
+      ],
+      "tests": [
+        "test_all_down_cannot_reach",
+        "test_all_down_is_the_existing_cannot_reach_error",
+        "test_both_down_uses_wifi_and_the_output_says_so",
+        "test_both_fast_links_down_falls_back_to_wifi_and_says_so",
+        "test_corpus_accept_goes_over_the_fast_link",
+        "test_corpus_all_down_cannot_reach",
+        "test_deep_on_m4_over_10g",
+        "test_json_status_keeps_stdout_pure_json",
+        "test_m4_resolves_through_m4_host_sh",
+        "test_name_only_and_usage",
+        "test_remote_commands_carry_the_host_key_alias",
+        "test_tb_down_uses_10g",
+        "test_tb_up",
+        "test_thunderbolt_down_picks_10gbe_and_says_so",
+        "test_thunderbolt_up_is_chosen_first_and_quietly",
+        "test_watch_install_status_goes_over_the_fast_link"
+      ]
+    },
+    {
+      "blocked_reason": "Python script-test adapter pending (GH #436: the gauntlet has no Python kind; a gauntlet-wide gap). Run directly: venv/bin/python3 -m pytest <file>",
+      "kind": "python",
       "path": "tests/test_m4_watch.py",
       "stage": "regression",
       "suites": [
@@ -46132,6 +46159,10 @@
         },
         {
           "name": "tests/test_m4_run_suite_lane.py",
+          "reason": "Python script-test adapter pending (GH #436: the gauntlet has no Python kind; a gauntlet-wide gap). Run directly: venv/bin/python3 -m pytest <file>"
+        },
+        {
+          "name": "tests/test_m4_host.py",
           "reason": "Python script-test adapter pending (GH #436: the gauntlet has no Python kind; a gauntlet-wide gap). Run directly: venv/bin/python3 -m pytest <file>"
         },
         {
