@@ -535,7 +535,10 @@ struct RemoteViewerReadOnlySensorTests {
         "Archive/ArchiveIndexRename.swift": (3, nil, nil),
         "ArchiveAngel/Prepare/ArchiveAngelJob.swift": (1, nil, nil),
         "ArchiveAngel/Prepare/ArchiveAngelPlan.swift": (2, nil, nil),
-        "Catalog/CatalogStore.swift": (1, nil, nil), "Catalog/CatalogSync.swift": (3, nil, nil),
+        // CatalogSync 3 → 2 (GH #564 review): the swap no longer deletes
+        // .sync-previous up front or the staging dir at the end; the staging
+        // dir BECOMES .sync-previous once the whole swap has succeeded.
+        "Catalog/CatalogStore.swift": (1, nil, nil), "Catalog/CatalogSync.swift": (2, nil, nil),
         // Back Up Catalog's sealed-copy temp file (app data, renamed on success).
         "Catalog/CatalogBackupSeal.swift": (1, nil, nil),
         // Restore from Backup…'s own .restore-<uuid> work folder beside

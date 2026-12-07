@@ -12656,8 +12656,10 @@
       ],
       "tests": [
         "aCleanSwapPostsThePeopleChangeOnce",
+        "aReaderRecreatingPOIBetweenTheTwoMovesDoesNotFailTheSwap",
         "aSwapThatFailsBeforeAnyMovePostsNothing",
-        "aSwapThatThrowsHalfWayStillPostsThePeopleChange",
+        "aSwapThatThrowsHalfWayLeavesTheLastGoodPeopleLive",
+        "aSwapThatThrowsHalfWayRollsBackAndStillPostsThePeopleChange",
         "bareLocalEquivalence",
         "caseInsensitive",
         "clearlyDifferentHostsDoNotMatch",
@@ -12680,6 +12682,7 @@
         "readOnlyStoreRefusesWriteSnapshot",
         "remoteSourcePathEscapesTheSpaceInApplicationSupport",
         "remoteSourceTargetsMasterHostnameAndRemoteUser",
+        "renameIntoPlaceReplacesAnEmptyDirectoryAndRefusesAFullOne",
         "rsyncFailureLeavesLiveDirUnchanged",
         "scheduledRefreshIsNoOpOnViewer",
         "scheduledRefreshWritesSameManifestAsSyncPath",
@@ -12693,6 +12696,7 @@
         "theDefaultIsTheUltra",
         "theKeyStillWins",
         "togglingReadOnlyOffReEnablesWrites",
+        "twoFailedSwapsInARowStillHoldTheLastGoodPeopleSomewhere",
         "verifyThrowsHashMismatchWhenFileWasTamperedWith",
         "verifyThrowsMalformedManifest",
         "verifyThrowsMissingFileWhenManifestEntryIsAbsent",
@@ -41977,6 +41981,7 @@
         "readingTheOptionsReadsNoDisk",
         "theCatalogMenusOptionsAreExactlyWhatTheDiskReadGave",
         "theCatalogPeopleMenuThatHostsTheSubmenuReadsNoDiskEither",
+        "theInspectorFamilyTagsPickerReadsTheRosterNotTheDisk",
         "theLoaderNeverRunsOnTheMainThread",
         "theMainActorIsNotBlockedWhileThreeHundredPeopleAreRead",
         "warmAndReloadDoNotWaitForTheSettleWindow",
@@ -41989,12 +41994,10 @@
       "path": "VideoScan/VideoScanTests/PeopleStoreGapsTests.swift",
       "stage": "unit",
       "suites": [
-        "InspectorFamilyTagsSourceSensorTests",
         "ListAllViewerWriteGuardTests"
       ],
       "tests": [
         "aViewersListAllDoesNotWriteTheMintedUUID",
-        "theFamilyTagsViewNamesNoDiskReaderAndReadsTheRoster",
         "theMastersListAllStillPersistsTheMintedUUID"
       ]
     },
@@ -44861,7 +44864,7 @@
           "reason": "python adapter needs separate component build/count extraction and confinement audit"
         }
       ],
-      "expected_floor": 4599,
+      "expected_floor": 4600,
       "name": "unit",
       "package_expected_floor": 1449,
       "package_selectors": [

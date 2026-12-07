@@ -1161,7 +1161,18 @@ struct POIProfile: Codable, Identifiable, Equatable {
         // same atomic writer as save(), so the id other profiles anchor on
         // is the one on disk after restart — not a per-launch ephemeral.
         var unpersisted = Set<UUID>()
-        for (profile, folder) in decoded.legacy {
+        // GH #564: a viewer never writes its synced People folder — and
+        // listAll runs there on every app activation (PeopleTabMenuRoster).
+        // The role is read ONCE, before the loop, and a viewer logs one
+        // notice for the lot (not a refusal plus an error per profile): its
+        // minted uuids stay unpersisted, the anchors name-based, until the
+        // master persists them and the next sync brings them over.
+        let isViewer = ViewerModeCenter.shared.isViewer
+        if isViewer, !decoded.legacy.isEmpty {
+            unpersisted.formUnion(decoded.legacy.map { $0.0.uuid })
+            identityLog.notice("POIProfile listAll: viewer — not persisting \(decoded.legacy.count, privacy: .public) minted uuid(s); the master writes them.")
+        }
+        for (profile, folder) in decoded.legacy where !isViewer {
             // Never mutate a pre-migration folder without a verified backup
             // (codex review 2026-09-12) — the anchor stays name-based.
             guard legacyWritePermitted(folder: folder) else {
@@ -1170,11 +1181,6 @@ struct POIProfile: Codable, Identifiable, Equatable {
                 continue
             }
             do {
-                // GH #564: the same guard as load's uuid write and save(). A
-                // viewer never writes its synced People folder — and listAll
-                // runs there on every app activation (PeopleTabMenuRoster).
-                // Refused = unpersisted: the anchor stays name-based.
-                try ViewerWriteGuard.check("POIProfile.save")
                 try profile.write(profileJSONAt: folder.appendingPathComponent("profile.json"),
                                   folder: folder)
                 identityLog.notice("POIProfile listAll: persisted a minted uuid for '\(profile.name, privacy: .public)'.")

@@ -2,39 +2,22 @@
 // GH #564 — three gaps left after #550 (People store).
 //
 //   1. The Inspector's Family Tags picker read every profile.json from a
-//      property `body` reads (rule 5). SENSOR: its source names no disk
-//      reader and reads the in-memory roster — RED before the fix.
-//   2. A viewer sync swap that threw half way posted no PeopleStoreChange:
-//      CatalogSyncTests.swift, `aSwapThatThrowsHalfWayStillPostsThePeopleChange`.
+//      property `body` reads (rule 5). SENSOR (unblocked, so the lane runs
+//      it): PeopleStoreWriterSensorTests in PeopleRosterReloadTests.swift,
+//      `theInspectorFamilyTagsPickerReadsTheRosterNotTheDisk`.
+//   2. A viewer sync swap that threw half way posted no PeopleStoreChange
+//      (and, review: left no live POI/): CatalogSyncTests.swift,
+//      SyncRoundTripTests.
 //   3. POIProfile.listAll() persisted a minted uuid with no ViewerWriteGuard,
 //      and listAll runs on every app activation through the roster. On a
 //      viewer it must not write — RED before the fix.
 //
-// Suites (filter by SUITE): InspectorFamilyTagsSourceSensorTests,
-// ListAllViewerWriteGuardTests
+// Suite (filter by SUITE): ListAllViewerWriteGuardTests
 
 import Foundation
 import os
 import Testing
 @testable import VideoScan
-
-@Suite("GH #564 — source sensor: the Inspector's Family Tags picker names no disk reader")
-struct InspectorFamilyTagsSourceSensorTests {
-
-    /// RED before the fix: `people` was
-    /// `PersonPickerNames.options(POIProfile.listAll())`, evaluated by body.
-    @Test func theFamilyTagsViewNamesNoDiskReaderAndReadsTheRoster() throws {
-        let code = try SourceTree.strippingComments(SourceTree.appSource(named: "InspectorFamilyTagsView.swift"))
-        let start = try #require(code.range(of: "struct InspectorFamilyTagsView"))
-        let view = String(code[start.lowerBound...])
-        #expect(view.contains("var body: some View"), "the sensor must be reading the view")
-        for reader in ["listAll(", "POIProfile.load(", "FamilyGroupStore.load(", "FileManager", "contentsOf"] {
-            #expect(!view.contains(reader), "InspectorFamilyTagsView names a disk reader: \(reader)")
-        }
-        #expect(view.contains("PeopleTabMenuRoster.shared"), "the picker reads the in-memory roster")
-        #expect(view.contains("snapshot.pickerOptions"), "the picker shows the roster's options")
-    }
-}
 
 /// Refusal lines captured from the process-wide ViewerModeCenter.
 private final class RefusalLines: Sendable {
@@ -74,14 +57,15 @@ struct ListAllViewerWriteGuardTests {
     }
 
     /// RED before the fix: listAll wrote the minted uuid into the viewer's
-    /// synced People folder (and logged no refusal).
+    /// synced People folder. The role flips BEFORE the fixture exists, so no
+    /// master-mode listAll in a parallel suite can persist it first.
     @Test func aViewersListAllDoesNotWriteTheMintedUUID() throws {
-        let legacy = try makeLegacy("ViewerLegacy")
-        defer { legacy.cleanup() }
         let lines = RefusalLines()
         ViewerModeCenter.shared.reset(sink: { lines.append($0) })
         ViewerModeCenter.shared.install(.viewer(masterHostname: "RicksM4.local"))
         defer { ViewerModeCenter.shared.reset() }
+        let legacy = try makeLegacy("ViewerLegacy")
+        defer { legacy.cleanup() }
 
         let listed = POIProfile.listAll()
 
@@ -89,8 +73,9 @@ struct ListAllViewerWriteGuardTests {
         #expect(try Data(contentsOf: legacy.profileURL) == legacy.bytes, "a viewer's listAll rewrote profile.json")
         #expect(!mine.uuidPersisted, "a refused write leaves the uuid unpersisted (the anchor stays name-based)")
         #expect(mine.kinshipAnchor == .profileName(legacy.name))
-        #expect(lines.all.contains { $0.hasPrefix("\(ViewerWriteGuard.logPrefix) POIProfile.save") },
-                "the refusal is logged: \(lines.all)")
+        // One role check before the loop, one notice: no write was attempted,
+        // so no per-profile refusal line.
+        #expect(!lines.all.contains { $0.contains("POIProfile") }, "per-profile refusals: \(lines.all)")
     }
 
     /// The control: on the master the same fixture IS written — so the
