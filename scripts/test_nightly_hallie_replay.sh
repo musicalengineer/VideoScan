@@ -303,5 +303,12 @@ leftover=$(field_of "$T/r20.json" hallie_replay_leftover_runners)
 echo "$out" | grep -q "orphaned runners NOT CHECKED: the listener on port $PORT is" && echo "$leftover" | grep -q "not checked: the listener on port $PORT is" \
     && ok "row: $leftover" || fail "rc=$rc leftover=$leftover out=$out"
 
+echo "Test 21: a missing --gedcom path on a REAL run is refused (66) before the model is loaded (#555: it was loaded, then left loaded)"
+# qwen3.8:27b-mlx is listed by the stub and loaded by no other case: any post naming it is this run's.
+out=$(run VIDEOSCAN_HALLIE_REPLAY_APP_DEFAULTS="$UNSET" "$REPO/scripts/nightly_hallie_replay.sh" --out "$T/r21.json" --host "$STUB" --model qwen3.8:27b-mlx --gedcom "$T/no-such-ged" --strict-only 2>&1); rc=$?
+posts=$(posts_for qwen3.8:27b-mlx)
+[ "$rc" = 66 ] && echo "$out" | grep -q "no-such-ged" && [ -z "$posts" ] && ok "refused, nothing loaded: $out" \
+    || fail "rc=$rc model loaded and left: posts=$posts out=$out"
+
 echo "passed $PASS, failed $FAIL"
 [ "$FAIL" = 0 ]
