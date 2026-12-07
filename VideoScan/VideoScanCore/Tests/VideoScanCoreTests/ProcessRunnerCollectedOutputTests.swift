@@ -127,6 +127,8 @@ struct ProcessRunnerCollectedOutputTests {
         let kept: [UInt8] = [0x61, 0x62] + tail
         let collector = ProcessRunner.DataCollector(limitBytes: kept.count)
         collector.append(Data(kept + [0x63, 0x64]))
+        // Lossy on purpose: the expectation is what the decoder alone makes of these bytes.
+        // swiftlint:disable:next optional_data_string_conversion
         let expected = String(decoding: kept, as: UTF8.self)       // "ab" + U+FFFD for what the decoder cannot read
         #expect(expected.hasPrefix("ab\u{FFFD}"))
         #expect(collector.string == expected, "got \(collector.string.debugDescription), the decoder alone says \(expected.debugDescription)")
