@@ -294,7 +294,7 @@ def test_run_without_a_command_is_a_usage_error(tmp_path):
     assert p.returncode == 2 and "usage" in p.stderr
 
 
-# ---- #555: the source path in the read-only URI ----
+# ---- #555: the source path in the read-only URI; a SIGKILLed run's home ----
 
 def test_a_live_database_under_a_folder_with_uri_characters_is_backed_up_and_nothing_is_made_beside_it(tmp_path):
     # #555: the read-only URI was built from the bare path. '?' ended the path, '#' ended the query (so mode=ro
@@ -312,3 +312,81 @@ def test_a_live_database_under_a_folder_with_uri_characters_is_backed_up_and_not
     with sqlite3.connect(str(copy)) as c:
         assert c.execute("SELECT count(*) FROM r").fetchone()[0] == 5
 
+
+def _fake_run_home(parent, tail, owner_pid):
+    d = parent / f"videoscan-sealed-home-{tail}"
+    (d / "Library").mkdir(parents=True)
+    (d / "keep.txt").write_text("keep")
+    if owner_pid is not None:
+        (d / ".videoscan-sealed-home").write_text(f"{owner_pid} sealed home made by scripts/sealed_home.py\n")
+    return d
+
+
+def test_only_a_run_home_proven_ours_dead_and_unused_is_freed(tmp_path):
+    # #555: a SIGKILLed `sealed_home.py run` left its home (a copy of App Support) with no sweeper. The sweep frees
+    # a folder only on proof: the run's name with its pid, the owner file naming the same pid, that pid gone,
+    # and nobody holding the owner file's lock (a child that outlived the run still uses the home).
+    gone = _subprocess.Popen(["/usr/bin/true"])
+    gone.wait()
+    dead = gone.pid
+    stale = _fake_run_home(tmp_path, f"{dead}-abc12345", dead)
+    alive = _fake_run_home(tmp_path, f"{os.getpid()}-def12345", os.getpid())
+    unowned = _fake_run_home(tmp_path, f"{dead}-noowner1", None)
+    wrong = _fake_run_home(tmp_path, f"{dead}-wrongpid", dead + 1)
+    legacy = _fake_run_home(tmp_path, "abc12345", dead)                    # the name before #555: no pid in it
+    linked = _fake_run_home(tmp_path, f"{dead}-linked12", None)
+    (tmp_path / "owner-elsewhere").write_text(f"{dead} sealed home\n")
+    (linked / ".videoscan-sealed-home").symlink_to(tmp_path / "owner-elsewhere")
+    in_use = _fake_run_home(tmp_path, f"{dead}-inuse123", dead)
+    held = sh.hold_home(in_use)                                            # as a surviving child holds it
+    try:
+        sh.free_dead_runs_homes(tmp_path)
+        assert not stale.exists(), "a dead run's home was not freed"
+        for kept in (alive, unowned, wrong, legacy, linked, in_use):
+            assert (kept / "keep.txt").read_text() == "keep", f"{kept.name} was freed without proof"
+    finally:
+        os.close(held)
+    sh.free_dead_runs_homes(tmp_path)
+    assert not in_use.exists(), "freed once nothing holds it"
+    assert (tmp_path / "owner-elsewhere").exists()
+
+
+def test_a_killed_runs_home_is_kept_while_its_child_lives_and_freed_by_the_next_run_after(tmp_path):
+    # #555, end to end: SIGKILL cannot be caught, so the run's `finally` never frees the home.
+    marker = tmp_path / "child.txt"
+    child = (f"import os, time; open({str(marker)!r}, 'w').write(os.environ['TEST_RUNNER_HOME'] + '\\n' + "
+             f"str(os.getpid()) + '\\n'); time.sleep(120)")
+    p = _subprocess.Popen([sys.executable, str(SCRIPT), "run", "--empty", "--", sys.executable, "-c", child],
+                          stderr=_subprocess.DEVNULL, start_new_session=True)
+    for _ in range(400):
+        if marker.exists() and marker.read_text().count("\n") == 2:
+            break
+        _time.sleep(0.05)
+    home, child_pid = Path(marker.read_text().split("\n")[0]), int(marker.read_text().split("\n")[1])
+
+    def next_run():
+        done = _subprocess.run([sys.executable, str(SCRIPT), "run", "--empty", "--", "/usr/bin/true"],
+                               capture_output=True, text=True, timeout=60)
+        assert done.returncode == 0, done.stderr
+
+    try:
+        try:
+            os.kill(p.pid, _signal.SIGKILL)                  # this test's own wrapper
+            p.wait(30)
+            assert home.is_dir()
+            next_run()
+            assert home.is_dir(), "freed while the killed run's child still used it"
+        finally:
+            os.kill(child_pid, _signal.SIGKILL)              # this test's own child (re-parented to launchd)
+        for _ in range(400):
+            try:
+                os.kill(child_pid, 0)
+            except ProcessLookupError:
+                break
+            _time.sleep(0.05)
+        next_run()
+        assert not home.exists(), "a SIGKILLed run's sealed home was never freed"
+    finally:
+        if home.name.startswith("videoscan-sealed-home-"):   # a red run must not leak the folder this test made
+            import shutil
+            shutil.rmtree(home, ignore_errors=True)

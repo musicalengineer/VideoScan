@@ -269,24 +269,83 @@ def test_env(home: Path, runner: bool = True) -> Dict[str, str]:
     return {f"TEST_RUNNER_{k}": v for k, v in env.items()} if runner else env
 
 
+RUN_PREFIX = "videoscan-sealed-home-"      # `run`'s homes: <prefix><the runner's pid>-<mkdtemp's random tail>
+
+
+def hold_home(home: Path) -> int:
+    """An exclusive flock on the home's owner file, as an fd the caller keeps open and hands to its child. The
+    lock belongs to the open file description, so the kernel holds it until the LAST process with that fd is gone
+    (the scheme of the testbed lock, scripts/testbed_lock.py) — "is this home still in use?" is asked of the kernel.
+    Blocking: only a sweep looking at this very folder can hold it, for a moment. ≈ C++: a shared_ptr the kernel counts."""
+    import fcntl
+    fd = os.open(str(Path(home) / OWNER_FILE), os.O_RDONLY | os.O_NOFOLLOW)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    return fd
+
+
+def free_dead_runs_homes(parent: Optional[Path] = None) -> None:
+    """Free what a SIGKILLed `run` left in `parent` (default `scratch_parent()`): a kill that cannot be caught
+    skips run's `finally`, and nothing else ever removed the home (#555; a copy of App Support each). A folder is
+    removed only when ALL of these hold — anything else is kept, never guessed at (CLAUDE.md rule 2 in spirit):
+      1. it is a real folder (not a link), ours, named <RUN_PREFIX><pid>-<tail>;
+      2. its owner file is a regular file (opened O_NOFOLLOW) whose first word is that same pid (prepare wrote it);
+      3. that pid is not running (a pid reused by another process reads as running: kept);
+      4. nobody holds the owner file's lock — the dead run's child, if it lives on, inherited it (hold_home).
+    The lock is kept for the length of the removal. Cost: one listing of the temp dir; no memory to speak of."""
+    import fcntl
+    import stat
+    root = Path(parent) if parent is not None else scratch_parent()
+    for d in root.glob(f"{RUN_PREFIX}*"):
+        m = re.fullmatch(re.escape(RUN_PREFIX) + r"(\d+)-[A-Za-z0-9_]+", d.name)
+        if not m or d.is_symlink() or not d.is_dir():
+            continue
+        pid = int(m.group(1))
+        try:
+            if d.lstat().st_uid != os.getuid():
+                continue
+            fd = os.open(str(d / OWNER_FILE), os.O_RDONLY | os.O_NOFOLLOW)
+        except OSError:
+            continue                         # no owner file, or a link: not proven
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode) or os.read(fd, 64).split()[:1] != [str(pid).encode()]:
+                continue
+            try:
+                os.kill(pid, 0)              # signal 0: an existence check only
+                continue                     # running (or reused): keep
+            except ProcessLookupError:
+                pass
+            except PermissionError:
+                continue                     # running as someone else: keep
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)      # BlockingIOError (an OSError): still in use
+            shutil.rmtree(d, ignore_errors=True)                # never follows a symlink out of the home
+        except OSError:
+            continue
+        finally:
+            os.close(fd)
+
+
 def run(cmd: List[str], copy: bool = True, plain: bool = False) -> int:
     """Allocate a sealed home, run `cmd` pointed at it, free it (whoever allocates frees). The command's exit
-    code; 128+N when a signal N ended it or this runner. ≈ C++: an RAII guard around one child process."""
+    code; 128+N when a signal N ended it or this runner. ≈ C++: an RAII guard around one child process.
+    A run that is SIGKILLed frees nothing: the next run frees its home (free_dead_runs_homes)."""
     import signal
-    home = make_home("videoscan-sealed-home-")
+    free_dead_runs_homes()
+    home = make_home(f"{RUN_PREFIX}{os.getpid()}-")
 
     def stop(signum, frame):                 # TERM/HUP become an exception, so `finally` frees the home
         raise SystemExit(128 + signum)
     for sig in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, stop)
     child = None
+    held = -1
     try:
         src = os.environ.get("VIDEOSCAN_SEAL_SOURCE_HOME")       # tests: a fake source; never changes the destination
         prepare(home, Path(src) if src else None, copy=copy)
+        held = hold_home(home)               # the child inherits it: the home reads "in use" while either lives
         print(f"sealed-home: the test process runs with HOME = {home} ({'a copy of App Support' if copy else 'empty'}; "
               f"freed after)", file=sys.stderr, flush=True)
         try:
-            child = subprocess.Popen(cmd, env=dict(os.environ, **test_env(home, runner=not plain)))
+            child = subprocess.Popen(cmd, env=dict(os.environ, **test_env(home, runner=not plain)), pass_fds=(held,))
         except OSError as e:
             print(f"sealed-home: cannot run {cmd[0]}: {e}", file=sys.stderr)
             return 127
@@ -304,6 +363,8 @@ def run(cmd: List[str], copy: bool = True, plain: bool = False) -> int:
         if line:
             print(f"sealed-home: {line}", file=sys.stderr, flush=True)
         shutil.rmtree(home, ignore_errors=True)    # never follows a symlink out of the home
+        if held >= 0:
+            os.close(held)
 
 
 def main(argv=None) -> int:
