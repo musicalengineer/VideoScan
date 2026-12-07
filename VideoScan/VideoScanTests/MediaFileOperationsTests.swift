@@ -168,7 +168,7 @@ struct MediaFileOperationsCenterTests {
         center.add(FakeOperationJob(state: .finished(summary: "done")))
         center.add(running)
         let dash = DashboardState()
-        dash.combineJobs = [combineRow(0, .done), combineRow(1, .failed), combineRow(2, .skipped)]
+        dash.combineJobs = [combineRow(0, .done), combineRow(1, .failed), combineRow(2, .skipped), combineRow(3, .cancelled)]
         center.clearFinished(combine: dash, isCombining: false)
         #expect(dash.combineJobs.isEmpty)
         #expect(center.jobs.map(\.id) == [running.id])
@@ -188,8 +188,8 @@ struct MediaFileOperationsCenterTests {
         #expect(dash.combineJobs[1].phase == .muxing)
     }
 
-    /// After Stop All a row can be left mid-phase: it is not "finished", so
-    /// it stays; the finished ones go.
+    /// After Stop All a pair still being stopped keeps its phase until it
+    /// has unwound: it is not "finished" yet, so it stays; the finished ones go.
     @Test func clearFinishedKeepsACombineRowThatNeverFinished() {
         let center = MediaFileOperationsCenter()
         let dash = DashboardState()
@@ -209,13 +209,23 @@ struct MediaFileOperationsCenterTests {
     @Test func clearFinishedAfterStopDoesNotRepointThePairStillInFlight() {
         let model = VideoScanModel()
         let center = MediaFileOperationsCenter()
-        model.dashboard.combineJobs = [combineRow(0, .done), combineRow(1, .verifying), combineRow(2, .queued)]
+        // Two pairs in flight (concurrency 2): the second is the neighbour a
+        // report by position would land on once Clear Finished has shifted
+        // the list — the witness this test needs (review of GH #549).
+        model.dashboard.combineJobs = [combineRow(0, .done), combineRow(1, .verifying),
+                                       combineRow(2, .muxing), combineRow(3, .queued)]
         let inFlight = model.dashboard.combineJobs[1].id
-        let neverRan = model.dashboard.combineJobs[2].id
+        let neighbour = model.dashboard.combineJobs[2].id
+        let neverRan = model.dashboard.combineJobs[3].id
         model.isCombining = true
 
-        model.stopCombine()                      // flag false now; pair 1 is still verifying
+        model.stopCombine()                      // flag false now; pairs 1 and 2 are still in flight
         #expect(!model.isCombining)
+        // GH #549: Stop All gives the pair that never ran its outcome at
+        // once — Stopped, not Failed — and leaves the ones in flight alone.
+        #expect(model.dashboard.combineJob(neverRan)?.phase == .cancelled)
+        #expect(model.dashboard.combineJob(inFlight)?.phase == .verifying)
+        #expect(model.dashboard.combineJob(neighbour)?.phase == .muxing)
         if center.offersClearFinished(combine: model.dashboard, isCombining: model.isCombining) {
             center.clearFinished(combine: model.dashboard, isCombining: model.isCombining)
         }
@@ -228,8 +238,13 @@ struct MediaFileOperationsCenterTests {
         let rows = model.dashboard.combineJobs
         #expect(rows.first { $0.id == inFlight }?.phase == .failed,
                 "the stopped pair's own row carries its outcome")
-        #expect(rows.first { $0.id == neverRan }?.phase == .queued,
-                "a pair that never ran is not marked Failed by its neighbour's report")
+        // Clear Finished took the Verified and the Stopped rows; the two in
+        // flight stay. Pair 1 started at index 1; after the clear index 1 is
+        // its neighbour, so a report by position would have hit the neighbour.
+        #expect(rows.map(\.id) == [inFlight, neighbour],
+                "the finished rows were cleared; both pairs in flight stay")
+        #expect(rows.first { $0.id == neighbour }?.phase == .muxing,
+                "the neighbour still in flight is untouched by pair 1's report")
     }
 
     /// A report for a row that has LEFT the list is dropped: no row changes,

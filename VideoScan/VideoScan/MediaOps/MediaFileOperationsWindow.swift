@@ -400,6 +400,16 @@ struct MediaFileOperationsWindow: View {
                         .foregroundColor(.red)
                 }
             }
+            if dashboard.combineCancelled > 0 {
+                HStack(spacing: 3) {
+                    Image(systemName: "stop.circle.fill")
+                        .foregroundColor(.secondary)
+                        .font(.system(size: 13))
+                    Text("\(dashboard.combineCancelled) stopped")
+                        .font(.system(size: 13, design: .monospaced))
+                        .foregroundColor(.secondary)
+                }
+            }
 
             Spacer()
 

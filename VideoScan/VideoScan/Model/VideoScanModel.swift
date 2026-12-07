@@ -981,7 +981,9 @@ final class VideoScanModel: ObservableObject {
     /// want to see the JSON point this at a temp directory.
     var discoveryAuditDirectoryOverride: URL?
 
-    var combineTask: Task<Void, Never>?
+    /// Every Combine batch task still alive — Stop All cancels them all
+    /// (GH #549; before, only the first batch's handle was kept).
+    let combineBatches = CombineBatchTasks()
     var backfillTask: Task<Void, Never>?
     var ramDisk = RAMDisk()
     // Internal so VideoScanModel+ProbeEngine.probeFile can read/write the

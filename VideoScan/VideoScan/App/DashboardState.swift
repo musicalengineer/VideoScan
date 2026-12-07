@@ -393,6 +393,8 @@ final class DashboardState: ObservableObject {
     @Published var combineSucceeded: Int = 0
     @Published var combineFailed: Int = 0
     @Published var combineSkipped: Int = 0
+    /// Pairs Rick stopped (Stop All) before they had an outcome of their own.
+    @Published var combineCancelled: Int = 0
 
     // MARK: - Relocate Progress
 
@@ -581,6 +583,7 @@ final class DashboardState: ObservableObject {
         combineSucceeded = 0
         combineFailed = 0
         combineSkipped = 0
+        combineCancelled = 0
         combineJobs = []
     }
 
@@ -625,6 +628,99 @@ final class DashboardState: ObservableObject {
         return true
     }
 
+    // MARK: - A pair's outcome, counted once (GH #549)
+    //
+    // The ONE door through which a Combine row gets its terminal phase and
+    // the tallies move. Two rules, both about truth in the window:
+    //   • first outcome wins — a row that has its outcome is never written
+    //     again, so nothing is counted twice (Stop All settles the rows that
+    //     never started; a pair's own late report then changes nothing);
+    //   • a report for a row that has LEFT the list moves no tally — the
+    //     tallies describe the rows on screen, and a pair of an older batch
+    //     that reports after a new batch began is not part of it.
+    // Invariant while the rows of a batch are all in the list:
+    //   combineSucceeded + combineSkipped + combineFailed + combineCancelled
+    //     == combineCompleted, and == combineTotal once every row is settled.
+    // (For Rick: one mutator guarding a class invariant, instead of five
+    // call sites each doing `++completed; ++failed; row.phase = …`.)
+
+    /// What `settleCombineJob` did with a report.
+    enum CombineSettlement: Equatable {
+        /// The row took the outcome and the tallies moved.
+        case settled
+        /// The row already had an outcome; nothing changed.
+        case alreadySettled
+        /// No such row any more (cleared, or replaced by a new batch); nothing changed.
+        case rowGone
+    }
+
+    /// Give the row with this id its outcome (a terminal phase) and count it.
+    @discardableResult
+    func settleCombineJob(_ id: UUID, as outcome: CombineJobStatus.CombinePhase, at now: Date = Date()) -> CombineSettlement {
+        assert(outcome.isTerminal, "settleCombineJob takes an outcome, not a step")
+        guard let index = combineJobs.firstIndex(where: { $0.id == id }) else { return .rowGone }
+        guard !combineJobs[index].phase.isTerminal else { return .alreadySettled }
+        combineJobs[index].phase = outcome
+        combineJobs[index].endTime = now
+        tallyCombine(outcome, 1)
+        return .settled
+    }
+
+    /// Stop All: every row still Queued — its pair never started and, its
+    /// task being cancelled, never will — ends Cancelled. `among` limits it
+    /// to one batch's rows. Returns how many. One pass and ONE assignment,
+    /// so the window redraws once however long the queue: the pass works on
+    /// a copy of the rows (~200 bytes each; 20 MB for 100,000, freed on return).
+    @discardableResult
+    func cancelQueuedCombineJobs(among ids: Set<UUID>? = nil, at now: Date = Date()) -> Int {
+        var rows = combineJobs
+        var cancelled = 0
+        for index in rows.indices where rows[index].phase == .queued {
+            if let ids, !ids.contains(rows[index].id) { continue }
+            rows[index].phase = .cancelled
+            rows[index].endTime = now
+            cancelled += 1
+        }
+        guard cancelled > 0 else { return 0 }
+        combineJobs = rows
+        tallyCombine(.cancelled, cancelled)
+        return cancelled
+    }
+
+    private func tallyCombine(_ outcome: CombineJobStatus.CombinePhase, _ count: Int) {
+        switch outcome {
+        case .done: combineSucceeded += count
+        case .failed: combineFailed += count
+        case .skipped: combineSkipped += count
+        case .cancelled: combineCancelled += count
+        case .queued, .buffering, .muxing, .verifying: return     // a step is not an outcome
+        }
+        combineCompleted += count
+    }
+
+    /// Rows that have no outcome yet.
+    var unsettledCombineJobCount: Int {
+        combineJobs.reduce(0) { $0 + ($1.phase.isTerminal ? 0 : 1) }
+    }
+
+    /// What the Combining header says once no batch is running — from the
+    /// tallies, O(1), never a walk of the rows in a view body.
+    enum CombineRestingState: Equatable {
+        /// Every pair has an outcome and none was stopped.
+        case complete
+        /// Stop All was pressed; pairs that were in flight are still being stopped.
+        case stopping
+        /// Stopped, and every pair has its outcome.
+        case stopped
+    }
+
+    /// nil when there has been no batch.
+    var combineRestingState: CombineRestingState? {
+        guard combineTotal > 0 else { return nil }
+        if combineCompleted < combineTotal { return .stopping }
+        return combineCancelled > 0 ? .stopped : .complete
+    }
+
     // MARK: - Clear Finished (GH #373)
     //
     // Finished rows are dropped only while no batch runs. With rows
@@ -652,7 +748,7 @@ final class DashboardState: ObservableObject {
     }
 
     /// Drop the finished Combine rows (Verified / Failed / Already
-    /// Combined); a row that never finished stays. One assignment, so the
+    /// Combined / Cancelled); a row that has no outcome yet stays. One assignment, so the
     /// window redraws once; one line through the log sink.
     @discardableResult
     func clearFinishedCombineJobs(isCombining: Bool) -> ClearedCombineJobs {
@@ -736,8 +832,13 @@ struct CombineJobStatus: Identifiable {
         case done = "Verified"
         case failed = "Failed"
         case skipped = "Already Combined"
+        /// Rick stopped it (Stop All) before it had an outcome of its own:
+        /// it never started, or it was stopped before anything was
+        /// published. Not a failure (GH #549). Shown "Stopped" in grey, as
+        /// AVSync, Issues and scan rows say it (Rick 2026-12-07).
+        case cancelled = "Stopped"
 
         /// The pair has its outcome; nothing more will be written to the row.
-        var isTerminal: Bool { self == .done || self == .failed || self == .skipped }
+        var isTerminal: Bool { self == .done || self == .failed || self == .skipped || self == .cancelled }
     }
 }
