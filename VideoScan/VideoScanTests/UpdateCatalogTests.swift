@@ -592,11 +592,16 @@ struct UpdateCatalogScaleTests {
             added.append(ScanMergeAddedFile(path: "/root/new/clip\(i).mov", fingerprint: fp))
             cands.append(ScanMergeMoveCandidate(path: "/root/old/clip\(i).mov", fingerprint: fp, sameRoot: true))
         }
-        let t0 = Date()
+        // The matcher's 5 s is judged the house way too (GH #480: it was a raw
+        // `#expect(secs < 5)`, which no lane's load or sanitizer factor reached).
+        let matcherLoad = TimingBudget.sampleLoad()
+        let matcherClock = ContinuousClock()
+        let t0 = matcherClock.now
         let match = VideoScanModel.matchMovedFilesWithAmbiguity(added: added, candidates: cands)
-        let matcherSecs = Date().timeIntervalSince(t0)
+        let matcherTime = matcherClock.now - t0
         #expect(match.adoptions.count == n && match.ambiguous.isEmpty)
-        #expect(matcherSecs < 5, "Matcher over 100k unique groups took \(matcherSecs)s (budget 5 s)")
+        expectWithinTimingBudget("100k relink matcher", measured: matcherTime,
+                                 budget: PerformanceLane.debugCeiling(.seconds(5)), loadBefore: matcherLoad)
 
         // End to end: catalog of 100k under the root (all vanished — the
         // files never existed) + 100k fresh at new paths → 100k relinks.

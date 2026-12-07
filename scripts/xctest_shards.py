@@ -157,6 +157,10 @@ SERIAL_TAIL: Dict[str, str] = {
     "VerifyAudioPacketShapeTests": TIMING_SEEN + " (Verify Audio's diagnosis of a one-sample file under one pre-fix "
                                                 "levels pass: 8.8 s against 8.3 s, a quiet run is ~0.7x; 2026-11-27 M4 "
                                                 "run of 9b45a543c, shard 6 beside 7 other hosts, GH #536)",
+    # the M5 Ultra's 02:00 nightly of e39a97a0d (Release, strict, K=15). The one-host nightlies of 11/01-11/22
+    # read this commit at 9.4-10.7 s; beside 14 hosts (11/23 on) it read 9.8-20.7 s, then 36.5 s.
+    "UpdateCatalogScaleTests": TIMING_SEEN + " (a 100k-record relink commit under 30 s: 36.5 s in shard-14 at load 29, "
+                                            "9.8 s on 12/05 with the same commit path; 2026-12-07 nightly)",
     # not a budget: a race the load exposes, parked here until the test waits for a FRESH snapshot
     "CleanupTrashRunTests": "load race: its forced archive-volume snapshot was superseded while awaited (any volume "
                             "mount/rename on the Mac invalidates it), so the next line saw a provisional one and the "
