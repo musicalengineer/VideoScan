@@ -176,13 +176,11 @@ struct ContentView: View {
         // The click hook acts only in THIS window (never another window or
         // a sheet) — the reader hands it the window once it is known.
         .background(WindowReader { tableClickFocus.window = $0 })
-        .onAppear {
-            tableClickFocus.install()
-            // GH #550: the "Show in People tab" menus read this roster, never
-            // the disk — have it read the People folder before the first right-click.
-            PeopleTabMenuRoster.shared.warm()
-        }
+        .onAppear { tableClickFocus.install() }
         .onDisappear { tableClickFocus.remove() }
+        // GH #550: the right-click People menus read this roster, never the
+        // disk — have it read the People folder before the first right-click.
+        .task { PeopleTabMenuRoster.shared.warm() }
         // Master Archive (docs/archive_promotion_workflow.md). All three
         // are MODEL-driven so the Volumes-window right-click, the catalog
         // right-click, the Archive tab and the File ▸ Archive menu share ONE
