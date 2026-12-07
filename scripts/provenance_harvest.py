@@ -41,6 +41,7 @@ import subprocess
 import catalog_db  # scripts/ is on sys.path when run as a script; the one door that names catalog.sqlite
 import sys
 import time
+import urllib.parse
 from zoneinfo import ZoneInfo
 
 LOCAL_TZ = ZoneInfo("America/New_York")
@@ -252,7 +253,7 @@ def grab_thumbs(path, duration_s, n=4, width=160, budget_s=25.0):
 
 # ----------------------------------------------------------------------------- catalog
 def load_catalog(db_path):
-    uri = f"file:{db_path}?mode=ro"
+    uri = f"file:{urllib.parse.quote(str(db_path))}?mode=ro"      # encoded: a '#' or '?' in the path ended the URI before mode=ro (#555)
     con = sqlite3.connect(uri, uri=True)
     con.row_factory = sqlite3.Row
     cat = {}

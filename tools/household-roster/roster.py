@@ -34,6 +34,7 @@ import os
 import re
 import sqlite3
 import sys
+import urllib.parse
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 # ---------------------------------------------------------------------------------------------
@@ -547,7 +548,8 @@ class TruthFile:
 
 
 def open_ro(path: str) -> sqlite3.Connection:
-    return sqlite3.connect("file:{}?mode=ro".format(path), uri=True)
+    # The path percent-encoded: bare, a '#' or '?' in it ended the URI before mode=ro was read (#555).
+    return sqlite3.connect("file:{}?mode=ro".format(urllib.parse.quote(str(path))), uri=True)
 
 
 def load_truth(conn: sqlite3.Connection) -> Tuple[List[TruthFile], Dict[str, Any]]:
