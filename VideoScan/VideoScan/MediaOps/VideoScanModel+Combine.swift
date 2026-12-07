@@ -386,9 +386,7 @@ extension VideoScanModel {
             }
             if let warning = verified.warning { self.log("    ⚠ \(warning)") }
             self.log("    ✓ Verified: \(publishedURL.path) (\(verified.summary))")
-            // Stop All's app-log line counted this pair "in flight being
-            // stopped" and promised it would say how it ended: it was past
-            // its last check, so it published (review of GH #549).
+            // Stop All counted this pair "in flight being stopped"; it published (#549 review).
             if Task.isCancelled {
                 appLog.write("combine: \(publishedURL.lastPathComponent) verified — published after the stop: \(publishedURL.path)")
             }
