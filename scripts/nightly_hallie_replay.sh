@@ -274,6 +274,11 @@ print(json.dumps(rows, separators=(",", ":")))' "$ORPHAN_RESULT")
     rm -f "$ORPHAN_SNAPSHOT" "$ORPHAN_RESULT"
 }
 
+# A usage error is refused HERE, before anything is started or loaded (#555: this check sat after
+# load_model, so a mistyped --gedcom left the model resident for its 60-minute keep_alive).
+if [ -n "$GEDCOM" ] && [ ! -e "$GEDCOM" ]; then
+    echo "--gedcom: no such file or folder: $GEDCOM" >&2; exit 66
+fi
 if [ "$DRY_RUN" != 1 ] && [ "${VIDEOSCAN_HALLIE_REPLAY_START_OLLAMA:-1}" = 1 ] && is_loopback "$HOST" && ! host_alive; then
     start_local_ollama || true
 fi
@@ -288,9 +293,6 @@ elif [ "$DRY_RUN" != 1 ]; then
     else
         PREFLIGHT_REASON="model $MODEL ($MODEL_SOURCE) is on $HOST but did not load: $MODEL_LOAD_S"; MODEL_LOAD_S=""
     fi
-fi
-if [ -n "$GEDCOM" ] && [ ! -e "$GEDCOM" ]; then
-    echo "--gedcom: no such file or folder: $GEDCOM" >&2; exit 66
 fi
 if [ "$DRY_RUN" = 1 ]; then
     echo "dry-run: host=$HOST model=$MODEL source=\"$MODEL_SOURCE\" gedcom=${GEDCOM:-archive} ${PREFLIGHT_REASON:+reason=$PREFLIGHT_REASON}"
