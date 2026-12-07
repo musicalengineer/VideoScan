@@ -19609,9 +19609,24 @@
         "cleanRequestReachesTheStub",
         "composeWithFamilyMediaClassSendsNothing",
         "familyMediaNeverReachesTheTransport",
+        "joiningRuleBoundaries",
+        "jsonEncodedDataFieldIsRefused",
+        "jsonEscapedWrappedBase64IsRefused",
+        "longProsePasses",
         "oneAdapterOneSerializer",
+        "oneMegabyteIsLinear",
+        "otherBackslashSequencesEndTheRun",
+        "otherWhitespaceWrapIsRefused",
+        "realComposerPromptPasses",
+        "realPromptsAndSchemasPass",
+        "realTextsStayFarBelowTheLimit",
         "recordDossierTranscriptNeverReachesCloud",
-        "smuggledMediaTextNeverReachesTheTransport"
+        "smuggledMediaTextNeverReachesTheTransport",
+        "systemPartsAreJudgedAsSent",
+        "unbrokenRunBoundaryIsUnchanged",
+        "urlSafeBase64IsRefused",
+        "wrappedBase64IsRefused",
+        "wrappedBase64NeverReachesTheTransport"
       ]
     },
     {
@@ -44696,7 +44711,7 @@
           "reason": "python adapter needs separate component build/count extraction and confinement audit"
         }
       ],
-      "expected_floor": 4547,
+      "expected_floor": 4562,
       "name": "unit",
       "package_expected_floor": 1449,
       "package_selectors": [
