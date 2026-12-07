@@ -159,6 +159,10 @@
 #     single host is the fallback, the same command as before: NIGHTLY_APP_JOBS=1,
 #     or a checkout whose xctest_shards.py is missing or older than this wiring.
 #     Tests: failure modes 19; tests/test_xctest_shards.py.
+#
+#   2026-12-07 (GH #536): strict timing budgets are pinned only by the scheduled
+#     run of the rota's "strict_timing" Mac (the 02:00 host), never on demand:
+#     nightly_pin_timing below. Tests: failure modes 8g.
 
 set -u
 
@@ -193,12 +197,51 @@ NIGHTLY_SCRIPT_VERSION="2026-11-21-app-shards-r1"
 # ${NIGHTLY_CONFIGURATION:-unknown} so a harness that sources them in isolation
 # under set -u still publishes valid JSON.
 NIGHTLY_CONFIGURATION="Release"
-# GH #208 (Rick, 2026-10-02): timing budgets are STRICT on a quiet machine and
-# a known issue (within 3x) on a busy one. The 2 AM M4 run is the real gate, so
-# pin strict here regardless of load. xcodebuild forwards TEST_RUNNER_<NAME>
-# to the test process as <NAME>; swift test reads the plain name.
-export VIDEOSCAN_TIMING_STRICT=1
-export TEST_RUNNER_VIDEOSCAN_TIMING_STRICT=1
+# Timing budgets are STRICT only where the lane pins it, and only ONE lane does:
+# the scheduled run of the Mac scripts/nightly_rota.json lists under
+# "strict_timing" — the 02:00 host (DECISIONS 2026-10-31; 2026-11-28, GH #536:
+# "only the 02:00 nightly host enforces"). Everywhere else a miss within 3x is a
+# known issue, visible in the run. Until 2026-12-07 this script exported the pin
+# on every run, so the M4's 14:00 testbed and every on-demand suite
+# (scripts/m4_run.sh suite) were strict too, on a Mac other runs share.
+#   * on demand: never strict, and a pin inherited from the caller is dropped;
+#   * scheduled: the rota decides. "no" only when the rota was read, PLACES this
+#     Mac (on or off) and does not list it; if it cannot be asked (python3, a
+#     broken or older rota) or cannot place this host (a renamed Ultra answers
+#     "RicksUltra-2"; review of cb9109dd4) the pin stays, as before, with a
+#     WARNING in the log: the one gate is never lost silently.
+# Every row this run publishes says which it was: "timing_strict": true|false
+# (make_status_row, make_current_test_result_row; absent when a builder is
+# sourced without this decision — never a default).
+# xcodebuild forwards TEST_RUNNER_<NAME> to the test process as <NAME>; swift
+# test reads the plain name. Sets NIGHTLY_TIMING_STRICT (yes|no) and
+# NIGHTLY_TIMING_WHY (logged once the run starts). Arg: the on-demand flag.
+# Tests: failure modes 8g; tests/test_nightly_gauntlet.py (the rota's answer).
+nightly_pin_timing() {
+    local host answer
+    if [ "$1" = 1 ]; then
+        NIGHTLY_TIMING_STRICT=no
+        NIGHTLY_TIMING_WHY="load-aware band (an on-demand run is never strict)"
+    else
+        host="$(scutil --get LocalHostName 2>/dev/null || hostname -s)"
+        answer="$(python3 "$(dirname "${BASH_SOURCE[0]}")/nightly_rota.py" strict "$host" 2>/dev/null)"
+        case "$answer" in
+            no)  NIGHTLY_TIMING_STRICT=no
+                 NIGHTLY_TIMING_WHY="load-aware band ($host is not a strict_timing Mac in nightly_rota.json)" ;;
+            yes) NIGHTLY_TIMING_STRICT=yes
+                 NIGHTLY_TIMING_WHY="STRICT ($host is the rota's strict_timing Mac)" ;;
+            *)   NIGHTLY_TIMING_STRICT=yes
+                 NIGHTLY_TIMING_WHY="STRICT (WARNING: nightly_rota.py could not say whether $host is strict: '${answer:-no answer}'; the pin is kept)" ;;
+        esac
+    fi
+    if [ "$NIGHTLY_TIMING_STRICT" = yes ]; then
+        export VIDEOSCAN_TIMING_STRICT=1
+        export TEST_RUNNER_VIDEOSCAN_TIMING_STRICT=1
+    else
+        unset VIDEOSCAN_TIMING_STRICT TEST_RUNNER_VIDEOSCAN_TIMING_STRICT
+    fi
+}
+nightly_pin_timing "$NIGHTLY_ON_DEMAND"
 REPO="$HOME/dev/VideoScan"
 LOGDIR="$HOME/Library/Logs/VideoScan"
 LOGFILE="$LOGDIR/nightly_test_$(date +%Y%m%d_%H%M%S).log"
@@ -513,7 +556,8 @@ print(json.dumps(base, separators=(",", ":")))
 #      under VIDEOSCAN_CORE_PHASE=parallel, which core_lane.py sets here;
 #   B: only the marked tests (`.tags(.quietMachine)` / QuietMachineXCTestCase,
 #      Tests/VideoScanCoreTests/QuietMachine.swift), `--no-parallel`, with the
-#      VIDEOSCAN_TIMING_STRICT=1 the top of this script exports — as before.
+#      VIDEOSCAN_TIMING_STRICT=1 the top of this script exports on the rota's
+#      strict_timing Mac (nightly_pin_timing; unset on every other run).
 # core_lane.py refuses a listing that lost a framework or the marks, or that
 # disagrees with the test source's own count; checks each phase's count
 # against its plan per framework (zero, fewer or more is RED, exit 2) and
@@ -797,7 +841,8 @@ apply_model_smoke_verdict() {
 #     every host in a process group of its own and stops them all on TERM (one
 #     shared 10 s grace, then KILL: ≤ 15 s), so the watchdog's own grace is
 #     20 s longer here — its KILL must never land while hosts are still alive;
-#   * STRICT TIMING: the hosts inherit TEST_RUNNER_VIDEOSCAN_TIMING_STRICT=1.
+#   * STRICT TIMING: the hosts inherit TEST_RUNNER_VIDEOSCAN_TIMING_STRICT=1
+#     where this run pins it (nightly_pin_timing: the rota's strict_timing Mac).
 #     A suite whose budget cannot hold beside K-1 other hosts is in
 #     xctest_shards' SERIAL_TAIL ("timing budget"), where it runs alone;
 #   * COVERAGE: every host records into its own bundle (--coverage) and
@@ -1151,8 +1196,14 @@ for n in folders:
 # coverage field. Keeping this path callable before any optional post-test work
 # is what lets a watchdog timeout durably record partial counts immediately.
 make_current_test_result_row() {
-    local ts cov_field="" crashed_field="" hosts_field=""
+    local ts cov_field="" crashed_field="" hosts_field="" strict_field=""
     ts=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
+    # Additive (2026-12-07, GH #536): whether THIS run pinned strict timing budgets
+    # (nightly_pin_timing). Absent unless the decision was made: never a default.
+    case "${NIGHTLY_TIMING_STRICT:-}" in
+        yes) strict_field=',"timing_strict":true' ;;
+        no)  strict_field=',"timing_strict":false' ;;
+    esac
     if [ "$COV_LOGIC" != "null" ]; then
         cov_field=",\"coverage_logic_pct\":$COV_LOGIC"
         # Additive (2026-11-21): which ruler the number is on ("lines" = distinct
@@ -1182,7 +1233,7 @@ make_current_test_result_row() {
         "$PASSED" "$FAILED" "$SKIPPED" "$TOTAL" "${KNOWN_ISSUE_TESTS:-0}" \
         "$ELAPSED" "$STATUS" "$REASON" "$NIGHTLY_SCRIPT_VERSION" \
         "${NIGHTLY_CONFIGURATION:-unknown}" \
-        "$FAILED_NAMES_JSON" "${cov_field}${crashed_field}${hosts_field}"
+        "$FAILED_NAMES_JSON" "${cov_field}${crashed_field}${hosts_field}${strict_field}"
 }
 
 publish_current_test_result() {
@@ -1554,6 +1605,7 @@ print(json.dumps(names))
 
 log "=== Nightly local test run starting (script v$NIGHTLY_SCRIPT_VERSION) ==="
 log "Host: $(scutil --get ComputerName 2>/dev/null || hostname -s)"
+log "Timing budgets: $NIGHTLY_TIMING_WHY"
 
 # ── Pre-conditions ──────────────────────────────────────────────────
 cd "$REPO" || { log "FATAL: cannot cd to $REPO"; exit 1; }
@@ -1752,11 +1804,16 @@ make_status_row() {
     local commit="${4:-unknown}"
     local commit_date="${5:-unknown}"
     local branch="${6:-main}"
-    local ts
+    local ts strict_field=""
     ts=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
-    printf '{"ts":"%s","source":"nightly-local","host":"%s","branch":"%s","commit":"%s","commit_date":"%s","app_version":"1.0","dirty":%s,"passed":0,"failed":0,"skipped":0,"total":0,"elapsed_s":0,"status":"%s","reason":"%s","nightly_script_v":"%s","configuration":"%s"}' \
+    # Additive (2026-12-07, GH #536): as in make_current_test_result_row.
+    case "${NIGHTLY_TIMING_STRICT:-}" in
+        yes) strict_field=',"timing_strict":true' ;;
+        no)  strict_field=',"timing_strict":false' ;;
+    esac
+    printf '{"ts":"%s","source":"nightly-local","host":"%s","branch":"%s","commit":"%s","commit_date":"%s","app_version":"1.0","dirty":%s,"passed":0,"failed":0,"skipped":0,"total":0,"elapsed_s":0,"status":"%s","reason":"%s","nightly_script_v":"%s","configuration":"%s"%s}' \
         "$ts" "$HOST" "$branch" "$commit" "$commit_date" "$dirty" "$status" "$reason" "$NIGHTLY_SCRIPT_VERSION" \
-        "${NIGHTLY_CONFIGURATION:-unknown}"
+        "${NIGHTLY_CONFIGURATION:-unknown}" "$strict_field"
 }
 
 # ── Branch + dirty-tree handling (NEW POLICY 2026-06-14) ────────────

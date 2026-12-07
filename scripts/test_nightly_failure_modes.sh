@@ -731,14 +731,67 @@ LOG
     done
 fi
 
-# 8g: GH #208 — the nightly pins strict timing (both spellings: swift test
-# reads the plain name, xcodebuild forwards TEST_RUNNER_<NAME> as <NAME>).
-if grep -qx 'export VIDEOSCAN_TIMING_STRICT=1' "$SCRIPT_DIR/nightly_local_tests.sh" &&
-   grep -qx 'export TEST_RUNNER_VIDEOSCAN_TIMING_STRICT=1' "$SCRIPT_DIR/nightly_local_tests.sh"; then
-    pass "nightly exports VIDEOSCAN_TIMING_STRICT=1 (+ TEST_RUNNER_ form)"
+# 8g: GH #208 / #536 — strict timing is pinned (both spellings: swift test
+# reads the plain name, xcodebuild forwards TEST_RUNNER_<NAME> as <NAME>) ONLY
+# by the scheduled run of the Mac the rota names under "strict_timing" (the
+# 02:00 host; DECISIONS 2026-10-31, 2026-11-28). Until 2026-12-07 the script
+# exported both on every run: the M4's 14:00 testbed and every on-demand
+# `m4_run.sh suite` were strict too. The REAL top of the script (arguments to
+# the strict decision) runs here beside a copy of the rota, with a fake scutil
+# naming the host; what a CHILD process sees is what is asserted.
+STRICT_DIR="$SANDBOX/strict"
+mkdir -p "$STRICT_DIR/scripts" "$STRICT_DIR/bin" "$STRICT_DIR/out"
+cp "$SCRIPT_DIR/nightly_rota.py" "$SCRIPT_DIR/nightly_rota.json" "$STRICT_DIR/scripts/"
+printf '%s\n' '#!/bin/sh' 'echo "$FAKE_HOST"' > "$STRICT_DIR/bin/scutil"
+chmod +x "$STRICT_DIR/bin/scutil"
+awk '/^NIGHTLY_ON_DEMAND=0$/,/^REPO="\$HOME\/dev\/VideoScan"$/' "$SCRIPT_DIR/nightly_local_tests.sh" \
+    | sed '$ d' > "$STRICT_DIR/scripts/nightly_top.sh"
+strict_of() {   # host inherited(1|0) [the nightly's arguments…] -> "<plain>|<TEST_RUNNER_ form>" as a child sees them
+    local host="$1" inherited="$2"
+    shift 2
+    ( unset VIDEOSCAN_TIMING_STRICT TEST_RUNNER_VIDEOSCAN_TIMING_STRICT
+      [ "$inherited" = 1 ] && export VIDEOSCAN_TIMING_STRICT=1 TEST_RUNNER_VIDEOSCAN_TIMING_STRICT=1
+      export FAKE_HOST="$host" PATH="$STRICT_DIR/bin:$PATH"
+      # shellcheck disable=SC1090
+      source "$STRICT_DIR/scripts/nightly_top.sh" "$@" > /dev/null 2>&1
+      bash -c 'echo "${VIDEOSCAN_TIMING_STRICT:-unset}|${TEST_RUNNER_VIDEOSCAN_TIMING_STRICT:-unset}"' )
+}
+strict_case() {   # want what host inherited [args…]
+    local want="$1" what="$2" got
+    shift 2
+    got=$(strict_of "$@")
+    if [ "$got" = "$want" ]; then pass "strict timing: $what → $got"; else fail "strict timing: $what: got '$got', want '$want'"; fi
+}
+if [ ! -s "$STRICT_DIR/scripts/nightly_top.sh" ]; then
+    fail "the top of nightly_local_tests.sh (arguments to REPO=) could not be extracted"
 else
-    fail "nightly no longer pins strict timing budgets (VIDEOSCAN_TIMING_STRICT=1)"
+    ON_DEMAND_ARGS=(--on-demand "$STRICT_DIR/out" --repo "$STRICT_DIR/out" --dd "$STRICT_DIR/dd")
+    strict_case "1|1" "the Ultra's scheduled 02:00 run pins both spellings" RicksUltra 0
+    strict_case "unset|unset" "the M4's scheduled 14:00 testbed is not strict, even when its caller's shell was" RicksM4 1
+    strict_case "unset|unset" "an on-demand suite on the Ultra is not strict" RicksUltra 0 "${ON_DEMAND_ARGS[@]}"
+    strict_case "unset|unset" "an on-demand suite on the M4 drops a strict pin it inherited" RicksM4 1 "${ON_DEMAND_ARGS[@]}"
+    # A host the rota cannot PLACE (neither on nor off) is "unknown", not "no": the guard runs such a Mac
+    # ("never silently drop a Mac"), so its run keeps the gate (review of cb9109dd4: a renamed Ultra lost it).
+    strict_case "1|1" "a renamed Ultra (RicksUltra-2: the rota cannot place it) keeps the pin" RicksUltra-2 0
+    strict_case "1|1" "a Mac the rota cannot place keeps a pin it inherited, and gets one" SomeoneElse 1
+    strict_case "unset|unset" "an on-demand suite on a Mac the rota cannot place is still never strict" SomeoneElse 1 "${ON_DEMAND_ARGS[@]}"
+    # Could not ask (a broken rota, or one from before the key): the gate stays, as before the fix.
+    echo '{broken' > "$STRICT_DIR/scripts/nightly_rota.json"
+    strict_case "1|1" "a rota that cannot be read keeps the pin (never silently no gate)" RicksUltra 0
+    echo '{"on": {"M4": "14:00", "Ultra": "02:00"}}' > "$STRICT_DIR/scripts/nightly_rota.json"
+    strict_case "1|1" "a rota with no strict_timing list keeps the pin" RicksM4 0
+    strict_case "unset|unset" "on demand is never strict, whatever the rota" RicksUltra 1 "${ON_DEMAND_ARGS[@]}"
+    cp "$SCRIPT_DIR/nightly_rota.json" "$STRICT_DIR/scripts/nightly_rota.json"
 fi
+# The ruling names the host by its hour: the real rota's strict Macs are exactly its 02:00 Macs.
+got=$(python3 -c 'import json,sys
+r = json.load(open(sys.argv[1]))
+print(sorted(r.get("strict_timing") or []) == sorted(k for k, v in r["on"].items() if v == "02:00"), r.get("strict_timing"))' "$SCRIPT_DIR/nightly_rota.json" 2>&1)
+[ "${got%% *}" = "True" ] && pass "the rota's strict_timing Macs are exactly its 02:00 Macs (${got#* })" \
+    || fail "the rota's strict_timing list is not its 02:00 hosts: $got"
+grep -q '^log "Timing budgets: \$NIGHTLY_TIMING_WHY"$' "$SCRIPT_DIR/nightly_local_tests.sh" \
+    && pass "the run's log says whether its timing budgets are strict, and why" \
+    || fail "the nightly does not log whether timing budgets are strict"
 
 }
 

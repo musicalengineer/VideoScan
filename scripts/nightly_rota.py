@@ -11,8 +11,10 @@ too). This is the shell scripts' way in:
   python3 scripts/nightly_rota.py analysis RicksM4 ->  "on 4 30"       (the Swift 6 analysis lane's slot)
   python3 scripts/nightly_rota.py gauntlet RicksM4 ->  "yes"           (the full testbed: suite + gauntlet)
   python3 scripts/nightly_rota.py machine RicksM4  ->  "m4"            (the gauntlet's machine label on the page)
+  python3 scripts/nightly_rota.py strict RicksUltra ->  "yes"          (its scheduled run pins strict timing budgets)
+  python3 scripts/nightly_rota.py strict RicksUltra-2 -> "unknown"     (not on the rota, not off: the nightly keeps the pin)
 
-Exit 0 always for `slot` / `label` / `analysis` / `gauntlet` / `machine` (the answer is in stdout); a
+Exit 0 always for `slot` / `label` / `analysis` / `gauntlet` / `machine` / `strict` (the answer is in stdout); a
 broken rota file reads as "unknown" for every host, which makes the installer
 refuse and the guard run as before — never silently drop a Mac that should run.
 """
@@ -67,6 +69,36 @@ def gauntlet(host: str, rota_path: Path = ROTA) -> str:
     return "yes" if lab and isinstance(listed, list) and lab in listed and lab not in off else "no"
 
 
+def strict(host: str, rota_path: Path = ROTA) -> str:
+    """"yes" when this Mac's SCHEDULED run pins strict timing budgets (the rota's
+    "strict_timing" list: the 02:00 host; DECISIONS 2026-10-31 and 2026-11-28,
+    GH #536). "no" only for a Mac the rota PLACES — it is "off", or it is "on"
+    and not in the list. "unknown" when the rota cannot say: unreadable, no such
+    list, or a host it cannot place (no label, or in neither "on" nor "off" —
+    "RicksUltra-2" after a Bonjour name collision, a lower-case `hostname -s`, a
+    typo). The nightly keeps the pin on "unknown", with a WARNING, so neither a
+    broken file nor a renamed Mac silently removes the one gate; `slot` answers
+    "unknown" for the same hosts and the guard then runs them."""
+    try:
+        rota = json.loads(rota_path.read_text())
+    except (OSError, ValueError):
+        return "unknown"
+    listed = rota.get("strict_timing") if isinstance(rota, dict) else None
+    if not isinstance(listed, list):
+        return "unknown"
+    lab = label(host)
+    on, off = rota.get("on"), rota.get("off")
+    on = on if isinstance(on, dict) else {}
+    off = off if isinstance(off, dict) else {}
+    if not lab:
+        return "unknown"
+    if lab in off:
+        return "no"
+    if lab in listed:
+        return "yes"
+    return "no" if lab in on else "unknown"
+
+
 # The gauntlet runner's machine labels (scripts/run_gauntlet.sh --machine
 # m4|m5|m1; the published row's "machine" field). One table for
 # nightly_gauntlet.sh (which label to run as) and nightly_guarded.sh (which
@@ -80,7 +112,7 @@ def machine(host: str) -> str:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 2 or argv[0] not in ("slot", "label", "analysis", "gauntlet", "machine"):
+    if len(argv) != 2 or argv[0] not in ("slot", "label", "analysis", "gauntlet", "machine", "strict"):
         print(__doc__, file=sys.stderr)
         return 2
     if argv[0] == "label":
@@ -89,6 +121,8 @@ def main(argv: list[str]) -> int:
         print(gauntlet(argv[1]))
     elif argv[0] == "machine":
         print(machine(argv[1]))
+    elif argv[0] == "strict":
+        print(strict(argv[1]))
     else:
         print(slot(argv[1], key="on" if argv[0] == "slot" else "analysis"))
     return 0

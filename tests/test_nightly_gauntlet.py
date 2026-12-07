@@ -549,6 +549,115 @@ class RotaGauntletTests(unittest.TestCase):
         self.assertEqual(nightly_rota.gauntlet("RicksM4", self.rota("{broken")), "no")
         self.assertEqual(nightly_rota.gauntlet("RicksM4", self.rota('{"gauntlet": "M4"}')), "no")
 
+    def test_only_the_02_00_host_pins_strict_timing(self):
+        # GH #536, DECISIONS 2026-11-28: the Ultra's 02:00 nightly; not the M4's 14:00 testbed, a laptop, a stranger.
+        # "no" is an answer about a Mac the rota PLACES (on, or off); a host it cannot place is the next test.
+        self.assertEqual(nightly_rota.strict("RicksUltra"), "yes")
+        for host in ("RicksM4", "RicksM1", "RicksM5"):
+            self.assertEqual(nightly_rota.strict(host), "no", host)
+
+    # A Mac the rota has no entry for (not "on", not "off"): what macOS renames the Ultra to after a Bonjour
+    # name collision, what `hostname -s` can answer when scutil fails, a typo in the rota, a stranger, nothing.
+    UNPLACED = ("RicksUltra-2", "ricksultra", "Ricks-Ultra", "RicksUltra.local", "Ultra2", "Elsewhere", "SomeoneElse", "")
+
+    def test_a_host_the_rota_cannot_place_is_unknown_not_no(self):
+        # Review of cb9109dd4 (#536): `slot` answers "unknown" for these and nightly_guarded.sh then RUNS the
+        # nightly ("never silently drop a Mac"); `strict` answered "no", so that same run dropped the one strict
+        # gate with one log line and a green row. "no" is evidence only for a Mac the rota places.
+        for host in self.UNPLACED:
+            self.assertEqual(nightly_rota.slot(host), "unknown", host)
+            self.assertEqual(nightly_rota.strict(host), "unknown", host)
+
+    def test_a_placed_mac_that_is_not_listed_is_still_no(self):
+        self.assertEqual(nightly_rota.strict("RicksM4"), "no")
+        self.assertEqual(nightly_rota.strict("RicksUltra"), "yes")
+        on = self.rota('{"on": {"M4": "14:00"}, "strict_timing": []}')
+        self.assertEqual(nightly_rota.strict("RicksM4", on), "no")
+        self.assertEqual(nightly_rota.strict("RicksUltra", on), "unknown")            # this rota does not place it
+        self.assertEqual(nightly_rota.strict("RicksM4", self.rota('{"on": [], "off": 3, "strict_timing": []}')), "unknown")
+
+    def pin(self, host, *args):
+        """What a CHILD of the real top of nightly_local_tests.sh (arguments to nightly_pin_timing, cut before
+        REPO=) sees, beside a copy of the rota, with a fake scutil naming the host: (why, "<plain>|<TEST_RUNNER_>")."""
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        tmp = pathlib.Path(d.name)
+        src = (REPO / "scripts/nightly_local_tests.sh").read_text().splitlines()
+        (tmp / "scripts").mkdir()
+        top = tmp / "scripts/nightly_top.sh"
+        top.write_text("\n".join(src[src.index("NIGHTLY_ON_DEMAND=0"):src.index('REPO="$HOME/dev/VideoScan"')]) + "\n")
+        for name in ("nightly_rota.py", "nightly_rota.json"):
+            shutil.copy(REPO / "scripts" / name, tmp / "scripts" / name)
+        (tmp / "bin").mkdir()
+        (tmp / "bin/scutil").write_text('#!/bin/sh\necho "$FAKE_HOST"\n')
+        (tmp / "bin/scutil").chmod(0o755)
+        env = {k: v for k, v in os.environ.items() if "TIMING_STRICT" not in k}
+        env.update(FAKE_HOST=host, PATH=f"{tmp / 'bin'}:{env['PATH']}")
+        script = ('source "$0" "$@"; echo "$NIGHTLY_TIMING_WHY"; '
+                  "bash -c 'echo \"${VIDEOSCAN_TIMING_STRICT:-unset}|${TEST_RUNNER_VIDEOSCAN_TIMING_STRICT:-unset}\"'")
+        out = subprocess.run(["/bin/bash", "-c", script, str(top), *args], env=env, capture_output=True, text=True,
+                             timeout=60).stdout.strip().splitlines()
+        self.assertEqual(len(out), 2, out)
+        return out[0], out[1]
+
+    def test_the_scheduled_run_of_a_renamed_ultra_keeps_the_strict_pin_and_says_why(self):
+        # Before cb9109dd4 this run was strict; after it, a rename silently took the gate away.
+        why, seen = self.pin("RicksUltra-2")
+        self.assertEqual(seen, "1|1", why)
+        self.assertIn("WARNING", why)
+        self.assertIn("RicksUltra-2", why)
+
+    def test_the_scheduled_ultra_is_strict_and_the_scheduled_m4_is_not(self):
+        self.assertEqual(self.pin("RicksUltra")[1], "1|1")
+        why, seen = self.pin("RicksM4")
+        self.assertEqual(seen, "unset|unset", why)
+        self.assertNotIn("WARNING", why)
+
+    def rows(self, strict):
+        """Both row builders of nightly_local_tests.sh, sourced alone under set -u as the self-tests do, with
+        NIGHTLY_TIMING_STRICT as nightly_pin_timing left it (None = not set at all)."""
+        src = (REPO / "scripts/nightly_local_tests.sh").read_text()
+
+        def body(fn):
+            start = src.index("\n" + fn + "() {") + 1
+            return src[start:src.index("\n}\n", start) + 3]
+        lib = "\n".join([body("make_status_row"), body("make_current_test_result_row")])
+        setup = ('set -u; HOST=TestHost; NIGHTLY_SCRIPT_VERSION=test; BRANCH=main; COMMIT=abcd123; COMMIT_DATE=2026-12-07; '
+                 'DIRTY=false; PASSED=3; FAILED=0; SKIPPED=0; TOTAL=3; ELAPSED=1; STATUS=ok; REASON=""; '
+                 "FAILED_NAMES_JSON='[]'; COV_LOGIC=null; "
+                 + ("" if strict is None else f"NIGHTLY_TIMING_STRICT={strict}; "))
+        out = subprocess.run(["/bin/bash", "-c", setup + lib + "\nmake_status_row failed build-rc:65; echo; make_current_test_result_row"],
+                             capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        rows = [json.loads(line) for line in out.stdout.splitlines() if line.strip()]
+        self.assertEqual(len(rows), 2, out.stdout)
+        return rows
+
+    def test_every_nightly_row_says_whether_its_run_pinned_strict_timing(self):
+        # A row that was judged against the band must not read like one that passed the strict gate (#536 review).
+        for strict, want in (("yes", True), ("no", False)):
+            for row in self.rows(strict):
+                self.assertIs(row.get("timing_strict"), want, row)
+                self.assertEqual(row["configuration"], "unknown")                      # the neighbouring field is intact
+
+    def test_a_row_built_without_the_pin_decision_carries_no_timing_strict_field(self):
+        # Never a default: a harness that sources a builder alone, or a value that is neither yes nor no, says nothing.
+        for strict in (None, "maybe", "''"):
+            for row in self.rows(strict):
+                self.assertNotIn("timing_strict", row, (strict, row))
+
+    def test_strict_is_unknown_when_the_rota_cannot_say_and_off_wins(self):
+        for body in ("{broken", "[]", '{"on": {"Ultra": "02:00"}}', '{"strict_timing": "Ultra"}', '{"strict_timing": null}'):
+            self.assertEqual(nightly_rota.strict("RicksUltra", self.rota(body)), "unknown", body)
+        p = self.rota(json.dumps({"strict_timing": ["Ultra", "M1"], "off": {"M1": "laptop"}}))
+        self.assertEqual(nightly_rota.strict("RicksUltra", p), "yes")
+        self.assertEqual(nightly_rota.strict("RicksM1", p), "no")
+        self.assertEqual(nightly_rota.strict("RicksM4", self.rota('{"on": {"M4": "14:00"}, "strict_timing": []}')), "no")
+        self.assertEqual(nightly_rota.strict("RicksM4", self.rota('{"strict_timing": []}')), "unknown")   # not placed
+        out = subprocess.run([sys.executable, str(REPO / "scripts/nightly_rota.py"), "strict", "RicksUltra"],
+                             capture_output=True, text=True, check=True).stdout.strip()
+        self.assertEqual(out, "yes")
+
     def test_cli(self):
         out = subprocess.run([sys.executable, str(REPO / "scripts/nightly_rota.py"), "gauntlet", "RicksM4"],
                              capture_output=True, text=True, check=True).stdout.strip()

@@ -32,6 +32,10 @@ Two subcommands, used by nightly_hallie_replay.sh:
 
 Human lines go to stdout (the replay's log); the result JSON to --out. Its rows
 carry the executable's NAME only, never the argv (the row is published).
+A row says only what was seen: "signal" is the last signal DELIVERED (a kill(2)
+that answered "no such process" delivered nothing), "killed" is true only when
+the runner was seen gone after one, and "outcome": "unknown" marks a runner
+that was signalled and then could not be looked at.
 
 (For Rick: one predicate object holding every precondition, re-evaluated at the
 moment of use, the way you would re-validate a handle under a lock in C++.)
@@ -53,6 +57,14 @@ from typing import Optional
 LOOPBACK = re.compile(r"^http://(127\.0\.0\.1|localhost):([0-9]{1,5})/?$")
 SERVE_NAME = os.environ.get("VIDEOSCAN_HALLIE_REPLAY_SERVE_COMM", "ollama")   # tests: the stub's executable
 RUNNER_NAME = "ollama"
+# A row's "outcome": "unknown" = a signal was delivered and the check then failed, so nobody saw
+# whether the runner exited. Present only on such a row (the row is published).
+OUTCOME, UNKNOWN = "outcome", "unknown"
+# The two WARNING prefixes for a runner that was not (known to be) killed. hallie_replay_alert.py keys
+# its banner on the same two strings (ALIVE, UNKNOWN there; it stays import-free so it can never fail
+# to start); tests/test_hallie_replay_alert.py pins that they are equal, so a reworded line is a red test.
+ALIVE_LINE = "hallie replay: WARNING — a runner is still alive after the unload"
+UNKNOWN_LINE = "hallie replay: WARNING — runner state NOT KNOWN after the unload"
 
 
 @dataclass(frozen=True)
@@ -89,10 +101,31 @@ class System:
         return sorted({int(x) for x in r.stdout.split() if x.isdigit()})
 
     def proc(self, pid: int) -> Optional[Proc]:
-        """One ps read (atomic): ppid stat rss ucomm, then lstart's five words. Every field gets "=" (no header)."""
-        out = subprocess.run(["ps", "-o", "ppid=,stat=,rss=,ucomm=,lstart=", "-p", str(pid)],
-                             capture_output=True, text=True, timeout=30).stdout.split()
-        return parse_ps(pid, out)
+        """One ps read (atomic): pid ppid stat rss ucomm, then lstart's five words. Every field gets "=" (no header).
+
+        None means GONE, and only a ps that worked may say so (GH #554): the same call asks for this
+        process too, so a working ps always lists one row and exits 0. A ps that failed, that did not
+        list this process, or that listed `pid` in a row that cannot be read raises: "could not look"
+        is never "not there". (`ps -p <pid>` alone exits 1 with no output both for a missing pid and
+        for some failures; the old code read every one of those, and any other exit status, as gone.)"""
+        me = os.getpid()
+        r = subprocess.run(["ps", "-o", "pid=,ppid=,stat=,rss=,ucomm=,lstart=", "-p", f"{pid},{me}"],
+                           capture_output=True, text=True, timeout=30)
+        if r.returncode != 0:
+            raise RuntimeError(f"ps failed (rc {r.returncode})")
+        rows = {}
+        for line in r.stdout.splitlines():
+            f = line.split()
+            if f and f[0].isdigit():
+                rows[int(f[0])] = f[1:]
+        if me not in rows:
+            raise RuntimeError("ps did not list this process: its answer proves nothing")
+        if pid not in rows:
+            return None
+        p = parse_ps(pid, rows[pid])
+        if p is None:
+            raise RuntimeError(f"ps listed pid {pid} in a row that could not be read")
+        return p
 
     def children(self, ppid: int) -> list[int]:
         r = subprocess.run(["ps", "-axo", "pid=,ppid="], capture_output=True, text=True, timeout=30)
@@ -207,7 +240,7 @@ def reap(host: str, snap: dict, sys_: System, *, wait_tenths: int = 150, grace_t
     for c in left:
         try:
             row = reap_one(host, snap, c, sys_, grace_tenths=grace_tenths, kill=kill)
-        except Exception as e:      # a kill already made stays on the record (review 12/03)
+        except Exception as e:      # before this runner's row existed: no signal was sent to it (reap_one keeps its own row, GH #554)
             row = {"pid": c["pid"], "comm": c["comm"], "rss_gb": round(c["rss_kb"] / 1048576, 1), "stat": c["stat"],
                    "killed": False, "note": f"the check failed: {str(e)[:120]}"}
         if row is not None:
@@ -226,29 +259,49 @@ def reap_one(host: str, snap: dict, c: dict, sys_: System, *, grace_tenths: int,
     if not kill:
         row["note"] = "the kill is switched off (VIDEOSCAN_HALLIE_REPLAY_KILL_ORPHANS=0)"
         return row
-    for sig, name in ((signal.SIGTERM, "TERM"), (signal.SIGKILL, "KILL")):
-        why = orphan_refusal(host, snap, c, sys_)
-        if why == "gone":
-            row["killed"] = row.get("signal") is not None
-            break
-        if why:
-            row["note"] = why + ": not killed" if "signal" not in row else f"after {row['signal']}: {why}; not killed further"
-            break
-        try:
-            sys_.signal(c["pid"], sig)
-        except ProcessLookupError:
-            pass
-        except PermissionError as e:
-            row["note"] = f"{name} refused: {e.strerror or e}; not killed"
-            break
-        row["signal"] = name
-        for _ in range(max(1, grace_tenths)):
-            if alive(sys_, c["pid"], c["start"]) is None:
+    try:
+        for sig, name in ((signal.SIGTERM, "TERM"), (signal.SIGKILL, "KILL")):
+            why = orphan_refusal(host, snap, c, sys_)
+            if why == "gone":
+                if "signal" not in row:
+                    return None                     # exited on its own while /api/ps was asked: nothing was signalled, nothing is left (GH #554)
+                row["killed"] = True
                 break
-            sys_.sleep(0.1)
-        if alive(sys_, c["pid"], c["start"]) is None:
-            row["killed"] = True
-            break
+            if why:
+                row["note"] = why + ": not killed" if "signal" not in row else f"after {row['signal']}: {why}; not killed further"
+                break
+            try:
+                sys_.signal(c["pid"], sig)
+            except ProcessLookupError:
+                # ESRCH: the kernel found no such process, so THIS signal was delivered to nobody and is
+                # not recorded (review of 9c0312b2b). It left between the last look and the call.
+                if "signal" not in row:
+                    return None                     # no signal ever reached it: it exited on its own, as above
+                row["killed"] = True                # the earlier signal, the one on the row, is what ended it
+                break
+            except PermissionError as e:
+                row["note"] = f"{name} refused: {e.strerror or e}; not killed"
+                break
+            row["signal"] = name
+            for _ in range(max(1, grace_tenths)):
+                if alive(sys_, c["pid"], c["start"]) is None:
+                    break
+                sys_.sleep(0.1)
+            if alive(sys_, c["pid"], c["start"]) is None:
+                row["killed"] = True
+                break
+    except Exception as e:
+        # The check failed part-way. A signal already sent stays on the row (GH #554): the old handler
+        # in reap() replaced the row with one that had none. Whether the process then exited is not known.
+        said = f"the check failed: {str(e)[:120]}"
+        if "signal" in row:
+            # Signalled, then not seen again: neither "still alive" nor "not killed" is known. The mark
+            # sends the row to its own line in report() (review of 9c0312b2b).
+            row["note"] = f"after {row['signal']}: {said}; whether it exited is not known"
+            row[OUTCOME] = UNKNOWN
+        else:
+            row["note"] = said                      # no signal was sent: last seen alive, and not killed by us
+        return row
     if not row["killed"] and "note" not in row:
         row["note"] = "survived TERM and KILL (stuck exiting?)"
     return row
@@ -272,9 +325,16 @@ def report(host: str, model: str, result: dict) -> list[str]:
     if killed:
         out.append(f"hallie replay: KILLED orphaned ollama runner(s) {describe(killed)} — ollama listed no model loaded, "
                    "so nothing was using them (Rick 2026-12-03)")
-    if any(not r["killed"] for r in rows):
-        out.append("hallie replay: WARNING — a runner is still alive after the unload and was not killed: "
-                   + json.dumps([r for r in rows if not r["killed"]], separators=(",", ":")))
+    # Every row that was not killed is printed exactly once, under words that are true for it:
+    # ALIVE_LINE for one last seen alive that no signal of ours ended; UNKNOWN_LINE for one that was
+    # signalled and then could not be looked at. Both are banner prefixes (hallie_replay_alert.py).
+    unknown = [r for r in rows if not r["killed"] and r.get(OUTCOME) == UNKNOWN]
+    alive_ = [r for r in rows if not r["killed"] and r.get(OUTCOME) != UNKNOWN]
+    if alive_:
+        out.append(ALIVE_LINE + " and was not killed: " + json.dumps(alive_, separators=(",", ":")))
+    if unknown:
+        out.append(UNKNOWN_LINE + " (a signal was sent, then the check failed; whether it exited was not seen): "
+                   + json.dumps(unknown, separators=(",", ":")))
     return out
 
 
