@@ -3736,6 +3736,18 @@
     {
       "blocked_reason": "package adapter needs separate component build/count extraction and confinement audit",
       "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/PersonFactOverlayStoreConcurrencyTests.swift",
+      "stage": "unit",
+      "suites": [
+        "PersonFactOverlayStoreConcurrencyTests"
+      ],
+      "tests": [
+        "twoConcurrentUpdatesLoseNothing"
+      ]
+    },
+    {
+      "blocked_reason": "package adapter needs separate component build/count extraction and confinement audit",
+      "kind": "package",
       "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/PersonFactRefreshTests.swift",
       "stage": "unit",
       "suites": [
@@ -27218,6 +27230,22 @@
       ]
     },
     {
+      "blocked_reason": "positive gate or machine/real-data dependency requires fixture adapter",
+      "kind": "xcode",
+      "path": "VideoScan/VideoScanTests/PersonRefreshQuitDuringApplyTests.swift",
+      "stage": "unit",
+      "suites": [
+        "PersonRefreshQuitDuringApplyTests"
+      ],
+      "tests": [
+        "aFailedApplyIsRegisteredWhileWritingAndReleasedWhenItFails",
+        "aPublishedOverlayHasItsJournalEntryEvenIfTheMainActorNeverReturns",
+        "quitDuringAnApplyWaitsAndOverlayJournalAndOutcomeAgree",
+        "quitSeesAnUndoThatIsWriting",
+        "theQuitRoutesWaitForAPersonRefreshWrite"
+      ]
+    },
+    {
       "kind": "xcode",
       "path": "VideoScan/VideoScanTests/PersonResolverTests.swift",
       "stage": "unit",
@@ -42375,6 +42403,10 @@
           "reason": "package adapter needs separate component build/count extraction and confinement audit"
         },
         {
+          "name": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/PersonFactOverlayStoreConcurrencyTests.swift",
+          "reason": "package adapter needs separate component build/count extraction and confinement audit"
+        },
+        {
           "name": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/PersonFactRefreshTests.swift",
           "reason": "package adapter needs separate component build/count extraction and confinement audit"
         },
@@ -43872,6 +43904,10 @@
         },
         {
           "name": "VideoScan/VideoScanTests/PersonRefreshFromFamilySearchTests.swift",
+          "reason": "positive gate or machine/real-data dependency requires fixture adapter"
+        },
+        {
+          "name": "VideoScan/VideoScanTests/PersonRefreshQuitDuringApplyTests.swift",
           "reason": "positive gate or machine/real-data dependency requires fixture adapter"
         },
         {

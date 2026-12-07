@@ -138,6 +138,39 @@ enum PersonRefreshAppFixtures {
         }
         return condition()
     }
+
+    /// Holds an Apply's overlay write at its first OFF-main question to the
+    /// write mode (the write primitive asks it on the worker thread, before the
+    /// write), so a test can act on the main actor while the write is in flight.
+    /// Every answer after `release()` is `after` — `.full` lets the write land,
+    /// a read-only mode revokes it at the write.
+    final class WriteHold: @unchecked Sendable {
+        private let entered = DispatchSemaphore(value: 0), released = DispatchSemaphore(value: 0)
+        private let lock = NSLock()
+        private var armed = true
+        private var answer: FamilyTreeAccessMode = .full
+
+        var mode: @Sendable () -> FamilyTreeAccessMode {
+            { [self] in
+                if !Thread.isMainThread, lock.withLock({ let was = armed; armed = false; return was }) {
+                    entered.signal(); released.wait()
+                }
+                return lock.withLock { answer }
+            }
+        }
+
+        /// Returns once the write is held on its worker thread.
+        func waitUntilHeld() async {
+            await withCheckedContinuation { (k: CheckedContinuation<Void, Never>) in
+                DispatchQueue.global().async { self.entered.wait(); k.resume() }
+            }
+        }
+
+        func release(answering after: FamilyTreeAccessMode = .full) {
+            lock.withLock { answer = after }
+            released.signal()
+        }
+    }
 }
 
 private typealias AF = PersonRefreshAppFixtures

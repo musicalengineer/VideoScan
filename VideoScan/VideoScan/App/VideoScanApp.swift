@@ -118,6 +118,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// See MLXShutdown.swift for the full crash story.
     weak var captionOrchestrator: CaptionOrchestrator?
 
+    /// Set by VideoScanApp at launch — quit waits for a person-refresh
+    /// Apply / Undo that is writing (GH #560).
+    weak var personRefreshCenter: PersonRefreshCenter?
+
     /// Max seconds applicationShouldTerminate waits for the VLM batch
     /// to drain. A single Qwen2.5-VL generation step is sub-second;
     /// the cooperative cancel usually lands within one frame's
@@ -231,6 +235,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     ///      blocking the main thread on the drain would deadlock it.
     ///      `.terminateLater` keeps the runloop alive while the drain
     ///      awaits; the reply is guaranteed within `vlmDrainDeadline`.
+    ///   3. If a person-refresh Apply / Undo is writing (GH #560), the
+    ///      same `.terminateLater` route: finishQuit waits for it, bounded
+    ///      by `personRefreshSettleDeadline`, as its last step.
     ///   (Import to SQLite, which held every catalog save while it ran, was
     ///   retired 2026-10-20 with its quit settle; willTerminate's checked
     ///   save is the quit's catalog save.)
@@ -340,7 +347,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // out, or a failed commit (Keep Open / Quit and Keep a Rescue
             // Copy) goes through finishQuit on the terminateLater path.
             let vlmActive = captionOrchestrator?.currentStatus.isActive == true
-            if !vlmActive, CatalogQuitRecovery.quitNeedsNoQuestion(model: catalogModel) { return .terminateNow }
+            // GH #560: a person-refresh Apply / Undo still writing is waited
+            // for in finishQuit, so its overlay never lands without its
+            // journal entry and OUTCOME line.
+            let refreshWriting = personRefreshCenter?.hasWriteInFlight == true
+            if !vlmActive, !refreshWriting, CatalogQuitRecovery.quitNeedsNoQuestion(model: catalogModel) { return .terminateNow }
             // VLM drain (in finishQuit): cancel + bounded wait so MLX stops
             // dispatching GPU work before AppKit tears Metal down around it
             // (crash variant VideoScan-2026-06-11-232946.ips).
@@ -416,6 +427,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Max seconds quit waits for a person-refresh Apply / Undo to land its
+    /// overlay write, journal entry and OUTCOME line (GH #560). The write is
+    /// a few KB with a full fsync plus one journal line: well under a second
+    /// on the boot SSD; the bound only covers a stalled disk.
+    static let personRefreshSettleDeadline: TimeInterval = 30
+
+    /// A person-refresh Apply / Undo in flight at quit (GH #560): waited for,
+    /// bounded, so the overlay it publishes never lacks its journal entry
+    /// and its run never lacks its OUTCOME line. If the bound is hit, the log
+    /// names what was still writing.
+    @MainActor
+    static func settlePersonRefreshWritesForQuit(_ center: PersonRefreshCenter?) async {
+        guard let center, center.hasWriteInFlight else { return }
+        let names = center.writesInFlight.names.joined(separator: "; ")
+        appLog.write("quit: waiting up to \(Int(personRefreshSettleDeadline))s for the person refresh write to finish (\(names))")
+        if await center.waitForWritesToSettle(deadline: personRefreshSettleDeadline) {
+            appLog.write("quit: the person refresh write finished; its journal entry and outcome are written")
+        } else {
+            appLog.write("quit: the person refresh write did not finish within \(Int(personRefreshSettleDeadline))s — proceeding; "
+                         + "check overlay.json against person-refresh-journal.jsonl for: \(center.writesInFlight.names.joined(separator: "; "))")
+        }
+    }
+
     /// "2 file operations (Delete Duplicates suspended; its plan is kept)" —
     /// what a cancelled quit's alert names as stopped (Codex #381 P2).
     static func stoppedOperationsWords(running: Int, suspending: Bool) -> String {
@@ -444,6 +478,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             appLog.write("quit cancelled — VideoScan stays open; the caption / dossier shutdown latch is reopened")
             return .terminateCancel
         }
+        // Last, so no suspension point lies between this wait's final check
+        // and the reply: an Apply cannot begin after it and be cut off.
+        await Self.settlePersonRefreshWritesForQuit(personRefreshCenter)
         return .terminateNow
     }
 
@@ -770,6 +807,8 @@ struct VideoScanApp: App {
                         PersonRefreshCenter.shared.console = { [weak catalogModel] line in
                             catalogModel?.log(line)
                         }
+                        // Quit waits for a refresh Apply / Undo that is writing (GH #560).
+                        appDelegate.personRefreshCenter = PersonRefreshCenter.shared
                         // Quit path drains in-flight VLM inference —
                         // see AppDelegate.applicationShouldTerminate.
                         appDelegate.captionOrchestrator = captionOrchestrator

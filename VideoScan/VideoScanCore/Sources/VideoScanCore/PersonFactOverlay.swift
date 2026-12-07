@@ -411,6 +411,24 @@ public struct PersonFactOverlayStore: Sendable {
 
     public var fileURL: URL { directory.appendingPathComponent(Self.fileName) }
 
+    /// Serializes every read-modify-write of an overlay file in this process
+    /// (GH #560): an Undo from the right-click menu during another person's
+    /// Apply was two unlocked load → mutate → publish cycles on two worker
+    /// threads, and the later publish dropped the earlier one's entry. One
+    /// lock for every store (the file is a few KB and a write is one fsync;
+    /// per-path locks would buy nothing). Held across the fsync; never
+    /// re-entered — `mutate` closures are pure edits of the value and must
+    /// not call back into a store. (C++: a static std::mutex around the
+    /// whole read-modify-write.) Another PROCESS is not covered: overlay.json
+    /// has one writer, the app on the master Mac.
+    private static let writeLock = NSLock()
+
+    private static func serialized<T>(_ body: () throws -> T) rethrows -> T {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        return try body()
+    }
+
     /// Why the overlay on disk cannot be used for a read-modify-write.
     /// "No file yet" is NOT an error (an empty overlay is the truth then);
     /// only a file that exists and cannot be read or decoded is.
@@ -462,6 +480,11 @@ public struct PersonFactOverlayStore: Sendable {
     /// have included that file's entries, so writing would erase them. The
     /// check is one read + decode of a small JSON file.
     public func save(_ overlay: PersonFactOverlay) throws {
+        try Self.serialized { try saveHoldingLock(overlay) }
+    }
+
+    /// `save` for a caller already inside `serialized`.
+    private func saveHoldingLock(_ overlay: PersonFactOverlay) throws {
         _ = try loadForUpdate()
         // The caller's bound permit, asked at the write (codex #193 F3).
         try WritePermit.current.withWrite("overlay save") {
@@ -473,13 +496,17 @@ public struct PersonFactOverlayStore: Sendable {
     /// let `mutate` change it, and save — unless `mutate` returns nil, which
     /// means "nothing to write" (e.g. no refresh to undo). Blocking file
     /// I/O with a full fsync: call it OFF the main actor.
+    /// The load, the mutation and the publish happen under one lock, so a
+    /// concurrent update cannot save over this one (GH #560).
     public func update<T>(_ mutate: (inout PersonFactOverlay) throws -> T?) throws -> T? {
-        var overlay = try loadForUpdate()
-        guard let result = try mutate(&overlay) else { return nil }
-        try WritePermit.current.withWrite("overlay update") {
-            try AtomicFilePublish.write(try overlay.encoded(), to: fileURL, durability: .fullFsync)
+        try Self.serialized {
+            var overlay = try loadForUpdate()
+            guard let result = try mutate(&overlay) else { return nil }
+            try WritePermit.current.withWrite("overlay update") {
+                try AtomicFilePublish.write(try overlay.encoded(), to: fileURL, durability: .fullFsync)
+            }
+            return result
         }
-        return result
     }
 
     /// Move an unreadable overlay aside as `overlay.json.bad-<UTC stamp>`
@@ -499,7 +526,9 @@ public struct PersonFactOverlayStore: Sendable {
             target = directory.appendingPathComponent("\(base)-\(n)")
             n += 1
         }
-        try WritePermit.current.withWrite("overlay set-aside") { try fileManager.moveItem(at: fileURL, to: target) }
+        try Self.serialized {
+            try WritePermit.current.withWrite("overlay set-aside") { try fileManager.moveItem(at: fileURL, to: target) }
+        }
         return target
     }
 
@@ -524,7 +553,14 @@ public struct PersonFactOverlayStore: Sendable {
     /// `newestPullAt`. Entries older than that pull are superseded: never
     /// applied, logged one line each, and — when `canWrite` — moved to
     /// `retired` on disk so the file says what happened.
+    /// The load and the retirement's save are one read-modify-write under the
+    /// store's lock (GH #560): an Apply landing between them is not erased.
     public func effective(newestPullAt: Date?, canWrite: Bool, now: Date = Date()) -> PersonFactOverlay {
+        guard newestPullAt != nil, canWrite else { return effectiveHoldingLock(newestPullAt: newestPullAt, canWrite: canWrite, now: now) }
+        return Self.serialized { effectiveHoldingLock(newestPullAt: newestPullAt, canWrite: canWrite, now: now) }
+    }
+
+    private func effectiveHoldingLock(newestPullAt: Date?, canWrite: Bool, now: Date) -> PersonFactOverlay {
         var overlay = load()
         guard let newestPullAt else { return overlay }
         // (key, entry) pairs: the entry judged is the one filed under the
@@ -539,7 +575,7 @@ public struct PersonFactOverlayStore: Sendable {
         }
         overlay.retire(stale.map(\.key), at: now, reason: "superseded by a full pull dated \(Self.iso(newestPullAt))")
         if canWrite {
-            do { try save(overlay) } catch {
+            do { try saveHoldingLock(overlay) } catch {
                 log("[fs-refresh] could not record the retirement in \(Self.fileName): \(error.localizedDescription) "
                     + "(the superseded entries are still not applied)")
             }

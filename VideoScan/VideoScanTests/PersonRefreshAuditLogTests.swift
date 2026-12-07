@@ -584,38 +584,8 @@ struct PersonRefreshAuditSensorTests {
 
 // MARK: - SAFETY: a Cancel while Apply is writing (GH #558)
 
-/// Holds an Apply's overlay write at its first OFF-main question to the
-/// write mode (the write primitive asks it on the worker thread, before the
-/// write), so a test can act on the main actor while the write is in flight.
-/// Every answer after `release()` is `after` — `.full` lets the write land,
-/// a read-only mode revokes it at the write.
-private final class WriteHold: @unchecked Sendable {
-    private let entered = DispatchSemaphore(value: 0), released = DispatchSemaphore(value: 0)
-    private let lock = NSLock()
-    private var armed = true
-    private var answer: FamilyTreeAccessMode = .full
-
-    var mode: @Sendable () -> FamilyTreeAccessMode {
-        { [self] in
-            if !Thread.isMainThread, lock.withLock({ let was = armed; armed = false; return was }) {
-                entered.signal(); released.wait()
-            }
-            return lock.withLock { answer }
-        }
-    }
-
-    /// Returns once the write is held on its worker thread.
-    func waitUntilHeld() async {
-        await withCheckedContinuation { (k: CheckedContinuation<Void, Never>) in
-            DispatchQueue.global().async { self.entered.wait(); k.resume() }
-        }
-    }
-
-    func release(answering after: FamilyTreeAccessMode = .full) {
-        lock.withLock { answer = after }
-        released.signal()
-    }
-}
+/// The write hold lives in the shared fixtures (GH #560 reuses it).
+private typealias WriteHold = AF.WriteHold
 
 private let cancelNote = "note: Cancel came while Apply was writing; the write was not interrupted and its outcome follows"
 private let mae = "Refresh from FamilySearch: Mae Lamb (MMMM-222) — "
