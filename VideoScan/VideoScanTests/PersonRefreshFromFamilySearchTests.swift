@@ -149,10 +149,15 @@ enum PersonRefreshAppFixtures {
         private let lock = NSLock()
         private var armed = true
         private var answer: FamilyTreeAccessMode = .full
+        /// Holds only at the first off-main question for which this is true
+        /// (e.g. "overlay.json is already published" = the journal step).
+        private let holdWhen: @Sendable () -> Bool
+
+        init(holdWhen: @escaping @Sendable () -> Bool = { true }) { self.holdWhen = holdWhen }
 
         var mode: @Sendable () -> FamilyTreeAccessMode {
             { [self] in
-                if !Thread.isMainThread, lock.withLock({ let was = armed; armed = false; return was }) {
+                if !Thread.isMainThread, holdWhen(), lock.withLock({ let was = armed; armed = false; return was }) {
                     entered.signal(); released.wait()
                 }
                 return lock.withLock { answer }

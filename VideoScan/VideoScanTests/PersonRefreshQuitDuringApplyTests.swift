@@ -21,6 +21,7 @@
 //   RELAUNCH   a fresh center over the same folder shows the refresh
 //   SCALE / MEDIA  n/a (one person, no media)
 
+import AppKit
 import Foundation
 import Testing
 @testable import VideoScan
@@ -47,11 +48,12 @@ private struct QuitRig {
         let sink = PersonRefreshNoteSink(videoscanLog: { lines.append($0) })
         center = PersonRefreshCenter(
             root: layout.refreshRoot, overlayStore: layout.overlayStore,
-            makeCoordinator: { target, facts, _ in
+            makeCoordinator: { target, facts, _, writes in
                 PersonRefreshCoordinator(
                     target: target, root: layout.refreshRoot, overlayStore: layout.overlayStore, installedFacts: facts,
                     locator: FamilySearchToolLocator(overridePath: layout.tool.path, candidatePaths: []),
-                    launcher: AF.SilentLauncher(), pollInterval: .milliseconds(20), sink: sink)
+                    launcher: AF.SilentLauncher(), pollInterval: .milliseconds(20), sink: sink,
+                    writesInFlight: writes)
             })
     }
 
@@ -103,9 +105,11 @@ struct PersonRefreshQuitDuringApplyTests {
         let seen = rig.center.hasWriteInFlight
         #expect(seen, "quit cannot see the Apply that is writing, so it replies .terminateNow")
 
-        let quit = Task { @MainActor in await AppDelegate.settlePersonRefreshWritesForQuit(rig.center) }
+        let quit = Task { @MainActor in
+            await AppDelegate.personRefreshQuitReply(rig.center, tell: { _, _ in Issue.record("quit was cancelled") })
+        }
         hold.release()
-        await quit.value                     // the delegate replies here; then the process is gone
+        #expect(await quit.value == .terminateNow)  // the delegate replies here; then the process is gone
         let after = rig.snapshotAfterExit()
 
         #expect(after.facts.keys.sorted() == ["birthDate", "deathPlace", "marriageDate:MMMM-222"],
@@ -163,9 +167,11 @@ struct PersonRefreshQuitDuringApplyTests {
         await hold.waitUntilHeld()
         let seen = rig.center.hasWriteInFlight
         #expect(seen, "quit cannot see the Undo that is writing")
-        let quit = Task { @MainActor in await AppDelegate.settlePersonRefreshWritesForQuit(rig.center) }
+        let quit = Task { @MainActor in
+            await AppDelegate.personRefreshQuitReply(rig.center, tell: { _, _ in Issue.record("quit was cancelled") })
+        }
         hold.release()
-        await quit.value
+        #expect(await quit.value == .terminateNow)
         // Process gone: the Undo's overlay pop and its journal entry are both on disk.
         let deadline = Date().addingTimeInterval(5)
         while !rig.overlayFacts.isEmpty, Date() < deadline { usleep(10_000) }   // blocking: the main actor never yields
@@ -199,19 +205,136 @@ struct PersonRefreshQuitDuringApplyTests {
         #expect(rig.outcomes.count == 1, "\(rig.lines.all)")
     }
 
-    /// The delegate's routes use the wait: the immediate `.terminateNow`
-    /// is not taken while a refresh is writing, and every `.terminateLater`
-    /// route's common end (`finishQuit`) settles it before replying.
-    @Test func theQuitRoutesWaitForAPersonRefreshWrite() throws {
+    /// The immediate `.terminateNow` route is not taken while a refresh is
+    /// writing (behavioural, through the delegate's own decision).
+    @Test func theImmediateQuitWaitsForAPersonRefreshWrite() async throws {
+        let rig = try QuitRig("routes")
+        defer { rig.layout.remove() }
+        #expect(AppDelegate.quitMayTerminateImmediately(vlmActive: false, personRefresh: rig.center, catalogNeedsNoQuestion: { true }))
+        let hold = AF.WriteHold()
+        let (coordinator, keys) = try await rig.atReview(mode: hold.mode)
+        let applying = Task { @MainActor in await coordinator.apply(selectedFieldKeys: keys) }
+        await hold.waitUntilHeld()
+        let immediate = AppDelegate.quitMayTerminateImmediately(vlmActive: false, personRefresh: rig.center,
+                                                                catalogNeedsNoQuestion: { true })
+        #expect(!immediate, "the immediate quit ignores a refresh that is writing")
+        hold.release()
+        _ = await applying.value
+        #expect(AppDelegate.quitMayTerminateImmediately(vlmActive: false, personRefresh: rig.center, catalogNeedsNoQuestion: { true }))
+        #expect(!AppDelegate.quitMayTerminateImmediately(vlmActive: true, personRefresh: rig.center, catalogNeedsNoQuestion: { true }))
+        #expect(!AppDelegate.quitMayTerminateImmediately(vlmActive: false, personRefresh: rig.center, catalogNeedsNoQuestion: { false }))
+    }
+
+    /// Source pin (sensor lane): finishQuit's use of `personRefreshQuitReply`
+    /// and the launch wiring — a private method of a live NSApplication
+    /// delegate has no seam a test can drive.
+    @Test func finishQuitAndLaunchUseTheRefreshQuitReply() throws {
         let app = try SourceTree.appCode(named: "App/VideoScanApp.swift")
-        let shouldTerminate = try #require(app.components(separatedBy: "func applicationShouldTerminate").dropFirst().first?
-            .components(separatedBy: "\n    }\n").first)
-        let immediate = try #require(shouldTerminate.components(separatedBy: "\n").first { $0.contains("return .terminateNow }") && $0.contains("quitNeedsNoQuestion") })
-        #expect(immediate.contains("!refreshWriting"), "the immediate quit ignores a refresh that is writing: \(immediate)")
-        #expect(shouldTerminate.contains("personRefreshCenter?.hasWriteInFlight"), "the route asks the center")
         let finish = try #require(app.components(separatedBy: "private func finishQuit()").dropFirst().first?
             .components(separatedBy: "\n    }\n").first)
-        #expect(finish.contains("await Self.settlePersonRefreshWritesForQuit(personRefreshCenter)"), "finishQuit settles the write")
+        #expect(finish.contains("await Self.personRefreshQuitReply(personRefreshCenter) == .terminateNow"), "finishQuit settles the write")
         #expect(app.contains("appDelegate.personRefreshCenter = PersonRefreshCenter.shared"), "the app wires the center")
+    }
+}
+
+// MARK: - Codex cycle #438 on the #560 branch
+
+/// One barrier a worker thread enters and waits at (C++: a pair of
+/// semaphores). `waitEntered` returns once the worker is parked inside it.
+private final class Barrier: @unchecked Sendable {
+    private let entered = DispatchSemaphore(value: 0), released = DispatchSemaphore(value: 0)
+    func park() { entered.signal(); released.wait() }
+    func waitEntered() async {
+        await withCheckedContinuation { (k: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global().async { self.entered.wait(); k.resume() }
+        }
+    }
+    func release() { released.signal() }
+}
+
+private func orderChange(_ value: String) -> PersonRefreshChange {
+    PersonRefreshChange(field: .birthDate, label: "Birth date", old: "1928", new: value)
+}
+
+private func orderEntry(_ value: String, at: Date) -> PersonRefreshAudit.Entry {
+    PersonRefreshAudit.Entry(at: at, action: .applied, familySearchID: "WWWW-111", person: "Walter",
+                             changes: PersonRefreshAudit.applyChanges([orderChange(value)]), source: nil)
+}
+
+@Suite("Refresh from FamilySearch — Codex #438 on #560: quit timeout, journal order", .serialized)
+@MainActor
+struct PersonRefreshCodex438Tests {
+
+    /// #438-2: the worker is held AFTER overlay.json is published (at its
+    /// journal step) past the quit's bound. Quit is cancelled — never a
+    /// terminate with a write registered — and the person is told why.
+    @Test func aWriteStillRegisteredAtTheDeadlineCancelsTheQuit() async throws {
+        let rig = try QuitRig("timeout")
+        defer { rig.layout.remove() }
+        let store = rig.layout.overlayStore
+        let hold = AF.WriteHold(holdWhen: { store.load().entries["WWWW-111"] != nil })
+        let (coordinator, keys) = try await rig.atReview(mode: hold.mode)
+        let applying = Task { @MainActor in await coordinator.apply(selectedFieldKeys: keys) }
+        await hold.waitUntilHeld()             // published; the journal step is held
+        var told: [String] = []
+        let reply = await AppDelegate.personRefreshQuitReply(rig.center, deadline: 0.3, tell: { told.append($0 + " | " + $1) })
+        #expect(reply == .terminateCancel, "quit terminated with a family-tree write still registered")
+        #expect(told.count == 1, "the person was not told why the quit did not happen")
+        #expect(told.first?.contains("still finishing") == true, "\(told)")
+        hold.release()
+        #expect(await applying.value)
+        #expect(rig.journal.count == 1)
+        // Quit again once it is done: nothing to wait for, nothing to say.
+        let again = await AppDelegate.personRefreshQuitReply(rig.center, deadline: 0.3, tell: { told.append($0 + " | " + $1) })
+        #expect(again == .terminateNow)
+        #expect(told.count == 1)
+    }
+
+    /// #438-3: Apply A publishes and is parked in its journal step (the
+    /// callback is the barrier); an Undo runs meanwhile. The journal must
+    /// list the writes in the order the overlay took them, so its replay
+    /// names what overlay.json actually holds — now and after relaunch.
+    @Test func theJournalListsTheWritesInTheOrderTheOverlayTookThem() async throws {
+        let layout = try AF.layout(tag: "quit560-order438")
+        defer { layout.remove() }
+        let store = layout.overlayStore, dir = layout.refreshRoot, fsid = "WWWW-111"
+        let t0 = Date(), t1 = t0.addingTimeInterval(1), t2 = t0.addingTimeInterval(2)
+        let seedR = orderEntry("R", at: t0), entryA = orderEntry("A", at: t1)
+        let seeded = await PersonRefreshCoordinator.writeOverlayThenJournal(
+            store, now: t0, journalDirectory: dir, mode: { .full },
+            { overlay -> Bool? in overlay.record([orderChange("R")], familySearchID: fsid, displayName: "Walter", at: t0); return true },
+            journal: { _ in seedR })
+        #expect(seeded.journal == .written)
+
+        let barrier = Barrier()
+        let applyA = Task.detached {
+            await PersonRefreshCoordinator.writeOverlayThenJournal(
+                store, now: t1, journalDirectory: dir, mode: { .full },
+                { overlay -> Bool? in overlay.record([orderChange("A")], familySearchID: fsid, displayName: "Walter", at: t1); return true },
+                journal: { _ in barrier.park(); return entryA })
+        }
+        await barrier.waitEntered()            // A is published and parked before its journal line
+        let undo = Task { @MainActor in
+            await PersonRefreshCoordinator.undoLast(familySearchID: fsid, personName: "Walter", overlayStore: store,
+                                                    journalDirectory: dir, sink: PersonRefreshNoteSink(videoscanLog: { _ in }),
+                                                    now: t2, mode: { .full })
+        }
+        // The Undo's chance to run while A is parked (it finishes at once if nothing orders it after A).
+        _ = await AF.waitUntil(1) { PersonRefreshAudit.entries(directory: dir, log: { _ in }).count >= 3 }
+        barrier.release()
+        _ = await applyA.value
+        _ = await undo.value
+
+        let journal = PersonRefreshAudit.entries(directory: dir, log: { _ in })
+        let onDisk = store.load().entries[fsid]?.facts["birthDate"]?.value
+        let replayed = PersonRefreshHistory.current(journal)[fsid]?.changes.first?.after
+        #expect(journal.map(\.action) == [.applied, .applied, .undone], "journal order: \(journal.map(\.action))")
+        #expect(onDisk == "R")
+        #expect(replayed == onDisk, "the journal's replay says \(replayed ?? "nil"), overlay.json holds \(onDisk ?? "nil")")
+        // TRUTH (from the reviewer's red test): what the card states after a
+        // relaunch is what the overlay applies.
+        let card = PersonRefreshCenter(root: dir, overlayStore: store).summary(for: fsid)
+        #expect(card?.changes.first?.after == onDisk,
+                "the card states \(card?.changes.first?.after ?? "nil") while the tree shows \(onDisk ?? "nil")")
     }
 }

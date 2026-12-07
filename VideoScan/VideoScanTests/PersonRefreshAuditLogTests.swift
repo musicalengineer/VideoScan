@@ -563,11 +563,11 @@ struct PersonRefreshAuditSensorTests {
         let console = AF.Lines()
         let center = PersonRefreshCenter(
             root: layout.refreshRoot, overlayStore: layout.overlayStore,
-            makeCoordinator: { target, facts, sink in
+            makeCoordinator: { target, facts, sink, writes in
                 PersonRefreshCoordinator(
                     target: target, root: layout.refreshRoot, overlayStore: layout.overlayStore, installedFacts: facts,
                     locator: FamilySearchToolLocator(overridePath: layout.tool.path, candidatePaths: []),
-                    launcher: AF.SilentLauncher(), sink: sink)
+                    launcher: AF.SilentLauncher(), sink: sink, writesInFlight: writes)
             })
         center.console = { console.append($0) }
         let appLogLines = InMemoryLogSink()
@@ -740,11 +740,12 @@ struct PersonRefreshCancelDuringApplyTests {
         let layout = rig.layout, sink = rig.captured.sink, clock = rig.clock
         return PersonRefreshCenter(
             root: layout.refreshRoot, overlayStore: layout.overlayStore,
-            makeCoordinator: { target, facts, _ in
+            makeCoordinator: { target, facts, _, writes in
                 PersonRefreshCoordinator(
                     target: target, root: layout.refreshRoot, overlayStore: layout.overlayStore, installedFacts: facts,
                     locator: FamilySearchToolLocator(overridePath: layout.tool.path, candidatePaths: []),
-                    launcher: AF.SilentLauncher(), pollInterval: .milliseconds(20), sink: sink, now: { clock.now() })
+                    launcher: AF.SilentLauncher(), pollInterval: .milliseconds(20), sink: sink, writesInFlight: writes,
+                    now: { clock.now() })
             })
     }
 

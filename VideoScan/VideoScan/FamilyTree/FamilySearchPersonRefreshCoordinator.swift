@@ -28,12 +28,19 @@
 //
 // QUIT (GH #560): an Apply / Undo registers in `PersonRefreshWritesInFlight`
 // before it leaves the main actor and ends after its OUTCOME line; quit
-// waits (bounded) for it. And the journal entry is appended on the SAME
-// worker right after overlay.json is published — never in a main-actor
-// continuation — so a published overlay has its entry even when the main
-// actor never runs again. Journal-intent BEFORE the publish was rejected:
-// a refused or failed write would leave the journal (which the card's
-// summary is replayed from) claiming a change that never happened.
+// waits (bounded) for it, and CANCELS itself if one is still registered at
+// the bound (Codex #438-2) — VideoScan never exits mid-write.
+// THE WRITE: overlay.json is published and the journal line appended in ONE
+// critical section of the overlay store's lock (Codex #438-3), on a worker,
+// never in a main-actor continuation. So journal lines are in publish order,
+// and an exit that does not land between the two syscalls cannot leave a
+// published overlay without its line. What is NOT guaranteed: if the append
+// itself fails (disk error) or is refused (the tree went read-only between
+// the publish and the append), the publish stands, a `note:` line says the
+// journal was not written, and the log's applied/undone lines are the record.
+// Journal-intent BEFORE the publish was rejected: a refused or failed write
+// would leave the journal (which the card's summary is replayed from)
+// claiming a change that never happened.
 
 import AppKit
 import Combine
@@ -108,9 +115,9 @@ final class PersonRefreshCoordinator: ObservableObject, Identifiable {
     /// refused in it. Read at each use; tests inject.
     var writeMode: @Sendable () -> FamilyTreeAccessMode = { FamilyTreeAccessMode.current() }
     /// Where this coordinator's Apply registers while it writes (GH #560).
-    /// The center hands in its own at `begin`, so quit sees it; a coordinator
-    /// made alone (tests) keeps a private one.
-    var writesInFlight = PersonRefreshWritesInFlight()
+    /// The center's factory passes its own, so quit sees it; a coordinator
+    /// made alone (tests) gets a private one.
+    let writesInFlight: PersonRefreshWritesInFlight
     private let installedFacts: @MainActor () -> PersonFacts?
     private let locator: FamilySearchToolLocator
     private let launcher: FamilySearchPullLauncher
@@ -145,8 +152,10 @@ final class PersonRefreshCoordinator: ObservableObject, Identifiable {
          pollInterval: Duration = .seconds(1),
          timeout: Duration = PersonRefreshCoordinator.defaultTimeout,
          sink: PersonRefreshNoteSink = .production(console: nil),
+         writesInFlight: PersonRefreshWritesInFlight? = nil,
          now: @escaping () -> Date = Date.init) {
         self.target = target
+        self.writesInFlight = writesInFlight ?? PersonRefreshWritesInFlight()
         self.root = root
         self.overlayStore = overlayStore ?? PersonFactOverlayStore(directory: root, log: { appLog.write($0) })
         self.journalDirectory = journalDirectory ?? root
@@ -490,13 +499,14 @@ final class PersonRefreshCoordinator: ObservableObject, Identifiable {
     nonisolated static func writeOverlayNow<T: Sendable>(
         _ store: PersonFactOverlayStore, now: Date,
         mode: @escaping @Sendable () -> FamilyTreeAccessMode,
-        _ mutate: @escaping @Sendable (inout PersonFactOverlay) -> T?) -> OverlayWrite<T> {
+        _ mutate: @escaping @Sendable (inout PersonFactOverlay) -> T?,
+        afterPublish: (T) -> Void = { _ in }) -> OverlayWrite<T> {
         // Inside the primitive: the update and the set-aside ask the live
         // mode at their own write (codex #190 F2, #193).
         let refusal = { FamilyTreeWriteGate.refusalText(.personRefresh, mode: mode()) ?? "" }
         do {
             guard let result = try FamilyTreeAccessMode.withWrite(
-                .personRefresh, path: "PersonRefresh.overlay (write)", mode: mode, { try store.update(mutate) })
+                .personRefresh, path: "PersonRefresh.overlay (write)", mode: mode, { try store.update(mutate, afterPublish: afterPublish) })
             else { return .nothingToDo }
             return .written(result)
         } catch is WritePermit.Refused {
@@ -509,6 +519,11 @@ final class PersonRefreshCoordinator: ObservableObject, Identifiable {
                     .personRefresh, path: "PersonRefresh.overlay (set aside)", mode: mode,
                     { try store.setAsideUnreadable(at: now) })
                 return .unreadable(reason: unreadable.reason, keptAs: kept.lastPathComponent, setAsideError: nil)
+            } catch let gone as PersonFactOverlayStore.NothingToSetAside {
+                // Another write already set the bad file aside and may have
+                // published a good one since (Codex #438-1): nothing moved,
+                // nothing written by this one; trying again will work.
+                return .failed("\(gone.localizedDescription) — try again")
             } catch is WritePermit.Refused {
                 return .refused(refusal())
             } catch {
@@ -534,32 +549,37 @@ final class PersonRefreshCoordinator: ObservableObject, Identifiable {
     /// store (a struct of a URL and a @Sendable closure), the closures
     /// (@Sendable — they capture only value types) and the result.
     ///
-    /// The overlay write, then — on the SAME worker, only when the overlay
-    /// was written — the journal entry `journal` builds from its result
-    /// (GH #560). Publish then append, back to back off the main actor: no
-    /// main-actor hop separates them, so neither a quit nor a busy main
-    /// actor can leave a published overlay without its journal entry. Only a
-    /// process death between the two syscalls can, and then the START line
-    /// with no OUTCOME says so in the log.
+    /// The overlay write, then — only when the overlay was published, inside
+    /// the same hold of the store's lock — the journal entry `journal` builds
+    /// from its result (GH #560, Codex #438-3). Journal lines are therefore in
+    /// publish order, and no main-actor hop separates publish and append.
+    /// Not covered: a process death between the two syscalls, and an append
+    /// that fails or is refused (`JournalWrite` says which; the publish stands
+    /// and the caller logs a `note:`). `journal` runs under the lock: it must
+    /// be pure and quick.
     nonisolated static func writeOverlayThenJournal<T: Sendable>(
         _ store: PersonFactOverlayStore, now: Date, journalDirectory: URL,
         mode: @escaping @Sendable () -> FamilyTreeAccessMode,
         _ mutate: @escaping @Sendable (inout PersonFactOverlay) -> T?,
         journal: @escaping @Sendable (T) -> PersonRefreshAudit.Entry) async -> (overlay: OverlayWrite<T>, journal: JournalWrite?) {
         await Task.detached(priority: .userInitiated) { () -> (overlay: OverlayWrite<T>, journal: JournalWrite?) in
-            let overlay = writeOverlayNow(store, now: now, mode: mode, mutate)
-            guard case .written(let result) = overlay else { return (overlay, nil) }
-            let entry = journal(result)
-            do {
-                try FamilyTreeAccessMode.withWrite(.personRefresh, path: "PersonRefresh.journal", mode: mode) {
-                    try PersonRefreshAudit.append(entry, directory: journalDirectory)
+            // Set inside the store's critical section, read after it on this
+            // same thread (C++: a local the callback writes by reference).
+            var appended: JournalWrite?
+            let overlay = writeOverlayNow(store, now: now, mode: mode, mutate, afterPublish: { result in
+                let entry = journal(result)
+                do {
+                    try FamilyTreeAccessMode.withWrite(.personRefresh, path: "PersonRefresh.journal", mode: mode) {
+                        try PersonRefreshAudit.append(entry, directory: journalDirectory)
+                    }
+                    appended = .written
+                } catch is WritePermit.Refused {
+                    appended = .refused
+                } catch {
+                    appended = .failed(error.localizedDescription)
                 }
-                return (overlay, .written)
-            } catch is WritePermit.Refused {
-                return (overlay, .refused)
-            } catch {
-                return (overlay, .failed(error.localizedDescription))
-            }
+            })
+            return (overlay, appended)
         }.value
     }
 
@@ -737,7 +757,7 @@ final class PersonRefreshCoordinator: ObservableObject, Identifiable {
 
 /// The person-refresh overlay writes (Apply, Undo) that have begun and not
 /// yet written their journal entry and OUTCOME line. Quit waits for this to
-/// be empty (`AppDelegate.settlePersonRefreshWritesForQuit`), the same
+/// be empty (`AppDelegate.personRefreshQuitReply`), the same
 /// bounded wait it gives Move to Trash and the Issues pass. Main-actor
 /// state; a write registers before it leaves the main actor and ends after
 /// its last line. Worst case held: one short string per write in flight.
@@ -801,16 +821,21 @@ final class PersonRefreshCenter: ObservableObject {
     func waitForWritesToSettle(deadline: TimeInterval) async -> Bool {
         let started = Date()
         while hasWriteInFlight, Date().timeIntervalSince(started) < deadline {
-            try? await Task.sleep(nanoseconds: 50_000_000)
+            // A cancelled waiter stops waiting (no hot spin on a sleep that
+            // throws at once) and reports what it saw.
+            do { try await Task.sleep(nanoseconds: 50_000_000) } catch { break }
         }
         return !hasWriteInFlight
     }
 
     let root: URL
     let overlayStore: PersonFactOverlayStore
+    /// The registry argument is the center's `writesInFlight`: a factory
+    /// passes it to the coordinator's init, or quit cannot see its Apply.
     typealias CoordinatorFactory = @MainActor (PersonRefreshCoordinator.Target,
                                                @escaping @MainActor () -> PersonFacts?,
-                                               PersonRefreshNoteSink) -> PersonRefreshCoordinator
+                                               PersonRefreshNoteSink,
+                                               PersonRefreshWritesInFlight) -> PersonRefreshCoordinator
     private let makeCoordinator: CoordinatorFactory
     private var phaseSubscription: AnyCancellable?
 
@@ -820,8 +845,9 @@ final class PersonRefreshCenter: ObservableObject {
         self.root = root
         let store = overlayStore ?? PersonFactOverlayStore(directory: root, log: { appLog.write($0) })
         self.overlayStore = store
-        self.makeCoordinator = makeCoordinator ?? { target, facts, sink in
-            PersonRefreshCoordinator(target: target, root: root, overlayStore: store, installedFacts: facts, sink: sink)
+        self.makeCoordinator = makeCoordinator ?? { target, facts, sink, writes in
+            PersonRefreshCoordinator(target: target, root: root, overlayStore: store, installedFacts: facts, sink: sink,
+                                     writesInFlight: writes)
         }
         reloadRefreshedIDs()
     }
@@ -840,11 +866,9 @@ final class PersonRefreshCenter: ObservableObject {
                writeMode: (@Sendable () -> FamilyTreeAccessMode)? = nil) -> PersonRefreshCoordinator {
         coordinator?.cancel()
         notice = nil
-        let fresh = makeCoordinator(target, installedFacts, sink)
+        let fresh = makeCoordinator(target, installedFacts, sink, writesInFlight)
         // The presenting model's authority, when it gave one (#198 F2).
         if let writeMode { fresh.writeMode = writeMode }
-        // Its Apply registers where quit looks (GH #560).
-        fresh.writesInFlight = writesInFlight
         coordinator = fresh
         phaseSubscription = fresh.$phase.sink { [weak self] _ in
             // `$phase` fires on willSet; defer the bump to after the set.

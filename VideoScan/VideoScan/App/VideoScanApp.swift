@@ -237,7 +237,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     ///      awaits; the reply is guaranteed within `vlmDrainDeadline`.
     ///   3. If a person-refresh Apply / Undo is writing (GH #560), the
     ///      same `.terminateLater` route: finishQuit waits for it, bounded
-    ///      by `personRefreshSettleDeadline`, as its last step.
+    ///      by `personRefreshSettleDeadline`, as its last step — and if it is
+    ///      still writing then, the quit is cancelled and Rick is told.
     ///   (Import to SQLite, which held every catalog save while it ran, was
     ///   retired 2026-10-20 with its quit settle; willTerminate's checked
     ///   save is the quit's catalog save.)
@@ -350,8 +351,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // GH #560: a person-refresh Apply / Undo still writing is waited
             // for in finishQuit, so its overlay never lands without its
             // journal entry and OUTCOME line.
-            let refreshWriting = personRefreshCenter?.hasWriteInFlight == true
-            if !vlmActive, !refreshWriting, CatalogQuitRecovery.quitNeedsNoQuestion(model: catalogModel) { return .terminateNow }
+            if Self.quitMayTerminateImmediately(vlmActive: vlmActive, personRefresh: personRefreshCenter,
+                                                catalogNeedsNoQuestion: { CatalogQuitRecovery.quitNeedsNoQuestion(model: catalogModel) }) {
+                return .terminateNow
+            }
             // VLM drain (in finishQuit): cancel + bounded wait so MLX stops
             // dispatching GPU work before AppKit tears Metal down around it
             // (crash variant VideoScan-2026-06-11-232946.ips).
@@ -433,21 +436,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// on the boot SSD; the bound only covers a stalled disk.
     static let personRefreshSettleDeadline: TimeInterval = 30
 
-    /// A person-refresh Apply / Undo in flight at quit (GH #560): waited for,
-    /// bounded, so the overlay it publishes never lacks its journal entry
-    /// and its run never lacks its OUTCOME line. If the bound is hit, the log
-    /// names what was still writing.
+    /// The immediate `.terminateNow` (nothing to wait for, nothing to ask):
+    /// never while a person-refresh Apply / Undo is writing (GH #560).
     @MainActor
-    static func settlePersonRefreshWritesForQuit(_ center: PersonRefreshCenter?) async {
-        guard let center, center.hasWriteInFlight else { return }
-        let names = center.writesInFlight.names.joined(separator: "; ")
-        appLog.write("quit: waiting up to \(Int(personRefreshSettleDeadline))s for the person refresh write to finish (\(names))")
-        if await center.waitForWritesToSettle(deadline: personRefreshSettleDeadline) {
+    static func quitMayTerminateImmediately(vlmActive: Bool, personRefresh: PersonRefreshCenter?,
+                                            catalogNeedsNoQuestion: () -> Bool) -> Bool {
+        !vlmActive && personRefresh?.hasWriteInFlight != true && catalogNeedsNoQuestion()
+    }
+
+    /// A person-refresh Apply / Undo in flight at quit (GH #560): waited for,
+    /// bounded, so the overlay it publishes never lacks its journal line and
+    /// its run never lacks its OUTCOME. If one is STILL registered at the
+    /// bound, the quit is CANCELLED (Codex #438-2): exiting would cut the
+    /// write between its publish and its journal line. The log names the
+    /// writer and `tell` tells the person to quit again in a moment.
+    /// `.terminateNow` only when nothing is writing.
+    @MainActor
+    static func personRefreshQuitReply(_ center: PersonRefreshCenter?,
+                                       deadline: TimeInterval = personRefreshSettleDeadline,
+                                       tell: @MainActor (String, String) -> Void = tellRefreshStillWriting) async -> NSApplication.TerminateReply {
+        guard let center, center.hasWriteInFlight else { return .terminateNow }
+        appLog.write("quit: waiting up to \(deadline.formatted())s for the person refresh write to finish "
+                     + "(\(center.writesInFlight.names.joined(separator: "; ")))")
+        if await center.waitForWritesToSettle(deadline: deadline) {
             appLog.write("quit: the person refresh write finished; its journal entry and outcome are written")
-        } else {
-            appLog.write("quit: the person refresh write did not finish within \(Int(personRefreshSettleDeadline))s — proceeding; "
-                         + "check overlay.json against person-refresh-journal.jsonl for: \(center.writesInFlight.names.joined(separator: "; "))")
+            return .terminateNow
         }
+        let writers = center.writesInFlight.names.joined(separator: "; ")
+        appLog.write("quit cancelled: the person refresh write did not finish within \(deadline.formatted())s "
+                     + "(\(writers)) — VideoScan stays open rather than exit mid-write")
+        tell("A family-tree write is still finishing",
+             "VideoScan stayed open so the change and its record are saved together (\(writers)). Quit again in a moment.")
+        return .terminateCancel
+    }
+
+    /// The alert for `personRefreshQuitReply`'s cancel (the same NSAlert
+    /// shape as the catalog's quit alerts).
+    @MainActor
+    static func tellRefreshStillWriting(_ message: String, _ information: String) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = message
+        alert.informativeText = information
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
     }
 
     /// "2 file operations (Delete Duplicates suspended; its plan is kept)" —
@@ -479,8 +511,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return .terminateCancel
         }
         // Last, so no suspension point lies between this wait's final check
-        // and the reply: an Apply cannot begin after it and be cut off.
-        await Self.settlePersonRefreshWritesForQuit(personRefreshCenter)
+        // and the reply: an Apply cannot begin after it and be cut off. A
+        // write still registered at the bound cancels the quit (Codex #438-2).
+        guard await Self.personRefreshQuitReply(personRefreshCenter) == .terminateNow else {
+            captionOrchestrator?.endShutdown()
+            stoppedForQuit = []
+            quitRescue = nil
+            return .terminateCancel
+        }
         return .terminateNow
     }
 

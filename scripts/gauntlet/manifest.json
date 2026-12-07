@@ -3739,9 +3739,14 @@
       "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/PersonFactOverlayStoreConcurrencyTests.swift",
       "stage": "unit",
       "suites": [
-        "PersonFactOverlayStoreConcurrencyTests"
+        "PersonFactOverlayStoreConcurrencyTests",
+        "PersonFactOverlaySetAsideRecheckTests",
+        "PersonFactOverlayMainThreadTryLockTests"
       ],
       "tests": [
+        "aRetirementOnTheMainThreadDuringAWriteDoesNotWait",
+        "aSecondSetAsideAfterAGoodApplyMovesNothing",
+        "anUnreadableFileIsStillSetAside",
         "twoConcurrentUpdatesLoseNothing"
       ]
     },
@@ -27235,14 +27240,18 @@
       "path": "VideoScan/VideoScanTests/PersonRefreshQuitDuringApplyTests.swift",
       "stage": "unit",
       "suites": [
-        "PersonRefreshQuitDuringApplyTests"
+        "PersonRefreshQuitDuringApplyTests",
+        "PersonRefreshCodex438Tests"
       ],
       "tests": [
         "aFailedApplyIsRegisteredWhileWritingAndReleasedWhenItFails",
         "aPublishedOverlayHasItsJournalEntryEvenIfTheMainActorNeverReturns",
+        "aWriteStillRegisteredAtTheDeadlineCancelsTheQuit",
+        "finishQuitAndLaunchUseTheRefreshQuitReply",
         "quitDuringAnApplyWaitsAndOverlayJournalAndOutcomeAgree",
         "quitSeesAnUndoThatIsWriting",
-        "theQuitRoutesWaitForAPersonRefreshWrite"
+        "theImmediateQuitWaitsForAPersonRefreshWrite",
+        "theJournalListsTheWritesInTheOrderTheOverlayTookThem"
       ]
     },
     {
