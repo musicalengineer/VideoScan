@@ -373,16 +373,22 @@ public final class ScriptedExecutor: CommandExecutor, CommandEscapeSink, Sendabl
         let err = ProcessRunner.DataCollector(limitBytes: request.stderrLimitBytes)
         out.append(stdout)
         err.append(stderr)
-        return ProcessRunner.Result(stdout: out.string, stderr: err.string, exitCode: exit, timedOut: timedOut,
-                                    launched: true, stdoutTruncated: out.truncated, stderrTruncated: err.truncated)
+        let o = out.decoded, e = err.decoded
+        return ProcessRunner.Result(stdout: o.text, stderr: e.text, exitCode: exit, timedOut: timedOut,
+                                    launched: true, stdoutTruncated: out.truncated, stderrTruncated: err.truncated,
+                                    stdoutWasLossy: o.lossy, stderrWasLossy: e.lossy)
     }
 
+    /// The line callback, through the real runner's own `LineStreamer`
+    /// (GH #547 round 4): a line with a byte that is not UTF-8 is delivered
+    /// with U+FFFD in place, a leading byte-order mark is dropped, blank lines
+    /// are not delivered — exactly as a real child's. It used to decode the
+    /// whole chunk strictly and deliver NOTHING when one byte was bad.
     private static func deliverLines(_ data: Data, to handler: (@Sendable (String) -> Void)?) {
-        guard let handler, let text = String(data: data, encoding: .utf8) else { return }
-        for line in text.components(separatedBy: "\n") {
-            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty { handler(trimmed) }
-        }
+        guard let handler else { return }
+        let streamer = ProcessRunner.LineStreamer(lineHandler: handler)
+        streamer.append(data)
+        streamer.finish()
     }
 
     private func stream(_ lines: [String], interval: Duration, toStderr: Bool, exit: Int32,

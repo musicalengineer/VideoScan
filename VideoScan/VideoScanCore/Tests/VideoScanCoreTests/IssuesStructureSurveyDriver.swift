@@ -85,19 +85,21 @@ struct IssuesStructureSurveyDriver {
         case .killed(let signal):
             return .toolFailed(reason: "ffprobe was ended by signal \(signal)")
         case .exited(0):
-            return IssuesHeaderReading.read(exitStatus: 0, stdout: text(stdout), stderr: "")
+            return IssuesHeaderReading.read(exitStatus: 0, stdout: text(stdout).text, stderr: "", stderrWasLossy: false)
         case .exited(let status):
-            return IssuesHeaderReading.read(exitStatus: status, stdout: nil, stderr: text(stderr))
+            let words = text(stderr)
+            return IssuesHeaderReading.read(exitStatus: status, stdout: nil, stderr: words.text,
+                                            stderrWasLossy: words.lossy)
         }
     }
 
     /// A pipe's bytes as the app's runner reports them in `Result.stdout` /
-    /// `.stderr`: its own collector, uncapped — valid text as it is, a byte
-    /// that is not UTF-8 as U+FFFD in place. Not a second decoder.
-    static func text(_ bytes: Data) -> String {
+    /// `.stderr` (and `…WasLossy`): its own collector, uncapped — valid text
+    /// as it is, a byte that is not UTF-8 as U+FFFD in place. Not a second decoder.
+    static func text(_ bytes: Data) -> (text: String, lossy: Bool) {
         let collector = ProcessRunner.DataCollector()
         collector.append(bytes)
-        return collector.string
+        return collector.decoded
     }
 
     /// One ffprobe header pass. Both pipes are drained on their own threads

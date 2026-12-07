@@ -835,8 +835,14 @@ enum VerifyVideoRules {
     /// Plain-words reason from ffprobe's stderr when it cannot open a file.
     /// Read with its paths removed (the Issues rule, `StructureDetector`):
     /// a folder named "moov atom not found" picks no reason, and a path is
-    /// never quoted into a stored sentence (Codex #547 r3 #2).
-    static func unopenableDetail(fromProbeStderr raw: String) -> String {
+    /// never quoted into a stored sentence (Codex #547 r3 #2). Words that
+    /// held bytes that are not UTF-8 (`wasLossy`, the runner's
+    /// `Result.stderrWasLossy`) are not read at all, nor are words with a
+    /// tool-trouble veto anywhere in them, path or not (GH #547 round 4):
+    /// the answer is then "ffprobe could not read it" — the stored reason
+    /// claims nothing about the contents.
+    static func unopenableDetail(fromProbeStderr raw: String, wasLossy: Bool) -> String {
+        if wasLossy || IssuesHeaderReading.blamesTheTool(raw) { return couldNotReadIt }
         let stderr = StructureDetector.wordsWithoutPaths(raw)
         let s = stderr.lowercased()
         if s.contains("moov atom not found") {
@@ -849,15 +855,20 @@ enum VerifyVideoRules {
             return "the picture format could not be worked out"
         }
         let first = stderr.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
-        return first.isEmpty ? "ffprobe could not read it" : cleanErrorLine(first)
+        return first.isEmpty ? couldNotReadIt : cleanErrorLine(first)
     }
+
+    /// `unopenableDetail`'s answer when it can say nothing about the contents.
+    static let couldNotReadIt = "ffprobe could not read it"
 
     /// Does ffprobe's failure point at the FILE (a verdict) rather than the
     /// I/O path (no verdict)? Only content complaints count. The allowlist
     /// lives in Core (`IssuesHeaderReading`) so Verify, Check for Issues and
     /// the Issues survey read ffprobe's words with one list — and with one
-    /// path rule: the paths come out before the list is read.
-    static func stderrBlamesContent(_ stderr: String) -> Bool {
-        IssuesHeaderReading.probeStderrBlamesContent(stderr)
+    /// path rule: the paths come out before the list is read, never before
+    /// the vetoes are; and words that held bytes that are not UTF-8
+    /// (`wasLossy`, the runner's `Result.stderrWasLossy`) are no verdict.
+    static func stderrBlamesContent(_ stderr: String, wasLossy: Bool) -> Bool {
+        IssuesHeaderReading.probeStderrBlamesContent(stderr, wasLossy: wasLossy)
     }
 }

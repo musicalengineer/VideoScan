@@ -131,7 +131,7 @@ enum CheckMediaProbe {
               let facts = try? MediaFacts.parse(probeJSON: data) else {
             return .failure(CheckMediaSkip(reason: r.timedOut
                 ? "the drive did not answer in time"
-                : VerifyVideoRules.unopenableDetail(fromProbeStderr: r.stderr)))
+                : VerifyVideoRules.unopenableDetail(fromProbeStderr: r.stderr, wasLossy: r.stderrWasLossy)))
         }
         return .success(facts)
     }
@@ -182,9 +182,10 @@ enum CheckMediaProbe {
     /// Content complaint on a readable file → a verdict; anything else
     /// (drive gone, timed out) → no verdict.
     private static func headerFailure(_ header: ProcessRunner.Result, path: String) async throws -> QuickOutcome {
-        if !header.timedOut, VerifyVideoRules.stderrBlamesContent(header.stderr),
+        if !header.timedOut, VerifyVideoRules.stderrBlamesContent(header.stderr, wasLossy: header.stderrWasLossy),
            await VerifyVideoProbe.sourceStillReadable(path: path) {
-            return .unopenable(detail: VerifyVideoRules.unopenableDetail(fromProbeStderr: header.stderr),
+            return .unopenable(detail: VerifyVideoRules.unopenableDetail(fromProbeStderr: header.stderr,
+                                                                         wasLossy: header.stderrWasLossy),
                                sizeBytes: VerifyVideoProbe.fileSize(path))
         }
         throw ProbeError.couldNotRead(header.timedOut

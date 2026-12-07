@@ -180,7 +180,10 @@ public struct AVSyncSignalReader: Sendable {
         try Task.checkCancellation()
         if result.exitCode != 0 {
             if result.timedOut { throw Failure.pictureTimedOut }
-            if result.stderr.contains("matches no streams") || result.stderr.contains("does not contain any stream") {
+            // Never from words that held bytes that are not UTF-8 (GH #547 round 4): those are a file
+            // name ffmpeg echoed, and a name can hold "does not contain any stream".
+            if !result.stderrWasLossy,
+               result.stderr.contains("matches no streams") || result.stderr.contains("does not contain any stream") {
                 throw Failure.noPicture
             }
             throw Failure.pictureDecodeFailed(exitCode: result.exitCode,

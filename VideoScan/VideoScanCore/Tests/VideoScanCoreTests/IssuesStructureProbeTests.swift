@@ -99,13 +99,13 @@ struct IssuesStructureProbeTests {
             (.killed(9), json, words, "ffprobe was ended by signal 9"),
             (.exited(0), Data("not json".utf8), words, "ffprobe exited 0 but its answer could not be read"),
             (.exited(0), Data(), Data(), "ffprobe exited 0 but its answer could not be read"),
-            // Bytes that are not text are read as the app's runner reports them (U+FFFD each): words
-            // that blame nothing. Until 2026-12-07 this driver had its own answer, "not text".
-            (.exited(1), Data(), Data([0xFF, 0xFE, 0xFD]), "ffprobe exited 1 and did not blame the file: \u{FFFD}\u{FFFD}\u{FFFD}"),
+            // Bytes that are not text are read as the app's runner reports them: lossy words, which
+            // are not read for a verdict (GH #547 round 4) — the tool's trouble, as in the app.
+            (.exited(1), Data(), Data([0xFF, 0xFE, 0xFD]), IssuesHeaderReading.lossyReason(exitStatus: 1)),
+            // The same bytes around words that blame the contents: still lossy, still not the file's
+            // refusal (round 2 read them as one; round 4 restores the pre-#547 answer).
+            (.exited(1), Data(), Data([0xFF]) + words, IssuesHeaderReading.lossyReason(exitStatus: 1)),
         ]
-        // The same bytes around words that DO blame the contents are the file's refusal, as in the app.
-        #expect(Driver.classify(.exited(1), stdout: Data(), stderr: Data([0xFF]) + words)
-                == .refused(exitStatus: 1, stderr: "\u{FFFD}moov atom not found\n"))
         for (ending, stdout, stderr, reason) in failures {
             #expect(Driver.classify(ending, stdout: stdout, stderr: stderr) == .toolFailed(reason: reason))
         }

@@ -30,11 +30,13 @@ struct ScriptedExecutorFidelityTests {
         var launched: Bool
         var outTruncated = false
         var errTruncated = false
+        var outLossy = false
+        var errLossy = false
         var outLines: [String]
         var errLines: [String]
         var dataBytes: Int
         var description: String {
-            "stdout=\(stdout.debugDescription) stderr=\(stderr.debugDescription) exit=\(exitCode) timedOut=\(timedOut) launched=\(launched) cut=\(outTruncated)/\(errTruncated) out=\(outLines) err=\(errLines) data=\(dataBytes)"
+            "stdout=\(stdout.debugDescription) stderr=\(stderr.debugDescription) exit=\(exitCode) timedOut=\(timedOut) launched=\(launched) cut=\(outTruncated)/\(errTruncated) lossy=\(outLossy)/\(errLossy) out=\(outLines) err=\(errLines) data=\(dataBytes)"
         }
     }
 
@@ -49,6 +51,7 @@ struct ScriptedExecutorFidelityTests {
             deadlineSeconds: deadline, killGraceSeconds: grace)
         return Shape(stdout: r.stdout, stderr: r.stderr, exitCode: r.exitCode, timedOut: r.timedOut, launched: r.launched,
                      outTruncated: r.stdoutTruncated, errTruncated: r.stderrTruncated,
+                     outLossy: r.stdoutWasLossy, errLossy: r.stderrWasLossy,
                      outLines: out.all, errLines: err.all, dataBytes: bytes.total)
     }
 
@@ -99,6 +102,22 @@ struct ScriptedExecutorFidelityTests {
         let realExact = await Self.sh("printf 'abcd'; printf 'wxyz' >&2", stdoutLimit: 4, stderrLimit: 4)
         let mockExact = await Self.mocked(.output(stdout: "abcd", stderr: "wxyz"), stdoutLimit: 4, stderrLimit: 4)
         #expect(mockExact == realExact && !realExact.outTruncated && !realExact.errTruncated, "mock: \(mockExact)\nreal: \(realExact)")
+    }
+
+    /// GH #547 round 4: the mock delivered lines by decoding the whole chunk
+    /// strictly and splitting it, the real runner line by line through
+    /// `LineStreamer` — so a byte-order mark that starts a LATER line was
+    /// dropped by the real runner and delivered by the mock. Now the mock
+    /// uses the real `LineStreamer`. (A Behaviour's words are Strings, so the
+    /// mock cannot write a byte that is not UTF-8; `.passThrough` to a real
+    /// child is how the app tests do that.)
+    @Test(".output: a line that starts with a byte-order mark is delivered as the real runner delivers it")
+    func aLineThatStartsWithAByteOrderMarkMatchesReal() async {
+        let real = await Self.sh("printf 'a\\n\\357\\273\\277b\\n'; printf 'x\\n\\357\\273\\277y\\n' >&2; exit 1")
+        let mock = await Self.mocked(.output(stdout: "a\n\u{FEFF}b\n", stderr: "x\n\u{FEFF}y\n", exit: 1))
+        #expect(mock == real, "mock: \(mock)\nreal: \(real)")
+        #expect(real.outLines == ["a", "b"] && real.errLines == ["x", "y"], "real: \(real)")
+        #expect(!real.outLossy && !real.errLossy && !mock.outLossy && !mock.errLossy)
     }
 
     @Test(".garbage: exit 0 with the bytes on stdout — a success by exit code that a parser must still refuse")

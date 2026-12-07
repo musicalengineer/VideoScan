@@ -550,10 +550,10 @@ struct VerifyVideoParserTests {
                 == "h264: error while decoding MB 18 11")
         #expect(VerifyVideoRules.cleanErrorLine("plain") == "plain")
         let moov = "[mov,mp4 @ 0x1] moov atom not found\n/x.mp4: Invalid data found when processing input"
-        #expect(VerifyVideoRules.stderrBlamesContent(moov))
-        #expect(VerifyVideoRules.unopenableDetail(fromProbeStderr: moov).contains("index is missing"))
-        #expect(!VerifyVideoRules.stderrBlamesContent("/x.mp4: Input/output error"))
-        #expect(!VerifyVideoRules.stderrBlamesContent("/x.mp4: No such file or directory"))
+        #expect(VerifyVideoRules.stderrBlamesContent(moov, wasLossy: false))
+        #expect(VerifyVideoRules.unopenableDetail(fromProbeStderr: moov, wasLossy: false).contains("index is missing"))
+        #expect(!VerifyVideoRules.stderrBlamesContent("/x.mp4: Input/output error", wasLossy: false))
+        #expect(!VerifyVideoRules.stderrBlamesContent("/x.mp4: No such file or directory", wasLossy: false))
     }
 
     @Test func rateAndRatioParsing() {

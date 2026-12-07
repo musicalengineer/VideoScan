@@ -1,17 +1,20 @@
 // ProbeBadByteVerdictTruthTests.swift — TRUTH for Verify Video and Check
-// Media's quick tier (GH #547 review, 2026-12-07): what a header probe's
-// failure is evidence of does not depend on whether the file's NAME, echoed
-// in ffprobe's complaint, is valid UTF-8.
+// Media (GH #547 review, 2026-12-07): ffprobe's complaint is evidence only
+// when its words are text.
 //
-// Why: ProcessRunner used to return "" for a stderr holding one byte that is
-// not UTF-8 (a Latin-1 "caf<E9>.mov" from an old disc). Both probes then saw
-// no complaint — "no verdict" — for a file that the same ffprobe, on the same
-// bytes under a clean name, calls unopenable. Since 69263fab2 the words
-// around the byte are kept, so the complaint is read: a still-readable file
-// whose probe blames its CONTENTS is Broken / "cannot be opened", bad byte
-// or not; a complaint that does not blame the contents (memory, the drive)
-// is still no verdict, bad byte or not; and a file that cannot be read back
-// is still no verdict whatever ffprobe said.
+// History: ProcessRunner used to return "" for a stderr holding one byte that
+// is not UTF-8 (a Latin-1 "caf<E9>.mov" from an old disc): no complaint, no
+// verdict. Round 1 kept the words around the byte and round 2 read them, so a
+// still-readable file whose probe blamed its contents was Broken, bad byte or
+// not. ROUND 4 (Codex cycle #435) took that back: keeping the words also kept
+// a file NAME's fragments, and a name can read like ffprobe's complaint (a
+// newline in it, ": " in a `from '…'` banner). Words that held a byte that is
+// not UTF-8 (`Result.stderrWasLossy`) are not read for a verdict at all — the
+// pre-#547 answer, no verdict — while the same complaint under a valid name is
+// read as before. A complaint that does not blame the contents (memory, the
+// drive) is no verdict either way; a tool-trouble veto ("Input/output error")
+// is read on the raw words, so removing a path never removes it; and a file
+// that cannot be read back is no verdict whatever ffprobe said.
 //
 // ffprobe is scripted as a REAL child (/bin/sh printf) so the bytes go
 // through the real pipe and the real collector; the "still readable" check
@@ -23,7 +26,7 @@ import Testing
 import VideoScanCore
 @testable import VideoScan
 
-@Suite("Verify Video and Check Media — a byte that is not UTF-8 in ffprobe's complaint changes no verdict (GH #547)",
+@Suite("Verify Video and Check Media — ffprobe's complaint with a byte that is not UTF-8 is no verdict (GH #547)",
        .timeLimit(.minutes(2)))
 struct ProbeBadByteVerdictTruthTests {
 
@@ -36,7 +39,16 @@ struct ProbeBadByteVerdictTruthTests {
                                 // complaint, and a complaint that blames memory — the path is
                                 // removed before the words are read, as Check for Issues does.
                                 "/Volumes/Invalid data found/café.mov: Cannot allocate memory\n",
-                                "/Volumes/Synthetic/moov atom not found/End of file/café.mov: Cannot allocate memory\n"]
+                                "/Volumes/Synthetic/moov atom not found/End of file/café.mov: Cannot allocate memory\n",
+                                // REVIEW RED r4 (Codex #435 #1, a round-3 regression): the slash in
+                                // "Input/output error" read as a path, and stripping took the veto away.
+                                "[mov,mp4 @ 0x1] moov atom not found\n/tmp/good.mov: Input/output error\n"]
+    /// REVIEW RED r4 (Codex #435 #2): a file name's fragments that read like a
+    /// content complaint once the path is stripped. With the name's Latin-1
+    /// byte the words are lossy and not read. (In valid UTF-8 these predate
+    /// #547 and are listed for an issue, so they run only with `latin1`.)
+    static let namesFragments = ["/tmp/clip\nInvalid data found café.mov: Cannot allocate memory\n",
+                                 "Input #0, mov, from '/tmp/clip: Invalid data found café.mov':\nCannot allocate memory\n"]
     /// REVIEW RED (Codex #547 r3 #2): the complaint blames the contents and a
     /// folder on the way is named like ANOTHER complaint — the reason given
     /// is the tool's, never the folder's.
@@ -86,22 +98,23 @@ struct ProbeBadByteVerdictTruthTests {
 
     // MARK: Verify Video
 
-    @Test("TRUTH (Verify Video): ffprobe blames the contents — Broken, the same diagnosis with a bad byte in the path as with a valid one")
-    func verifyVideoBlamedContentsIsBrokenEitherWay() async throws {
+    @Test("TRUTH (Verify Video): ffprobe blames the contents — Broken under a valid name; no verdict when its words held a byte that is not UTF-8")
+    func verifyVideoBlamedContentsIsBrokenOnlyInText() async throws {
         let b = try Self.bench()
         defer { try? FileManager.default.removeItem(at: b.dir) }
-        var diagnoses: [VideoVerifyDiagnosis] = []
-        for latin1 in [false, true] {
-            let said = Self.bytes(Self.blamesContent, latin1: latin1)
-            #expect((String(data: said, encoding: .utf8) == nil) == latin1)
-            let mock = Self.ffprobe(saying: said, claiming: b.dir)
-            diagnoses.append(try await mock.scoped { try await VerifyVideoProbe.diagnose(path: b.path) })
-            #expect(mock.calls.map(\.tool) == ["ffprobe"], "the header probe and nothing after it")
+        let valid = Self.ffprobe(saying: Self.bytes(Self.blamesContent, latin1: false), claiming: b.dir)
+        let diagnosis = try await valid.scoped { try await VerifyVideoProbe.diagnose(path: b.path) }
+        #expect(valid.calls.map(\.tool) == ["ffprobe"], "the header probe and nothing after it")
+        #expect(diagnosis.verdict == .broken)
+        #expect(diagnosis.findings == [.unopenable(detail: Self.contentsNotReadable)])
+        #expect(diagnosis.facts.fileSizeBytes == 4096)
+
+        let said = Self.bytes(Self.blamesContent, latin1: true)
+        #expect(String(data: said, encoding: .utf8) == nil)
+        let lossy = Self.ffprobe(saying: said, claiming: b.dir)
+        await lossy.scoped {
+            _ = await #expect(throws: Self.verifyNoVerdict) { try await VerifyVideoProbe.diagnose(path: b.path) }
         }
-        #expect(diagnoses[0] == diagnoses[1])
-        #expect(diagnoses[1].verdict == .broken)
-        #expect(diagnoses[1].findings == [.unopenable(detail: "the contents are not a readable video — damaged or not really a video")])
-        #expect(diagnoses[1].facts.fileSizeBytes == 4096)
     }
 
     @Test("TRUTH (Verify Video): a complaint that does not blame the contents is no verdict, bad byte or not; nor is a file that cannot be read back")
@@ -118,9 +131,17 @@ struct ProbeBadByteVerdictTruthTests {
                 }
             }
         }
-        // ffprobe blames the contents, with the bad byte — and the file is gone: I/O, not content.
+        for words in Self.namesFragments {
+            let mock = Self.ffprobe(saying: Self.bytes(words, latin1: true), claiming: b.dir)
+            await mock.scoped {
+                _ = await #expect(throws: Self.verifyNoVerdict, "\(words.debugDescription)") {
+                    try await VerifyVideoProbe.diagnose(path: b.path)
+                }
+            }
+        }
+        // ffprobe blames the contents under a valid name — and the file is gone: I/O, not content.
         let gone = b.dir.appendingPathComponent("test_gone.mov").path
-        let mock = Self.ffprobe(saying: Self.bytes(Self.blamesContent, latin1: true), claiming: b.dir)
+        let mock = Self.ffprobe(saying: Self.bytes(Self.blamesContent, latin1: false), claiming: b.dir)
         await mock.scoped {
             _ = await #expect(throws: Self.verifyNoVerdict) { try await VerifyVideoProbe.diagnose(path: gone) }
         }
@@ -130,12 +151,16 @@ struct ProbeBadByteVerdictTruthTests {
     func verifyVideoReasonIsNotTheFolders() async throws {
         let b = try Self.bench()
         defer { try? FileManager.default.removeItem(at: b.dir) }
-        for latin1 in [false, true] {
-            let mock = Self.ffprobe(saying: Self.bytes(Self.blamesContentUnderAFolderNamedLikeAComplaint, latin1: latin1),
-                                    claiming: b.dir)
-            let diagnosis = try await mock.scoped { try await VerifyVideoProbe.diagnose(path: b.path) }
-            #expect(diagnosis.verdict == .broken)
-            #expect(diagnosis.findings == [.unopenable(detail: Self.contentsNotReadable)], "latin1=\(latin1)")
+        let mock = Self.ffprobe(saying: Self.bytes(Self.blamesContentUnderAFolderNamedLikeAComplaint, latin1: false),
+                                claiming: b.dir)
+        let diagnosis = try await mock.scoped { try await VerifyVideoProbe.diagnose(path: b.path) }
+        #expect(diagnosis.verdict == .broken)
+        #expect(diagnosis.findings == [.unopenable(detail: Self.contentsNotReadable)])
+        // Round 4: with a byte that is not UTF-8 in the name there is no verdict at all.
+        let lossy = Self.ffprobe(saying: Self.bytes(Self.blamesContentUnderAFolderNamedLikeAComplaint, latin1: true),
+                                 claiming: b.dir)
+        await lossy.scoped {
+            _ = await #expect(throws: Self.verifyNoVerdict) { try await VerifyVideoProbe.diagnose(path: b.path) }
         }
     }
 
@@ -145,31 +170,57 @@ struct ProbeBadByteVerdictTruthTests {
     func checkMediaReasonIsNotTheFolders() async throws {
         let b = try Self.bench()
         defer { try? FileManager.default.removeItem(at: b.dir) }
-        for latin1 in [false, true] {
-            let mock = Self.ffprobe(saying: Self.bytes(Self.blamesContentUnderAFolderNamedLikeAComplaint, latin1: latin1),
-                                    claiming: b.dir)
-            switch try await mock.scoped({ try await CheckMediaProbe.quick(path: b.path) }) {
-            case .unopenable(let detail, _): #expect(detail == Self.contentsNotReadable, "latin1=\(latin1)")
-            case .measured: Issue.record("measured")
-            }
+        let mock = Self.ffprobe(saying: Self.bytes(Self.blamesContentUnderAFolderNamedLikeAComplaint, latin1: false),
+                                claiming: b.dir)
+        switch try await mock.scoped({ try await CheckMediaProbe.quick(path: b.path) }) {
+        case .unopenable(let detail, _): #expect(detail == Self.contentsNotReadable)
+        case .measured: Issue.record("measured")
+        }
+        // Round 4: with a byte that is not UTF-8 in the name there is no verdict at all.
+        let lossy = Self.ffprobe(saying: Self.bytes(Self.blamesContentUnderAFolderNamedLikeAComplaint, latin1: true),
+                                 claiming: b.dir)
+        await lossy.scoped {
+            _ = await #expect(throws: Self.checkNoVerdict) { _ = try await CheckMediaProbe.quick(path: b.path) }
         }
     }
 
-    @Test("TRUTH (Check Media): ffprobe blames the contents — cannot be opened, the same words with a bad byte in the path as with a valid one")
-    func checkMediaBlamedContentsIsUnopenableEitherWay() async throws {
+    @Test("TRUTH (Check Media): ffprobe blames the contents — cannot be opened under a valid name; no verdict when its words held a byte that is not UTF-8")
+    func checkMediaBlamedContentsIsUnopenableOnlyInText() async throws {
         let b = try Self.bench()
         defer { try? FileManager.default.removeItem(at: b.dir) }
-        var outcomes: [String] = []
-        for latin1 in [false, true] {
-            let mock = Self.ffprobe(saying: Self.bytes(Self.blamesContent, latin1: latin1), claiming: b.dir)
-            switch try await mock.scoped({ try await CheckMediaProbe.quick(path: b.path) }) {
-            case .unopenable(let detail, let size): outcomes.append("unopenable: \(detail) [\(size)]")
-            case .measured: outcomes.append("measured")
-            }
-            #expect(mock.calls.map(\.tool) == ["ffprobe"], "the header probe and nothing after it")
+        let valid = Self.ffprobe(saying: Self.bytes(Self.blamesContent, latin1: false), claiming: b.dir)
+        switch try await valid.scoped({ try await CheckMediaProbe.quick(path: b.path) }) {
+        case .unopenable(let detail, let size): #expect(detail == Self.contentsNotReadable && size == 4096)
+        case .measured: Issue.record("measured")
         }
-        #expect(outcomes[0] == outcomes[1])
-        #expect(outcomes[1] == "unopenable: the contents are not a readable video — damaged or not really a video [4096]")
+        #expect(valid.calls.map(\.tool) == ["ffprobe"], "the header probe and nothing after it")
+        let lossy = Self.ffprobe(saying: Self.bytes(Self.blamesContent, latin1: true), claiming: b.dir)
+        await lossy.scoped {
+            _ = await #expect(throws: Self.checkNoVerdict) { _ = try await CheckMediaProbe.quick(path: b.path) }
+        }
+    }
+
+    /// Check Media's facts-only probe (Get Media Info) stores no verdict, but
+    /// its skip reason is a sentence about the file: it claims nothing about
+    /// the contents from lossy words, nor beside a veto (round 4).
+    @Test("REVIEW RED r4 (Check Media facts): the skip reason claims nothing about the contents from lossy words or beside a veto")
+    func checkMediaFactsReasonClaimsNothing() async throws {
+        let b = try Self.bench()
+        defer { try? FileManager.default.removeItem(at: b.dir) }
+        func reason(_ said: Data) async -> String? {
+            let mock = Self.ffprobe(saying: said, claiming: b.dir)
+            switch await mock.scoped({ await CheckMediaProbe.facts(path: b.path) }) {
+            case .success: return nil
+            case .failure(let skip): return skip.reason
+            }
+        }
+        #expect(await reason(Self.bytes(Self.blamesContent, latin1: false)) == Self.contentsNotReadable)
+        #expect(await reason(Self.bytes(Self.blamesContent, latin1: true)) == VerifyVideoRules.couldNotReadIt)
+        for words in Self.namesFragments {
+            #expect(await reason(Self.bytes(words, latin1: true)) == VerifyVideoRules.couldNotReadIt, "\(words.debugDescription)")
+        }
+        #expect(await reason(Data("[mov,mp4 @ 0x1] moov atom not found\n/tmp/good.mov: Input/output error\n".utf8))
+                == VerifyVideoRules.couldNotReadIt)
     }
 
     @Test("TRUTH (Check Media): a complaint that does not blame the contents is no verdict, bad byte or not; nor is a file that cannot be read back")
@@ -186,8 +237,16 @@ struct ProbeBadByteVerdictTruthTests {
                 }
             }
         }
+        for words in Self.namesFragments {
+            let mock = Self.ffprobe(saying: Self.bytes(words, latin1: true), claiming: b.dir)
+            await mock.scoped {
+                _ = await #expect(throws: Self.checkNoVerdict, "\(words.debugDescription)") {
+                    _ = try await CheckMediaProbe.quick(path: b.path)
+                }
+            }
+        }
         let gone = b.dir.appendingPathComponent("test_gone.mov").path
-        let mock = Self.ffprobe(saying: Self.bytes(Self.blamesContent, latin1: true), claiming: b.dir)
+        let mock = Self.ffprobe(saying: Self.bytes(Self.blamesContent, latin1: false), claiming: b.dir)
         await mock.scoped {
             _ = await #expect(throws: Self.checkNoVerdict) { _ = try await CheckMediaProbe.quick(path: gone) }
         }

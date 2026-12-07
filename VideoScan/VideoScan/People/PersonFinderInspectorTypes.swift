@@ -34,10 +34,10 @@ struct StreamInspectInfo: Identifiable {
     static func probe(path: String) async -> StreamInspectInfo {
         let url = URL(fileURLWithPath: path)
         let filename = url.lastPathComponent
-        let result = await ScanEngine.runFFProbe(url: url)
+        let result = await ScanEngine.runFFProbeForDiagnosis(url: url)
 
         guard let output = result.output else {
-            let diag = ScanEngine.humanReadableDiagnosis(stderr: result.stderr)
+            let diag = ScanEngine.humanReadableDiagnosis(stderr: result.stderr, stderrWasLossy: result.stderrWasLossy)
             return StreamInspectInfo(
                 filename: filename, formatName: "Unknown", duration: "—",
                 fileSize: "—", bitrate: "—", streams: [], hasVideo: false,
@@ -116,7 +116,7 @@ struct StreamInspectInfo: Identifiable {
                 }
                 return nil
             }
-            let diag = ScanEngine.humanReadableDiagnosis(stderr: trimmed)
+            let diag = ScanEngine.humanReadableDiagnosis(stderr: trimmed, stderrWasLossy: result.stderrWasLossy)
             return diag.detail.isEmpty ? nil : diag.detail
         }()
         let diagIsWarning = stderrDiag != nil && (hasV || hasA)

@@ -193,9 +193,10 @@ enum VerifyVideoProbe {
             // Content or I/O? Only a still-readable file whose probe
             // complained about its CONTENT earns a Broken verdict.
             if !header.timedOut,
-               VerifyVideoRules.stderrBlamesContent(header.stderr),
+               VerifyVideoRules.stderrBlamesContent(header.stderr, wasLossy: header.stderrWasLossy),
                await recheck(path) {
-                let detail = VerifyVideoRules.unopenableDetail(fromProbeStderr: header.stderr)
+                let detail = VerifyVideoRules.unopenableDetail(fromProbeStderr: header.stderr,
+                                                               wasLossy: header.stderrWasLossy)
                 verifyVideoLog.notice("verifyVideo: \(name, privacy: .public) cannot be opened (\(detail, privacy: .public)) — Broken")
                 return unopenableDiagnosis(detail: detail, sizeBytes: fileSize(path))
             }

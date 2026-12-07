@@ -14,6 +14,13 @@
 // text" (the tool's trouble). The driver now decodes with the runner's own
 // collector; `bytesThatAreNotText` holds both to one answer, byte for byte.
 //
+// REVIEW RED 2026-12-07 (GH #547 round 4, Codex cycle #435): keeping the
+// text made a file NAME's fragments readable as ffprobe's complaint, and the
+// path stripping that answered that (round 3) took the "Input/output error"
+// veto with it (its slash reads as a path). Now: words that held bytes that
+// are not UTF-8 are never the file's refusal (`stderrWasLossy`, the pre-#547
+// answer), and the vetoes are read on the raw words.
+//
 // Synthetic stderr only: no media. The bytes tests run /bin/sh (printf).
 
 import Foundation
@@ -41,6 +48,9 @@ struct IssuesHeaderReadingTests {
         (2, "/bin/sh: -hide_banner: invalid option\n", false),
         // A folder named like a complaint is a path, not a complaint.
         (1, "/Volumes/moov atom not found/a.mov: Input/output error\n", false),
+        // REVIEW RED r4 (Codex #435 #1): stripping a path must never strip a veto.
+        (1, "[mov,mp4 @ 0x1] moov atom not found\n/tmp/good.mov: Input/output error\n", false),
+        (1, "Invalid data found when processing input\n/tmp/a.mov: Input/output error\n", false),
         (1, "", false),
         (1, " \n\n", false),
     ]
@@ -101,6 +111,8 @@ struct IssuesHeaderReadingTests {
         let survey = IssuesStructureSurveyDriver.classify(.exited(1), stdout: Data(), stderr: bytes)
         #expect(Self.isRefusal(app) == Self.isRefusal(survey), "app: \(app)\nsurvey: \(survey)")
         #expect(app == survey)
+        // Round 4: and the answer is the pre-#547 one — not the file's refusal.
+        #expect(app == .toolFailed(reason: IssuesHeaderReading.lossyReason(exitStatus: 1)), "\(app)")
     }
 
     /// (exit status, ffprobe's words with "é" in the path, true when they are the FILE's refusal)
@@ -118,7 +130,11 @@ struct IssuesHeaderReadingTests {
         (1, "é\n", false),
     ]
 
-    @Test("TRUTH (Check for Issues): a byte that is not UTF-8 in the path changes nothing — the same verdict as the valid path, in the app and in the survey")
+    /// Round 4 changed this test's MEANING (it used to require the bad-byte
+    /// answer to equal the valid one): words that held a byte that is not
+    /// UTF-8 are never the file's refusal — the tool's trouble, as before
+    /// #547 — in the app and in the survey alike. A valid name is unchanged.
+    @Test("TRUTH (Check for Issues): a byte that is not UTF-8 in ffprobe's words is never a verdict — the tool's trouble, in the app and in the survey")
     func bytesThatAreNotText() async {
         for (status, words, isRefusal) in Self.accented {
             let valid = Self.bytes(words, latin1: false), bad = Self.bytes(words, latin1: true)
@@ -128,14 +144,33 @@ struct IssuesHeaderReadingTests {
             let surveyBad = Driver.classify(.exited(status), stdout: Data(), stderr: bad)
             #expect(appBad == surveyBad, "exit \(status), \(words.debugDescription): app \(appBad), survey \(surveyBad)")
             #expect(Driver.classify(.exited(status), stdout: Data(), stderr: valid) == appValid)
-            #expect(Self.isRefusal(appBad) == isRefusal, "\(words.debugDescription) → \(appBad)")
+            #expect(appBad == .toolFailed(reason: IssuesHeaderReading.lossyReason(exitStatus: status)),
+                    "\(words.debugDescription) → \(appBad)")
             #expect(Self.isRefusal(appValid) == isRefusal, "\(words.debugDescription) → \(appValid)")
-            if isRefusal {
-                // What ffprobe wrote is what is kept: the bad byte is U+FFFD in place, nothing else moved.
-                #expect(appBad == .refused(exitStatus: status, stderr: words.replacingOccurrences(of: "é", with: "\u{FFFD}")))
-            } else if case .toolFailed(let reason) = appBad {
-                #expect(!reason.contains("/"), "no path in a reason: \(reason)")
-            }
+        }
+    }
+
+    /// REVIEW RED r4 (Codex cycle #435 #2, exact bytes): a file name with a
+    /// newline, or with ": " inside it in a `from '…'` banner, leaves a
+    /// fragment that reads like a content complaint once the path is
+    /// stripped. With the name's Latin-1 byte the words are lossy, so they are
+    /// not read at all. (The same names in VALID UTF-8 predate #547 and are
+    /// listed for an issue; not this test.)
+    @Test("REVIEW RED r4: a file name's fragments with a byte that is not UTF-8 are never the file's refusal (Codex's bytes)")
+    func aNamesFragmentsAreNotAComplaint() async {
+        var newline = Data("/tmp/clip\nInvalid data found caf".utf8)
+        newline.append(0xE9)
+        newline.append(Data(".mov: Cannot allocate memory\n".utf8))
+        var banner = Data("Input #0, mov, from '/tmp/clip: Invalid data found caf".utf8)
+        banner.append(0xE9)
+        banner.append(Data(".mov':\nCannot allocate memory\n".utf8))
+        for bytes in [newline, banner] {
+            let r = await Self.ran(exit: 1, stderr: bytes)
+            #expect(r.stderrWasLossy, "\(r.stderr.debugDescription)")
+            let app = IssuesHeaderReading.classify(r, deadlineSeconds: 30)
+            #expect(app == .toolFailed(reason: IssuesHeaderReading.lossyReason(exitStatus: 1)), "\(r.stderr.debugDescription) → \(app)")
+            #expect(app == Driver.classify(.exited(1), stdout: Data(), stderr: bytes))
+            #expect(!IssuesHeaderReading.probeStderrBlamesContent(r.stderr, wasLossy: r.stderrWasLossy))
         }
     }
 
@@ -180,12 +215,28 @@ struct IssuesHeaderReadingTests {
     }
 
     /// Codex #547 r3 #2: Verify Video and Check Media read raw stderr, path
-    /// and all. The entry they now share with `read` removes the path first.
+    /// and all. The entry they now share with `read` removes the path first
+    /// for the allowlist — and (round 4) never for the vetoes: a veto inside
+    /// a path ("/Volumes/No such file/…") now refuses too (it used to be read
+    /// as a content complaint after stripping; only a refusal was gained).
     @Test("raw stderr is read with its paths removed — a folder named like a complaint is not one")
     func rawStderrLosesItsPathsFirst() {
-        #expect(!IssuesHeaderReading.probeStderrBlamesContent("/Volumes/Invalid data found/caf\u{FFFD}.mov: Cannot allocate memory\n"))
-        #expect(!IssuesHeaderReading.probeStderrBlamesContent("/Volumes/moov atom not found/End of file/a.mov: No such file or directory\n"))
-        #expect(IssuesHeaderReading.probeStderrBlamesContent("/Volumes/No such file/caf\u{FFFD}.mov: Invalid data found when processing input\n"))
-        #expect(IssuesHeaderReading.probeStderrBlamesContent("[mov,mp4 @ 0x1] moov atom not found\n"))
+        #expect(!IssuesHeaderReading.probeStderrBlamesContent("/Volumes/Invalid data found/caf.mov: Cannot allocate memory\n", wasLossy: false))
+        #expect(!IssuesHeaderReading.probeStderrBlamesContent("/Volumes/moov atom not found/End of file/a.mov: No such file or directory\n", wasLossy: false))
+        #expect(!IssuesHeaderReading.probeStderrBlamesContent("/Volumes/No such file/caf.mov: Invalid data found when processing input\n", wasLossy: false))
+        #expect(IssuesHeaderReading.probeStderrBlamesContent("/Volumes/Archive/caf.mov: Invalid data found when processing input\n", wasLossy: false))
+        #expect(IssuesHeaderReading.probeStderrBlamesContent("[mov,mp4 @ 0x1] moov atom not found\n", wasLossy: false))
+    }
+
+    /// REVIEW RED r4 (Codex cycle #435 #1, a round-3 regression): the slash
+    /// in "Input/output error" read as a path, so stripping removed the I/O
+    /// veto and left only the content complaint.
+    @Test("REVIEW RED r4: stripping a path never strips a veto — Input/output error beside a content complaint is no verdict")
+    func aVetoSurvivesPathStripping() {
+        #expect(!IssuesHeaderReading.probeStderrBlamesContent("Invalid data found … Input/output error", wasLossy: false))
+        #expect(!IssuesHeaderReading.probeStderrBlamesContent("[mov,mp4 @ 0x1] moov atom not found\n/tmp/good.mov: Input/output error\n", wasLossy: false))
+        #expect(!IssuesHeaderReading.probeStderrBlamesContent("/tmp/a.mov: Invalid data found when processing input\n/tmp/a.mov: Operation timed out\n", wasLossy: false))
+        // And words that held a byte that is not UTF-8 are never read, however clean they look.
+        #expect(!IssuesHeaderReading.probeStderrBlamesContent("[mov,mp4 @ 0x1] moov atom not found\n", wasLossy: true))
     }
 }

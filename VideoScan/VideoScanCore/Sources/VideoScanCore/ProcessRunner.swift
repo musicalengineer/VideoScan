@@ -186,6 +186,18 @@ public enum ProcessRunner {
         public var stdoutTruncated: Bool = false
         /// The same for `stderrLimitBytes` and `stderr`.
         public var stderrTruncated: Bool = false
+        /// True when `stdout` holds at least one U+FFFD the collector put in
+        /// place of bytes that are not UTF-8 (the strict decode failed; GH
+        /// #547 round 4). Before #547 such a stream was nil. The text is still
+        /// fit to SHOW; it is not fit to JUDGE: a reader that derives a
+        /// verdict or a stored label from the words refuses on this flag —
+        /// the bad bytes are almost always a file name the tool echoed, and
+        /// lossy decoding is what let a name's fragments read as the tool's
+        /// complaint. False when there was no child to read.
+        /// (C++: the `error` out-parameter of a converter told to substitute.)
+        public var stdoutWasLossy: Bool = false
+        /// The same for `stderr`.
+        public var stderrWasLossy: Bool = false
 
         public var succeeded: Bool { exitCode == 0 && stdout != nil }
 
@@ -195,10 +207,13 @@ public enum ProcessRunner {
         /// app sources. Same fields and defaults as the memberwise init.
         @_spi(Testing) public init(stdout: String?, stderr: String, exitCode: Int32,
                     timedOut: Bool = false, launched: Bool = false, cancelledBeforeLaunch: Bool = false,
-                    stdoutTruncated: Bool = false, stderrTruncated: Bool = false) {
+                    stdoutTruncated: Bool = false, stderrTruncated: Bool = false,
+                    stdoutWasLossy: Bool = false, stderrWasLossy: Bool = false) {
             self.cancelledBeforeLaunch = cancelledBeforeLaunch
             self.stdoutTruncated = stdoutTruncated
             self.stderrTruncated = stderrTruncated
+            self.stdoutWasLossy = stdoutWasLossy
+            self.stderrWasLossy = stderrWasLossy
             self.stdout = stdout
             self.stderr = stderr
             self.exitCode = exitCode
@@ -516,15 +531,18 @@ public enum ProcessRunner {
             // now when the deadline block fires.
             lifecycle.finishAfterChildExit()
 
+            let out = stdoutCollector.decoded, err = stderrCollector.decoded
             completion.resume(
                 Result(
-                    stdout: stdoutCollector.string,
-                    stderr: stderrCollector.string,
+                    stdout: out.text,
+                    stderr: err.text,
                     exitCode: process.terminationStatus,
                     timedOut: deadlineFlag.didFire,
                     launched: true,
                     stdoutTruncated: stdoutCollector.truncated,
-                    stderrTruncated: stderrCollector.truncated
+                    stderrTruncated: stderrCollector.truncated,
+                    stdoutWasLossy: out.lossy,
+                    stderrWasLossy: err.lossy
                 )
             )
         }
@@ -983,17 +1001,23 @@ public enum ProcessRunner {
             return cutByCap
         }
 
-        var string: String {
+        var string: String { decoded.text }
+
+        /// The text, and whether any byte had to be replaced by U+FFFD to make
+        /// it (`Result.stdoutWasLossy` / `.stderrWasLossy`, GH #547 round 4).
+        /// A character the CAP cut in half is not a replacement: it is left
+        /// out (`withoutACharacterCutAtTheEnd`) and does not set `lossy`.
+        var decoded: (text: String, lossy: Bool) {
             lock.lock()
             let bytes = cutByCap ? Self.withoutACharacterCutAtTheEnd(data) : data
             lock.unlock()
-            if let exact = String(data: bytes, encoding: .utf8) { return exact }
+            if let exact = String(data: bytes, encoding: .utf8) { return (exact, false) }
             // Not UTF-8 somewhere: substitute, never drop. The strict decode above swallows a leading
             // byte-order mark; do the same here so one stream reads one way with or without a bad byte.
             let text = bytes.starts(with: Self.byteOrderMark) ? bytes.dropFirst(Self.byteOrderMark.count) : bytes
             // Lossy on purpose: the failable initializer is what emptied the Result (GH #547).
             // swiftlint:disable:next optional_data_string_conversion
-            return String(decoding: text, as: UTF8.self)
+            return (String(decoding: text, as: UTF8.self), true)
         }
 
         /// `data` without a multibyte character whose first bytes are its last

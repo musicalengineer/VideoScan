@@ -937,6 +937,10 @@ extension BalancedCopyProof {
         guard !decodeLogWasCut(result) else {
             throw Unchecked(reason: "\(name) could not be decoded to the end (ffmpeg said more than can be checked)")
         }
+        // A report is read only from words that are all text (GH #547 round 4: lossy words are not judged).
+        guard !result.stderrWasLossy else {
+            throw Unchecked(reason: "\(name) could not be decoded to the end (ffmpeg's account held bytes that are not text)")
+        }
         var read: ReadReport
         switch readReport(fromStderr: result.stderr, runTag: plan.runTag) {
         case .success(let report): read = report

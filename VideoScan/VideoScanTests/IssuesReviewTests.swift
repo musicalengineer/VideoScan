@@ -41,7 +41,7 @@ struct IssuesReviewFindingsTests {
     ])
     func contentComplaintsAreRefusals(stderr: String) {
         #expect(IssuesProbe.classify(P.result(stderr: stderr + "\n", exit: 1)) == .refused(exitStatus: 1, stderr: stderr + "\n"))
-        #expect(VerifyVideoRules.stderrBlamesContent(stderr))
+        #expect(VerifyVideoRules.stderrBlamesContent(stderr, wasLossy: false))
     }
 
     @Test("2: a non-zero exit with no words fails the WHOLE file — it is not tallied as checked with 'Not applicable: sound'")
@@ -62,7 +62,7 @@ struct IssuesReviewFindingsTests {
         // Since 2026-12-07 (Codex #547 r3 #2) the reason is read with the path
         // removed, so a NEW card no longer carries one; a card stored before
         // that still does, and the adapter must not show it.
-        #expect(VerifyVideoRules.unopenableDetail(fromProbeStderr: stderr) == "End of file")
+        #expect(VerifyVideoRules.unopenableDetail(fromProbeStderr: stderr, wasLossy: false) == "End of file")
         let detail = "/Volumes/Synthetic/1998 Christmas/clip.mkv: End of file"
         let card = CheckMediaRules.unopenableCard(detail: detail, sizeBytes: 1_000, at: F.when)
         #expect(card.checks.contains { $0.sentence.contains("/Volumes/") }, "the stored card really does carry the path (the finding)")
@@ -81,11 +81,21 @@ struct IssuesReviewFindingsTests {
         #expect(structure.issues.allSatisfy { issue in !issue.evidence.contains { $0.value.contains("/") } })
     }
 
-    @Test("4: a folder NAMED like a drive complaint does not hide a broken file; a real drive complaint is still a tool failure")
+    /// GH #547 round 4 CHANGED the first half (Codex cycle #435 #1): the
+    /// drive vetoes are read on the RAW words, because removing a path once
+    /// removed a real "Input/output error" (its slash reads as a path). The
+    /// price, taken on purpose: a folder NAMED like a drive complaint now
+    /// makes a broken file "not checked" (the tool's trouble) instead of a
+    /// refusal — a missed verdict, never a false one.
+    @Test("4: a folder NAMED like a drive complaint is read as one (no verdict, never a false one); a real drive complaint is still a tool failure")
     func pathIsNotPartOfTheComplaint() {
         let broken = "[mov,mp4,m4a,3gp,3g2,mj2 @ 0x1] moov atom not found\n"
             + "/Volumes/Synthetic/No Such File Yet/Permission Denied/clip.mov: Invalid data found when processing input\n"
-        #expect(IssuesProbe.classify(P.result(stderr: broken, exit: 1)) == .refused(exitStatus: 1, stderr: broken))
+        guard case .toolFailed = IssuesProbe.classify(P.result(stderr: broken, exit: 1)) else {
+            Issue.record("a veto in the raw words must refuse a verdict"); return
+        }
+        let plain = "/Volumes/Synthetic/1998/clip.mov: Invalid data found when processing input\n"
+        #expect(IssuesProbe.classify(P.result(stderr: plain, exit: 1)) == .refused(exitStatus: 1, stderr: plain))
         // …and the other way: a folder named like a content complaint does not make a missing drive a broken file.
         let gone = "/Volumes/Synthetic/moov atom not found/End of File/clip.mov: No such file or directory\n"
         guard case .toolFailed = IssuesProbe.classify(P.result(stderr: gone, exit: 1)) else {

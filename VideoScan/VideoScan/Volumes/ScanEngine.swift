@@ -18,14 +18,23 @@ enum ScanEngine {
     /// Run ffprobe and parse JSON output into `FFProbeOutput`.
     /// Returns (output, stderrDetail) — stderr is non-empty when ffprobe reports warnings/errors.
     static func runFFProbe(url: URL) async -> (output: FFProbeOutput?, stderr: String) {
+        let probed = await runFFProbeForDiagnosis(url: url)
+        return (probed.output, probed.stderr)
+    }
+
+    /// `runFFProbe` plus the runner's `stderrWasLossy`, for a caller that
+    /// hands stderr to `humanReadableDiagnosis` (GH #547 round 4).
+    static func runFFProbeForDiagnosis(url: URL) async
+        -> (output: FFProbeOutput?, stderr: String, stderrWasLossy: Bool) {
         let args = ["-v", "warning", "-probesize", "50M", "-analyzeduration", "10M",
                     "-print_format", "json", "-show_format", "-show_streams", url.path]
-        let result = await ProcessRunner.runCapturingStderr(executable: ffprobePath, arguments: args)
+        // runProcess, not runCapturingStderr (its tuple has no `stderrWasLossy`); the same run otherwise.
+        let result = await ProcessRunner.runProcess(executable: ffprobePath, arguments: args)
         guard let json = result.stdout, let data = json.data(using: .utf8) else {
-            return (nil, result.stderr)
+            return (nil, result.stderr, result.stderrWasLossy)
         }
         let output = try? JSONDecoder().decode(FFProbeOutput.self, from: data)
-        return (output, result.stderr)
+        return (output, result.stderr, result.stderrWasLossy)
     }
 
     /// Translate raw ffprobe stderr into a human-readable label + detail.
@@ -37,8 +46,20 @@ enum ScanEngine {
     /// Issues rule, `StructureDetector.wordsWithoutPaths`): a folder named
     /// "Invalid data found" is not a damaged file (GH #547 r3 — since #547 a
     /// path with a byte that is not UTF-8 reaches here instead of "").
-    static func humanReadableDiagnosis(stderr: String) -> (label: String, detail: String) {
-        let lower = StructureDetector.wordsWithoutPaths(stderr).lowercased()
+    ///
+    /// GH #547 round 4 — two refusals, each only ever "Unreadable file":
+    /// words that held bytes that are not UTF-8 (`stderrWasLossy`, the
+    /// runner's `Result.stderrWasLossy`) give no label from their words (the
+    /// detail still shows them); and a tool-trouble veto anywhere in the RAW
+    /// words ("Input/output error", whose slash reads as a path) means no
+    /// "Damaged" / "Truncated" label — the content words are not read.
+    static func humanReadableDiagnosis(stderr: String, stderrWasLossy: Bool) -> (label: String, detail: String) {
+        if stderrWasLossy {
+            return ("Unreadable file", "File could not be analyzed — \(stderr)")
+        }
+        let words = StructureDetector.wordsWithoutPaths(stderr).lowercased()
+        let toolTrouble = IssuesHeaderReading.blamesTheTool(stderr)
+        let lower = toolTrouble ? "" : words
 
         if lower.contains("moov atom not found") {
             return ("Damaged file",
@@ -52,15 +73,15 @@ enum ScanEngine {
             return ("Truncated file",
                     "File appears to be cut short or incomplete (\(stderr))")
         }
-        if lower.contains("permission denied") {
+        if words.contains("permission denied") {
             return ("Access denied",
                     "Cannot read file — permission denied")
         }
-        if lower.contains("operation timed out") {
+        if words.contains("operation timed out") {
             return ("Network timeout",
                     "File read timed out — network volume may be slow or unreachable")
         }
-        if lower.contains("no such file") {
+        if words.contains("no such file") {
             return ("File not found",
                     "File was discovered during scan but is no longer accessible")
         }
@@ -231,7 +252,8 @@ enum ScanEngine {
         url: URL,
         path: String,
         probe: FFProbeOutput?,
-        stderrTrimmed: String
+        stderrTrimmed: String,
+        stderrWasLossy: Bool
     ) {
         if let probe, probe.format != nil || !(probe.streams ?? []).isEmpty {
             autoreleasepool {
@@ -261,7 +283,7 @@ enum ScanEngine {
             }
             return
         }
-        let diagnosis = humanReadableDiagnosis(stderr: stderrTrimmed)
+        let diagnosis = humanReadableDiagnosis(stderr: stderrTrimmed, stderrWasLossy: stderrWasLossy)
         o.probe.isPlayable    = diagnosis.label
         o.notes               = MachineNote.line(author: .scan, text: diagnosis.detail)
         o.probe.streamTypeRaw = StreamType.ffprobeFailed.rawValue

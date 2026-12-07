@@ -250,6 +250,37 @@ struct ProcessRunnerCollectedOutputTests {
         #expect(!never.launched && !never.stdoutTruncated && !never.stderrTruncated)
     }
 
+    /// GH #547 round 4: the text around a bad byte is kept for SHOWING; a
+    /// reader that JUDGES the words must know it had to be substituted —
+    /// `Result.stdoutWasLossy` / `.stderrWasLossy`, through the real pipe.
+    @Test("a Result says which stream held bytes that are not UTF-8; a cap inside a character, valid text and no child say false")
+    func aResultSaysWhichStreamWasLossy() async {
+        let errBad = await ProcessRunner.runProcess(
+            executable: "/bin/sh", arguments: ["-c", "printf 'ok\\n'; printf 'caf\\351.mov: x\\n' 1>&2; exit 1"])
+        #expect(errBad.stderrWasLossy && !errBad.stdoutWasLossy, "\(errBad.stderr.debugDescription)")
+        #expect(errBad.stderr == "caf\u{FFFD}.mov: x\n", "the text is still all there to show")
+
+        let outBad = await ProcessRunner.runProcess(
+            executable: "/bin/sh", arguments: ["-c", "printf 'caf\\351\\n'; printf 'fine\\n' 1>&2"])
+        #expect(outBad.stdoutWasLossy && !outBad.stderrWasLossy)
+
+        let valid = await ProcessRunner.runProcess(
+            executable: "/bin/sh", arguments: ["-c", "printf 'caf\\303\\251\\n'; printf 'caf\\303\\251\\n' 1>&2"])
+        #expect(!valid.stdoutWasLossy && !valid.stderrWasLossy)
+
+        // The runner's own cap cutting é in half is not a substitution: left out, not replaced.
+        let capped = await ProcessRunner.runProcess(
+            executable: "/bin/sh", arguments: ["-c", "printf 'caf\\303\\251 x\\n' 1>&2"], stderrLimitBytes: 4)
+        #expect(capped.stderr == "caf" && capped.stderrTruncated && !capped.stderrWasLossy)
+
+        // The CHILD ending mid-character is the child's bad byte: shown as U+FFFD, and lossy.
+        let childCut = await ProcessRunner.runProcess(executable: "/bin/sh", arguments: ["-c", "printf 'caf\\303' 1>&2"])
+        #expect(childCut.stderr == "caf\u{FFFD}" && childCut.stderrWasLossy)
+
+        let never = await ProcessRunner.runProcess(executable: "/nonexistent-\(UUID().uuidString)/tool", arguments: [])
+        #expect(!never.launched && !never.stdoutWasLossy && !never.stderrWasLossy)
+    }
+
     @Test("stdout takes the same path, and a failed run still reads as failed")
     func stdoutWithABadByteIsPresentAndAFailedRunStaysFailed() async {
         let failed = await ProcessRunner.runProcess(

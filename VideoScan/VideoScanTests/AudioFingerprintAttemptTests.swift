@@ -528,6 +528,45 @@ struct AudioFingerprintAttemptTests {
         #expect(AttemptScene.planned(scene.model).contains(r.id))
     }
 
+    // MARK: - GH #547 round 4 (Codex cycle #435 #3, red first)
+
+    /// Codex's bytes: ffmpeg's banner quotes a file NAME that holds "does not
+    /// contain any stream" and a Latin-1 byte, then ffmpeg fails on memory.
+    /// Before #547 the bad byte emptied stderr (a failed decode); with the
+    /// text kept, the NAME read as ffmpeg's "no stream" and a record whose
+    /// header named no sound codec got a stored no-sound stamp — which stops
+    /// every later look. The real decoder runs (a real child, the real pipe
+    /// and collector); only ffmpeg is a /bin/sh script.
+    @Test("REVIEW RED r4 (Codex #435 #3): a file name saying 'does not contain any stream', with a byte that is not UTF-8, is a failed decode — never a no-sound stamp")
+    func aNameIsNotNoSound() async throws {
+        let scene = try CutoverScene.make("attempt_r4_nosound"); defer { scene.cleanup() }
+        try await scene.launchOnSQLite()
+        let (r, digest) = try AttemptScene.soundFile(scene, label: "named1")
+        r.audioCodec = ""                                   // the header named no sound codec; not video-only
+        try #require(scene.model.saveCatalogNow())
+        var said = Data("Input #0, mov, from '/tmp/does not contain any stream caf".utf8)
+        said.append(0xE9)
+        said.append(Data(".mov':\nCannot allocate memory\n".utf8))
+        let ffmpeg = scene.folder.appendingPathComponent("test_ffmpeg.sh")
+        let octal = said.map { "\\" + String($0, radix: 8) }.joined()
+        try Data("#!/bin/sh\nprintf '\(octal)' 1>&2\nexit 1\n".utf8).write(to: ffmpeg)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: ffmpeg.path)
+        let decoder = AudioPCMDecoder(ffmpegPath: ffmpeg.path)
+
+        let shown = "Input #0, mov, from '/tmp/does not contain any stream caf\u{FFFD}.mov':\nCannot allocate memory\n"
+        await #expect(throws: AudioPCMDecoder.Failure.decodeFailed(exitCode: 1, stderrTail: shown)) {
+            _ = try await decoder.decode(path: r.fullPath)
+        }
+        let job = await AttemptScene.run(scene.model, pass: { item in
+            AudioFingerprint.compute(try await decoder.decode(path: item.path))
+        })
+        #expect(job.totals[.noAudio] == 0 && job.totals[.failed] == 1, "\(job.totals.line)")
+        #expect(r.audioFingerprint == nil, "no stamp of any kind")
+        try await scene.relaunch()
+        #expect(try AttemptScene.count(scene, "SELECT count(*) FROM sound_prints WHERE digest = '\(digest)'") == 0)
+        #expect(AttemptScene.planned(scene.model).contains(r.id), "the file is looked at again")
+    }
+
     @Test("RED Codex #219 F4: once a copy prints, its live siblings stop saying 'gave up' without a relaunch")
     func aPrintClearsTheSiblingsLiveGiveUp() async throws {
         let sb = try ShowAgainSandbox.make("attempt_219f4"); defer { sb.cleanup() }

@@ -228,7 +228,10 @@ public struct AudioPCMDecoder: Sendable {
         try Task.checkCancellation()
         if result.exitCode != 0 {
             if result.timedOut { throw Failure.timedOut }
-            if result.stderr.contains("does not contain any stream") { throw Failure.noAudioStream }
+            // "No sound" is a verdict a job stores, so it is never read from words that held bytes
+            // that are not UTF-8 (GH #547 round 4: the bytes are a file name ffmpeg echoed, and
+            // `from '/x/does not contain any stream caf<E9>.mov'` is the name's words, not ffmpeg's).
+            if !result.stderrWasLossy, result.stderr.contains("does not contain any stream") { throw Failure.noAudioStream }
             throw Failure.decodeFailed(exitCode: result.exitCode,
                                        stderrTail: String(result.stderr.suffix(Self.stderrTailLength)))
         }
@@ -238,7 +241,8 @@ public struct AudioPCMDecoder: Sendable {
         // `-t` (or the sink dropped the rest): the file goes on past what
         // was analysed, as far as anyone can tell.
         return AudioPCM(sampleRate: sampleRate, samples: samples, reachedCap: samples.count >= capSamples,
-                        sourceLevel: AudioSourceLevel.parse(stderr: result.stderr))
+                        // Words with bytes that are not UTF-8 are not measured (the conservative side).
+                        sourceLevel: result.stderrWasLossy ? .unmeasured : AudioSourceLevel.parse(stderr: result.stderr))
     }
 }
 

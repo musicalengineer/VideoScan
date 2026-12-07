@@ -175,9 +175,10 @@ enum CombineVerifier {
     static func detectAudioLevel(url: URL, ffmpegPath: String, timeoutSeconds: Double? = nil) async -> Double? {
         let args = ["-v", "info", "-i", url.path, "-map", "0:a:0",
                     "-af", "volumedetect", "-f", "null", "-"]
-        let result = await ProcessRunner.runCapturingStderr(executable: ffmpegPath, arguments: args,
-                                                            deadlineSeconds: timeoutSeconds)
-        return parseMeanVolumeDB(from: result.stderr)
+        let result = await ProcessRunner.runProcess(executable: ffmpegPath, arguments: args,
+                                                    deadlineSeconds: timeoutSeconds)
+        // Not measured from words with bytes that are not text (GH #547 round 4): nil, no warning.
+        return result.stderrWasLossy ? nil : parseMeanVolumeDB(from: result.stderr)
     }
 
     /// Pure helper — extracts the `mean_volume: -X.X dB` value from ffmpeg's
@@ -253,21 +254,23 @@ enum CombineVerifier {
     /// `runFFProbe` plus whether THIS run was killed at its own deadline
     /// (gated on a nonzero exit first — ProcessRunner.Result's race note)
     /// and whether the subprocess started at all (`launched`, the process
-    /// runner's own evidence — the scan's "ffprobed" count reads it).
+    /// runner's own evidence — the scan's "ffprobed" count reads it), and
+    /// `stderrWasLossy` (the runner's; `ScanEngine.humanReadableDiagnosis`
+    /// labels nothing from such words, GH #547 round 4).
     /// Combine's verify uses it to say "timed out"; stderr becomes catalog
     /// notes unchanged.
     static func runFFProbeDetailed(url: URL, ffprobePath: String, timeoutSeconds: Double?) async
-        -> (output: FFProbeOutput?, stderr: String, timedOut: Bool, launched: Bool) {
+        -> (output: FFProbeOutput?, stderr: String, timedOut: Bool, launched: Bool, stderrWasLossy: Bool) {
         let args = ["-v", "warning", "-probesize", "50M", "-analyzeduration", "10M",
                     "-print_format", "json", "-show_format", "-show_streams", url.path]
         let result = await ProcessRunner.runProcess(executable: ffprobePath, arguments: args,
                                                     deadlineSeconds: timeoutSeconds)
         let timedOut = result.exitCode != 0 && result.timedOut
         guard let json = result.stdout, let data = json.data(using: .utf8) else {
-            return (nil, result.stderr, timedOut, result.launched)
+            return (nil, result.stderr, timedOut, result.launched, result.stderrWasLossy)
         }
         let output = try? JSONDecoder().decode(FFProbeOutput.self, from: data)
-        return (output, result.stderr, timedOut, result.launched)
+        return (output, result.stderr, timedOut, result.launched, result.stderrWasLossy)
     }
 
     // MARK: - Network Detection

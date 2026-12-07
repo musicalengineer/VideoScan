@@ -987,7 +987,8 @@ extension VideoScanModel {
         }
 
         ScanEngine.applyProbeOrFallback(outcome: &outcome, url: url, path: path,
-                                        probe: probeResult.output, stderrTrimmed: stderrTrimmed)
+                                        probe: probeResult.output, stderrTrimmed: stderrTrimmed,
+                                        stderrWasLossy: probeResult.stderrWasLossy)
 
         // Cache the result — but don't cache ffprobe failures, so future runs
         // with improved fallback parsers can retry them.

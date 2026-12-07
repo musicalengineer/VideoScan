@@ -578,62 +578,62 @@ struct ExtractMetadataTests {
 struct HumanReadableDiagnosisTests {
 
     @Test func moovAtomNotFoundReportsDamaged() {
-        let d = ScanEngine.humanReadableDiagnosis(stderr: "moov atom not found")
+        let d = ScanEngine.humanReadableDiagnosis(stderr: "moov atom not found", stderrWasLossy: false)
         #expect(d.label == "Damaged file")
         #expect(d.detail.contains("moov atom not found"))
     }
 
     @Test func moovAtomMatchesCaseInsensitively() {
-        let d = ScanEngine.humanReadableDiagnosis(stderr: "ERROR: MOOV ATOM NOT FOUND in stream")
+        let d = ScanEngine.humanReadableDiagnosis(stderr: "ERROR: MOOV ATOM NOT FOUND in stream", stderrWasLossy: false)
         #expect(d.label == "Damaged file")
     }
 
     @Test func invalidDataReportsDamaged() {
-        let d = ScanEngine.humanReadableDiagnosis(stderr: "Invalid data found when processing input")
+        let d = ScanEngine.humanReadableDiagnosis(stderr: "Invalid data found when processing input", stderrWasLossy: false)
         #expect(d.label == "Damaged file")
         #expect(d.detail.contains("invalid data found"))
     }
 
     @Test func endOfFileReportsTruncated() {
-        let d = ScanEngine.humanReadableDiagnosis(stderr: "unexpected end of file")
+        let d = ScanEngine.humanReadableDiagnosis(stderr: "unexpected end of file", stderrWasLossy: false)
         #expect(d.label == "Truncated file")
         #expect(d.detail.contains("unexpected end of file"))
     }
 
     @Test func truncatedKeywordReportsTruncated() {
-        let d = ScanEngine.humanReadableDiagnosis(stderr: "stream is truncated at byte 12345")
+        let d = ScanEngine.humanReadableDiagnosis(stderr: "stream is truncated at byte 12345", stderrWasLossy: false)
         #expect(d.label == "Truncated file")
     }
 
     @Test func permissionDeniedReportsAccess() {
-        let d = ScanEngine.humanReadableDiagnosis(stderr: "Permission denied opening file")
+        let d = ScanEngine.humanReadableDiagnosis(stderr: "Permission denied opening file", stderrWasLossy: false)
         #expect(d.label == "Access denied")
     }
 
     @Test func timeoutReportsNetworkTimeout() {
-        let d = ScanEngine.humanReadableDiagnosis(stderr: "read: Operation timed out")
+        let d = ScanEngine.humanReadableDiagnosis(stderr: "read: Operation timed out", stderrWasLossy: false)
         #expect(d.label == "Network timeout")
     }
 
     @Test func noSuchFileReportsFileNotFound() {
-        let d = ScanEngine.humanReadableDiagnosis(stderr: "open: No such file or directory")
+        let d = ScanEngine.humanReadableDiagnosis(stderr: "open: No such file or directory", stderrWasLossy: false)
         #expect(d.label == "File not found")
     }
 
     @Test func emptyStderrReportsUnreadableWithoutDetail() {
-        let d = ScanEngine.humanReadableDiagnosis(stderr: "")
+        let d = ScanEngine.humanReadableDiagnosis(stderr: "", stderrWasLossy: false)
         #expect(d.label == "Unreadable file")
         #expect(d.detail.contains("no additional details"))
     }
 
     @Test func unknownStderrFallsBackToRawStderr() {
-        let d = ScanEngine.humanReadableDiagnosis(stderr: "some unrecognized ffmpeg warning")
+        let d = ScanEngine.humanReadableDiagnosis(stderr: "some unrecognized ffmpeg warning", stderrWasLossy: false)
         #expect(d.label == "Unreadable file")
         #expect(d.detail.contains("some unrecognized ffmpeg warning"))
     }
 
     @Test func priorityMoovBeforeTruncated() {
-        let d = ScanEngine.humanReadableDiagnosis(stderr: "moov atom not found; stream appears truncated")
+        let d = ScanEngine.humanReadableDiagnosis(stderr: "moov atom not found; stream appears truncated", stderrWasLossy: false)
         #expect(d.label == "Damaged file")
     }
 
@@ -650,16 +650,66 @@ struct HumanReadableDiagnosisTests {
         let r = await ProcessRunner.runProcess(executable: "/bin/sh", arguments: [
             "-c", "printf '/Volumes/Invalid data found/caf\\351.mov: Cannot allocate memory\\n' 1>&2; exit 1"])
         #expect(r.stderr.contains("\u{FFFD}"), "\(r.stderr.debugDescription)")
-        let raw = ScanEngine.humanReadableDiagnosis(stderr: r.stderr.trimmingCharacters(in: .whitespacesAndNewlines))
+        let raw = ScanEngine.humanReadableDiagnosis(stderr: r.stderr.trimmingCharacters(in: .whitespacesAndNewlines),
+                                                    stderrWasLossy: r.stderrWasLossy)
         #expect(raw.label == "Unreadable file", "\(raw)")
         for stderr in ["/Volumes/moov atom not found/a.mov: Input/output error",
                        "/Volumes/End of file/a.mov: Cannot allocate memory",
                        "/Volumes/Truncated/a.mov: Cannot allocate memory"] {
-            #expect(ScanEngine.humanReadableDiagnosis(stderr: stderr).label == "Unreadable file", "\(stderr)")
+            #expect(ScanEngine.humanReadableDiagnosis(stderr: stderr, stderrWasLossy: false).label == "Unreadable file", "\(stderr)")
         }
         // The tool's own words still classify, path or not.
-        #expect(ScanEngine.humanReadableDiagnosis(stderr: "/Volumes/x/a.mov: Invalid data found when processing input").label == "Damaged file")
-        #expect(ScanEngine.humanReadableDiagnosis(stderr: "[mov,mp4 @ 0x1] moov atom not found\n/Volumes/x/a.mov: Invalid data found when processing input").label == "Damaged file")
-        #expect(ScanEngine.humanReadableDiagnosis(stderr: "/Volumes/moov/a.mov: Input/output error").label == "Unreadable file")
+        #expect(ScanEngine.humanReadableDiagnosis(stderr: "/Volumes/x/a.mov: Invalid data found when processing input", stderrWasLossy: false).label == "Damaged file")
+        #expect(ScanEngine.humanReadableDiagnosis(stderr: "[mov,mp4 @ 0x1] moov atom not found\n/Volumes/x/a.mov: Invalid data found when processing input", stderrWasLossy: false).label == "Damaged file")
+        #expect(ScanEngine.humanReadableDiagnosis(stderr: "/Volumes/moov/a.mov: Input/output error", stderrWasLossy: false).label == "Unreadable file")
+    }
+
+    /// REVIEW RED (GH #547 round 4, Codex cycle #435 #1 and #2, the scan's
+    /// label): (1) a veto anywhere in the RAW words means no "Damaged" label —
+    /// the slash in "Input/output error" read as a path and stripping took the
+    /// veto away; (2) words that held a byte that is not UTF-8 label nothing
+    /// (the detail still shows them). Driven through the scan's own ffprobe
+    /// call (`CombineVerifier.runFFProbeDetailed`, a /bin/sh script as ffprobe:
+    /// a real child, the real collector) and the scan's own fallback.
+    @Test("REVIEW RED r4: a veto beside a content complaint, and words with a byte that is not UTF-8, are not a damaged file")
+    func aVetoOrABadByteIsNotADamagedFile() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("test_scan_diag_\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let clip = dir.appendingPathComponent("test_clip.mov")
+        try Data(repeating: 0x5A, count: 4096).write(to: clip)
+        func label(_ said: Data) async throws -> (label: String, notes: String, lossy: Bool) {
+            let ffprobe = dir.appendingPathComponent("test_ffprobe_\(UUID().uuidString.prefix(6)).sh")
+            let octal = said.map { "\\" + String($0, radix: 8) }.joined()
+            try Data("#!/bin/sh\nprintf '\(octal)' 1>&2\nexit 1\n".utf8).write(to: ffprobe)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: ffprobe.path)
+            let probed = await CombineVerifier.runFFProbeDetailed(url: clip, ffprobePath: ffprobe.path, timeoutSeconds: 30)
+            var o = ProbeOutcome()
+            ScanEngine.applyProbeOrFallback(outcome: &o, url: clip, path: clip.path, probe: probed.output,
+                                            stderrTrimmed: probed.stderr.trimmingCharacters(in: .whitespacesAndNewlines),
+                                            stderrWasLossy: probed.stderrWasLossy)
+            return (o.probe.isPlayable, o.notes, probed.stderrWasLossy)
+        }
+        func latin1(_ text: String) -> Data {
+            var out = Data()
+            for scalar in text.unicodeScalars {
+                if scalar == "\u{E9}" { out.append(0xE9) } else { out.append(contentsOf: Array(String(scalar).utf8)) }
+            }
+            return out
+        }
+        let veto = try await label(Data("[mov,mp4 @ 0x1] moov atom not found\n/tmp/good.mov: Input/output error\n".utf8))
+        #expect(veto.label == "Unreadable file" && !veto.lossy, "\(veto)")
+        for words in ["/tmp/clip\nInvalid data found café.mov: Cannot allocate memory\n",
+                      "Input #0, mov, from '/tmp/clip: Invalid data found café.mov':\nCannot allocate memory\n",
+                      "/Volumes/Synthetic/café.mov: Invalid data found when processing input\n"] {
+            let bad = try await label(latin1(words))
+            #expect(bad.lossy && bad.label == "Unreadable file", "\(words.debugDescription) → \(bad)")
+            #expect(bad.notes.contains("Cannot allocate memory") || bad.notes.contains("Invalid data found"),
+                    "the detail still shows what ffprobe said: \(bad.notes)")
+        }
+        // The control: a clean complaint in valid UTF-8 is still a damaged file.
+        let clean = try await label(Data("/Volumes/Synthetic/café.mov: Invalid data found when processing input\n".utf8))
+        #expect(clean.label == "Damaged file" && !clean.lossy, "\(clean)")
     }
 }
