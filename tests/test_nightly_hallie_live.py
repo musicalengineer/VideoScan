@@ -56,14 +56,24 @@ class LiveReplayTests(unittest.TestCase):
         curl = self.root / "bin/curl"
         curl.write_text('#!/bin/sh\nprintf \'%s\\n\' \'{"models":[{"name":"test-brain"}]}\'\n')
         curl.chmod(0o755)
+        # The host is a loopback port THIS test holds (bound, never listening): the runner's default is the real
+        # Ollama's 11434, and its end-of-run orphan check (scripts/ollama_orphans.py: lsof on the host's port,
+        # /api/ps through urllib — past the curl stub — then TERM/KILL) reached the real server (#555 review).
+        # Nothing answers here, nothing is started (START_OLLAMA=0), and the kill is switched off.
+        import socket
+        self.port_holder = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.addCleanup(self.port_holder.close)
+        self.port_holder.bind(("127.0.0.1", 0))
+        self.host = f"http://127.0.0.1:{self.port_holder.getsockname()[1]}"
         self.env = dict(os.environ, REPO=str(self.root), PY=sys.executable,
                         LOGDIR=str(self.root / "logs"),
-                        PATH=str(self.root / "bin") + os.pathsep + os.environ["PATH"])
+                        PATH=str(self.root / "bin") + os.pathsep + os.environ["PATH"],
+                        VIDEOSCAN_HALLIE_REPLAY_KILL_ORPHANS="0", VIDEOSCAN_HALLIE_REPLAY_START_OLLAMA="0")
         self.env.pop("VIDEOSCAN_HALLIE_REPLAY_HOST", None)
         self.env.pop("VIDEOSCAN_HALLIE_REPLAY_MODEL", None)
 
     def command(self, *args):
-        return ["bash", str(RUNNER), "--model", "test-brain", *args]
+        return ["bash", str(RUNNER), "--model", "test-brain", "--host", self.host, *args]
 
     def run_replay(self, *args):
         return subprocess.run(self.command(*args), env=self.env, capture_output=True,
@@ -190,6 +200,22 @@ class LiveReplayTests(unittest.TestCase):
         self.assertIn("--live", args)
         self.assertNotIn("--speech", args)
 
+    def test_the_live_suite_never_asks_who_listens_on_the_real_ollama_port(self):
+        # Review of #555 (adopted): this suite stubbed only `curl`; the runner's default host is
+        # http://127.0.0.1:11434 and its end-of-run check ran the REAL scripts/ollama_orphans.py against that
+        # port — lsof on 11434, /api/ps through urllib (past the curl stub), then TERM/KILL to the real server's
+        # children when it lists no model. Here `lsof` is a recorder that finds nobody, so nothing is signalled.
+        asked = self.root / "lsof-calls.txt"
+        lsof = self.root / "bin/lsof"
+        lsof.write_text(f'#!/bin/sh\necho "$*" >> "{asked}"\nexit 1\n')
+        lsof.chmod(0o755)
+        p = self.run_replay("--out", str(self.root / "row.json"), "--strict-only")
+        calls = asked.read_text() if asked.exists() else ""
+        self.assertNotIn("11434", calls, "a test scene with only `curl` stubbed asked the machine who listens on the REAL "
+                         f"Ollama port, on the way to signalling its children: lsof {calls.strip()!r}; "
+                         f"runner said: {[l for l in p.stdout.splitlines() if 'ollama' in l or 'orphan' in l]}")
+        self.assertEqual(self.env.get("VIDEOSCAN_HALLIE_REPLAY_KILL_ORPHANS"), "0", "the suite may signal a leftover runner")
+
 
     # GEDCOM pull dates (2026-10-30): the row says which pulls the replayed tree
     # was built from — export day, short hash, on_disk — and nothing else, because
@@ -234,6 +260,49 @@ class LiveReplayTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(output.read_text())["hallie_replay_gedcom_pulls"],
                          {"status": "unreadable", "pulls": []})
+
+
+def test_a_missing_gedcom_on_a_real_run_loads_nothing(tmp_path):
+    # Review of ce71c7678 (adopted; the reviewer's verification of #555 item 1, pytest's seat for it — the shell
+    # self-test's Test 21 says the same). Every HTTP call goes to a stub this test starts on a port of its own.
+    import http.server
+    import threading
+    posts = []
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _send(self, obj):
+            body = json.dumps(obj).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            self._send({"models": [{"name": "stub-brain:1b"}]})
+
+        def do_POST(self):
+            posts.append(json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0)) or 0) or b"{}"))
+            self._send({"done": True})
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        env = dict(os.environ, REPO=str(tmp_path / "repo"), LOGDIR=str(tmp_path / "logs"),
+                   VIDEOSCAN_HALLIE_REPLAY_START_OLLAMA="0", VIDEOSCAN_HALLIE_REPLAY_KILL_ORPHANS="0")
+        for k in ("VIDEOSCAN_HALLIE_REPLAY_HOST", "VIDEOSCAN_HALLIE_REPLAY_MODEL", "VIDEOSCAN_HALLIE_REPLAY_GEDCOM"):
+            env.pop(k, None)
+        p = subprocess.run(["/bin/bash", str(RUNNER), "--out", str(tmp_path / "row.json"),
+                            "--host", f"http://127.0.0.1:{server.server_address[1]}", "--model", "stub-brain:1b",
+                            "--gedcom", str(tmp_path / "no-such-ged"), "--strict-only"],
+                           env=env, capture_output=True, text=True, timeout=60)
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert p.returncode == 66 and "no-such-ged" in p.stderr, (p.returncode, p.stdout, p.stderr)
+    assert posts == [], f"the model was loaded and left loaded: {posts}"
 
 
 if __name__ == "__main__":
