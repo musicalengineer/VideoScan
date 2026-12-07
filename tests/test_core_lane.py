@@ -1406,3 +1406,70 @@ def test_a_core_home_named_with_a_number_no_pid_can_be_does_not_stop_the_lane(tm
     finally:
         cl.free_sealed_homes()
     assert d.is_dir(), "an unproven folder was freed"
+
+
+# ---- round 2 of the #555 review: the Core lane's two home removals and a volume mounted inside the home ----
+
+@pytest.fixture
+def attach_volume(tmp_path):
+    """attach_volume(mount_point) -> True: a 4 MB disk image this test makes, mounted -nobrowse at `mount_point`.
+    Every image attached is detached (-force) when the test ends, pass or fail; no hdiutil = the test is skipped."""
+    mounted = []
+
+    def attach(mount):
+        mount.mkdir(parents=True, exist_ok=True)
+        image = tmp_path / f"volume-{len(mounted)}.dmg"
+        made = _vol_run(["/usr/bin/hdiutil", "create", "-size", "4m", "-fs", "HFS+", "-volname", "review555", str(image)])
+        if made.returncode != 0:
+            pytest.skip(f"hdiutil create: {made.stderr.strip()[:200]}")
+        mounted.append(mount)                                # before the attach: a half-made mount is detached too
+        at = _vol_run(["/usr/bin/hdiutil", "attach", str(image), "-nobrowse", "-mountpoint", str(mount)])
+        if at.returncode != 0:
+            pytest.skip(f"hdiutil attach: {at.stderr.strip()[:200]}")
+        return True
+    try:
+        yield attach
+    finally:
+        for mount in mounted:
+            _vol_run(["/usr/bin/hdiutil", "detach", str(mount), "-force"])
+
+
+def _vol_run(cmd):
+    import subprocess
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+
+
+def test_a_volume_mounted_inside_a_dead_lanes_home_is_not_emptied(tmp_path, monkeypatch, attach_volume, capsys):
+    # free_dead_lanes_homes' rmtree did not stop at a mount point (the trait the review found in sealed_home's sweep).
+    monkeypatch.setattr(cl, "homes_root", lambda: tmp_path / "homes")
+    (tmp_path / "homes").mkdir()
+    gone = subprocess.Popen(["/usr/bin/true"])
+    gone.wait()
+    d = tmp_path / "homes" / f"videoscan-core-home-{gone.pid}-abc123"
+    (d / "Library").mkdir(parents=True)
+    (d / ".videoscan-sealed-home").write_text(f"{gone.pid} sealed home\n")
+    attach_volume(d / "tmp" / "attached")
+    keep = d / "tmp" / "attached" / "on-the-volume.mov"
+    keep.write_text("not the home's")
+    cl.free_dead_lanes_homes()
+    assert keep.exists(), "the dead-lane sweep crossed a mount point and deleted a file on ANOTHER volume"
+    assert (d / ".videoscan-sealed-home").is_file(), "refused, yet the owner proof went"
+    said = capsys.readouterr().err
+    assert d.name in said and "volume" in said, f"the refusal was not said: {said!r}"
+
+
+def test_a_volume_mounted_inside_this_lanes_home_is_not_emptied_at_exit(tmp_path, monkeypatch, attach_volume, capsys):
+    # free_sealed_homes (at exit and from the stop handler): the same rmtree.
+    monkeypatch.setattr(cl, "homes_root", lambda: tmp_path / "homes")
+    (tmp_path / "homes").mkdir()
+    home = Path(cl.sealed_home())
+    try:
+        attach_volume(home / "tmp" / "attached")
+        keep = home / "tmp" / "attached" / "on-the-volume.mov"
+        keep.write_text("not the home's")
+        cl.free_sealed_homes()
+        assert keep.exists(), "the lane's own cleanup crossed a mount point and deleted a file on ANOTHER volume"
+        said = capsys.readouterr().err
+        assert home.name in said and "volume" in said, f"the home was kept and nothing said why: {said!r}"
+    finally:
+        cl.free_sealed_homes()

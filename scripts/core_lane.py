@@ -191,7 +191,15 @@ def free_sealed_homes() -> None:
     re-raises the signal — a re-raised signal ends the process without atexit (2026-11-23: a home was left behind).
     shutil.rmtree does not follow symlinks (avoids_symlink_attacks)."""
     while _HOMES:
-        shutil.rmtree(_HOMES.pop(), ignore_errors=True)
+        _free_home(_HOMES.pop())
+
+
+def _free_home(home: str) -> None:
+    """Remove one sealed home through sealed_home.free_home: refused, and said, when a volume is mounted inside it
+    (rmtree does not stop at a mount point — the corpus harness's one-device rule, Codex #332 F2)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import sealed_home
+    sealed_home.free_home(Path(home), who="core-lane")
 
 
 def homes_root() -> Path:
@@ -226,7 +234,7 @@ def free_dead_lanes_homes() -> None:
             os.kill(pid, 0)                  # signal 0: existence check only
             continue                         # alive (or not ours to signal): keep
         except ProcessLookupError:
-            shutil.rmtree(d, ignore_errors=True)
+            _free_home(str(d))
         except (PermissionError, OverflowError):     # OverflowError: a number no pid can be — not a lane's home
             continue
 
