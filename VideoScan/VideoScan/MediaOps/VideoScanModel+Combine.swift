@@ -212,9 +212,7 @@ extension VideoScanModel {
         // Skip offline files (VolumeReachability avoids blocking on network timeouts)
         if !VolumeReachability.isReachable(path: videoPath) || !VolumeReachability.isReachable(path: audioPath) {
             await MainActor.run {
-                self.dashboard.combineCompleted += 1
-                self.dashboard.combineFailed += 1
-                self.updateJobPhase(jobID, .failed)
+                self.settleCombinePair(jobID, .failed)
                 self.log("  [\(self.dashboard.combineCompleted)/\(self.dashboard.combineTotal)] \(outName) — media offline, skipping")
             }
             return false
@@ -234,9 +232,7 @@ extension VideoScanModel {
                 message = ""
             }
             await MainActor.run {
-                self.dashboard.combineCompleted += 1
-                self.dashboard.combineSkipped += 1
-                self.updateJobPhase(jobID, .skipped)
+                self.settleCombinePair(jobID, .skipped)
                 self.log("  [\(self.dashboard.combineCompleted)/\(self.dashboard.combineTotal)] \(message)")
             }
             return true
@@ -244,13 +240,22 @@ extension VideoScanModel {
 
         let technique = await resolveCombineTechnique(video: video, audio: audio, job: job)
 
-        await MainActor.run {
+        // The pair STARTS here, in one main-actor turn with Stop All's own
+        // (GH #549): a Stop that came since the checks above has already
+        // settled this row as Cancelled, and the pair must not then stage,
+        // reserve a partial or launch ffmpeg only to be killed. Either this
+        // turn runs first (the row is Buffering, Stop leaves it to report
+        // its own outcome) or Stop's does (cancelled: return, nothing done).
+        let started = await MainActor.run { () -> Bool in
+            guard !Task.isCancelled else { return false }
             self.dashboard.combineCurrentFile = outName
             self.updateJobPhase(jobID, .buffering)
             self.log("  [\(self.dashboard.combineCompleted + 1)/\(self.dashboard.combineTotal)] \(outName) (\(technique.rawValue))")
             self.log("    Video: \(videoPath)")
             self.log("    Audio: \(audioPath)")
+            return true
         }
+        guard started else { return false }
 
         let staged: (video: URL, audio: URL, tempDir: URL?)
         do {
@@ -260,11 +265,15 @@ extension VideoScanModel {
                 tempBase: tempBase, hasRAMDisk: hasRAMDisk
             )
         } catch {
+            // Stop All while the inputs were being buffered is Rick's stop,
+            // not a failure of the pair.
+            if Task.isCancelled {
+                await cancelCombineJob(jobID, outName, "while buffering its inputs; nothing was muxed")
+                return false
+            }
             await MainActor.run {
                 self.log("    ERROR buffering: \(error.localizedDescription)")
-                self.dashboard.combineCompleted += 1
-                self.dashboard.combineFailed += 1
-                self.updateJobPhase(jobID, .failed)
+                self.settleCombinePair(jobID, .failed)
             }
             return false
         }
@@ -325,7 +334,14 @@ extension VideoScanModel {
         removeCombineTempDir(staged.tempDir)
         if !result.success || Task.isCancelled {
             removeCombinePartial(partialURL)
-            await failCombineJob(jobID, muxFailureLine(result, outName: outName))
+            // A watchdog stall is a known cause and is said first, whatever
+            // came after it; otherwise a cancelled task is Rick's Stop All:
+            // the pair did not fail, it was stopped (GH #549).
+            if result.stallReason == nil, Task.isCancelled {
+                await cancelCombineJob(jobID, outName, "during the mux; not published")
+            } else {
+                await failCombineJob(jobID, muxFailureLine(result, outName: outName))
+            }
             return false
         }
 
@@ -339,9 +355,14 @@ extension VideoScanModel {
         )
         if !verified.ok || Task.isCancelled {
             removeCombinePartial(partialURL)
-            await failCombineJob(jobID, verified.ok
-                                 ? "    ✗ STOPPED: \(outName) — not published"
-                                 : "    ✗ VERIFY FAILED: \(outName) — \(verified.reason)")
+            // Stopped before the publish: whatever verify said (a probe
+            // killed by the stop reads as a verify failure), the pair was
+            // stopped and nothing was published.
+            if Task.isCancelled {
+                await cancelCombineJob(jobID, outName, "before its output was published; not published")
+            } else {
+                await failCombineJob(jobID, "    ✗ VERIFY FAILED: \(outName) — \(verified.reason)")
+            }
             return false
         }
 
@@ -355,9 +376,7 @@ extension VideoScanModel {
             outputURL: publishedURL, video: video, audio: audio, summary: verified.summary
         )
         await MainActor.run {
-            self.dashboard.combineCompleted += 1
-            self.dashboard.combineSucceeded += 1
-            self.updateJobPhase(jobID, .done)
+            self.settleCombinePair(jobID, .done)
             self.dashboard.updateCombineJob(jobID) { job in
                 job.progressFraction = 1.0
                 // The name actually published (may be "… 2.mov").
@@ -377,16 +396,15 @@ extension VideoScanModel {
         return true
     }
 
-    /// The console line for a mux that did not succeed (its partial is
-    /// already removed): a watchdog stall first — the watchdog kills ffmpeg
-    /// without cancelling the batch — then the user's Stop, then an ffmpeg
-    /// failure (its exit code logged).
+    /// The console line for a mux that FAILED (its partial is already
+    /// removed): a watchdog stall first — the watchdog kills ffmpeg without
+    /// cancelling the batch — then an ffmpeg failure (its exit code logged).
+    /// The user's Stop is not a failure and never comes here (`cancelCombineJob`).
     private func muxFailureLine(_ result: CombineEngine.CombineResult, outName: String) -> String {
         if let reason = result.stallReason {
             appLog.write("combine: \(outName) stalled — \(reason); partial removed")
             return "    ✗ STALLED: \(outName) — \(reason) — partial removed"
         }
-        if Task.isCancelled { return "    ✗ STOPPED: \(outName) — partial removed" }
         log("ffmpeg exit code \(result.exitCode)")
         return "    ✗ FAILED: \(outName)"
     }
@@ -449,11 +467,43 @@ extension VideoScanModel {
     /// Count a pair as failed and say why (one line in the dashboard log).
     private func failCombineJob(_ jobID: UUID, _ message: String) async {
         await MainActor.run {
-            self.dashboard.combineCompleted += 1
-            self.dashboard.combineFailed += 1
-            self.updateJobPhase(jobID, .failed)
+            self.settleCombinePair(jobID, .failed)
             self.log(message)
         }
+    }
+
+    /// A pair that was IN FLIGHT when Rick pressed Stop All has unwound:
+    /// its row ends Cancelled and it says so by name, in the console and in
+    /// the app log. (`when` is where it was stopped; it claims nothing about
+    /// the partial — a removal that failed has its own ⚠ line.) At most one
+    /// app-log line per pair in flight at the stop — the batch's concurrency,
+    /// never the queue's length: pairs that never started are one count in
+    /// Stop All's own line.
+    private func cancelCombineJob(_ jobID: UUID, _ outName: String, _ when: String) async {
+        await MainActor.run {
+            self.settleCombinePair(jobID, .cancelled)
+            self.log("    ⏹ CANCELLED: \(outName) — stopped \(when)")
+            appLog.write("combine: \(outName) cancelled — stopped \(when)")
+        }
+    }
+
+    /// A pair's OUTCOME goes to its row and the tallies through the one door
+    /// (`DashboardState.settleCombineJob`: counted once; a row that has left
+    /// the list moves no tally). A report for a row that is gone is said
+    /// once per pair, as for a phase.
+    @MainActor
+    @discardableResult
+    func settleCombinePair(_ id: UUID, _ outcome: CombineJobStatus.CombinePhase) -> DashboardState.CombineSettlement {
+        let settlement = dashboard.settleCombineJob(id, as: outcome)
+        if settlement == .rowGone { noteRowlessCombineReport(id, outcome) }
+        return settlement
+    }
+
+    /// Said once per pair, not once per phase (it reports up to five).
+    @MainActor
+    private func noteRowlessCombineReport(_ id: UUID, _ phase: CombineJobStatus.CombinePhase) {
+        guard dashboard.isFirstRowlessCombineReport(id) else { return }
+        log("  combine: a pair still running has no row in the list any more (first report: \"\(phase.rawValue)\") — its row updates are dropped and it is not counted in this batch; its outcome is still logged here")
     }
 
     /// Remove the staging temp dir (our own VS_<uuid> dir, created by
@@ -481,21 +531,25 @@ extension VideoScanModel {
     /// by array position — see DashboardState, "A Combine row, by id"). A
     /// report for a row that is no longer in the list (cleared, or replaced
     /// by a new batch) is dropped and logged; it never lands on another row.
+    ///
+    /// An outcome (a terminal phase) goes through `settleCombinePair`, so it
+    /// is counted, once. A STEP never reopens a row that has its outcome: a
+    /// pair Stop All already settled as Cancelled may still report a step
+    /// on its way out.
     @MainActor
     func updateJobPhase(_ id: UUID, _ phase: CombineJobStatus.CombinePhase) {
+        if phase.isTerminal {
+            settleCombinePair(id, phase)
+            return
+        }
         let found = dashboard.updateCombineJob(id) { job in
+            guard !job.phase.isTerminal else { return }
             if phase == .buffering || phase == .muxing {
                 job.startTime = job.startTime ?? Date()
             }
-            if phase.isTerminal {
-                job.endTime = Date()
-            }
             job.phase = phase
         }
-        // Said once per pair, not once per phase (it reports up to five).
-        if !found, dashboard.isFirstRowlessCombineReport(id) {
-            log("  combine: a pair still running has no row in the list any more (first report: \"\(phase.rawValue)\") — its row updates are dropped; its outcome is still logged here")
-        }
+        if !found { noteRowlessCombineReport(id, phase) }
     }
 
     private func resolveCombineTechnique(video: VideoRecordSnapshot, audio: VideoRecordSnapshot, job: CombineJobTicket) async -> CombineJobStatus.CombineTechnique {
@@ -650,7 +704,7 @@ extension VideoScanModel {
         let dedupedPairs: [(video: VideoRecord, audio: VideoRecord)]
         if appending {
             let activeOutputs = Set(dashboard.combineJobs
-                .filter { $0.phase != .done && $0.phase != .failed && $0.phase != .skipped }
+                .filter { !$0.phase.isTerminal }
                 .map { $0.outputFilename })
             dedupedPairs = pairs.filter { pair in
                 let baseName = URL(fileURLWithPath: pair.video.fullPath).deletingPathExtension().lastPathComponent
@@ -742,6 +796,7 @@ extension VideoScanModel {
         // output in this folder (the only valid reason to skip a pair).
         let outputIndex = Self.combineOutputIndex(records: records, outputFolder: outputFolder)
 
+        let batchID = UUID()
         let newTask = Task {
             await sweepStaleCombinePartials(in: outputFolder)
             let (tempBase, hasRAMDisk) = await mountCombineRAMDisk()
@@ -775,12 +830,33 @@ extension VideoScanModel {
                 }
 
                 await self.ramDisk.unmount()
-                self.logCombineSummary()
+                self.endCombineBatch(batchID, rows: tickets.map(\.id))
             }
         }
 
-        if !appending {
-            combineTask = newTask
+        // EVERY batch is registered, the appended ones too (GH #549): Stop
+        // All cancels what is listed here, and nothing else.
+        combineBatches.add(newTask, id: batchID)
+    }
+
+    /// A batch's task is ending (called from that task, so `Task.isCancelled`
+    /// is the batch's own). A batch that ran to its end reports as before.
+    /// A STOPPED batch never says "Combine Complete": Stop All wrote its
+    /// line, and each pair in flight its own. What is left to do is keep the
+    /// promise that a batch never ends with a row of its own still Queued —
+    /// Stop All settles those in its own turn, so this finds some only when
+    /// the task was cancelled some other way.
+    @MainActor
+    func endCombineBatch(_ id: UUID, rows: [UUID]) {
+        combineBatches.ended(id)
+        guard Task.isCancelled else {
+            logCombineSummary()
+            return
+        }
+        let neverStarted = dashboard.cancelQueuedCombineJobs(among: Set(rows))
+        if neverStarted > 0 {
+            log("  ⏹ \(neverStarted) pair\(neverStarted == 1 ? "" : "s") cancelled before starting")
+            appLog.write("combine: a cancelled batch ended — \(neverStarted) pair(s) cancelled before starting")
         }
     }
 
@@ -796,17 +872,34 @@ extension VideoScanModel {
         log("--- Combine resumed ---")
     }
 
+    /// Stop All. Reaches EVERY live batch — the first and any appended while
+    /// it ran (GH #549) — and gives every row an outcome:
+    ///   • a pair that never started ends Cancelled here, in this turn (its
+    ///     task is cancelled, so it never will start — `processCombinePair`
+    ///     checks in the turn it would start in);
+    ///   • a pair in flight keeps its phase until it has unwound, then
+    ///     reports its own outcome: Cancelled, or — if it was already past
+    ///     its last check and published — Verified, which is what happened.
+    /// Bookkeeping only: what a pair does with its partial when cancelled is
+    /// unchanged (it removes its own partial and publishes nothing).
     func stopCombine() {
-        combineTask?.cancel()
-        combineTask = nil
+        let batches = combineBatches.cancelAll()
         Task {
             await combinePauseGate.resume()  // release any waiters before cancel
             await ramDisk.unmount()
         }
+        let neverStarted = dashboard.cancelQueuedCombineJobs()
+        let inFlight = dashboard.unsettledCombineJobCount
         log("--- Combine stopped by user ---")
+        if neverStarted > 0 {
+            log("  ⏹ \(neverStarted) pair\(neverStarted == 1 ? "" : "s") cancelled before starting")
+        }
         // Terminal line for the batch — a stopped run never reaches
-        // logCombineSummary's "combine done:" (allDone stays false).
-        appLog.write("combine cancelled: \(dashboard.combineCompleted)/\(dashboard.combineTotal) pair(s) completed at stop")
+        // logCombineSummary's "combine done:". The counts are the ones true
+        // at the stop; each pair in flight then writes its own line.
+        appLog.write("combine cancelled: \(dashboard.combineTotal) pair(s) in \(batches) batch(es) — "
+            + "\(dashboard.combineSucceeded) succeeded, \(dashboard.combineSkipped) skipped, \(dashboard.combineFailed) failed, "
+            + "\(neverStarted) cancelled before starting, \(inFlight) in flight being stopped")
         isCombining = false
         isCombinePaused = false
         dashboard.combineCurrentFile = ""

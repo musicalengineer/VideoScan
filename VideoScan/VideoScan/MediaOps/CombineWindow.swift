@@ -40,10 +40,23 @@ struct CombineJobsSection: View {
 
             if model.isCombining {
                 overallProgress
-            } else if dashboard.combineTotal > 0 {
-                Text("Complete")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(.green)
+            } else if let resting = dashboard.combineRestingState {
+                // "Complete" only when every pair has an outcome and none
+                // was stopped (GH #549: a stopped batch said Complete).
+                switch resting {
+                case .complete:
+                    Text("Complete")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(.green)
+                case .stopping:
+                    Text("Stopping…")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(.secondary)
+                case .stopped:
+                    Text("Stopped")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(.secondary)
+                }
             }
         }
         .padding(.horizontal, 12)
@@ -223,6 +236,11 @@ struct CombineJobsSection: View {
             Image(systemName: "arrow.right.circle")
                 .foregroundColor(.secondary)
                 .font(.system(size: 17))
+        case .cancelled:
+            // The window's own "Cancelled" badge: blue stop, never the red X.
+            Image(systemName: "stop.circle.fill")
+                .foregroundColor(.blue)
+                .font(.system(size: 17))
         }
     }
 
@@ -241,6 +259,7 @@ struct CombineJobsSection: View {
         case .done: .green
         case .failed: .red
         case .skipped: .secondary
+        case .cancelled: .blue
         }
     }
 

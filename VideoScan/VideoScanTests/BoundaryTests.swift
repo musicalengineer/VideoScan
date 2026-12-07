@@ -905,7 +905,7 @@ struct CombineJobStatusBoundaryTests {
 
     @Test func allPhases() {
         let phases: [CombineJobStatus.CombinePhase] = [
-            .queued, .buffering, .muxing, .verifying, .done, .failed, .skipped
+            .queued, .buffering, .muxing, .verifying, .done, .failed, .skipped, .cancelled
         ]
         for phase in phases {
             #expect(!phase.rawValue.isEmpty)

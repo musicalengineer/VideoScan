@@ -168,7 +168,7 @@ struct MediaFileOperationsCenterTests {
         center.add(FakeOperationJob(state: .finished(summary: "done")))
         center.add(running)
         let dash = DashboardState()
-        dash.combineJobs = [combineRow(0, .done), combineRow(1, .failed), combineRow(2, .skipped)]
+        dash.combineJobs = [combineRow(0, .done), combineRow(1, .failed), combineRow(2, .skipped), combineRow(3, .cancelled)]
         center.clearFinished(combine: dash, isCombining: false)
         #expect(dash.combineJobs.isEmpty)
         #expect(center.jobs.map(\.id) == [running.id])
@@ -188,8 +188,8 @@ struct MediaFileOperationsCenterTests {
         #expect(dash.combineJobs[1].phase == .muxing)
     }
 
-    /// After Stop All a row can be left mid-phase: it is not "finished", so
-    /// it stays; the finished ones go.
+    /// After Stop All a pair still being stopped keeps its phase until it
+    /// has unwound: it is not "finished" yet, so it stays; the finished ones go.
     @Test func clearFinishedKeepsACombineRowThatNeverFinished() {
         let center = MediaFileOperationsCenter()
         let dash = DashboardState()
@@ -216,6 +216,10 @@ struct MediaFileOperationsCenterTests {
 
         model.stopCombine()                      // flag false now; pair 1 is still verifying
         #expect(!model.isCombining)
+        // GH #549: Stop All gives the pair that never ran its outcome at
+        // once — Cancelled, not Failed — and leaves the one in flight alone.
+        #expect(model.dashboard.combineJob(neverRan)?.phase == .cancelled)
+        #expect(model.dashboard.combineJob(inFlight)?.phase == .verifying)
         if center.offersClearFinished(combine: model.dashboard, isCombining: model.isCombining) {
             center.clearFinished(combine: model.dashboard, isCombining: model.isCombining)
         }
@@ -228,8 +232,12 @@ struct MediaFileOperationsCenterTests {
         let rows = model.dashboard.combineJobs
         #expect(rows.first { $0.id == inFlight }?.phase == .failed,
                 "the stopped pair's own row carries its outcome")
-        #expect(rows.first { $0.id == neverRan }?.phase == .queued,
-                "a pair that never ran is not marked Failed by its neighbour's report")
+        // Before GH #549 the pair that never ran stayed Queued for ever and
+        // this line pinned exactly that. It is Cancelled now, so Clear
+        // Finished took it with the Verified row; what the review asked for
+        // still holds — the neighbour's report did not land on it.
+        #expect(rows.map(\.id) == [inFlight],
+                "the cancelled pair was cleared; the report reached its own row and no other")
     }
 
     /// A report for a row that has LEFT the list is dropped: no row changes,
