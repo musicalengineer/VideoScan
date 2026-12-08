@@ -11,7 +11,7 @@
 //      stamps (written on decode failures before rule 3) — read as evidence.
 //
 // Dimensions (CLAUDE.md checklist):
-//   Logic — `reading(of:)`, `hearing(headerHasAudio:)`, `describes` for
+//   Logic — `reading(of:)`, `hearing`, `describes` for
 //           every (version × outcome × landmarks × header) that matters.
 //   Media — synthetic ffmpeg fixtures (test_ prefix) through the REAL
 //           decoder + engine: a short AC-3 .mts with a tone, an AAC .mov
@@ -100,40 +100,40 @@ struct SoundPrintSilenceVerdictTests {
 
     @Test("hearing: a zero-landmark print is measured silence ONLY from stamp rule 4; before 4 it is not evidence")
     func hearingZeroLandmarks() {
-        #expect(Self.stamp(version: 4, .fingerprinted, landmarks: 0).hearing(headerHasAudio: true) == .measuredSilence)
-        #expect(Self.stamp(version: 3, .fingerprinted, landmarks: 0).hearing(headerHasAudio: true) == .notEvidence)
-        #expect(Self.stamp(version: 2, .fingerprinted, landmarks: 0).hearing(headerHasAudio: true) == .notEvidence,
+        #expect(Self.stamp(version: 4, .fingerprinted, landmarks: 0).hearing == .measuredSilence)
+        #expect(Self.stamp(version: 3, .fingerprinted, landmarks: 0).hearing == .notEvidence)
+        #expect(Self.stamp(version: 2, .fingerprinted, landmarks: 0).hearing == .notEvidence,
                 "the 8 AVCHD clips' stamps (v2, 0 landmarks, real sound)")
         let zeroSeconds = AudioFingerprintStamp(engineVersion: 4, contentDigest: "sha256:ab", sizeBytes: 1, outcome: .fingerprinted,
                                                 analyzedSeconds: 0, complete: true, landmarks: 0, bytes: 39)
-        #expect(zeroSeconds.hearing(headerHasAudio: true) == .notEvidence, "nothing analysed is no measurement")
+        #expect(zeroSeconds.hearing == .notEvidence, "nothing analysed is no measurement")
         for v in 2...4 {
-            #expect(Self.stamp(version: v, .fingerprinted, landmarks: 12).hearing(headerHasAudio: true) == .heardSound)
+            #expect(Self.stamp(version: v, .fingerprinted, landmarks: 12).hearing == .heardSound)
         }
     }
 
     @Test("hearing: every pre-5 'no sound' stamp is not evidence (v2 decode failures; v2–4 the catalog's video-only flag, #569); a v5 one is a proven no-sound track")
     func hearingNoAudio() {
-        #expect(Self.stamp(version: 2, .noAudio, landmarks: 0).hearing(headerHasAudio: true) == .notEvidence,
+        #expect(Self.stamp(version: 2, .noAudio, landmarks: 0).hearing == .notEvidence,
                 "the 6 'could not decode the sound (0 samples)' rows")
         for v in 2...4 {
-            #expect(Self.stamp(version: v, .noAudio, landmarks: 0).hearing(headerHasAudio: false) == .notEvidence,
+            #expect(Self.stamp(version: v, .noAudio, landmarks: 0).hearing == .notEvidence,
                     "v\(v): may rest on the catalog's video-only flag (#569)")
         }
-        #expect(Self.stamp(version: 5, .noAudio, landmarks: 0).hearing(headerHasAudio: false) == .noAudioTrack)
+        #expect(Self.stamp(version: 5, .noAudio, landmarks: 0).hearing == .noAudioTrack)
     }
 
     @Test("describes (the re-print rule): every pre-4 zero-landmark print and every pre-5 'no sound' is redone; prints with landmarks and v4 silence stand")
     func describesRedoesWhatIsNotEvidence() {
-        func d(_ s: AudioFingerprintStamp, header: Bool = true) -> Bool {
-            s.describes(sizeBytes: 1_000, digests: ["sha256:ab"], headerHasAudio: header)
+        func d(_ s: AudioFingerprintStamp) -> Bool {
+            s.describes(sizeBytes: 1_000, digests: ["sha256:ab"])
         }
         #expect(!d(Self.stamp(version: 2, .fingerprinted, landmarks: 0)), "B: re-printed")
         #expect(!d(Self.stamp(version: 3, .fingerprinted, landmarks: 0)), "B (v3): re-printed")
-        #expect(!d(Self.stamp(version: 2, .noAudio, landmarks: 0)), "C: retried")
-        #expect(!d(Self.stamp(version: 2, .noAudio, landmarks: 0), header: false), "#569: not proof")
-        #expect(!d(Self.stamp(version: 3, .noAudio, landmarks: 0), header: false), "#569: not proof")
-        #expect(!d(Self.stamp(version: 4, .noAudio, landmarks: 0), header: false), "#569: not proof")
+        #expect(!d(Self.stamp(version: 2, .noAudio, landmarks: 0)), "C and #569: not proof")
+        #expect(d(Self.stamp(version: 5, .noAudio, landmarks: 0)), "a rule-5 'no sound' stands")
+        #expect(!d(Self.stamp(version: 3, .noAudio, landmarks: 0)), "#569: not proof")
+        #expect(!d(Self.stamp(version: 4, .noAudio, landmarks: 0)), "#569: not proof")
         #expect(d(Self.stamp(version: 4, .fingerprinted, landmarks: 9)))
         #expect(d(Self.stamp(version: 2, .fingerprinted, landmarks: 9)))
         #expect(d(Self.stamp(version: 3, .fingerprinted, landmarks: 9)))
@@ -156,7 +156,7 @@ struct SoundPrintSilenceVerdictTests {
                             let s = AudioFingerprintStamp(engineVersion: version, contentDigest: "sha256:ab", sizeBytes: 1,
                                                           outcome: outcome, analyzedSeconds: outcome == .noAudio ? 0 : seconds,
                                                           complete: true, landmarks: outcome == .noAudio ? 0 : landmarks, bytes: 0)
-                            let silent = s.hearing(headerHasAudio: header) == .measuredSilence
+                            let silent = s.hearing == .measuredSilence
                             let expected = outcome == .fingerprinted && version >= 4 && landmarks == 0 && seconds > 0
                             #expect(silent == expected, "v\(version) \(outcome) lm=\(landmarks) s=\(seconds) header=\(header)")
                             if silent { silentStamps += 1 }

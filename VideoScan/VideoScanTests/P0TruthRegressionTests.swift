@@ -246,7 +246,7 @@ struct P0TruthRegressionTests {
         #expect(stamp.outcome == .fingerprinted)
         #expect(stamp.analyzedSeconds > 0)
         #expect(stamp.landmarks == 0 && stamp.engineVersion >= AudioFingerprintStamp.silenceMeasuredVersion)
-        #expect(stamp.hearing(headerHasAudio: true) == .measuredSilence)
+        #expect(stamp.hearing == .measuredSilence)
 
         // Compare Media's side reads the stamp: measured silence = 0
         // audible seconds, so its line says "no sound" (fixed 2026-10-19;

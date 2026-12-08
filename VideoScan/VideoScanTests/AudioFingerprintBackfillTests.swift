@@ -237,7 +237,7 @@ struct AudioFingerprintBackfillLogicTests {
                 "the current stamp rule (≥ 3: the header agreed)")
         #expect(sb.model.audioFingerprintBackfillPlan().fileCount == 1, "the failed file is planned again; the stamped one is not")
         // The words name the evidence on both sides.
-        #expect(AudioFingerprintBackfillJob.noSoundWords.contains("the header agrees (no audio codec on the row)"))
+        #expect(AudioFingerprintBackfillJob.noSoundWords.contains("ISO header walks whole") && AudioFingerprintBackfillJob.noSoundWords.contains("the row's header agrees"))
         #expect(!AudioFingerprintBackfillJob.noSoundWords.contains("catalog"), "no stamp rests on the catalog's field (#569)")
     }
 

@@ -153,13 +153,19 @@ struct AudioFingerprintVideoOnlyProofTests {
         #expect(job.totals[.noAudio] == 1 && job.totals[.failed] == 2, Self.problems(job))
         #expect(whole.audioFingerprint?.outcome == .noAudio, "a whole MP4 with no sound must still earn 'no sound'")
         let words = job.sample.first { $0.path == mp4 }?.detail ?? "(no sample row)"
-        #expect(words.contains("ffmpeg found no sound"), Comment(rawValue: words))
+        #expect(words.contains("ISO header walks whole") && words.contains("ffprobe's stream list"), Comment(rawValue: words))
         #expect(!words.contains("catalog"), "the stamp names the decode, never the catalog's field: \(words)")
         for (row, name) in [(matroska, "mkv"), (dv, "avi")] {
             #expect(row.audioFingerprint == nil, "\(name): a scanned video-only flag became a 'no sound' stamp")
-            #expect(job.problems.first { $0.path == row.fullPath }?.result == .failed, Self.problems(job))
+            let why = job.problems.first { $0.path == row.fullPath }
+            #expect(why?.result == .failed, Self.problems(job))
+            #expect(why?.detail.contains("could not prove there is no sound") == true, Self.problems(job))
+            #expect(why?.detail.contains("could not decode") == false, "\(name): nothing failed to decode")
         }
-        #expect(model.audioFingerprintBackfillPlan().fileCount == 2, "the unproven two are planned again (bounded by the try cap)")
+        // Planned again. These rows carry only a sampled "v1:" hash, which
+        // records no try, so nothing caps their re-reads; a row with a full
+        // SHA-256 is capped at AudioFingerprintAttempt.cap (review G1).
+        #expect(model.audioFingerprintBackfillPlan().fileCount == 2, "the unproven two are planned again")
         #expect(try [mp4, mkv, avi].map { try MediaFingerprint.of($0) } == before, "no file changed")
     }
 }
@@ -208,7 +214,7 @@ struct AudioFingerprintOldNoSoundStampTests {
         let old = try Self.row("test_afb569_old.mov", in: dir, model: model, stamp: Self.noSound(version: version))
         let before = try #require(old.audioFingerprint)
 
-        #expect(before.hearing(headerHasAudio: false) == .notEvidence, "a v\(version) 'no sound' stamp is shown as proof")
+        #expect(before.hearing == .notEvidence, "a v\(version) 'no sound' stamp is shown as proof")
         let plan = model.audioFingerprintBackfillPlan()
         #expect(plan.fileCount == 1 && plan.noSoundStamped == 0, "a v\(version) 'no sound' stamp is not queued again")
 
@@ -228,7 +234,7 @@ struct AudioFingerprintOldNoSoundStampTests {
         proven.start(); await proven.task?.value
         #expect(proven.totals[.noAudio] == 1, Comment(rawValue: proven.totals.line))
         #expect(old.audioFingerprint?.engineVersion == AudioFingerprintStamp.currentEngineVersion)
-        #expect(old.audioFingerprint?.hearing(headerHasAudio: false) == .noAudioTrack)
+        #expect(old.audioFingerprint?.hearing == .noAudioTrack)
         #expect(model.audioFingerprintBackfillPlan().fileCount == 0)
     }
 
@@ -245,8 +251,8 @@ struct AudioFingerprintOldNoSoundStampTests {
             AudioFingerprintStamp(engineVersion: 4, contentDigest: $0, sizeBytes: $1, outcome: .fingerprinted,
                                   analyzedSeconds: 60, complete: true, landmarks: 0, bytes: 8)
         }
-        #expect(heard.audioFingerprint?.hearing(headerHasAudio: true) == .heardSound)
-        #expect(silent.audioFingerprint?.hearing(headerHasAudio: true) == .measuredSilence)
+        #expect(heard.audioFingerprint?.hearing == .heardSound)
+        #expect(silent.audioFingerprint?.hearing == .measuredSilence)
         let plan = model.audioFingerprintBackfillPlan()
         #expect(plan.fileCount == 0 && plan.alreadyFingerprinted == 2, "a v4 print was queued again")
     }

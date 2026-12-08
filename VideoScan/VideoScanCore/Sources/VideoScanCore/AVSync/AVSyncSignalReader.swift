@@ -63,15 +63,7 @@ public struct AVSyncSignalReader: Sendable {
         public var words: String {
             switch self {
             case let .ffmpegMissing(path): return "ffmpeg is not installed at \(path)"
-            case let .sound(failure):
-                switch failure {
-                case .noAudioStream: return "the file has no sound to decode"
-                case .timedOut: return "the sound decode timed out"
-                case let .decodeFailed(code, _): return "the sound did not decode (ffmpeg exit \(code))"
-                case let .ffmpegMissing(path): return "ffmpeg is not installed at \(path)"
-                case .decodedNothing: return "the sound decode gave no samples, though the file's streams do not rule sound out"
-                case let .streamListUnavailable(reason): return "could not tell whether the file has sound: \(reason)"
-                }
+            case let .sound(failure): return failure.words
             case .noPicture: return "the file has no picture"
             case .pictureDecodedNothing:
                 return "the picture decode gave no frames, though the file's streams do not rule a picture out"
@@ -227,7 +219,7 @@ public struct AVSyncSignalReader: Sendable {
         switch presence {
         case .absent: throw Failure.noPicture
         case .unavailable(let reason): throw Failure.streamListUnavailable(reason: reason)
-        case .present, .unknown: throw otherwise
+        case .present, .unknown, .unproven: throw otherwise
         }
     }
 

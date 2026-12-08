@@ -153,8 +153,9 @@ public struct AudioFingerprintStamp: Codable, Equatable, Hashable, Sendable {
         return loud == 0 ? .silence : .heardTooLittle(audibleSeconds: loud)
     }
 
-    /// What a STAMP says about the sound, judged against the row's header
-    /// (`headerHasAudio`: its probe names an audio codec). Every surface
+    /// What a STAMP says about the sound — from the stamp alone: its
+    /// outcome, its rule version and what it measured; the row's header
+    /// opinion plays no part (GH #569). Every surface
     /// that turns a stamp into words — Verify Catalog tier 3, the Stream
     /// column, Compare's sound line — reads THIS, so "silent" has one
     /// meaning: decoded and measured.
@@ -163,8 +164,8 @@ public struct AudioFingerprintStamp: Codable, Equatable, Hashable, Sendable {
         case heardSound
         /// Decoded and measured silent (stamp version ≥ 4, zero landmarks).
         case measuredSilence
-        /// The file has no sound track: proven by the decoder (stamp ≥ 5),
-        /// and the header agrees.
+        /// The file has no sound track: proven by the decoder (stamp ≥ 5:
+        /// the walked ISO header and ffprobe's stream list).
         case noAudioTrack
         /// Not evidence either way: a pre-5 "no sound" stamp (it may rest on
         /// the catalog's video-only flag, GH #569, or in version 2 on a decode
@@ -173,7 +174,7 @@ public struct AudioFingerprintStamp: Codable, Equatable, Hashable, Sendable {
         case notEvidence
     }
 
-    public func hearing(headerHasAudio: Bool) -> Hearing {
+    public var hearing: Hearing {
         switch outcome {
         case .noAudio:
             return engineVersion >= Self.noAudioProvenVersion ? .noAudioTrack : .notEvidence
@@ -210,8 +211,7 @@ public struct AudioFingerprintStamp: Codable, Equatable, Hashable, Sendable {
     /// keyed on a sampled "v1:" hash is redone once the record gains a full
     /// hash — one extra decode, and from then on a real identity (QA P1-a).
     ///
-    /// `headerHasAudio` is the row's own evidence (its probe reports an
-    /// audio codec). An OLDER stamp (versions 2–4) stands when this build
+    /// An OLDER stamp (versions 2–4) stands when this build
     /// would read it as evidence (`hearing` is not `.notEvidence`): a
     /// fingerprint with landmarks (same engine, same bytes), or a version-4
     /// measured silence. It is REDONE when it is not evidence: every pre-5
@@ -221,13 +221,13 @@ public struct AudioFingerprintStamp: Codable, Equatable, Hashable, Sendable {
     /// with real sound on 2026-10-20) — re-decided from the sidecar's
     /// audible bitmap, or by a fresh decode. Redone means superseded: the
     /// old stamp stays on the row until a new one replaces it.
-    public func describes(sizeBytes: Int64, digests: [String], headerHasAudio: Bool,
+    public func describes(sizeBytes: Int64, digests: [String],
                           engineVersion: Int = AudioFingerprintStamp.currentEngineVersion) -> Bool {
         guard self.sizeBytes == sizeBytes, sizeBytes > 0, digests.first == contentDigest else { return false }
         if self.engineVersion == engineVersion { return true }
         guard engineVersion == Self.currentEngineVersion,
               (Self.oldestTrustedVersion..<Self.currentEngineVersion).contains(self.engineVersion) else { return false }
-        return hearing(headerHasAudio: headerHasAudio) != .notEvidence
+        return hearing != .notEvidence
     }
 
     // MARK: Digest spelling

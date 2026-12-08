@@ -70,13 +70,12 @@ struct ProductionShapeSoundStampTests {
         var current = 0, gaveUp = 0, stampedButPlanned = 0, neededButSkipped = 0, notStored = 0
         for r in targets {
             let digests = AudioFingerprintBackfillPlanner.digests(of: r)
-            let isCurrent = r.audioFingerprint?.describes(sizeBytes: r.sizeBytes, digests: digests,
-                                                          headerHasAudio: !r.audioCodec.isEmpty) == true
+            let isCurrent = r.audioFingerprint?.describes(sizeBytes: r.sizeBytes, digests: digests) == true
             // Judged on the row's OWN stored full digest too, not only the
             // planner's key list: the #416 bug was a key list without it.
             let ownKey = VideoScanModel.storedFullDigest(r).map(AudioFingerprintStamp.fullDigest)
             let isCurrentByOwnKey = ownKey.map {
-                r.audioFingerprint?.describes(sizeBytes: r.sizeBytes, digests: [$0], headerHasAudio: !r.audioCodec.isEmpty) == true
+                r.audioFingerprint?.describes(sizeBytes: r.sizeBytes, digests: [$0]) == true
             } ?? false
             let isGivenUp = AudioFingerprintBackfillPlanner.gaveUp(r, digests: digests) != nil
             if isCurrent { current += 1 } else if isGivenUp { gaveUp += 1 }

@@ -463,19 +463,18 @@ final class AudioFingerprintBackfillJob: @MainActor MediaFileOperationJob, Media
             let fingerprint = try await runPass(item)
             return Self.classify(fingerprint)
         } catch AudioPCMDecoder.Failure.noAudioStream {
-            // ffmpeg gave no sound AND ffprobe's stream list positively
-            // shows no audio stream (never a phrase in stderr — GH #565,
-            // Codex #437). Still a verdict only when the header agrees. 98 real files with pcm/aac/ac3
-            // streams were stamped "no sound" this way before 2026-10-17;
-            // 9 of 10 decoded fine when retried.
+            // The #565 proof (MediaStreamPresence `.absent`, never stderr) — a verdict only when
+            // the header agrees (98 files with sound were stamped before 2026-10-17 without it).
             guard item.headerHasAudio else { return .noAudio }
             return .decodeFailed(Self.decodeGaveNoSamplesWords(codec: item.audioCodec))
         } catch AudioPCMDecoder.Failure.decodedNothing {
-            // A clean exit with zero samples while the stream list does not
-            // rule sound out: the FILE's sound did not decode (a try), never
-            // "no sound" (Codex #437).
+            // Zero samples while sound is listed: the FILE's sound did not decode (a try; Codex #437).
             return .decodeFailed(item.headerHasAudio ? Self.decodeGaveNoSamplesWords(codec: item.audioCodec)
                                                      : Self.decodedNothingWords)
+        } catch AudioPCMDecoder.Failure.absenceUnproven(let reason) {
+            // None listed, nothing proves it (MKV/AVI/MXF, a cut header): "not checked", a try (#569 R2).
+            return .decodeFailed(item.headerHasAudio ? Self.decodeGaveNoSamplesWords(codec: item.audioCodec)
+                                                     : Self.absenceUnprovenWords(reason))
         } catch AudioPCMDecoder.Failure.streamListUnavailable(let reason) {
             // ffprobe could not be asked: the tool's fault, not the file's.
             return .failed("could not tell whether it has sound — \(reason) — not counted as a try")
@@ -538,20 +537,23 @@ final class AudioFingerprintBackfillJob: @MainActor MediaFileOperationJob, Media
             + "but too little to fingerprint (0 landmarks) — not silent; retried next run"
     }
 
-    /// The FAILED words for a decode that produced no samples from a file
-    /// whose header names an audio codec — not a stamp, so the plan retries.
-    /// Zero samples from a row with no audio codec, while ffprobe's stream
-    /// list does not rule sound out (Codex #437).
+    /// Zero samples from a row with no audio codec while ffprobe lists sound (Codex #437).
     nonisolated static let decodedNothingWords =
-        "could not decode the sound (0 samples) — the file's stream list does not rule sound out; retried next run"
+        "could not decode the sound (0 samples) — the file's stream list names sound; retried next run"
+
+    /// No sound and none listed, but no proof there is none (GH #569).
+    nonisolated static func absenceUnprovenWords(_ reason: String) -> String {
+        "could not prove there is no sound (\(reason)) — not checked; retried next run"
+    }
 
     nonisolated static func decodeGaveNoSamplesWords(codec: String) -> String {
         "could not decode the sound (0 samples) — the header says \(codec) sound is there; retried next run"
     }
 
-    /// The "no sound" words, naming the evidence the stamp rests on.
+    /// The "no sound" words, naming the proof (MediaStreamPresence `.absent`, GH #565/#569).
     nonisolated static let noSoundWords =
-        "ffmpeg found no sound and the header agrees (no audio codec on the row) — nothing to fingerprint"
+        "no sound stream — the file's ISO header walks whole and ffprobe's stream list (packets in every stream) has none; "
+        + "the row's header agrees — nothing to fingerprint"
 
     /// 300 s + 1 s per 10 MB: ffmpeg must read the whole file to reach its
     /// audio. A hang guard (dead drive, wedged child), not a pace guard.

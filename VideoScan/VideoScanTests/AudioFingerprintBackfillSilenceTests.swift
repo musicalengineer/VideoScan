@@ -124,7 +124,7 @@ struct AudioFingerprintBackfillSilenceTests {
         #expect(job.totals[.fingerprinted] == 1, Comment(rawValue: job.totals.line))
         let stamp = try #require(theme.audioFingerprint)
         #expect(stamp.outcome == .fingerprinted && stamp.landmarks == 0 && stamp.engineVersion == AudioFingerprintStamp.currentEngineVersion)
-        #expect(stamp.hearing(headerHasAudio: true) == .measuredSilence)
+        #expect(stamp.hearing == .measuredSilence)
         #expect(sb.model.audioFingerprintBackfillPlan().fileCount == 0)
         // QA P3b: a measured-silent print is never "N s of sound".
         let detail = job.sample.first { $0.path == theme.fullPath }?.detail ?? "(no sample row)"
@@ -137,7 +137,7 @@ struct AudioFingerprintBackfillSilenceTests {
         let render = try sb.clip("Donna_render.mov", seconds: 3, codec: "aac")
         let job = await runSilenceJob(sb.model, pass: ditherPass)
         #expect(job.totals[.heardTooLittle] == 0 && job.totals[.fingerprinted] == 1, Comment(rawValue: job.totals.line))
-        #expect(render.audioFingerprint?.hearing(headerHasAudio: true) == .measuredSilence)
+        #expect(render.audioFingerprint?.hearing == .measuredSilence)
         #expect(sb.model.audioFingerprintBackfillPlan().fileCount == 0, "not re-planned")
     }
 
@@ -167,8 +167,8 @@ struct AudioFingerprintBackfillSilenceTests {
         })
         #expect(job.totals[.heardTooLittle] == 1 && job.totals[.fingerprinted] == 1, Comment(rawValue: job.totals.line))
         #expect(avchd.audioFingerprint?.engineVersion == 2, "not overwritten by a verdict it cannot support")
-        #expect(avchd.audioFingerprint?.hearing(headerHasAudio: true) == .notEvidence, "and never read as silent")
-        #expect(theme.audioFingerprint?.engineVersion == AudioFingerprintStamp.currentEngineVersion && theme.audioFingerprint?.hearing(headerHasAudio: true) == .measuredSilence)
+        #expect(avchd.audioFingerprint?.hearing == .notEvidence, "and never read as silent")
+        #expect(theme.audioFingerprint?.engineVersion == AudioFingerprintStamp.currentEngineVersion && theme.audioFingerprint?.hearing == .measuredSilence)
         #expect(printed.audioFingerprint?.engineVersion == 2, "a v2 print with landmarks is not redone")
     }
 
@@ -195,7 +195,7 @@ struct AudioFingerprintBackfillSilenceTests {
         #expect(job.totals[.failed] == 1 && job.totals[.noAudio] == 0, Comment(rawValue: job.totals.line))
         #expect(job.problems.first?.detail.contains("could not decode the sound (0 samples)") == true)
         #expect(preview.audioFingerprint?.engineVersion == 2)
-        #expect(preview.audioFingerprint?.hearing(headerHasAudio: true) == .notEvidence)
+        #expect(preview.audioFingerprint?.hearing == .notEvidence)
         #expect(CatalogFileFacts.stream(preview).value == "Video+Audio", "the Stream column never says 'silent' for it")
     }
 }
@@ -265,8 +265,8 @@ struct AudioFingerprintBackfillSilenceMediaTests {
                 Comment(rawValue: job.totals.line + " — " + words))
         #expect(short.audioFingerprint == nil, "a 0.3 s tone was heard: never a silent stamp")
         #expect(job.problems.first { $0.path == short.fullPath }?.result == .heardTooLittle, Comment(rawValue: words))
-        #expect(aac.audioFingerprint?.hearing(headerHasAudio: true) == .heardSound)
-        #expect(silence.audioFingerprint?.hearing(headerHasAudio: true) == .measuredSilence)
+        #expect(aac.audioFingerprint?.hearing == .heardSound)
+        #expect(silence.audioFingerprint?.hearing == .measuredSilence)
         #expect(undecodable.audioFingerprint == nil)
         // ffmpeg exits 234 (no output stream) while ffprobe lists the AC-3
         // stream the PMT names: a failed decode of the FILE (a try). The old

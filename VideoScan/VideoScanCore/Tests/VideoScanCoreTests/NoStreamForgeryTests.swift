@@ -201,8 +201,8 @@ struct NoStreamForgeryTests {
         #expect(MediaStreamPresence.reading(.audio, stdout: isoTyped, exitCode: 0, isoHeaderIsWhole: { true }) == .absent)
         let video = #"{"streams":[{"index":0,"codec_type":"video","nb_read_packets":"50"}],"format":{"format_name":"matroska,webm"}}"#
         var walked = false
-        guard case .unknown = MediaStreamPresence.reading(.audio, stdout: video, exitCode: 0,
-                                                          isoHeaderIsWhole: { walked = true; return true }) else {
+        guard case .unproven = MediaStreamPresence.reading(.audio, stdout: video, exitCode: 0,
+                                                           isoHeaderIsWhole: { walked = true; return true }) else {
             Issue.record("a non-ISO demuxer proved absence"); return
         }
         #expect(!walked, "a non-ISO file is not box-walked")
@@ -216,11 +216,12 @@ struct NoStreamForgeryTests {
         for (label, out, whole) in [("ISO, header not whole", iso, false), ("no packets", noPackets, true),
                                     ("packets not counted", missingPackets, true), ("a data stream with no packets", dataWithoutPackets, true),
                                     ("no format named", noFormat, true)] + rawFallbacks.map({ ("demuxer outside the allowlist", $0, true) }) {
-            guard case .unknown = MediaStreamPresence.reading(.audio, stdout: out, exitCode: 0, isoHeaderIsWhole: { whole }) else {
+            // Listed, no sound, nothing proves the list whole: "unproven" (#569), never absent.
+            guard case .unproven = MediaStreamPresence.reading(.audio, stdout: out, exitCode: 0, isoHeaderIsWhole: { whole }) else {
                 Issue.record("\(label) is not proof of absence: \(out)"); continue
             }
         }
-        guard case .unknown = MediaStreamPresence.reading(.audio, stdout: iso, exitCode: 0) else {
+        guard case .unproven = MediaStreamPresence.reading(.audio, stdout: iso, exitCode: 0) else {
             Issue.record("the default header answer must refuse"); return
         }
         // Absence needs positive evidence (Codex #437 F1): an EMPTY list, or
@@ -231,9 +232,18 @@ struct NoStreamForgeryTests {
         for (out, code) in [("{\n\n}\n", Int32(1)), ("{\n\n}\n", 0), ("", 0), ("does not contain any stream", 0),
                             (video, 1), (video, -1), (#"{"streams":[]}"#, 0), ("{\n    \"streams\": [\n\n    ]\n}\n", 0),
                             (untyped, 0), (unknownType, 0)] {
-            guard case .unknown = MediaStreamPresence.reading(.audio, stdout: out, exitCode: code) else {
-                Issue.record("\(out.debugDescription) exit \(code) is not evidence"); continue
+            // No list at all → unknown; a list with a stream it could not
+            // type → unproven (#569). Never absent, never present.
+            switch MediaStreamPresence.reading(.audio, stdout: out, exitCode: code) {
+            case .unknown, .unproven: continue
+            default: Issue.record("\(out.debugDescription) exit \(code) is not evidence")
             }
+        }
+        guard case .unproven = MediaStreamPresence.reading(.audio, stdout: untyped, exitCode: 0) else {
+            Issue.record("an untyped stream beside a listed picture is 'unproven'"); return
+        }
+        guard case .unknown = MediaStreamPresence.reading(.audio, stdout: #"{"streams":[]}"#, exitCode: 0) else {
+            Issue.record("an empty list is 'unknown' (the file did not answer)"); return
         }
         guard case .unknown = MediaStreamPresence.reading(.audio, stdout: nil, exitCode: 0) else {
             Issue.record("no stdout is not evidence"); return
