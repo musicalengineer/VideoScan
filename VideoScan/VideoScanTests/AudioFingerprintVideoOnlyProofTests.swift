@@ -89,6 +89,30 @@ struct AudioFingerprintVideoOnlyProofTests {
         #expect(job.totals.readBytes == row.sizeBytes, "the stamp rests on a read of the file")
     }
 
+    /// Review round 2 (#569): every unsettled ending names its evidence —
+    /// "lists sound" only when a list was read; a row whose header names a
+    /// codec keeps ffmpeg's exit code and stderr tail; no codec and nothing
+    /// proven reads "could not prove", never "could not decode".
+    @Test("words: each unsettled decoder ending names its evidence; a codec row keeps ffmpeg's exit code and tail")
+    func unsettledWordsNameTheirEvidence() {
+        func w(_ f: AudioPCMDecoder.Failure, _ codec: String = "") -> String {
+            AudioFingerprintBackfillJob.unsettledWords(f, codec: codec) ?? "(nil)"
+        }
+        #expect(w(.decodedNothing).contains("stream list names sound"))
+        let unlisted = w(.decodedNothingUnlisted(reason: "ffprobe exit 1"))
+        #expect(unlisted.contains("could not list the file's streams (ffprobe exit 1)") && !unlisted.contains("names sound"),
+                Comment(rawValue: unlisted))
+        let unproven = w(.absenceUnproven(reason: "matroska is not walked", ffmpegExit: 234, stderrTail: "kb/s"))
+        #expect(unproven.contains("could not prove there is no sound (matroska is not walked)") && !unproven.contains("could not decode"),
+                Comment(rawValue: unproven))
+        let codecFailed = w(.absenceUnproven(reason: "matroska is not walked", ffmpegExit: 1, stderrTail: "Invalid data found\n"), "aac")
+        #expect(codecFailed.contains("exit 1") && codecFailed.contains("Invalid data found") && codecFailed.contains("aac"),
+                Comment(rawValue: codecFailed))
+        #expect(w(.absenceUnproven(reason: "r", ffmpegExit: 0, stderrTail: ""), "aac").contains("0 samples"))
+        #expect(AudioFingerprintBackfillJob.unsettledWords(.noAudioStream, codec: "") == nil, "a proof is not unsettled")
+        #expect(AudioFingerprintBackfillJob.unsettledWords(.decodeFailed(exitCode: 1, stderrTail: "x"), codec: "") == nil)
+    }
+
     /// RED before the fix (#569): the fragmented MP4 cut after its picture
     /// trak lists only [video] — what ScanEngine stores as video-only — and
     /// was stamped "no sound" from the catalog field without any proof.

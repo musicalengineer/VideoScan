@@ -3671,6 +3671,18 @@
     },
     {
       "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/AbsenceUnprovenReviewRedTests.swift",
+      "stage": "regression",
+      "suites": [
+        "AbsenceUnprovenReviewRedTests"
+      ],
+      "tests": [
+        "unprovenAfterAFailedRunKeepsFFmpegsEvidence",
+        "unreadableStreamListIsNotWordedAsListingSound"
+      ]
+    },
+    {
+      "kind": "package",
       "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/NoStreamReview3RedTests.swift",
       "stage": "regression",
       "suites": [
@@ -9572,6 +9584,7 @@
         "oldFingerprintStampsStayTrusted",
         "oldNoSoundStampIsQueuedAgain",
         "truthAcrossContainers",
+        "unsettledWordsNameTheirEvidence",
         "videoOnlyRowReachesTheDecoder"
       ]
     },
@@ -46480,9 +46493,9 @@
           "reason": "confinement: the Runner gives the test host HOME=CFFIXED_USER_HOME=<run>/home (Runner.swift prepareRoots/patch), so FileManager's Application Support is <run>/home/Library/Application Support, the live catalog.sqlite + catalog.cutover are absent, the suite's .enabled(if: LiveCatalogCopy.present) skips its test, and classify() fails the stage on any skip; runs in the nightly all-tests pass and scripts/run_catalog_tests.sh on Rick's Mac"
         }
       ],
-      "expected_floor": 1318,
+      "expected_floor": 1319,
       "name": "regression",
-      "package_expected_floor": 488,
+      "package_expected_floor": 490,
       "package_selectors": [
         "VideoScanCoreTests.GRDBCatalogRepositoryTests",
         "VideoScanCoreTests.GRDBCatalogRepositoryLedgerTests",
@@ -46562,7 +46575,8 @@
         "VideoScanCoreTests.NoStreamReviewRedTests",
         "VideoScanCoreTests.NoStreamHeaderCutTests",
         "VideoScanCoreTests.NoStreamReview2RedTests",
-        "VideoScanCoreTests.NoStreamReview3RedTests"
+        "VideoScanCoreTests.NoStreamReview3RedTests",
+        "VideoScanCoreTests.AbsenceUnprovenReviewRedTests"
       ],
       "requires_tools": [
         "/opt/homebrew/bin/ffmpeg",

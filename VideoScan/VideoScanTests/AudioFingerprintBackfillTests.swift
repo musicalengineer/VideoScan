@@ -700,7 +700,7 @@ private final class CallCounter: @unchecked Sendable {
 struct AudioFingerprintBackfillSensorTests {
 
     static let appSources = [
-        "AudioFingerprintBackfill.swift", "AudioFingerprintBackfillJob.swift", "AudioFingerprintBackfillDetailView.swift",
+        "AudioFingerprintBackfill.swift", "AudioFingerprintBackfillJob.swift", "AudioFingerprintBackfillJob+Words.swift", "AudioFingerprintBackfillDetailView.swift",
         "AudioFingerprintBackfillMenuItem.swift", "VideoScanModel+AudioFingerprintBackfill.swift",
     ]
 

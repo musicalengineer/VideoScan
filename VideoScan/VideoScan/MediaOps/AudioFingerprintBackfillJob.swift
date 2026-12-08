@@ -467,14 +467,9 @@ final class AudioFingerprintBackfillJob: @MainActor MediaFileOperationJob, Media
             // the header agrees (98 files with sound were stamped before 2026-10-17 without it).
             guard item.headerHasAudio else { return .noAudio }
             return .decodeFailed(Self.decodeGaveNoSamplesWords(codec: item.audioCodec))
-        } catch AudioPCMDecoder.Failure.decodedNothing {
-            // Zero samples while sound is listed: the FILE's sound did not decode (a try; Codex #437).
-            return .decodeFailed(item.headerHasAudio ? Self.decodeGaveNoSamplesWords(codec: item.audioCodec)
-                                                     : Self.decodedNothingWords)
-        } catch AudioPCMDecoder.Failure.absenceUnproven(let reason) {
-            // None listed, nothing proves it (MKV/AVI/MXF, a cut header): "not checked", a try (#569 R2).
-            return .decodeFailed(item.headerHasAudio ? Self.decodeGaveNoSamplesWords(codec: item.audioCodec)
-                                                     : Self.absenceUnprovenWords(reason))
+        } catch let failure as AudioPCMDecoder.Failure where Self.unsettledWords(failure, codec: item.audioCodec) != nil {
+            // No sound came out and nothing proves there is none (Codex #437, GH #569): a try, never "no sound".
+            return .decodeFailed(Self.unsettledWords(failure, codec: item.audioCodec) ?? failure.words)
         } catch AudioPCMDecoder.Failure.streamListUnavailable(let reason) {
             // ffprobe could not be asked: the tool's fault, not the file's.
             return .failed("could not tell whether it has sound — \(reason) — not counted as a try")
@@ -519,41 +514,6 @@ final class AudioFingerprintBackfillJob: @MainActor MediaFileOperationJob, Media
         case .notMeasured: return .failed(notMeasuredWords)
         }
     }
-
-    nonisolated static let notMeasuredWords =
-        "the print carries no loudness measurement (0 landmarks) — not judged silent or heard; retried next run"
-
-    /// The detail row for a stamped print: "12 s of sound · 340 landmarks ·
-    /// 3 KB", or for measured silence "3 s, measured silent" (QA P3b — a
-    /// silent print is never "N s of sound").
-    nonisolated static func fingerprintedWords(_ stamp: AudioFingerprintStamp) -> String {
-        if stamp.landmarks == 0 { return "\(seconds(stamp.analyzedSeconds)), measured silent" }
-        return "\(seconds(stamp.analyzedSeconds)) of sound · \(stamp.landmarks.formatted()) landmarks · \(MediaBytes.display(Int64(stamp.bytes)))"
-    }
-
-    /// The words for a print that heard sound but made no landmark.
-    nonisolated static func heardTooLittleWords(analyzedSeconds: Double, audibleSeconds: Int) -> String {
-        "heard sound (\(audibleSeconds) audible second\(audibleSeconds == 1 ? "" : "s") of \(seconds(analyzedSeconds))) "
-            + "but too little to fingerprint (0 landmarks) — not silent; retried next run"
-    }
-
-    /// Zero samples from a row with no audio codec while ffprobe lists sound (Codex #437).
-    nonisolated static let decodedNothingWords =
-        "could not decode the sound (0 samples) — the file's stream list names sound; retried next run"
-
-    /// No sound and none listed, but no proof there is none (GH #569).
-    nonisolated static func absenceUnprovenWords(_ reason: String) -> String {
-        "could not prove there is no sound (\(reason)) — not checked; retried next run"
-    }
-
-    nonisolated static func decodeGaveNoSamplesWords(codec: String) -> String {
-        "could not decode the sound (0 samples) — the header says \(codec) sound is there; retried next run"
-    }
-
-    /// The "no sound" words, naming the proof (MediaStreamPresence `.absent`, GH #565/#569).
-    nonisolated static let noSoundWords =
-        "no sound stream — the file's ISO header walks whole and ffprobe's stream list (packets in every stream) has none; "
-        + "the row's header agrees — nothing to fingerprint"
 
     /// 300 s + 1 s per 10 MB: ffmpeg must read the whole file to reach its
     /// audio. A hang guard (dead drive, wedged child), not a pace guard.
