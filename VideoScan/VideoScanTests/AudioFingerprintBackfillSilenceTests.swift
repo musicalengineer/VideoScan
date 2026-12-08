@@ -207,7 +207,7 @@ struct AudioFingerprintBackfillSilenceMediaTests {
     private static let picture = ["-f", "lavfi", "-i", "testsrc=size=64x64:rate=25"]
     private static let h264 = ["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p"]
 
-    @Test("short AC-3 .mts with a tone → heard too little, NOT stamped; AAC .mov with tones → fingerprinted; DV digital silence → measured silence; a TS naming AC-3 with no decodable sound → failed (0 samples); media unchanged",
+    @Test("short AC-3 .mts with a tone → heard too little, NOT stamped; AAC .mov with tones → fingerprinted; DV digital silence → measured silence; a TS naming AC-3 with no decodable sound → failed (could not decode); media unchanged",
           .timeLimit(.minutes(2)))
     func silenceMatrix() async throws {
         try #require(CleanupTestMedia.toolsAvailable)
@@ -268,7 +268,11 @@ struct AudioFingerprintBackfillSilenceMediaTests {
         #expect(aac.audioFingerprint?.hearing(headerHasAudio: true) == .heardSound)
         #expect(silence.audioFingerprint?.hearing(headerHasAudio: true) == .measuredSilence)
         #expect(undecodable.audioFingerprint == nil)
-        #expect(job.problems.first { $0.path == undecodable.fullPath }?.detail.contains("0 samples") == true, Comment(rawValue: words))
+        // ffmpeg exits 234 (no output stream) while ffprobe lists the AC-3
+        // stream the PMT names: a failed decode of the FILE (a try). The old
+        // "0 samples" words came from matching ffmpeg's stderr (GH #565).
+        let undecodableRow = job.problems.first { $0.path == undecodable.fullPath }
+        #expect(undecodableRow?.result == .failed && undecodableRow?.detail.contains("could not decode") == true, Comment(rawValue: words))
         #expect(try model.records.map { try MediaFingerprint.of($0.fullPath) } == before, "no media file changed")
     }
 }

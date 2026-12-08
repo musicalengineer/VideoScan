@@ -22,6 +22,10 @@
 // "[showinfo@vsmotion @ " prefix are read. `-fps_mode passthrough` keeps one
 // output frame per decoded frame (no duplication to a constant rate), so the
 // n-th time belongs to the n-th frame on stdout.
+// When a read gives nothing (a failed run, or a clean exit with no frames or
+// samples), "no picture" / "no sound" is ffprobe's parsed stream list
+// positively showing none (MediaStreamPresence), never a phrase in stderr,
+// where ffmpeg echoes the filename (GH #565, Codex #437).
 //
 // MEMORY (worst case): the sound decode holds the file's PCM until its onset
 // envelope and print are made — 8 kHz Int16, 57.6 MB per hour of sound (the
@@ -41,9 +45,16 @@ public struct AVSyncSignalReader: Sendable {
         case ffmpegMissing(path: String)
         /// The sound could not be decoded (no stream, damaged, timed out).
         case sound(AudioPCMDecoder.Failure)
-        /// The file has no picture stream.
+        /// The file has no picture stream: ffmpeg gave no frames AND
+        /// ffprobe's stream list positively shows none (GH #565).
         case noPicture
         case pictureDecodeFailed(exitCode: Int32, stderrTail: String)
+        /// ffmpeg exited cleanly with zero frames, and the stream list does
+        /// not rule a picture out — never "no picture" (Codex #437).
+        case pictureDecodedNothing
+        /// ffmpeg gave no frames and ffprobe could not be asked whether the
+        /// file has a picture (`reason`) — a tool fault, not the file's.
+        case streamListUnavailable(reason: String)
         case pictureTimedOut
         /// ffmpeg delivered frames without times, or times without frames.
         case frameTimesMissing(frames: Int, times: Int)
@@ -58,8 +69,13 @@ public struct AVSyncSignalReader: Sendable {
                 case .timedOut: return "the sound decode timed out"
                 case let .decodeFailed(code, _): return "the sound did not decode (ffmpeg exit \(code))"
                 case let .ffmpegMissing(path): return "ffmpeg is not installed at \(path)"
+                case .decodedNothing: return "the sound decode gave no samples, though the file's streams do not rule sound out"
+                case let .streamListUnavailable(reason): return "could not tell whether the file has sound: \(reason)"
                 }
             case .noPicture: return "the file has no picture"
+            case .pictureDecodedNothing:
+                return "the picture decode gave no frames, though the file's streams do not rule a picture out"
+            case let .streamListUnavailable(reason): return "could not tell whether the file has a picture: \(reason)"
             case let .pictureDecodeFailed(code, _): return "the picture did not decode (ffmpeg exit \(code))"
             case .pictureTimedOut: return "the picture decode timed out"
             case let .frameTimesMissing(frames, times):
@@ -85,9 +101,15 @@ public struct AVSyncSignalReader: Sendable {
         "avsync-signals v\(Self.signalVersion) grid=\(gridSeconds) thumb=\(Self.thumbnailWidth)x\(Self.thumbnailHeight)"
     }
 
-    public init(ffmpegPath: String = FFmpegLocator.ffmpegPath, gridSeconds: Double = AVSyncPolicy.default.gridSeconds) {
+    /// Asked only after an ffmpeg run fails, for the one "no picture" / "no
+    /// sound" evidence (MediaStreamPresence, GH #565).
+    public var ffprobePath: String
+
+    public init(ffmpegPath: String = FFmpegLocator.ffmpegPath, gridSeconds: Double = AVSyncPolicy.default.gridSeconds,
+                ffprobePath: String = FFmpegLocator.ffprobePath) {
         self.ffmpegPath = ffmpegPath
         self.gridSeconds = gridSeconds
+        self.ffprobePath = ffprobePath
     }
 
     /// The picture decode's exact argv (pure, pinned by a test).
@@ -148,7 +170,7 @@ public struct AVSyncSignalReader: Sendable {
                    activity: (@Sendable () -> Void)? = nil) async throws -> ([Float], AudioFingerprint) {
         let decoder = AudioPCMDecoder(ffmpegPath: ffmpegPath,
                                       deadlineSeconds: Self.deadline(expectedDurationSeconds: expectedDurationSeconds),
-                                      alignToFileStart: true)
+                                      alignToFileStart: true, ffprobePath: ffprobePath)
         let pcm: AudioPCM
         do {
             pcm = try await decoder.decode(path: path, control: control, activity: activity)
@@ -180,19 +202,33 @@ public struct AVSyncSignalReader: Sendable {
         try Task.checkCancellation()
         if result.exitCode != 0 {
             if result.timedOut { throw Failure.pictureTimedOut }
-            if result.stderr.contains("matches no streams") || result.stderr.contains("does not contain any stream") {
-                throw Failure.noPicture
-            }
-            throw Failure.pictureDecodeFailed(exitCode: result.exitCode,
-                                              stderrTail: String(result.stderr.suffix(Self.stderrTailLength)))
+            try await throwPictureVerdict(path: path, control: control,
+                                          otherwise: .pictureDecodeFailed(exitCode: result.exitCode,
+                                                                          stderrTail: String(result.stderr.suffix(Self.stderrTailLength))))
         }
         let (times, changes) = sink.take()
-        guard !changes.isEmpty || !times.isEmpty else { throw Failure.noPicture }
+        if changes.isEmpty && times.isEmpty {
+            try await throwPictureVerdict(path: path, control: control, otherwise: .pictureDecodedNothing)
+        }
         guard Self.pairable(times: times.count, frames: changes.count, partialFrameAtEnd: sink.hasPartialFrame) else {
             throw Failure.frameTimesMissing(frames: changes.count, times: times.count)
         }
         let count = min(times.count, changes.count)
         return (Array(times.prefix(count)), Array(changes.prefix(count)))
+    }
+
+    /// The one place a picture read that gave nothing becomes a verdict (GH
+    /// #565, Codex #437): ask ffprobe's stream list, never ffmpeg's stderr
+    /// (it echoes the filename). `.absent` → no picture; ffprobe not askable
+    /// → a tool fault; anything else → `otherwise` (the file's).
+    private func throwPictureVerdict(path: String, control: ProcessControl?, otherwise: Failure) async throws -> Never {
+        let presence = await MediaStreamPresence.probe(.video, path: path, ffprobePath: ffprobePath, control: control)
+        try Task.checkCancellation()
+        switch presence {
+        case .absent: throw Failure.noPicture
+        case .unavailable(let reason): throw Failure.streamListUnavailable(reason: reason)
+        case .present, .unknown: throw otherwise
+        }
     }
 
     /// The n-th time belongs to the n-th frame only when the counts agree —

@@ -26,7 +26,10 @@
 //
 // SAFETY: a file with no audio stream, a 0-byte file, a damaged file, a
 // missing ffmpeg and a dead volume are each a named `Failure` — never a
-// crash, never a misread as "silence".
+// crash, never a misread as "silence". When ffmpeg gives no sound (a failed
+// run, or a clean exit with zero samples), "no audio stream" is ffprobe's
+// parsed stream list positively showing none (MediaStreamPresence), never
+// free text in stderr, where ffmpeg echoes the filename (GH #565, Codex #437).
 //
 // MEMORY: `-t` always caps the decode at `maxSeconds` (default 4 h) AND the
 // sink drops samples past the cap. Each pipe chunk (≤ 64 KB) is converted
@@ -128,13 +131,21 @@ public struct AudioPCMDecoder: Sendable {
     public enum Failure: Error, Equatable, Sendable {
         /// No executable at the resolved ffmpeg path — an environment fact.
         case ffmpegMissing(path: String)
-        /// ffmpeg opened the file but found nothing to decode as audio
-        /// (its "does not contain any stream", or a clean exit with zero
-        /// bytes — an empty audio stream has nothing to fingerprint).
+        /// The file has no audio stream: ffmpeg gave no sound (a failure or
+        /// zero samples) AND ffprobe's stream list positively shows none
+        /// (`MediaStreamPresence.absent`) — never a phrase in stderr (GH #565).
         case noAudioStream
         /// ffmpeg failed (0-byte file, damaged container, unsupported
         /// codec…). `stderrTail` is the last part of ffmpeg's stderr.
         case decodeFailed(exitCode: Int32, stderrTail: String)
+        /// ffmpeg exited cleanly with zero samples, and the stream list does
+        /// not rule sound out (it lists sound, or says too little): the
+        /// file's sound could not be decoded — never "no sound" (Codex #437).
+        case decodedNothing
+        /// ffmpeg gave no sound and ffprobe could not be asked whether the
+        /// file has any (`reason`: not installed, not started, timed out) —
+        /// a tool fault, not the file's.
+        case streamListUnavailable(reason: String)
         /// The runner's deadline fired (dead volume, wedged child).
         case timedOut
     }
@@ -168,12 +179,18 @@ public struct AudioPCMDecoder: Sendable {
     /// at file time i / rate. Off by default: the sound print is unchanged.
     public var alignToFileStart: Bool
 
+    /// Asked only after ffmpeg fails, for the one "no sound" evidence
+    /// (MediaStreamPresence, GH #565).
+    public var ffprobePath: String
+
     public init(ffmpegPath: String = FFmpegLocator.ffmpegPath,
                 sampleRate: Int = AudioPCMDecoder.defaultSampleRate,
                 maxSeconds: Double = AudioPCMDecoder.defaultMaxSeconds,
                 deadlineSeconds: Double = AudioPCMDecoder.defaultDeadlineSeconds,
-                alignToFileStart: Bool = false) {
+                alignToFileStart: Bool = false,
+                ffprobePath: String = FFmpegLocator.ffprobePath) {
         self.ffmpegPath = ffmpegPath
+        self.ffprobePath = ffprobePath
         self.sampleRate = sampleRate
         self.maxSeconds = maxSeconds
         self.deadlineSeconds = deadlineSeconds
@@ -228,17 +245,31 @@ public struct AudioPCMDecoder: Sendable {
         try Task.checkCancellation()
         if result.exitCode != 0 {
             if result.timedOut { throw Failure.timedOut }
-            if result.stderr.contains("does not contain any stream") { throw Failure.noAudioStream }
-            throw Failure.decodeFailed(exitCode: result.exitCode,
-                                       stderrTail: String(result.stderr.suffix(Self.stderrTailLength)))
+            try await throwStreamVerdict(path: path, control: control,
+                                         otherwise: .decodeFailed(exitCode: result.exitCode,
+                                                                  stderrTail: String(result.stderr.suffix(Self.stderrTailLength))))
         }
         let samples = sink.takeSamples()
-        guard !samples.isEmpty else { throw Failure.noAudioStream }
+        if samples.isEmpty { try await throwStreamVerdict(path: path, control: control, otherwise: .decodedNothing) }
         // Exactly the cap's worth of samples means ffmpeg was stopped by
         // `-t` (or the sink dropped the rest): the file goes on past what
         // was analysed, as far as anyone can tell.
         return AudioPCM(sampleRate: sampleRate, samples: samples, reachedCap: samples.count >= capSamples,
                         sourceLevel: AudioSourceLevel.parse(stderr: result.stderr))
+    }
+
+    /// The one place a decode that gave no sound becomes a verdict (GH #565,
+    /// Codex #437): ask ffprobe's stream list, never ffmpeg's stderr (it
+    /// echoes the filename). `.absent` → no audio stream; ffprobe not
+    /// askable → a tool fault; anything else → `otherwise` (the file's).
+    private func throwStreamVerdict(path: String, control: ProcessControl?, otherwise: Failure) async throws -> Never {
+        let presence = await MediaStreamPresence.probe(.audio, path: path, ffprobePath: ffprobePath, control: control)
+        try Task.checkCancellation()
+        switch presence {
+        case .absent: throw Failure.noAudioStream
+        case .unavailable(let reason): throw Failure.streamListUnavailable(reason: reason)
+        case .present, .unknown: throw otherwise
+        }
     }
 }
 
