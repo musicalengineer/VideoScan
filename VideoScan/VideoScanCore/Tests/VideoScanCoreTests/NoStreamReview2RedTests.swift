@@ -57,7 +57,11 @@ struct NoStreamReview2RedTests {
             dir.appendingPathComponent("va faststart.mp4"))
         let trak = try Self.secondTrak(whole)
         let holed = try Self.zeroed(whole, at: trak.start, count: min(512, trak.moovEnd - trak.start), as: "va zeroed sound trak.mp4")
-        #expect(MediaStreamPresence.isoBoxesTile(path: holed.path), "the damage is inside moov: the top-level walk cannot see it")
+        // Re-expressed in round 4 (isoBoxesTile removed): the production walker
+        // at the TOP level still tiles this file; only the walk into moov sees it.
+        #expect(NoStreamHeaderCutTests.topLevel([UInt8](try Data(contentsOf: holed))) != nil,
+                "the damage is inside moov: the top-level walk cannot see it")
+        #expect(!MediaStreamPresence.isoHeaderIsWhole(path: holed.path))
         await NoStreamHeaderCutTests.expectNotNoSound(holed, "zeroed sector over the sound trak header")
     }
 

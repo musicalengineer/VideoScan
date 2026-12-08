@@ -163,12 +163,19 @@ struct NoStreamHeaderCutTests {
         return withUnsafeBytes(of: size.bigEndian, Array.init) + Array(type.utf8) + [UInt8](repeating: 0, count: body)
     }
 
-    static func tiles(_ bytes: [UInt8], maxBoxes: Int = MediaStreamPresence.maxTopLevelBoxes) -> Bool {
-        MediaStreamPresence.isoBoxesTile(fileSize: UInt64(bytes.count), maxBoxes: maxBoxes) { offset, count in
+    /// The production walker over the whole of `bytes` at the top level
+    /// (size 0 allowed): the boxes that tile it, or nil.
+    static func topLevel(_ bytes: [UInt8], maxBoxes: Int = MediaStreamPresence.maxTopLevelBoxes) -> [MediaStreamPresence.Box]? {
+        var budget = maxBoxes
+        return MediaStreamPresence.tilingBoxes(from: 0, to: UInt64(bytes.count), allowToEnd: true, budget: &budget) { offset, count in
             let start = Int(offset)
             guard start + count <= bytes.count else { return nil }
             return Array(bytes[start..<start + count])
         }
+    }
+
+    static func tiles(_ bytes: [UInt8], maxBoxes: Int = MediaStreamPresence.maxTopLevelBoxes) -> Bool {
+        topLevel(bytes, maxBoxes: maxBoxes) != nil
     }
 
     @Test("box walk: boxes that tile, a size-0 last box and a 64-bit size are whole; every malformed or overrunning size refuses")
@@ -179,8 +186,9 @@ struct NoStreamHeaderCutTests {
         let large: [UInt8] = Self.box("mdat", size: 1, payload: 0) + withUnsafeBytes(of: UInt64(48).bigEndian, Array.init)
             + [UInt8](repeating: 0, count: 32)
         #expect(Self.tiles(ftyp + large), "size 1 = a 64-bit size that tiles")
+        #expect(Self.topLevel(ftyp + moov + mdat)?.map(\.type) == ["ftyp", "moov", "mdat"])
+        #expect(Self.topLevel([])?.isEmpty == true, "an empty range tiles with no boxes; the header walk refuses an empty file")
         let refused: [(String, [UInt8])] = [
-            ("empty file", []),
             ("a header cut short", ftyp + [0, 0, 0]),
             ("the last box runs past the end", ftyp + Array(moov.prefix(60))),
             ("a size of 4", ftyp + Self.box("free", size: 4, payload: 4)),
@@ -195,7 +203,6 @@ struct NoStreamHeaderCutTests {
             #expect(!Self.tiles(bytes), "\(label)")
         }
         #expect(!Self.tiles(ftyp + moov + mdat, maxBoxes: 2), "more boxes than the bound refuses")
-        #expect(!MediaStreamPresence.isoBoxesTile(path: "/nonexistent/test_box_walk.mp4"))
     }
 
     static func wholeHeader(_ bytes: [UInt8], maxBoxes: Int = MediaStreamPresence.maxTopLevelBoxes) -> Bool {
@@ -211,13 +218,16 @@ struct NoStreamHeaderCutTests {
         withUnsafeBytes(of: UInt32(8 + children.count).bigEndian, Array.init) + Array(type.utf8) + children
     }
 
-    @Test("header walk: an ISO opening box, one moov whose children tile it, traks whose children tile them; anything else refuses")
+    @Test("header walk: the skeleton down to mdia — ISO opening box, one moov of known children, traks with one tkhd and one mdia, mdia with mdhd, hdlr and minf; anything else refuses")
     func headerWalk() {
         let ftyp = Self.box("ftyp", size: 24), mdat = Self.box("mdat", size: 40)
-        let trak = Self.container("trak", Self.box("tkhd", size: 92) + Self.container("mdia", Self.box("mdhd", size: 32)))
+        let mdia = Self.container("mdia", Self.box("mdhd", size: 32) + Self.box("hdlr", size: 45) + Self.container("minf", Self.box("vmhd", size: 20)))
+        let trak = Self.container("trak", Self.box("tkhd", size: 92) + mdia)
         let moov = Self.container("moov", Self.box("mvhd", size: 108) + trak + trak)
         #expect(Self.wholeHeader(ftyp + moov + mdat))
         #expect(Self.wholeHeader(Self.box("wide", size: 8) + mdat + moov), "old QuickTime: wide, mdat, moov at the end")
+        let removedTrack = Self.container("moov", Self.box("mvhd", size: 108) + trak + Self.container("free", Array(trak.dropFirst(8))))
+        #expect(Self.wholeHeader(ftyp + removedTrack + mdat), "a trak renamed 'free' is how tools remove a track: the file truly lacks it")
         var holedTrak = moov
         let second = 8 + 108 + trak.count
         for i in second..<second + 16 { holedTrak[i] = 0 }   // a zeroed sector over the second trak's header
@@ -230,6 +240,22 @@ struct NoStreamHeaderCutTests {
                 + Self.container("trak", Self.box("tkhd", size: 200, payload: 10))) + mdat),
             ("a size-0 child", ftyp + Self.container("moov", Self.box("mvhd", size: 0, payload: 100)) + mdat),
             ("a raw stream (no ISO opening box)", Self.box("abcd", size: 16) + moov),
+            ("an empty file", []),
+            ("one flipped bit: 'tsak' in moov", ftyp + Self.container("moov", Self.box("mvhd", size: 108) + trak
+                + Self.container("tsak", Array(trak.dropFirst(8)))) + mdat),
+            ("a trak without tkhd", ftyp + Self.container("moov", Self.box("mvhd", size: 108) + Self.container("trak", mdia)) + mdat),
+            ("a trak with two tkhd", ftyp + Self.container("moov", Self.box("mvhd", size: 108)
+                + Self.container("trak", Self.box("tkhd", size: 92) + Self.box("tkhd", size: 92) + mdia)) + mdat),
+            ("a trak with two mdia", ftyp + Self.container("moov", Self.box("mvhd", size: 108)
+                + Self.container("trak", Self.box("tkhd", size: 92) + mdia + mdia)) + mdat),
+            ("a trak without mdia", ftyp + Self.container("moov", Self.box("mvhd", size: 108)
+                + Self.container("trak", Self.box("tkhd", size: 92))) + mdat),
+            ("an mdia without hdlr", ftyp + Self.container("moov", Self.box("mvhd", size: 108)
+                + Self.container("trak", Self.box("tkhd", size: 92) + Self.container("mdia", Self.box("mdhd", size: 32)
+                    + Self.container("minf", Self.box("vmhd", size: 20))))) + mdat),
+            ("an mdia whose child header is zeroed", ftyp + Self.container("moov", Self.box("mvhd", size: 108)
+                + Self.container("trak", Self.box("tkhd", size: 92) + Self.container("mdia", [UInt8](repeating: 0, count: 8)
+                    + Self.box("hdlr", size: 45) + Self.container("minf", Self.box("vmhd", size: 20))))) + mdat),
             ("top level does not tile", ftyp + moov + mdat + [0, 0, 0]),
         ]
         for (label, bytes) in refused {

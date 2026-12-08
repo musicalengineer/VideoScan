@@ -3671,6 +3671,19 @@
     },
     {
       "kind": "package",
+      "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/NoStreamReview3RedTests.swift",
+      "stage": "regression",
+      "suites": [
+        "NoStreamReview3RedTests"
+      ],
+      "tests": [
+        "bitFlipInTrakTypeIsNotNoSound",
+        "zeroedMdiaChildHeaderInFragmentedFileIsNotNoPicture",
+        "zeroedMdiaChildHeaderInFragmentedFileIsNotNoSound"
+      ]
+    },
+    {
+      "kind": "package",
       "path": "VideoScan/VideoScanCore/Tests/VideoScanCoreTests/NoStreamReviewRedTests.swift",
       "stage": "regression",
       "suites": [
@@ -46326,7 +46339,7 @@
       ],
       "expected_floor": 1301,
       "name": "regression",
-      "package_expected_floor": 481,
+      "package_expected_floor": 484,
       "package_selectors": [
         "VideoScanCoreTests.GRDBCatalogRepositoryTests",
         "VideoScanCoreTests.GRDBCatalogRepositoryLedgerTests",
@@ -46402,7 +46415,8 @@
         "VideoScanCoreTests.NoStreamForgeryTests",
         "VideoScanCoreTests.NoStreamReviewRedTests",
         "VideoScanCoreTests.NoStreamHeaderCutTests",
-        "VideoScanCoreTests.NoStreamReview2RedTests"
+        "VideoScanCoreTests.NoStreamReview2RedTests",
+        "VideoScanCoreTests.NoStreamReview3RedTests"
       ],
       "requires_tools": [
         "/opt/homebrew/bin/ffmpeg",

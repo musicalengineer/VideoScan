@@ -24,9 +24,16 @@
 //   (3) ffprobe's demuxer is ISO ("mov" or "mp4" in format_name) AND the
 //       file's own first box is ftyp (or moov/mdat/free/wide for old
 //       QuickTime), so a raw-stream fallback cannot pass;
-//   (4) the header walk holds (`isoHeaderIsWhole`): top-level boxes tile the
-//       file exactly, moov's children tile moov, and each trak's children
-//       tile their trak, every type four printable ASCII bytes.
+//   (4) the header SKELETON walks whole, down to mdia (`isoHeaderIsWhole`):
+//       top-level boxes tile the file exactly; one moov whose children tile
+//       it and come only from the known set (mvhd, trak, mvex, udta, meta,
+//       iods, free, skip, wide, uuid; old QuickTime clip, ctab, cmov, rmra,
+//       prfl); each trak's children tile it, with exactly one tkhd and one
+//       mdia; each mdia's children tile it and include mdhd, hdlr and minf.
+//       Every type is four printable ASCII bytes. "Read whole" means exactly
+//       this skeleton — nothing below mdia is walked.
+//       A trak renamed "free" stays `.absent`: that is how tools remove a
+//       track, and the file then truly has no such stream.
 // Every other demuxer (avi, matroska, mxf, mpeg-ps/ts, dv, raw streams…) is
 // `.unknown`, whatever ffprobe lists. Any doubt is `.unknown`.
 //
@@ -42,7 +49,11 @@
 // trak-level walk. An AVI with its sound strl zeroed lists [video] with 100
 // packets, an avi/dv or mxf/mpeg2 with its first 8 bytes zeroed falls back to
 // the raw "dv" / "mpegvideo" demuxer, and an MPEG-PS stub ends before its
-// first audio pack — the allowlist. A stream-copy pass (`ffmpeg -xerror
+// first audio pack — the allowlist. A fragmented mp4 with the sound trak's
+// mdia/mdhd or mdia/hdlr header zeroed types that stream "data" while its
+// packets still arrive from the moofs — the mdia walk. One flipped bit
+// ("trak" → "tsak") hides a track behind a printable unknown type — the
+// known set of moov children. A stream-copy pass (`ffmpeg -xerror
 // -map 0 -c copy -f null -`) was tried and rejected: it read every one of
 // the cuts clean.
 //
@@ -224,24 +235,26 @@ public enum MediaStreamPresence: Sendable, Equatable {
         return boxes
     }
 
-    /// True when ISO base-media TOP-LEVEL boxes tile [0, fileSize) exactly
-    /// (pure). Reads at most `maxBoxes` headers.
-    static func isoBoxesTile(fileSize: UInt64, maxBoxes: Int = maxTopLevelBoxes,
-                             read: (UInt64, Int) -> [UInt8]?) -> Bool {
-        guard fileSize >= 8 else { return false }
-        var budget = maxBoxes
-        return tilingBoxes(from: 0, to: fileSize, allowToEnd: true, budget: &budget, read: read) != nil
-    }
-
     /// The first box types an ISO file may open with: ftyp, or for old
     /// QuickTime moov / mdat / free / wide. A raw stream that ffprobe's mov
     /// demuxer never saw opens with none of them as a valid box.
     static let isoOpeningTypes: Set<String> = ["ftyp", "moov", "mdat", "free", "wide"]
 
-    /// True when the ISO header that names every stream walks whole (pure):
-    /// the file opens with an ISO box, top-level boxes tile the file, exactly
-    /// one moov whose children tile it, and each trak's children tile the
-    /// trak. Reads at most `maxBoxes` headers in all.
+    /// The boxes moov may hold (ISO/IEC 14496-12 and QuickTime). Any other
+    /// type — a flipped bit in "trak" included — refuses.
+    static let moovChildTypes: Set<String> = ["mvhd", "trak", "mvex", "udta", "meta", "iods", "free", "skip", "wide", "uuid",
+                                              "clip", "ctab", "cmov", "rmra", "prfl"]
+
+    /// The boxes every mdia must hold: the media header, the handler that
+    /// types the stream, and the media information.
+    static let mdiaRequiredTypes = ["mdhd", "hdlr", "minf"]
+
+    /// True when the ISO header SKELETON that names and types every stream
+    /// walks whole (pure): the file opens with an ISO box; top-level boxes
+    /// tile the file; exactly one moov, whose children tile it and come from
+    /// `moovChildTypes`; each trak's children tile it with exactly one tkhd
+    /// and one mdia; each mdia's children tile it and include mdhd, hdlr and
+    /// minf. Nothing below mdia is walked. Reads at most `maxBoxes` headers.
     static func isoHeaderIsWhole(fileSize: UInt64, maxBoxes: Int = maxTopLevelBoxes,
                                  read: (UInt64, Int) -> [UInt8]?) -> Bool {
         guard fileSize >= 8 else { return false }
@@ -252,9 +265,17 @@ public enum MediaStreamPresence: Sendable, Equatable {
         guard moovs.count == 1, let moov = moovs.first,
               let children = tilingBoxes(from: moov.payload, to: moov.start + moov.size, allowToEnd: false,
                                          budget: &budget, read: read) else { return false }
+        guard children.allSatisfy({ moovChildTypes.contains($0.type) }) else { return false }
         for trak in children where trak.type == "trak" {
-            guard tilingBoxes(from: trak.payload, to: trak.start + trak.size, allowToEnd: false,
-                              budget: &budget, read: read) != nil else { return false }
+            guard let parts = tilingBoxes(from: trak.payload, to: trak.start + trak.size, allowToEnd: false,
+                                          budget: &budget, read: read),
+                  parts.filter({ $0.type == "tkhd" }).count == 1 else { return false }
+            let mdias = parts.filter { $0.type == "mdia" }
+            guard mdias.count == 1, let mdia = mdias.first,
+                  let media = tilingBoxes(from: mdia.payload, to: mdia.start + mdia.size, allowToEnd: false,
+                                          budget: &budget, read: read) else { return false }
+            let types = Set(media.map(\.type))
+            guard mdiaRequiredTypes.allSatisfy(types.contains) else { return false }
         }
         return true
     }
@@ -271,11 +292,6 @@ public enum MediaStreamPresence: Sendable, Equatable {
                   let data = try? handle.read(upToCount: count) else { return nil }
             return [UInt8](data)
         }
-    }
-
-    /// The top-level walk on the file at `path`.
-    static func isoBoxesTile(path: String) -> Bool {
-        withHeaderReader(path: path) { size, read in isoBoxesTile(fileSize: size, read: read) }
     }
 
     /// The whole-header walk on the file at `path`.
