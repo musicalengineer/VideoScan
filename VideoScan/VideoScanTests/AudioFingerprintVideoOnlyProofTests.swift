@@ -164,6 +164,94 @@ struct AudioFingerprintVideoOnlyProofTests {
     }
 }
 
+/// #569 follow-up (coordinator, 2026-12-08): a "no sound" stamp written
+/// before stamp rule 5 may rest on the old catalog shortcut, so it is not
+/// proof. It reads as `.notEvidence` ("could not check") and the plan
+/// queues the file once more; the stamp is never deleted, only superseded
+/// when the re-read writes a new one. Older stamps of any other kind stay
+/// trusted (the existing `describes` rule).
+@Suite("Fingerprint sound — a pre-rule-5 'no sound' stamp is not proof (#569)")
+@MainActor
+struct AudioFingerprintOldNoSoundStampTests {
+
+    private static func model(in dir: URL) -> VideoScanModel {
+        let model = VideoScanModel(logDirectory: dir.appendingPathComponent("logs", isDirectory: true))
+        model.catalogStore = CatalogStore(directory: dir.appendingPathComponent("catalog", isDirectory: true))
+        return model
+    }
+
+    private static func row(_ name: String, in dir: URL, model: VideoScanModel, stamp: (String, Int64) -> AudioFingerprintStamp) throws -> VideoRecord {
+        let path = dir.appendingPathComponent(name).path
+        try Data(repeating: 7, count: 2_000).write(to: URL(fileURLWithPath: path))
+        let r = VideoRecord()
+        r.fullPath = path; r.filename = name; r.directory = dir.path
+        r.sizeBytes = 2_000
+        r.contentHash = "v1:" + name
+        r.durationSeconds = 60
+        r.streamTypeRaw = StreamType.videoOnly.rawValue
+        r.audioFingerprint = stamp(r.contentHash, r.sizeBytes)
+        model.records.append(r)
+        return r
+    }
+
+    private static func noSound(version: Int) -> (String, Int64) -> AudioFingerprintStamp {
+        { AudioFingerprintStamp(engineVersion: version, contentDigest: $0, sizeBytes: $1, outcome: .noAudio,
+                                analyzedSeconds: 0, complete: true, landmarks: 0, bytes: 0) }
+    }
+
+    @Test("RED #569: v2/v3/v4 'no sound' stamps are queued again and read 'not checked' until re-read; nothing is deleted",
+          arguments: [2, 3, 4])
+    func oldNoSoundStampIsQueuedAgain(version: Int) async throws {
+        let dir = try CleanupTestMedia.makeScratchDir("afb569_old_v\(version)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let model = Self.model(in: dir)
+        let old = try Self.row("test_afb569_old.mov", in: dir, model: model, stamp: Self.noSound(version: version))
+        let before = try #require(old.audioFingerprint)
+
+        #expect(before.hearing(headerHasAudio: false) == .notEvidence, "a v\(version) 'no sound' stamp is shown as proof")
+        let plan = model.audioFingerprintBackfillPlan()
+        #expect(plan.fileCount == 1 && plan.noSoundStamped == 0, "a v\(version) 'no sound' stamp is not queued again")
+
+        // A re-read the proof cannot settle: the old stamp stays, unchanged
+        // and still "not checked"; the file is planned again.
+        let unsettled = AudioFingerprintBackfillJob(model: model)
+        unsettled.volumeOnline = { _ in true }; unsettled.tickMilliseconds = 20; unsettled.ffmpegPath = "/bin/ls"
+        unsettled.passForTesting = { _ in throw AudioPCMDecoder.Failure.decodedNothing }
+        unsettled.start(); await unsettled.task?.value
+        #expect(old.audioFingerprint == before, "the old stamp is never deleted or rewritten without proof")
+        #expect(model.audioFingerprintBackfillPlan().fileCount == 1)
+
+        // A re-read the proof settles: the new stamp supersedes the old one.
+        let proven = AudioFingerprintBackfillJob(model: model)
+        proven.volumeOnline = { _ in true }; proven.tickMilliseconds = 20; proven.ffmpegPath = "/bin/ls"
+        proven.passForTesting = { _ in throw AudioPCMDecoder.Failure.noAudioStream }
+        proven.start(); await proven.task?.value
+        #expect(proven.totals[.noAudio] == 1, Comment(rawValue: proven.totals.line))
+        #expect(old.audioFingerprint?.engineVersion == AudioFingerprintStamp.currentEngineVersion)
+        #expect(old.audioFingerprint?.hearing(headerHasAudio: false) == .noAudioTrack)
+        #expect(model.audioFingerprintBackfillPlan().fileCount == 0)
+    }
+
+    @Test("v4 fingerprint stamps (heard sound, measured silence) stay trusted: not queued, still evidence")
+    func oldFingerprintStampsStayTrusted() throws {
+        let dir = try CleanupTestMedia.makeScratchDir("afb569_old_print")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let model = Self.model(in: dir)
+        let heard = try Self.row("test_afb569_heard.mov", in: dir, model: model) {
+            AudioFingerprintStamp(engineVersion: 4, contentDigest: $0, sizeBytes: $1, outcome: .fingerprinted,
+                                  analyzedSeconds: 60, complete: true, landmarks: 120, bytes: 960)
+        }
+        let silent = try Self.row("test_afb569_silent.mov", in: dir, model: model) {
+            AudioFingerprintStamp(engineVersion: 4, contentDigest: $0, sizeBytes: $1, outcome: .fingerprinted,
+                                  analyzedSeconds: 60, complete: true, landmarks: 0, bytes: 8)
+        }
+        #expect(heard.audioFingerprint?.hearing(headerHasAudio: true) == .heardSound)
+        #expect(silent.audioFingerprint?.hearing(headerHasAudio: true) == .measuredSilence)
+        let plan = model.audioFingerprintBackfillPlan()
+        #expect(plan.fileCount == 0 && plan.alreadyFingerprinted == 2, "a v4 print was queued again")
+    }
+}
+
 /// Order recorder for the stubbed pass (an actor ≈ a mutex-guarded vector).
 private actor PathLog569 {
     private(set) var paths: [String] = []

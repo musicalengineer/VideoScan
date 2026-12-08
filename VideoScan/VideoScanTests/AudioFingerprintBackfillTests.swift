@@ -241,7 +241,7 @@ struct AudioFingerprintBackfillLogicTests {
         #expect(!AudioFingerprintBackfillJob.noSoundWords.contains("catalog"), "no stamp rests on the catalog's field (#569)")
     }
 
-    @Test("RED 2026-10-17: the plan redoes a version-2 no-sound stamp on a row whose header has sound (those were decode failures); a version-2 no-sound stamp on a row with no audio codec and every version-2 fingerprinted stamp stand")
+    @Test("RED 2026-10-17 / #569: the plan redoes every version-2 no-sound stamp (decode failures; or the catalog's video-only flag, #569) whatever the header says; every version-2 fingerprinted stamp stands")
     func planRequeuesOnlySuspectV2NoAudioStamps() throws {
         let sb = try ShowAgainSandbox.make("afb_v2"); defer { sb.cleanup() }
         func v2(_ digest: String, _ outcome: AudioFingerprintStamp.Outcome) -> AudioFingerprintStamp {
@@ -257,8 +257,8 @@ struct AudioFingerprintBackfillLogicTests {
         printed.audioFingerprint = v2("v1:printed.mov", .fingerprinted)
         let plan = sb.model.audioFingerprintBackfillPlan()
         let planned = plan.lanes.first?.items.map(\.filename) ?? []
-        #expect(planned == ["suspect.mov"], Comment(rawValue: "\(planned)"))
-        #expect(plan.noSoundStamped == 1, "silent.mov: no audio codec, the stamp agrees with the header")
+        #expect(planned == ["silent.mov", "suspect.mov"], Comment(rawValue: "\(planned)"))
+        #expect(plan.noSoundStamped == 0, "silent.mov: the header agreeing is not proof (#569)")
         #expect(plan.alreadyFingerprinted == 1, "printed.mov: the same engine made it")
     }
 

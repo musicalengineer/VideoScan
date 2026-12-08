@@ -112,16 +112,18 @@ struct SoundPrintSilenceVerdictTests {
         }
     }
 
-    @Test("hearing: a version-2 'no sound' stamp on an audio header is not evidence (decode failures, 0 samples); with no audio codec it is a real no-sound track")
+    @Test("hearing: every pre-5 'no sound' stamp is not evidence (v2 decode failures; v2–4 the catalog's video-only flag, #569); a v5 one is a proven no-sound track")
     func hearingNoAudio() {
         #expect(Self.stamp(version: 2, .noAudio, landmarks: 0).hearing(headerHasAudio: true) == .notEvidence,
                 "the 6 'could not decode the sound (0 samples)' rows")
-        #expect(Self.stamp(version: 2, .noAudio, landmarks: 0).hearing(headerHasAudio: false) == .noAudioTrack)
-        #expect(Self.stamp(version: 3, .noAudio, landmarks: 0).hearing(headerHasAudio: false) == .noAudioTrack)
-        #expect(Self.stamp(version: 4, .noAudio, landmarks: 0).hearing(headerHasAudio: false) == .noAudioTrack)
+        for v in 2...4 {
+            #expect(Self.stamp(version: v, .noAudio, landmarks: 0).hearing(headerHasAudio: false) == .notEvidence,
+                    "v\(v): may rest on the catalog's video-only flag (#569)")
+        }
+        #expect(Self.stamp(version: 5, .noAudio, landmarks: 0).hearing(headerHasAudio: false) == .noAudioTrack)
     }
 
-    @Test("describes (the re-print rule): every pre-4 zero-landmark print and every v2 decode-failure 'no sound' is redone; prints with landmarks and agreed 'no sound' stand")
+    @Test("describes (the re-print rule): every pre-4 zero-landmark print and every pre-5 'no sound' is redone; prints with landmarks and v4 silence stand")
     func describesRedoesWhatIsNotEvidence() {
         func d(_ s: AudioFingerprintStamp, header: Bool = true) -> Bool {
             s.describes(sizeBytes: 1_000, digests: ["sha256:ab"], headerHasAudio: header)
@@ -129,13 +131,16 @@ struct SoundPrintSilenceVerdictTests {
         #expect(!d(Self.stamp(version: 2, .fingerprinted, landmarks: 0)), "B: re-printed")
         #expect(!d(Self.stamp(version: 3, .fingerprinted, landmarks: 0)), "B (v3): re-printed")
         #expect(!d(Self.stamp(version: 2, .noAudio, landmarks: 0)), "C: retried")
-        #expect(d(Self.stamp(version: 2, .noAudio, landmarks: 0), header: false))
-        #expect(d(Self.stamp(version: 3, .noAudio, landmarks: 0), header: false))
+        #expect(!d(Self.stamp(version: 2, .noAudio, landmarks: 0), header: false), "#569: not proof")
+        #expect(!d(Self.stamp(version: 3, .noAudio, landmarks: 0), header: false), "#569: not proof")
+        #expect(!d(Self.stamp(version: 4, .noAudio, landmarks: 0), header: false), "#569: not proof")
+        #expect(d(Self.stamp(version: 4, .fingerprinted, landmarks: 9)))
         #expect(d(Self.stamp(version: 2, .fingerprinted, landmarks: 9)))
         #expect(d(Self.stamp(version: 3, .fingerprinted, landmarks: 9)))
         #expect(d(Self.stamp(version: 4, .fingerprinted, landmarks: 0)), "a rule-4 silence stands")
         #expect(!d(Self.stamp(version: 1, .fingerprinted, landmarks: 9)), "version 1 never stands")
-        #expect(AudioFingerprintStamp.currentEngineVersion == 4 && AudioFingerprintStamp.silenceMeasuredVersion == 4)
+        #expect(AudioFingerprintStamp.currentEngineVersion == 5 && AudioFingerprintStamp.silenceMeasuredVersion == 4
+                && AudioFingerprintStamp.noAudioProvenVersion == 5)
     }
 
     // MARK: Sensor — "silent" only for decoded, measured silence

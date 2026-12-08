@@ -67,7 +67,7 @@ struct SoundPrintSilentVerdictTier3Tests {
     func groupAStillFires() {
         let a = vaRow("Fog 02.dv", codec: "pcm_s16le", stamp(version: 4, landmarks: 0, seconds: 3))
         let heard = vaRow("00085b.MTS", codec: "ac3", stamp(version: 2, landmarks: 40))
-        let contradicted = vaRow("no_codec.mov", codec: "", stamp(version: 3, .noAudio, landmarks: 0))
+        let contradicted = vaRow("no_codec.mov", codec: "", stamp(version: 5, .noAudio, landmarks: 0))
         let out = tier3([a, heard, contradicted])
         #expect(out.findings.map(\.recordID) == [a.id, contradicted.id])
         #expect(out.findings.first?.words == "the header says Video+Audio, but the sound print heard nothing (silent)")
@@ -112,7 +112,7 @@ struct SoundPrintSilentVerdictTier3Tests {
         #expect(out.tier.result == .couldNotCheck(2) && out.tier.couldNotCheck == 2 && out.tier.needsDecision == 0, "\(out.tier.result)")
         #expect(out.tier.summary == "1 file has a silent audio track (measured) · 1 Video+Audio files have no current sound print yet — Fingerprint Sound · 1 sound prints could not tell sound from silence (a failed decode, or made before silence was measured) — Fingerprint Sound looks again",
                 Comment(rawValue: out.tier.summary))
-        let contradicted = vaRow("no_codec.mov", codec: "", stamp(version: 3, .noAudio, landmarks: 0))
+        let contradicted = vaRow("no_codec.mov", codec: "", stamp(version: 5, .noAudio, landmarks: 0))
         let decided = tier3([a, contradicted, none])
         #expect(decided.tier.result == .needsDecision(1))
         #expect(decided.tier.summary == "1 headers say sound the print never heard · 1 file has a silent audio track (measured) · 1 Video+Audio files have no current sound print yet — Fingerprint Sound",
@@ -149,7 +149,8 @@ struct SoundPrintSilentVerdictSurfaceTests {
             VideoScanModel.relatedSide(record(s, codec: codec), isArchiveFile: false, isArchived: false, now: now).audibleSeconds
         }
         #expect(audible(stamp(version: 4, landmarks: 0), "pcm_s16le") == 0)
-        #expect(audible(stamp(version: 3, .noAudio, landmarks: 0), "") == 0)
+        #expect(audible(stamp(version: 5, .noAudio, landmarks: 0), "") == 0)
+        #expect(audible(stamp(version: 4, .noAudio, landmarks: 0), "") == nil, "#569: a pre-5 'no sound' is not proof")
         #expect(audible(stamp(version: 2, landmarks: 0), "ac3") == nil, "group B: the print may have heard real sound")
         #expect(audible(stamp(version: 2, .noAudio, landmarks: 0), "aac") == nil, "group C: a failed decode")
         #expect(audible(stamp(version: 2, landmarks: 40, seconds: 10), "ac3") == 10)
@@ -184,7 +185,7 @@ struct SoundPrintSilentVerdictSurfaceTests {
         }
         let silent = VideoScanModel.stampStrip(rec(stamp(version: 4, landmarks: 0), codec: "pcm_s16le"))
         #expect(silent.active == [false, false, false] && silent.words == "Measured silent")
-        let noTrack = VideoScanModel.stampStrip(rec(stamp(version: 3, .noAudio, landmarks: 0), codec: "", type: .videoOnly))
+        let noTrack = VideoScanModel.stampStrip(rec(stamp(version: 5, .noAudio, landmarks: 0), codec: "", type: .videoOnly))
         #expect(noTrack.active == [false, false, false] && noTrack.words == "No sound track")
         let videoOnlyHeader = VideoScanModel.stampStrip(rec(nil, codec: "", type: .videoOnly))
         #expect(videoOnlyHeader.words == "No sound track")

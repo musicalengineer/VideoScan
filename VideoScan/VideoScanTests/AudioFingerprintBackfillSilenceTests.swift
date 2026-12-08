@@ -123,7 +123,7 @@ struct AudioFingerprintBackfillSilenceTests {
         let job = await runSilenceJob(sb.model, pass: measuredSilencePass)
         #expect(job.totals[.fingerprinted] == 1, Comment(rawValue: job.totals.line))
         let stamp = try #require(theme.audioFingerprint)
-        #expect(stamp.outcome == .fingerprinted && stamp.landmarks == 0 && stamp.engineVersion == 4)
+        #expect(stamp.outcome == .fingerprinted && stamp.landmarks == 0 && stamp.engineVersion == AudioFingerprintStamp.currentEngineVersion)
         #expect(stamp.hearing(headerHasAudio: true) == .measuredSilence)
         #expect(sb.model.audioFingerprintBackfillPlan().fileCount == 0)
         // QA P3b: a measured-silent print is never "N s of sound".
@@ -168,7 +168,7 @@ struct AudioFingerprintBackfillSilenceTests {
         #expect(job.totals[.heardTooLittle] == 1 && job.totals[.fingerprinted] == 1, Comment(rawValue: job.totals.line))
         #expect(avchd.audioFingerprint?.engineVersion == 2, "not overwritten by a verdict it cannot support")
         #expect(avchd.audioFingerprint?.hearing(headerHasAudio: true) == .notEvidence, "and never read as silent")
-        #expect(theme.audioFingerprint?.engineVersion == 4 && theme.audioFingerprint?.hearing(headerHasAudio: true) == .measuredSilence)
+        #expect(theme.audioFingerprint?.engineVersion == AudioFingerprintStamp.currentEngineVersion && theme.audioFingerprint?.hearing(headerHasAudio: true) == .measuredSilence)
         #expect(printed.audioFingerprint?.engineVersion == 2, "a v2 print with landmarks is not redone")
     }
 

@@ -39,11 +39,11 @@ public struct AudioFingerprintStamp: Codable, Equatable, Hashable, Sendable {
     public enum Outcome: String, Codable, Sendable {
         /// Landmarks were computed and stored in the sidecar.
         case fingerprinted
-        /// No sound to store — and, from stamp version 3 on, the file's
-        /// HEADER agrees (the row's probe reports no audio codec). Version
-        /// 2 also wrote this on a decode failure (zero samples from a file
-        /// whose header has sound — 98 real files + 33 reference movies on
-        /// 2026-10-17); those stamps are redone, see `describes`.
+        /// No sound to store. From stamp version 5 on, written only on the
+        /// decoder's proof (MediaStreamPresence `.absent`, GH #565/#569) with
+        /// the header agreeing. Versions 2–4 could rest on the catalog's
+        /// video-only flag (or, in 2, a decode failure): not proof, redone,
+        /// see `hearing` / `describes`.
         case noAudio
     }
 
@@ -64,9 +64,17 @@ public struct AudioFingerprintStamp: Codable, Equatable, Hashable, Sendable {
     ///      print", retried next run, never "silent". Before 4, zero
     ///      landmarks meant either, so such stamps are redone (`describes`)
     ///      and read as `Hearing.notEvidence` until they are.
-    public static let currentEngineVersion = 4
+    ///   5: `.noAudio` only on the decoder's proof that the file has no
+    ///      sound stream (MediaStreamPresence `.absent`, GH #565) — never
+    ///      the catalog's video-only flag (GH #569, Rick's option A). Every
+    ///      older `.noAudio` stamp is `Hearing.notEvidence` and redone once;
+    ///      older prints keep the rules above.
+    public static let currentEngineVersion = 5
     /// The version whose `.noAudio` stamps may be decode failures.
     public static let noAudioOnDecodeFailureVersion = 2
+    /// The first version whose `.noAudio` stamp rests on the decoder's
+    /// proof (GH #569); older ones are not evidence.
+    public static let noAudioProvenVersion = 5
     /// The first version whose zero-landmark stamp means measured silence.
     public static let silenceMeasuredVersion = 4
     /// The oldest stamp version this build still reads (selectively — see
@@ -155,12 +163,12 @@ public struct AudioFingerprintStamp: Codable, Equatable, Hashable, Sendable {
         case heardSound
         /// Decoded and measured silent (stamp version ≥ 4, zero landmarks).
         case measuredSilence
-        /// The file has no sound track, and the header agrees (or the stamp
-        /// rule never wrote this on a decode failure).
+        /// The file has no sound track: proven by the decoder (stamp ≥ 5),
+        /// and the header agrees.
         case noAudioTrack
-        /// Not evidence either way: a version-2 "no sound" stamp on a row
-        /// whose header has sound (written on decode failures — 0 samples),
-        /// or a pre-4 zero-landmark print (silence and "too little to print"
+        /// Not evidence either way: a pre-5 "no sound" stamp (it may rest on
+        /// the catalog's video-only flag, GH #569, or in version 2 on a decode
+        /// failure), or a pre-4 zero-landmark print (silence and "too little to print"
         /// were not told apart). Could not check; the backfill redoes it.
         case notEvidence
     }
@@ -168,7 +176,7 @@ public struct AudioFingerprintStamp: Codable, Equatable, Hashable, Sendable {
     public func hearing(headerHasAudio: Bool) -> Hearing {
         switch outcome {
         case .noAudio:
-            return headerHasAudio && engineVersion <= Self.noAudioOnDecodeFailureVersion ? .notEvidence : .noAudioTrack
+            return engineVersion >= Self.noAudioProvenVersion ? .noAudioTrack : .notEvidence
         case .fingerprinted:
             if landmarks > 0 { return .heardSound }
             return engineVersion >= Self.silenceMeasuredVersion && analyzedSeconds > 0 ? .measuredSilence : .notEvidence
@@ -203,15 +211,16 @@ public struct AudioFingerprintStamp: Codable, Equatable, Hashable, Sendable {
     /// hash — one extra decode, and from then on a real identity (QA P1-a).
     ///
     /// `headerHasAudio` is the row's own evidence (its probe reports an
-    /// audio codec). An OLDER stamp (versions 2–3) stands when this build
+    /// audio codec). An OLDER stamp (versions 2–4) stands when this build
     /// would read it as evidence (`hearing` is not `.notEvidence`): a
-    /// fingerprint with landmarks (same engine, same bytes), or a "no
-    /// sound" stamp the header agrees with. It is REDONE when it is not
-    /// evidence: a version-2 "no sound" stamp on a row whose header has
-    /// sound (decode failures), and any pre-4 zero-landmark print (it may
-    /// be "too little to print", 8 AVCHD clips with real sound on
-    /// 2026-10-20) — re-decided from the sidecar's audible bitmap, or by a
-    /// fresh decode.
+    /// fingerprint with landmarks (same engine, same bytes), or a version-4
+    /// measured silence. It is REDONE when it is not evidence: every pre-5
+    /// "no sound" stamp (GH #569: it may rest on the catalog's video-only
+    /// flag, or in version 2 on a decode failure), and any pre-4
+    /// zero-landmark print (it may be "too little to print", 8 AVCHD clips
+    /// with real sound on 2026-10-20) — re-decided from the sidecar's
+    /// audible bitmap, or by a fresh decode. Redone means superseded: the
+    /// old stamp stays on the row until a new one replaces it.
     public func describes(sizeBytes: Int64, digests: [String], headerHasAudio: Bool,
                           engineVersion: Int = AudioFingerprintStamp.currentEngineVersion) -> Bool {
         guard self.sizeBytes == sizeBytes, sizeBytes > 0, digests.first == contentDigest else { return false }
