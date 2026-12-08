@@ -109,7 +109,7 @@ struct FindMasterPlan: Equatable, Sendable {
               stamp.contentDigest == AudioFingerprintStamp.fullDigest(full) else {
             return .failure(Refused(reason: .noSoundPrint))
         }
-        switch stamp.hearing(headerHasAudio: !r.audioCodec.isEmpty) {
+        switch stamp.hearing {
         case .noAudioTrack, .measuredSilence: return .failure(Refused(reason: .noSound))
         case .notEvidence: return .failure(Refused(reason: .noSoundPrint))
         case .heardSound: break

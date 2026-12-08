@@ -384,7 +384,7 @@ enum VerifyCatalogTiers {
                 referenced += 1
                 return
             }
-            let hearing = stamp.hearing(headerHasAudio: !r.audioCodec.isEmpty)
+            let hearing = stamp.hearing
             let why = silentPrintReason(hearing)
             // A known reason settles the row whatever the print can say —
             // a person's "Silent — checked" above all, also on a stamp that
@@ -448,7 +448,7 @@ enum VerifyCatalogTiers {
             parts.append("\(unstamped.formatted()) Video+Audio files have no current sound print yet — Fingerprint Sound")
         }
         if notEvidence > 0 {
-            parts.append("\(notEvidence.formatted()) sound prints could not tell sound from silence (a failed decode, or made before silence was measured) — Fingerprint Sound looks again")
+            parts.append("\(notEvidence.formatted()) sound prints could not tell sound from silence (a failed decode, made before silence was measured, or a 'no sound' made before it needed proof) — Fingerprint Sound looks again")
         }
         if referenced > 0 {
             parts.append("\(referenced.formatted()) possible reference movies — their sound lives in other files; Verify Media decides")

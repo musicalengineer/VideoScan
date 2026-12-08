@@ -148,7 +148,7 @@ struct AudioFingerprintStampDurabilityTests {
         // A sidecar row for one of the two hashes must not be shared to it.
         let store = try AudioFingerprintStore(directory: sb.catalogDir)
         let other = try await printablePass(AudioFingerprintBackfillItem(id: UUID(), path: "/x", filename: "x", sizeBytes: 2_000,
-                                                                         durationSeconds: 60, isVideoOnly: false, audioCodec: "aac",
+                                                                         durationSeconds: 60, audioCodec: "aac",
                                                                          isArchived: false, digests: ["sha256:" + a]))
         try store.put([AudioFingerprintStore.Entry(key: .init(contentDigest: "sha256:" + a, sizeBytes: 2_000), fingerprint: other,
                                                    sourcePath: "/elsewhere/a.mov", computedAt: Date())])

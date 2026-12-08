@@ -138,16 +138,48 @@ public struct AudioPCMDecoder: Sendable {
         /// ffmpeg failed (0-byte file, damaged container, unsupported
         /// codec…). `stderrTail` is the last part of ffmpeg's stderr.
         case decodeFailed(exitCode: Int32, stderrTail: String)
-        /// ffmpeg exited cleanly with zero samples, and the stream list does
-        /// not rule sound out (it lists sound, or says too little): the
-        /// file's sound could not be decoded — never "no sound" (Codex #437).
+        /// ffmpeg exited cleanly with zero samples while ffprobe's stream
+        /// list names a sound stream: the file's sound could not be
+        /// decoded — never "no sound" (Codex #437).
         case decodedNothing
+        /// ffmpeg exited cleanly with zero samples and ffprobe could not
+        /// list the file's streams (`MediaStreamPresence.unknown`; `reason`
+        /// is its words): nothing is known either way — never "no sound",
+        /// never "the streams list sound" (GH #569 review round 2).
+        case decodedNothingUnlisted(reason: String)
+        /// ffmpeg gave no sound and the stream list lists no sound stream,
+        /// but the proof cannot say there is none (`MediaStreamPresence
+        /// .unproven`: a format whose header the proof does not walk — MKV,
+        /// AVI, MXF — a header that does not walk whole, a stream with no
+        /// packets, a stream ffprobe could not type, which may itself be the
+        /// sound). `reason` is the proof's own words. Never "no sound".
+        /// `ffmpegExit` / `stderrTail`: how ffmpeg's run ended (0 and "" for
+        /// a clean exit with zero samples), kept so a row whose header names
+        /// a codec can still say what ffmpeg said.
+        case absenceUnproven(reason: String, ffmpegExit: Int32, stderrTail: String)
         /// ffmpeg gave no sound and ffprobe could not be asked whether the
         /// file has any (`reason`: not installed, not started, timed out) —
         /// a tool fault, not the file's.
         case streamListUnavailable(reason: String)
         /// The runner's deadline fired (dead volume, wedged child).
         case timedOut
+
+        /// One line for a job row and the log (A/V sync reads these).
+        public var words: String {
+            switch self {
+            case .noAudioStream: return "the file has no sound to decode"
+            case .timedOut: return "the sound decode timed out"
+            case let .decodeFailed(code, _): return "the sound did not decode (ffmpeg exit \(code))"
+            case let .ffmpegMissing(path): return "ffmpeg is not installed at \(path)"
+            case .decodedNothing: return "the sound decode gave no samples, though the file's streams list sound"
+            case let .decodedNothingUnlisted(reason):
+                return "the sound decode gave no samples and the file's streams could not be listed: \(reason)"
+            case let .streamListUnavailable(reason): return "could not tell whether the file has sound: \(reason)"
+            case let .absenceUnproven(reason, code, tail):
+                let ffmpeg = code == 0 ? "" : " (ffmpeg exit \(code): \(tail.trimmingCharacters(in: .whitespacesAndNewlines)))"
+                return "the sound decode gave nothing\(ffmpeg) and the file's streams cannot prove there is no sound: \(reason)"
+            }
+        }
     }
 
     /// Optional `-ss` / `-t` window (seconds). Either side may be nil.
@@ -261,14 +293,25 @@ public struct AudioPCMDecoder: Sendable {
     /// The one place a decode that gave no sound becomes a verdict (GH #565,
     /// Codex #437): ask ffprobe's stream list, never ffmpeg's stderr (it
     /// echoes the filename). `.absent` → no audio stream; ffprobe not
-    /// askable → a tool fault; anything else → `otherwise` (the file's).
+    /// askable → a tool fault; no sound listed but unproven → "could not
+    /// prove", with the proof's reason and ffmpeg's ending (GH #569); sound
+    /// listed → `otherwise`; no list at all → ffmpeg's failure as is, or
+    /// for a clean zero-sample run "nothing decoded, no list" with ffprobe's
+    /// reason — never "the streams list sound" (review round 2).
     private func throwStreamVerdict(path: String, control: ProcessControl?, otherwise: Failure) async throws -> Never {
         let presence = await MediaStreamPresence.probe(.audio, path: path, ffprobePath: ffprobePath, control: control)
         try Task.checkCancellation()
         switch presence {
         case .absent: throw Failure.noAudioStream
         case .unavailable(let reason): throw Failure.streamListUnavailable(reason: reason)
-        case .present, .unknown: throw otherwise
+        case .unproven(let reason):
+            if case let .decodeFailed(code, tail) = otherwise {
+                throw Failure.absenceUnproven(reason: reason, ffmpegExit: code, stderrTail: tail)
+            }
+            throw Failure.absenceUnproven(reason: reason, ffmpegExit: 0, stderrTail: "")
+        case .unknown(let reason):
+            throw otherwise == .decodedNothing ? Failure.decodedNothingUnlisted(reason: reason) : otherwise
+        case .present: throw otherwise
         }
     }
 }

@@ -17,7 +17,8 @@
 //     RAM: ~1.5 GB of PCM + the pending batch of fingerprints (≤ 25 × ~2 MB).
 //   • SHARED: before decoding, the sidecar (and this run's pending batch) is
 //     asked for the record's digest; a copy done earlier → stamp, no decode.
-//     A record the catalog knows is video-only → "no sound" stamp, no decode.
+//     A scanned video-only row is decoded too (GH #569): "no sound" only
+//     on the decoder's #565 proof; else "not checked" (a failed try).
 //   • DURABILITY: every `checkpointFiles` (25) stamps or `checkpointSeconds`
 //     (60 s), on Stop and at the end, the job writes the pending
 //     fingerprints to the sidecar in ONE transaction, THEN puts the batch's
@@ -97,7 +98,8 @@ final class AudioFingerprintBackfillJob: @MainActor MediaFileOperationJob, Media
         case heardTooLittle(AudioFingerprint, audibleSeconds: Int)
         /// Found under `key` — the stamp names THAT key, never another digest.
         case shared(key: AudioFingerprintStore.Key, AudioFingerprintStore.Summary)
-        case noAudio(fromCatalog: Bool)
+        /// The decoder's #565 proof, header agreeing — never the catalog's flag (#569).
+        case noAudio
         case missing
         /// Not the file's fault (a timeout, ffmpeg missing, an unmeasured
         /// print): listed, retried next run, never a try.
@@ -409,12 +411,11 @@ final class AudioFingerprintBackfillJob: @MainActor MediaFileOperationJob, Media
         setPhase(lane.root, .finished)
     }
 
-    /// One file: the catalog's "video-only" answer, then the sidecar, then a
-    /// decode under the budget and the drive's gate. nil when stopped
-    /// before the file was opened (nothing to record).
+    /// One file: the sidecar, then a decode under the budget and the
+    /// drive's gate. nil when stopped before the file was opened (nothing
+    /// to record). No catalog shortcut to "no sound" (GH #569).
     private func lookAtOne(_ item: AudioFingerprintBackfillItem, root: String) async -> Outcome? {
         guard fileExists(item.path) else { return .missing }
-        if item.isVideoOnly, !item.headerHasAudio { return .noAudio(fromCatalog: true) }
         if let (key, summary) = sharedFingerprint(for: item) { return .shared(key: key, summary) }
         // The budget slot is RESERVED by waitForBudget before any await
         // (codex QA P2: the gate acquire suspends, and every lane used to
@@ -462,19 +463,13 @@ final class AudioFingerprintBackfillJob: @MainActor MediaFileOperationJob, Media
             let fingerprint = try await runPass(item)
             return Self.classify(fingerprint)
         } catch AudioPCMDecoder.Failure.noAudioStream {
-            // ffmpeg gave no sound AND ffprobe's stream list positively
-            // shows no audio stream (never a phrase in stderr — GH #565,
-            // Codex #437). Still a verdict only when the header agrees. 98 real files with pcm/aac/ac3
-            // streams were stamped "no sound" this way before 2026-10-17;
-            // 9 of 10 decoded fine when retried.
-            guard item.headerHasAudio else { return .noAudio(fromCatalog: false) }
+            // The #565 proof (MediaStreamPresence `.absent`, never stderr) — a verdict only when
+            // the header agrees (98 files with sound were stamped before 2026-10-17 without it).
+            guard item.headerHasAudio else { return .noAudio }
             return .decodeFailed(Self.decodeGaveNoSamplesWords(codec: item.audioCodec))
-        } catch AudioPCMDecoder.Failure.decodedNothing {
-            // A clean exit with zero samples while the stream list does not
-            // rule sound out: the FILE's sound did not decode (a try), never
-            // "no sound" (Codex #437).
-            return .decodeFailed(item.headerHasAudio ? Self.decodeGaveNoSamplesWords(codec: item.audioCodec)
-                                                     : Self.decodedNothingWords)
+        } catch let failure as AudioPCMDecoder.Failure where Self.unsettledWords(failure, codec: item.audioCodec) != nil {
+            // No sound came out and nothing proves there is none (Codex #437, GH #569): a try, never "no sound".
+            return .decodeFailed(Self.unsettledWords(failure, codec: item.audioCodec) ?? failure.words)
         } catch AudioPCMDecoder.Failure.streamListUnavailable(let reason) {
             // ffprobe could not be asked: the tool's fault, not the file's.
             return .failed("could not tell whether it has sound — \(reason) — not counted as a try")
@@ -518,40 +513,6 @@ final class AudioFingerprintBackfillJob: @MainActor MediaFileOperationJob, Media
         // either way — never "silent".
         case .notMeasured: return .failed(notMeasuredWords)
         }
-    }
-
-    nonisolated static let notMeasuredWords =
-        "the print carries no loudness measurement (0 landmarks) — not judged silent or heard; retried next run"
-
-    /// The detail row for a stamped print: "12 s of sound · 340 landmarks ·
-    /// 3 KB", or for measured silence "3 s, measured silent" (QA P3b — a
-    /// silent print is never "N s of sound").
-    nonisolated static func fingerprintedWords(_ stamp: AudioFingerprintStamp) -> String {
-        if stamp.landmarks == 0 { return "\(seconds(stamp.analyzedSeconds)), measured silent" }
-        return "\(seconds(stamp.analyzedSeconds)) of sound · \(stamp.landmarks.formatted()) landmarks · \(MediaBytes.display(Int64(stamp.bytes)))"
-    }
-
-    /// The words for a print that heard sound but made no landmark.
-    nonisolated static func heardTooLittleWords(analyzedSeconds: Double, audibleSeconds: Int) -> String {
-        "heard sound (\(audibleSeconds) audible second\(audibleSeconds == 1 ? "" : "s") of \(seconds(analyzedSeconds))) "
-            + "but too little to fingerprint (0 landmarks) — not silent; retried next run"
-    }
-
-    /// The FAILED words for a decode that produced no samples from a file
-    /// whose header names an audio codec — not a stamp, so the plan retries.
-    /// Zero samples from a row with no audio codec, while ffprobe's stream
-    /// list does not rule sound out (Codex #437).
-    nonisolated static let decodedNothingWords =
-        "could not decode the sound (0 samples) — the file's stream list does not rule sound out; retried next run"
-
-    nonisolated static func decodeGaveNoSamplesWords(codec: String) -> String {
-        "could not decode the sound (0 samples) — the header says \(codec) sound is there; retried next run"
-    }
-
-    /// The "no sound" words, naming the evidence the stamp rests on.
-    nonisolated static func noSoundWords(fromCatalog: Bool) -> String {
-        fromCatalog ? "no sound track (the catalog's probe found no audio stream) — nothing to fingerprint"
-            : "ffmpeg found no sound and the header agrees (no audio codec on the row) — nothing to fingerprint"
     }
 
     /// 300 s + 1 s per 10 MB: ffmpeg must read the whole file to reach its
@@ -673,12 +634,12 @@ final class AudioFingerprintBackfillJob: @MainActor MediaFileOperationJob, Media
             guard queued(stamp, as: .shared, item, lane: lane, model: model) else { return }
             totals.add(.shared, bytes: item.sizeBytes)
             addSample(item, lane: lane, .shared, "same bytes as \((summary.sourcePath as NSString).lastPathComponent) — stamped without reading")
-        case .noAudio(let fromCatalog):
+        case .noAudio:
             let stamp = AudioFingerprintStamp.noAudio(contentDigest: item.key.contentDigest, sizeBytes: item.sizeBytes)
-            if !fromCatalog { totals.readBytes += item.sizeBytes }
+            totals.readBytes += item.sizeBytes
             guard queued(stamp, as: .noAudio, item, lane: lane, model: model) else { return }
             totals.add(.noAudio, bytes: item.sizeBytes)
-            addSample(item, lane: lane, .noAudio, Self.noSoundWords(fromCatalog: fromCatalog))
+            addSample(item, lane: lane, .noAudio, Self.noSoundWords)
         case .missing:
             totals.add(.missing, bytes: item.sizeBytes)
             addProblem(filename: item.filename, path: item.path, drive: lane.label, archived: item.isArchived, .missing,

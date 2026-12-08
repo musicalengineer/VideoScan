@@ -50,7 +50,7 @@ struct QARedSilenceFloorTests {
         #expect(fp.landmarkCount == 0, "noise lifted by the normalising gain made \(fp.landmarkCount) landmarks")
         #expect(AudioFingerprintStamp.reading(of: fp) == .silence)
         let stamp = AudioFingerprintStamp.fingerprinted(fp, contentDigest: "sha256:ab", sizeBytes: 1_000)
-        #expect(stamp.hearing(headerHasAudio: true) == .measuredSilence, "stamp: \(stamp)")
+        #expect(stamp.hearing == .measuredSilence, "stamp: \(stamp)")
     }
 
     @Test("#345 control: the same tone at −20 dBFS is programme — landmarks, printable, heard sound")
@@ -59,7 +59,7 @@ struct QARedSilenceFloorTests {
         #expect(fp.landmarkCount > 0)
         #expect(AudioFingerprintStamp.reading(of: fp) == .printable)
         #expect(AudioFingerprintStamp.fingerprinted(fp, contentDigest: "sha256:ab", sizeBytes: 1_000)
-                    .hearing(headerHasAudio: true) == .heardSound)
+                    .hearing == .heardSound)
     }
 
     @Test("#345 rule: a print with landmarks but no second above −60 dBFS at gain 1 reads silence — the absolute level decides before the landmark count")
@@ -121,7 +121,7 @@ struct QARedSilenceFloorTests {
         #expect(fp.landmarkCount > 0, "matching evidence must survive: \(fp.landmarkCount) landmarks")
         #expect(AudioFingerprintStamp.reading(of: fp) == .printable, "\(AudioFingerprintStamp.reading(of: fp))")
         #expect(AudioFingerprintStamp.fingerprinted(fp, contentDigest: "sha256:ab", sizeBytes: 1_000)
-                    .hearing(headerHasAudio: true) == .heardSound)
+                    .hearing == .heardSound)
     }
 
     @Test("#345 Codex round 2 rule: silence needs the SOURCE channels quiet too — a quiet mix over a −21 dBFS source keeps its landmarks and is not measured per second; a −70 dBFS source is silence; an unmeasured source is never silence")

@@ -68,16 +68,22 @@
 // nothing (a failed run, or a clean exit with no samples / frames), so the
 // normal path never pays for it.
 //
-// Two kinds of "no answer", because callers charge them differently:
-//   `.unknown`     ffprobe ran on the file and its answer proves nothing (a
-//                  nonzero exit, unparseable output, an incomplete or untyped
-//                  list, a stream with no packets, a format outside the
-//                  allowlist, a header that does not walk whole) — a fact
-//                  about the FILE.
+// Three kinds of "no answer", because callers word and charge them
+// differently:
+//   `.unknown`     ffprobe ran on the file and could not list its streams (a
+//                  nonzero exit, nothing printed, unparseable output, no
+//                  streams) — the FILE did not answer; a decode failure is
+//                  the honest word.
+//   `.unproven`    ffprobe listed the file's streams and none is of the kind,
+//                  but nothing proves the list is whole (an untyped stream, a
+//                  stream with no packets, a format outside the allowlist, a
+//                  header that does not walk whole) — "could not prove there
+//                  is none", with the reason (GH #569 review R2: a healthy
+//                  picture-only MKV is not a decode failure).
 //   `.unavailable` ffprobe could not be asked (not installed, not started,
 //                  timed out) — a fact about the TOOL, never charged to the
 //                  file.
-// Neither is ever read as "absent" (refuse rather than guess).
+// None is ever read as "absent" (refuse rather than guess).
 //
 // MEMORY: one stream-list JSON (≈ 100 bytes per stream; bounded by the
 // file's stream count) per call. The box walks hold one 16-byte header at a
@@ -95,8 +101,11 @@ public enum MediaStreamPresence: Sendable, Equatable {
     case present(count: Int)
     /// Proven absent: rules (1)–(4) above all held (ISO media only).
     case absent
-    /// ffprobe answered, but its answer proves nothing either way (why).
+    /// ffprobe could not list the file's streams (why).
     case unknown(String)
+    /// ffprobe listed no stream of the kind, but nothing proves the list is
+    /// whole (why) — never "absent" (GH #569).
+    case unproven(String)
     /// ffprobe could not be asked (why) — a tool fault, not the file's.
     case unavailable(String)
 
@@ -170,17 +179,17 @@ public enum MediaStreamPresence: Sendable, Equatable {
         let count = streams.filter { $0.codecType == kind.rawValue }.count
         if count > 0 { return .present(count: count) }
         guard streams.allSatisfy({ knownTypes.contains($0.codecType ?? "") }) else {
-            return .unknown("ffprobe listed a stream it could not type")
+            return .unproven("ffprobe listed a stream it could not type")
         }
         guard streams.allSatisfy({ ($0.packets ?? 0) > 0 }) else {
-            return .unknown("a listed stream has no packets — the header may not have been read whole")
+            return .unproven("a listed stream has no packets — the header may not have been read whole")
         }
         guard isISOMedia(formatName: listing.format?.formatName) else {
-            return .unknown("only ISO media (mp4/mov) declare every stream in a header this check walks — "
+            return .unproven("only ISO media (mp4/mov) declare every stream in a header this check walks — "
                 + "\(listing.format?.formatName ?? "an unnamed format") cannot prove a stream is absent")
         }
         guard isoHeaderIsWhole() else {
-            return .unknown("the file's boxes do not walk whole — the header may be cut, damaged or padded")
+            return .unproven("the file's boxes do not walk whole — the header may be cut, damaged or padded")
         }
         return .absent
     }

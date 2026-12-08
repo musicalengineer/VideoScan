@@ -50,9 +50,6 @@ struct AudioFingerprintBackfillItem: Identifiable, Sendable, Equatable {
     /// Catalog duration (0 = unknown); sizes the memory budget and decides
     /// `complete`.
     let durationSeconds: Double
-    /// The catalog already knows there is no sound track — stamped without
-    /// a decode (only when `audioCodec` is empty too).
-    let isVideoOnly: Bool
     /// The row's audio codec from its probe ("" = the header reports no
     /// audio stream). THE evidence a "no sound" stamp needs: zero samples
     /// from a file whose header names a codec is a failed decode, never a
@@ -148,7 +145,7 @@ enum AudioFingerprintBackfillPlanner {
                 let root = MediaVolumeGatePolicy.volumeRoot(forPath: r.fullPath)
                 byRoot[root, default: AudioFingerprintBackfillLane(root: root)].items.append(
                     AudioFingerprintBackfillItem(id: r.id, path: r.fullPath, filename: r.filename, sizeBytes: r.sizeBytes,
-                                                 durationSeconds: r.durationSeconds, isVideoOnly: r.streamType == .videoOnly,
+                                                 durationSeconds: r.durationSeconds,
                                                  audioCodec: r.audioCodec, isArchived: isArchived(r), digests: digests))
             }
         }
@@ -183,7 +180,7 @@ enum AudioFingerprintBackfillPlanner {
         let digests = known ?? self.digests(of: r)
         guard !digests.isEmpty else { return .noDigest }
         if let stamp = r.audioFingerprint,
-           stamp.describes(sizeBytes: r.sizeBytes, digests: digests, headerHasAudio: !r.audioCodec.isEmpty) {
+           stamp.describes(sizeBytes: r.sizeBytes, digests: digests) {
             return .stamped(stamp)
         }
         if let attempt = r.audioFingerprintAttempt, attempt.gaveUp(digests: digests) { return .gaveUp(attempt) }
@@ -394,7 +391,7 @@ struct AudioFingerprintBackfillTotals: Sendable, Equatable {
     /// A finished run that read nothing says WHY (GH #442: "No file needed
     /// a sound fingerprint" beside a band that still counted files):
     /// "Nothing to read — 10,176 already done · 1,136 skipped after 3 tries
-    /// (heard too little / failed) — a new engine retries them".
+    /// (heard too little / failed / could not prove there is no sound) — a new engine retries them".
     nonisolated static func nothingToDoWords(_ t: AudioFingerprintBackfillTotals) -> String {
         var parts: [String] = []
         if t.alreadyStamped > 0 { parts.append("\(t.alreadyStamped.formatted()) already done") }
@@ -404,9 +401,10 @@ struct AudioFingerprintBackfillTotals: Sendable, Equatable {
         return "Nothing to read — " + parts.joined(separator: " · ")
     }
 
-    /// "12 skipped after 3 tries (heard too little / failed) — a new engine retries them"
+    /// "12 skipped after 3 tries (heard too little / failed / could not prove there is no sound) — a new engine retries them"
     nonisolated static func gaveUpWords(_ n: Int) -> String {
-        "\(n.formatted()) skipped after \(AudioFingerprintAttempt.cap) tries (heard too little / failed) — a new engine retries them"
+        "\(n.formatted()) skipped after \(AudioFingerprintAttempt.cap) tries (heard too little / failed / could not prove there is no sound)"
+            + " — a new engine retries them"
     }
 
     nonisolated static func landmarksWord(_ n: Int) -> String {

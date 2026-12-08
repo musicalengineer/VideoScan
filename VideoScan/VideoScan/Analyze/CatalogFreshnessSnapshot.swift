@@ -129,7 +129,7 @@ enum CatalogFreshnessRows {
     /// GH #416 part 2: the files counted covered because Sound Prints gave
     /// up on them — said, never hidden in the percentage.
     static func soundGaveUpWords(_ n: Int) -> String {
-        "\(n.formatted()) gave up after \(AudioFingerprintAttempt.cap) tries (heard too little or would not decode) — a new engine retries them"
+        "\(n.formatted()) gave up after \(AudioFingerprintAttempt.cap) tries (heard too little, would not decode, or could not prove there is no sound) — a new engine retries them"
     }
 
     /// The Sound Prints row's note: the give-ups (covered) and the files

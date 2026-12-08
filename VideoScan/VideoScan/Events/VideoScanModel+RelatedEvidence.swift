@@ -91,19 +91,16 @@ extension VideoScanModel {
         return out
     }
 
-    /// The strip a record's stamp (or header) can stand behind with no print
-    /// loaded: measured silence → all quiet, "Measured silent"; a real
-    /// no-sound track (the stamp, or a header with no audio codec and no
-    /// stamp) → all quiet, "No sound track"; anything else → (nil, nil).
+    /// The strip a record's stamp can stand behind with no print loaded:
+    /// measured silence → all quiet, "Measured silent"; a PROVEN no-sound
+    /// track (a rule-5 stamp) → all quiet, "No sound track"; anything else —
+    /// no stamp, a stamp made from other bytes, one that is not evidence —
+    /// → (nil, nil). The scan's video-only flag is a hint, never a no-sound
+    /// fact (GH #569, DECISIONS 2026-12-07).
     static func stampStrip(_ r: VideoRecord) -> (active: [Bool]?, words: String?) {
         let quiet = Array(repeating: false, count: max(0, Int(r.durationSeconds)))
-        let headerHasAudio = !r.audioCodec.isEmpty
-        guard let stamp = r.audioFingerprint, stamp.sizeBytes == r.sizeBytes else {
-            // Only a header that SAYS video-only is a no-sound fact; an
-            // ffprobe failure (no codec either) stays unknown.
-            return r.streamType == .videoOnly && !headerHasAudio ? (quiet, "No sound track") : (nil, nil)
-        }
-        switch stamp.hearing(headerHasAudio: headerHasAudio) {
+        guard let stamp = r.audioFingerprint, stamp.sizeBytes == r.sizeBytes else { return (nil, nil) }
+        switch stamp.hearing {
         case .measuredSilence: return (quiet, "Measured silent")
         case .noAudioTrack: return (quiet, "No sound track")
         case .heardSound, .notEvidence: return (nil, nil)
@@ -123,7 +120,7 @@ extension VideoScanModel {
         var day: EventDay?
         if let y = date.year, let m = date.month, let d = date.day { day = EventDay(year: y, month: m, day: d) }
         let reliable = day != nil && (date.source == .you || (date.source == .camera && date.trusted))
-        let audible: Double? = r.audioFingerprint.flatMap { Self.stampAudibleSeconds($0, headerHasAudio: !r.audioCodec.isEmpty) }
+        let audible: Double? = r.audioFingerprint.flatMap { Self.stampAudibleSeconds($0) }
         return RelatedEvidence.Side(
             digest: storedFullDigest(r), sizeBytes: r.sizeBytes, durationSeconds: r.durationSeconds,
             audibleSeconds: audible, day: day, dayIsReliable: reliable,
@@ -143,8 +140,8 @@ extension VideoScanModel {
     /// is not evidence (a failed decode, a pre-rule-4 zero-landmark print
     /// that may have heard real sound) = nil: "no fingerprint yet", never
     /// "no sound".
-    nonisolated static func stampAudibleSeconds(_ stamp: AudioFingerprintStamp, headerHasAudio: Bool) -> Double? {
-        switch stamp.hearing(headerHasAudio: headerHasAudio) {
+    nonisolated static func stampAudibleSeconds(_ stamp: AudioFingerprintStamp) -> Double? {
+        switch stamp.hearing {
         case .noAudioTrack, .measuredSilence: return 0
         case .heardSound: return stamp.analyzedSeconds
         case .notEvidence: return nil
@@ -238,7 +235,7 @@ extension VideoScanModel {
     /// match, and a not-evidence stamp (a pre-rule-4 zero-landmark print)
     /// must not be offered as if it were (QA P3a).
     nonisolated static func fingerprintKey(_ r: VideoRecord) -> AudioFingerprintStore.Key? {
-        guard let s = r.audioFingerprint, s.hearing(headerHasAudio: !r.audioCodec.isEmpty) == .heardSound else { return nil }
+        guard let s = r.audioFingerprint, s.hearing == .heardSound else { return nil }
         return AudioFingerprintStore.Key(contentDigest: s.contentDigest, sizeBytes: s.sizeBytes)
     }
 

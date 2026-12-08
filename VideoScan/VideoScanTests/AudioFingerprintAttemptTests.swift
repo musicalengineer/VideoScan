@@ -244,7 +244,7 @@ struct AudioFingerprintAttemptTests {
                 "\(last?.problems.map(\.detail) ?? [])")
         let fourth = await AttemptScene.run(scene.model, pass: decodeFailsPass)
         let words = AudioFingerprintBackfillTotals.gaveUpWords(1)
-        #expect(words == "1 skipped after 3 tries (heard too little / failed) — a new engine retries them")
+        #expect(words == "1 skipped after 3 tries (heard too little / failed / could not prove there is no sound) — a new engine retries them")
         #expect(fourth.totals.line.contains(words), Comment(rawValue: fourth.totals.line))
         #expect(scene.sandbox.catalogLogText().contains("START — ") && scene.sandbox.catalogLogText().contains(words))
     }
@@ -275,7 +275,7 @@ struct AudioFingerprintAttemptTests {
         #expect(sound.remaining == 2, "still trying, or tried only by an older engine")
         #expect(report.soundGaveUp == 1)
         let row = CatalogFreshnessRows.row(.soundPrints, report: report, facts: CatalogFreshnessFacts(), running: [])
-        #expect(row.note == "1 gave up after 3 tries (heard too little or would not decode) — a new engine retries them")
+        #expect(row.note == "1 gave up after 3 tries (heard too little, would not decode, or could not prove there is no sound) — a new engine retries them")
     }
 
     // MARK: - SCALE

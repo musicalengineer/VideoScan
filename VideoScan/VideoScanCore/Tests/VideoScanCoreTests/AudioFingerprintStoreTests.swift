@@ -133,39 +133,38 @@ struct AudioFingerprintStampTests {
     func describesRule() {
         let fp = fingerprint(seed: 9, seconds: 600)
         let stamp = AudioFingerprintStamp.fingerprinted(fp, contentDigest: "v1:sampled", sizeBytes: 1_000)
-        #expect(!stamp.describes(sizeBytes: 1_000, digests: ["sha256:full", "v1:sampled"], headerHasAudio: true),
+        #expect(!stamp.describes(sizeBytes: 1_000, digests: ["sha256:full", "v1:sampled"]),
                 "gained a full hash later — the v1 key is not an identity (10 of 836 v1-equal pairs differed on 10/11); redone once under sha256")
-        #expect(stamp.describes(sizeBytes: 1_000, digests: ["v1:sampled"], headerHasAudio: true))
+        #expect(stamp.describes(sizeBytes: 1_000, digests: ["v1:sampled"]))
         let full = AudioFingerprintStamp.fingerprinted(fp, contentDigest: "sha256:full", sizeBytes: 1_000)
-        #expect(full.describes(sizeBytes: 1_000, digests: ["sha256:full", "v1:sampled"], headerHasAudio: true))
-        #expect(!full.describes(sizeBytes: 1_000, digests: ["v1:sampled"], headerHasAudio: true), "the full hash it was keyed on is gone")
+        #expect(full.describes(sizeBytes: 1_000, digests: ["sha256:full", "v1:sampled"]))
+        #expect(!full.describes(sizeBytes: 1_000, digests: ["v1:sampled"]), "the full hash it was keyed on is gone")
         #expect(AudioFingerprintStamp.isFullDigest("sha256:full") && !AudioFingerprintStamp.isFullDigest("v1:sampled"))
-        #expect(!stamp.describes(sizeBytes: 1_001, digests: ["v1:sampled"], headerHasAudio: true), "size changed")
-        #expect(!stamp.describes(sizeBytes: 1_000, digests: ["v1:other"], headerHasAudio: true), "content changed")
-        #expect(!stamp.describes(sizeBytes: 1_000, digests: [], headerHasAudio: true), "no digest at all")
-        #expect(!stamp.describes(sizeBytes: 1_000, digests: ["v1:sampled"], headerHasAudio: true,
+        #expect(!stamp.describes(sizeBytes: 1_001, digests: ["v1:sampled"]), "size changed")
+        #expect(!stamp.describes(sizeBytes: 1_000, digests: ["v1:other"]), "content changed")
+        #expect(!stamp.describes(sizeBytes: 1_000, digests: []), "no digest at all")
+        #expect(!stamp.describes(sizeBytes: 1_000, digests: ["v1:sampled"],
                                  engineVersion: AudioFingerprintStamp.currentEngineVersion + 1),
                 "an engine bump redoes it")
-        #expect(!stamp.describes(sizeBytes: 0, digests: ["v1:sampled"], headerHasAudio: true), "a 0-byte record is never described")
+        #expect(!stamp.describes(sizeBytes: 0, digests: ["v1:sampled"]), "a 0-byte record is never described")
         #expect(stamp.engineVersion == AudioFingerprintStamp.currentEngineVersion, "never hard-coded")
     }
 
-    @Test("version 2 (2026-10-17): a no-sound stamp on a row whose header has sound was a decode failure and is redone; one on a row with no audio codec stands, and every fingerprinted v2 stamp WITH landmarks stands; version 1 never does")
+    @Test("version 2 (2026-10-17): a no-sound stamp is redone whatever the header says (decode failures; #569: the catalog's flag); every fingerprinted v2 stamp WITH landmarks stands; version 1 never does")
     func versionTwoNoSoundStampsAreSuspect() {
         func v2(_ outcome: AudioFingerprintStamp.Outcome) -> AudioFingerprintStamp {
             AudioFingerprintStamp(engineVersion: 2, contentDigest: "v1:a", sizeBytes: 1_000, outcome: outcome,
                                   analyzedSeconds: outcome == .fingerprinted ? 5 : 0, complete: true,
                                   landmarks: outcome == .fingerprinted ? 40 : 0, bytes: outcome == .fingerprinted ? 400 : 0)
         }
-        #expect(!v2(.noAudio).describes(sizeBytes: 1_000, digests: ["v1:a"], headerHasAudio: true), "the suspect stamp")
-        #expect(v2(.noAudio).describes(sizeBytes: 1_000, digests: ["v1:a"], headerHasAudio: false), "the header agrees")
-        #expect(v2(.fingerprinted).describes(sizeBytes: 1_000, digests: ["v1:a"], headerHasAudio: true), "same engine, same bytes")
-        #expect(!v2(.noAudio).describes(sizeBytes: 1_001, digests: ["v1:a"], headerHasAudio: false), "size still rules")
+        #expect(!v2(.noAudio).describes(sizeBytes: 1_000, digests: ["v1:a"]), "the suspect stamp (#569: whatever the header says)")
+        #expect(v2(.fingerprinted).describes(sizeBytes: 1_000, digests: ["v1:a"]), "same engine, same bytes")
+        #expect(!v2(.noAudio).describes(sizeBytes: 1_001, digests: ["v1:a"]), "size still rules")
         let v1 = AudioFingerprintStamp(engineVersion: 1, contentDigest: "v1:a", sizeBytes: 1_000, outcome: .fingerprinted,
                                        analyzedSeconds: 1, complete: true, landmarks: 1, bytes: 1)
-        #expect(!v1.describes(sizeBytes: 1_000, digests: ["v1:a"], headerHasAudio: false), "only version 2 is grandfathered")
+        #expect(!v1.describes(sizeBytes: 1_000, digests: ["v1:a"]), "only version 2 is grandfathered")
         #expect(AudioFingerprintStamp.noAudioOnDecodeFailureVersion == 2)
-        #expect(AudioFingerprintStamp.currentEngineVersion == 4)
+        #expect(AudioFingerprintStamp.currentEngineVersion == 5)
     }
 
     @Test("analyzedSeconds and complete come from the engine's fingerprint, never recomputed")
@@ -174,8 +173,8 @@ struct AudioFingerprintStampTests {
         #expect(whole.complete && whole.analyzedSeconds == 599.2)
         let partial = AudioFingerprintStamp.fingerprinted(fingerprint(seed: 1, seconds: 14_400, complete: false), contentDigest: "v1:a", sizeBytes: 1)
         #expect(!partial.complete && partial.analyzedSeconds == 14_400 && partial.outcome == .fingerprinted)
-        #expect(whole.engineVersion == AudioFingerprintStamp.currentEngineVersion && whole.engineVersion == 4,
-                "stamp rule version 4 (zero landmarks = measured silence only); the sidecar FORMAT stays 2")
+        #expect(whole.engineVersion == AudioFingerprintStamp.currentEngineVersion && whole.engineVersion == 5,
+                "stamp rule version 5 (#569: 'no sound' only on the decoder's proof); the sidecar FORMAT stays 2")
         #expect(Int(AudioFingerprint.currentVersion) == 2, "the blob format did not change")
         let silent = AudioFingerprintStamp.noAudio(contentDigest: "v1:a", sizeBytes: 1)
         #expect(silent.outcome == .noAudio && silent.complete && silent.landmarks == 0 && silent.bytes == 0)
