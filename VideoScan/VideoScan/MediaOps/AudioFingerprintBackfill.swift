@@ -50,9 +50,6 @@ struct AudioFingerprintBackfillItem: Identifiable, Sendable, Equatable {
     /// Catalog duration (0 = unknown); sizes the memory budget and decides
     /// `complete`.
     let durationSeconds: Double
-    /// The catalog already knows there is no sound track — stamped without
-    /// a decode (only when `audioCodec` is empty too).
-    let isVideoOnly: Bool
     /// The row's audio codec from its probe ("" = the header reports no
     /// audio stream). THE evidence a "no sound" stamp needs: zero samples
     /// from a file whose header names a codec is a failed decode, never a
@@ -148,7 +145,7 @@ enum AudioFingerprintBackfillPlanner {
                 let root = MediaVolumeGatePolicy.volumeRoot(forPath: r.fullPath)
                 byRoot[root, default: AudioFingerprintBackfillLane(root: root)].items.append(
                     AudioFingerprintBackfillItem(id: r.id, path: r.fullPath, filename: r.filename, sizeBytes: r.sizeBytes,
-                                                 durationSeconds: r.durationSeconds, isVideoOnly: r.streamType == .videoOnly,
+                                                 durationSeconds: r.durationSeconds,
                                                  audioCodec: r.audioCodec, isArchived: isArchived(r), digests: digests))
             }
         }

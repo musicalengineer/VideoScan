@@ -17,7 +17,8 @@
 //     RAM: ~1.5 GB of PCM + the pending batch of fingerprints (≤ 25 × ~2 MB).
 //   • SHARED: before decoding, the sidecar (and this run's pending batch) is
 //     asked for the record's digest; a copy done earlier → stamp, no decode.
-//     A record the catalog knows is video-only → "no sound" stamp, no decode.
+//     A scanned video-only row is decoded too (GH #569): "no sound" only
+//     on the decoder's #565 proof; else "not checked" (a failed try).
 //   • DURABILITY: every `checkpointFiles` (25) stamps or `checkpointSeconds`
 //     (60 s), on Stop and at the end, the job writes the pending
 //     fingerprints to the sidecar in ONE transaction, THEN puts the batch's
@@ -97,7 +98,8 @@ final class AudioFingerprintBackfillJob: @MainActor MediaFileOperationJob, Media
         case heardTooLittle(AudioFingerprint, audibleSeconds: Int)
         /// Found under `key` — the stamp names THAT key, never another digest.
         case shared(key: AudioFingerprintStore.Key, AudioFingerprintStore.Summary)
-        case noAudio(fromCatalog: Bool)
+        /// The decoder's #565 proof, header agreeing — never the catalog's flag (#569).
+        case noAudio
         case missing
         /// Not the file's fault (a timeout, ffmpeg missing, an unmeasured
         /// print): listed, retried next run, never a try.
@@ -409,12 +411,11 @@ final class AudioFingerprintBackfillJob: @MainActor MediaFileOperationJob, Media
         setPhase(lane.root, .finished)
     }
 
-    /// One file: the catalog's "video-only" answer, then the sidecar, then a
-    /// decode under the budget and the drive's gate. nil when stopped
-    /// before the file was opened (nothing to record).
+    /// One file: the sidecar, then a decode under the budget and the
+    /// drive's gate. nil when stopped before the file was opened (nothing
+    /// to record). No catalog shortcut to "no sound" (GH #569).
     private func lookAtOne(_ item: AudioFingerprintBackfillItem, root: String) async -> Outcome? {
         guard fileExists(item.path) else { return .missing }
-        if item.isVideoOnly, !item.headerHasAudio { return .noAudio(fromCatalog: true) }
         if let (key, summary) = sharedFingerprint(for: item) { return .shared(key: key, summary) }
         // The budget slot is RESERVED by waitForBudget before any await
         // (codex QA P2: the gate acquire suspends, and every lane used to
@@ -467,7 +468,7 @@ final class AudioFingerprintBackfillJob: @MainActor MediaFileOperationJob, Media
             // Codex #437). Still a verdict only when the header agrees. 98 real files with pcm/aac/ac3
             // streams were stamped "no sound" this way before 2026-10-17;
             // 9 of 10 decoded fine when retried.
-            guard item.headerHasAudio else { return .noAudio(fromCatalog: false) }
+            guard item.headerHasAudio else { return .noAudio }
             return .decodeFailed(Self.decodeGaveNoSamplesWords(codec: item.audioCodec))
         } catch AudioPCMDecoder.Failure.decodedNothing {
             // A clean exit with zero samples while the stream list does not
@@ -549,10 +550,8 @@ final class AudioFingerprintBackfillJob: @MainActor MediaFileOperationJob, Media
     }
 
     /// The "no sound" words, naming the evidence the stamp rests on.
-    nonisolated static func noSoundWords(fromCatalog: Bool) -> String {
-        fromCatalog ? "no sound track (the catalog's probe found no audio stream) — nothing to fingerprint"
-            : "ffmpeg found no sound and the header agrees (no audio codec on the row) — nothing to fingerprint"
-    }
+    nonisolated static let noSoundWords =
+        "ffmpeg found no sound and the header agrees (no audio codec on the row) — nothing to fingerprint"
 
     /// 300 s + 1 s per 10 MB: ffmpeg must read the whole file to reach its
     /// audio. A hang guard (dead drive, wedged child), not a pace guard.
@@ -673,12 +672,12 @@ final class AudioFingerprintBackfillJob: @MainActor MediaFileOperationJob, Media
             guard queued(stamp, as: .shared, item, lane: lane, model: model) else { return }
             totals.add(.shared, bytes: item.sizeBytes)
             addSample(item, lane: lane, .shared, "same bytes as \((summary.sourcePath as NSString).lastPathComponent) — stamped without reading")
-        case .noAudio(let fromCatalog):
+        case .noAudio:
             let stamp = AudioFingerprintStamp.noAudio(contentDigest: item.key.contentDigest, sizeBytes: item.sizeBytes)
-            if !fromCatalog { totals.readBytes += item.sizeBytes }
+            totals.readBytes += item.sizeBytes
             guard queued(stamp, as: .noAudio, item, lane: lane, model: model) else { return }
             totals.add(.noAudio, bytes: item.sizeBytes)
-            addSample(item, lane: lane, .noAudio, Self.noSoundWords(fromCatalog: fromCatalog))
+            addSample(item, lane: lane, .noAudio, Self.noSoundWords)
         case .missing:
             totals.add(.missing, bytes: item.sizeBytes)
             addProblem(filename: item.filename, path: item.path, drive: lane.label, archived: item.isArchived, .missing,

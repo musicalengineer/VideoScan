@@ -4,7 +4,8 @@
 //               file redone / engine bump redone / no digest counted /
 //               archived first per drive); shared: two copies, one decode,
 //               one sidecar row; a second run decodes nothing; video-only
-//               rows stamped from the catalog; ffmpeg "no audio" → stamp;
+//               rows are decoded like any other (#569); the decoder's
+//               proven "no audio" → stamp;
 //               a failed decode is named and the run goes on; the memory
 //               budget (pure); save cadence; a failed save undoes the
 //               unsaved stamps; Stop finishes the file in flight and saves;
@@ -180,7 +181,9 @@ struct AudioFingerprintBackfillLogicTests {
         #expect(other.audioFingerprint != nil)
     }
 
-    @Test("a video-only record is stamped 'no sound' from the catalog without a decode; ffmpeg's 'no audio' is stamped too")
+    /// GH #569: the scan's video-only flag is a hint — the row is decoded
+    /// too, and only the decoder's proven "no audio stream" stamps it.
+    @Test("a video-only record is decoded like any other (#569); the decoder's proven 'no audio stream' stamps both")
     func noSoundStamps() async throws {
         let sb = try ShowAgainSandbox.make("afb_nosound"); defer { sb.cleanup() }
         let videoOnly = try sb.sound("v.mov"); videoOnly.streamTypeRaw = StreamType.videoOnly.rawValue
@@ -190,7 +193,7 @@ struct AudioFingerprintBackfillLogicTests {
             await calls.append(item.path)
             throw AudioPCMDecoder.Failure.noAudioStream
         })
-        #expect(await calls.paths == [silent.fullPath])
+        #expect(await calls.paths.sorted() == [silent.fullPath, videoOnly.fullPath].sorted(), "the video-only row is decoded too (#569)")
         #expect(job.totals[.noAudio] == 2 && job.totals[.failed] == 0, Comment(rawValue: job.totals.line))
         #expect(videoOnly.audioFingerprint?.outcome == .noAudio && silent.audioFingerprint?.outcome == .noAudio)
         #expect(try sb.store().count() == 0, "nothing to keep for silent files")
@@ -234,8 +237,8 @@ struct AudioFingerprintBackfillLogicTests {
                 "the current stamp rule (≥ 3: the header agreed)")
         #expect(sb.model.audioFingerprintBackfillPlan().fileCount == 1, "the failed file is planned again; the stamped one is not")
         // The words name the evidence on both sides.
-        #expect(AudioFingerprintBackfillJob.noSoundWords(fromCatalog: false).contains("the header agrees (no audio codec on the row)"))
-        #expect(AudioFingerprintBackfillJob.noSoundWords(fromCatalog: true).contains("the catalog's probe found no audio stream"))
+        #expect(AudioFingerprintBackfillJob.noSoundWords.contains("the header agrees (no audio codec on the row)"))
+        #expect(!AudioFingerprintBackfillJob.noSoundWords.contains("catalog"), "no stamp rests on the catalog's field (#569)")
     }
 
     @Test("RED 2026-10-17: the plan redoes a version-2 no-sound stamp on a row whose header has sound (those were decode failures); a version-2 no-sound stamp on a row with no audio codec and every version-2 fingerprinted stamp stand")
@@ -420,9 +423,9 @@ struct AudioFingerprintBackfillLogicTests {
         #expect(AudioFingerprintBackfillSheet.headline(plan) == "Every file already has a sound fingerprint (0 done). Nothing to do.")
         var lane = AudioFingerprintBackfillLane(root: "/Volumes/A")
         lane.items = [AudioFingerprintBackfillItem(id: UUID(), path: "/Volumes/A/a.mov", filename: "a.mov", sizeBytes: 2_400_000_000_000,
-                                                   durationSeconds: 1, isVideoOnly: false, audioCodec: "aac", isArchived: true, digests: ["v1:a"]),
+                                                   durationSeconds: 1, audioCodec: "aac", isArchived: true, digests: ["v1:a"]),
                       AudioFingerprintBackfillItem(id: UUID(), path: "/Volumes/A/b.mov", filename: "b.mov", sizeBytes: 1,
-                                                   durationSeconds: 1, isVideoOnly: false, audioCodec: "", isArchived: false, digests: ["v1:b"])]
+                                                   durationSeconds: 1, audioCodec: "", isArchived: false, digests: ["v1:b"])]
         plan.lanes = [lane]; plan.alreadyFingerprinted = 6_940
         #expect(AudioFingerprintBackfillSheet.headline(plan) == "2 files need a sound fingerprint — about 2.4 TB to read. 6,940 are already done.")
         #expect(AudioFingerprintBackfillSheet.archiveLine(plan) == "1 archived file goes first, then the other 1 — drive by drive, one reader per drive."

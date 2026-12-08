@@ -215,7 +215,7 @@ struct NoStreamForgeryTests {
         }
         for (label, out, whole) in [("ISO, header not whole", iso, false), ("no packets", noPackets, true),
                                     ("packets not counted", missingPackets, true), ("a data stream with no packets", dataWithoutPackets, true),
-                                    ("no format named", noFormat, true)] + rawFallbacks.map { ("demuxer outside the allowlist", $0, true) } {
+                                    ("no format named", noFormat, true)] + rawFallbacks.map({ ("demuxer outside the allowlist", $0, true) }) {
             guard case .unknown = MediaStreamPresence.reading(.audio, stdout: out, exitCode: 0, isoHeaderIsWhole: { whole }) else {
                 Issue.record("\(label) is not proof of absence: \(out)"); continue
             }
