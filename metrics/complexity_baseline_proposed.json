@@ -975,8 +975,8 @@
    "nloc": 42
   },
   "VideoScan/VideoScan/MediaOps/VideoScanModel+Combine.swift::VideoScanModel.combineAllPairsInternal": {
-   "ccn": 19,
-   "nloc": 111
+   "ccn": 16,
+   "nloc": 110
   },
   "VideoScan/VideoScan/MediaOps/VideoScanModel+DuplicateEnrichment.swift::VideoScanModel.applyEnrichmentInheritance": {
    "ccn": 17,

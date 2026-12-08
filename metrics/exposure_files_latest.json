@@ -1,7 +1,7 @@
 {
  "schemaVersion": 1,
- "ts": "2026-12-07T16:31:46Z",
- "sha": "1e514906",
+ "ts": "2026-12-08T16:06:18Z",
+ "sha": "01532b71",
  "files": {
   "VideoScan/VideoScan/Analyze/AnalysisResultsSheet.swift": {
    "lines": 288,
@@ -285,7 +285,7 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/App/BundleImporter.swift": {
-   "lines": 711,
+   "lines": 734,
    "decls": 19,
    "could_be_private": [
     "BundleImporter.iCloudMaterializeTimeoutSeconds",
@@ -375,7 +375,7 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/App/ContentView.swift": {
-   "lines": 1830,
+   "lines": 1833,
    "decls": 43,
    "could_be_private": [
     "CatalogView.volumeShowFilterDidChange",
@@ -406,11 +406,12 @@
    ]
   },
   "VideoScan/VideoScan/App/DashboardState.swift": {
-   "lines": 743,
-   "decls": 113,
+   "lines": 844,
+   "decls": 120,
    "could_be_private": [
     "DashboardState.startSystemMetrics",
-    "DashboardState.stopSystemMetrics"
+    "DashboardState.stopSystemMetrics",
+    "DashboardState.CombineRestingState"
    ],
    "widened_for_split": []
   },
@@ -467,8 +468,8 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/App/VideoScanApp.swift": {
-   "lines": 1494,
-   "decls": 39,
+   "lines": 1571,
+   "decls": 44,
    "could_be_private": [
     "ScopedLogSinkAdapter.init",
     "AppDelegate.vlmDrainDeadline",
@@ -477,6 +478,8 @@
     "AppDelegate.deleteDuplicatesFinishDeadline",
     "AppDelegate.pruneApplySettleDeadline",
     "AppDelegate.deleteDuplicatesStopDeadline",
+    "AppDelegate.personRefreshSettleDeadline",
+    "AppDelegate.tellRefreshStillWriting",
     "AppDelegate.stoppedOperationsWords",
     "BuildInfo.gitBranch",
     "BuildInfo.gitHash",
@@ -2365,7 +2368,7 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/Catalog/CatalogRowContextMenu+Organize.swift": {
-   "lines": 447,
+   "lines": 455,
    "decls": 8,
    "could_be_private": [],
    "widened_for_split": []
@@ -2518,8 +2521,8 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/Catalog/CatalogSync.swift": {
-   "lines": 1167,
-   "decls": 69,
+   "lines": 1371,
+   "decls": 74,
    "could_be_private": [
     "CatalogSyncScope.externalSourcesFileName",
     "CatalogSyncScope.catalogAndPOI",
@@ -2535,7 +2538,8 @@
     "CatalogSync.stopViewerAutoRefresh",
     "CatalogSync.stagedRefusal",
     "CatalogSync.snapshotLeftWords",
-    "CatalogSync.snapshotPublisher"
+    "CatalogSync.snapshotPublisher",
+    "CatalogSync.PreviousNotKept"
    ],
    "widened_for_split": []
   },
@@ -3006,7 +3010,7 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/Catalog/InspectorFamilyTagsView.swift": {
-   "lines": 314,
+   "lines": 325,
    "decls": 2,
    "could_be_private": [],
    "widened_for_split": []
@@ -3785,8 +3789,8 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/FamilyTree/FamilySearchPersonRefresh.swift": {
-   "lines": 565,
-   "decls": 73,
+   "lines": 571,
+   "decls": 74,
    "could_be_private": [
     "PersonRefreshAuditLines.revertHint",
     "PersonRefreshAuditLines.cardDate"
@@ -3794,14 +3798,16 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/FamilyTree/FamilySearchPersonRefreshCoordinator.swift": {
-   "lines": 761,
-   "decls": 42,
+   "lines": 926,
+   "decls": 53,
    "could_be_private": [
     "PersonRefreshCoordinator.launchScratch",
     "PersonRefreshCoordinator.OverlayWrite",
-    "PersonRefreshCoordinator.writeOverlay",
+    "PersonRefreshCoordinator.writeOverlayNow",
+    "PersonRefreshCoordinator.JournalWrite",
+    "PersonRefreshCoordinator.journalNote",
     "PersonRefreshCoordinator.unreadableSentence",
-    "PersonRefreshCoordinator.isApplying",
+    "PersonRefreshCoordinator.undoEntry",
     "PersonRefreshCenter.refreshedFamilySearchIDs"
    ],
    "widened_for_split": []
@@ -3993,7 +3999,7 @@
    ]
   },
   "VideoScan/VideoScan/FamilyTree/FamilyTreeLiveModel.swift": {
-   "lines": 2981,
+   "lines": 2987,
    "decls": 151,
    "could_be_private": [
     "FamilyTreeLiveModel.LoadState",
@@ -4932,8 +4938,8 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/Hallie/HallieAppTurnCoordinator.swift": {
-   "lines": 1403,
-   "decls": 73,
+   "lines": 1419,
+   "decls": 74,
    "could_be_private": [
     "HallieAppTurnCoordinator.Composition",
     "HallieAppTurnCoordinator.Composition.init"
@@ -6351,7 +6357,7 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/Hallie/Web/HallieWebBridge.swift": {
-   "lines": 889,
+   "lines": 892,
    "decls": 53,
    "could_be_private": [
     "HallieWebBridge.AttachmentCapability",
@@ -7125,15 +7131,15 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/MediaOps/AudioFingerprintBackfillJob.swift": {
-   "lines": 976,
-   "decls": 42,
+   "lines": 999,
+   "decls": 44,
    "could_be_private": [
     "AudioFingerprintBackfillJob.fileIdentity",
     "AudioFingerprintBackfillJob.progressLogFiles",
     "AudioFingerprintBackfillJob.fingerprintedWords",
     "AudioFingerprintBackfillJob.heardTooLittleWords",
+    "AudioFingerprintBackfillJob.decodedNothingWords",
     "AudioFingerprintBackfillJob.decodeGaveNoSamplesWords",
-    "AudioFingerprintBackfillJob.fingerprintOffMain",
     "AudioFingerprintBackfillJob.printedResult",
     "AudioFingerprintBackfillJob.changedMeanwhileWords",
     "AudioFingerprintBackfillJob.triesWords"
@@ -7628,6 +7634,12 @@
    "could_be_private": [],
    "widened_for_split": []
   },
+  "VideoScan/VideoScan/MediaOps/CombineBatchTasks.swift": {
+   "lines": 53,
+   "decls": 5,
+   "could_be_private": [],
+   "widened_for_split": []
+  },
   "VideoScan/VideoScan/MediaOps/CombineEngine.swift": {
    "lines": 427,
    "decls": 24,
@@ -7667,7 +7679,7 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/MediaOps/CombineWindow.swift": {
-   "lines": 272,
+   "lines": 291,
    "decls": 2,
    "could_be_private": [],
    "widened_for_split": []
@@ -8175,7 +8187,7 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/MediaOps/MediaFileOperationsWindow.swift": {
-   "lines": 1181,
+   "lines": 1191,
    "decls": 31,
    "could_be_private": [
     "DeleteDuplicatesResumeBanner.onPutBack",
@@ -8834,8 +8846,8 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/MediaOps/VideoScanModel+Combine.swift": {
-   "lines": 903,
-   "decls": 27,
+   "lines": 1000,
+   "decls": 29,
    "could_be_private": [
     "VideoScanModel.mountCombineRAMDisk",
     "VideoScanModel.bufferCombineSource",
@@ -8845,6 +8857,7 @@
     "VideoScanModel.waitForJobPause",
     "VideoScanModel.logCombineSummary",
     "VideoScanModel.combineAllPairsInternal",
+    "VideoScanModel.endCombineBatch",
     "VideoScanModel.formatPerfDuration",
     "VideoScanModel.formatPerfBytes"
    ],
@@ -9109,7 +9122,7 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/Model/VideoScanModel.swift": {
-   "lines": 1990,
+   "lines": 1992,
    "decls": 274,
    "could_be_private": [
     "VideoScanModel.DossierCounts",
@@ -9140,7 +9153,6 @@
     "VideoScanModel.findTagIngestTimer",
     "VideoScanModel.findTagIngestFileStates",
     "VideoScanModel.findTagGalleryDigestCache",
-    "VideoScanModel.combineTask",
     "VideoScanModel.prefetchBytes",
     "VideoScanModel.dateInferencePeopleLoadedAt",
     "VideoScanModel.pendingRescanOldIDs",
@@ -9488,18 +9500,17 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/People/FamilyGroup.swift": {
-   "lines": 183,
+   "lines": 186,
    "decls": 17,
    "could_be_private": [],
    "widened_for_split": []
   },
   "VideoScan/VideoScan/People/FeaturedVideos.swift": {
-   "lines": 308,
-   "decls": 15,
+   "lines": 321,
+   "decls": 17,
    "could_be_private": [
     "FeaturedVideos.sameSize",
-    "FeaturedVideos.resolveOne",
-    "ShowInPeopleTabMenu.addToNewFamily"
+    "FeaturedVideos.resolveOne"
    ],
    "widened_for_split": []
   },
@@ -9642,7 +9653,7 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/People/POIStorage.swift": {
-   "lines": 1284,
+   "lines": 1286,
    "decls": 74,
    "could_be_private": [
     "POIStorage.trashTimestamp",
@@ -9672,6 +9683,16 @@
    "lines": 85,
    "decls": 8,
    "could_be_private": [],
+   "widened_for_split": []
+  },
+  "VideoScan/VideoScan/People/PeopleTabMenuRoster.swift": {
+   "lines": 279,
+   "decls": 25,
+   "could_be_private": [
+    "PeopleTabMenuRoster.defaultSettle",
+    "PeopleTabMenuRoster.patience",
+    "PeopleTabMenuRoster.storeChanged"
+   ],
    "widened_for_split": []
   },
   "VideoScan/VideoScan/People/PeopleTabView.swift": {
@@ -9798,7 +9819,7 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/People/PersonFinderTypes.swift": {
-   "lines": 1555,
+   "lines": 1573,
    "decls": 154,
    "could_be_private": [
     "PersonFinderSettings.clampCosineThreshold",
@@ -11138,12 +11159,11 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScanCore/Sources/VideoScanCore/AVSync/AVSyncSignalReader.swift": {
-   "lines": 308,
+   "lines": 344,
    "decls": 17,
    "could_be_private": [
     "AVSyncSignalReader.showinfoTag",
     "AVSyncSignalReader.readSound",
-    "AVSyncSignalReader.readPicture",
     "PictureSink.addTime",
     "ProgressThrottle.fractionStep",
     "ProgressThrottle.aliveInterval",
@@ -11273,7 +11293,7 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScanCore/Sources/VideoScanCore/AudioPCMDecoder.swift": {
-   "lines": 325,
+   "lines": 356,
    "decls": 6,
    "could_be_private": [
     "AudioSourceLevel.astatsTag"
@@ -12829,6 +12849,18 @@
    "could_be_private": [],
    "widened_for_split": []
   },
+  "VideoScan/VideoScanCore/Sources/VideoScanCore/MediaStreamPresence.swift": {
+   "lines": 321,
+   "decls": 12,
+   "could_be_private": [
+    "MediaStreamPresence.knownTypes",
+    "MediaStreamPresence.isISOMedia",
+    "MediaStreamPresence.isoOpeningTypes",
+    "MediaStreamPresence.moovChildTypes",
+    "MediaStreamPresence.mdiaRequiredTypes"
+   ],
+   "widened_for_split": []
+  },
   "VideoScan/VideoScanCore/Sources/VideoScanCore/ModelLab/ApproachOutputContracts.swift": {
    "lines": 482,
    "decls": 4,
@@ -12939,7 +12971,7 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScanCore/Sources/VideoScanCore/PersonFactOverlay.swift": {
-   "lines": 568,
+   "lines": 649,
    "decls": 15,
    "could_be_private": [
     "PersonFactOverlay.supersededEntries",

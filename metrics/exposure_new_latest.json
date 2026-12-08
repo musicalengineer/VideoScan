@@ -1,7 +1,7 @@
 {
  "schemaVersion": 1,
- "ts": "2026-12-07T16:31:46Z",
- "sha": "1e514906",
+ "ts": "2026-12-08T16:06:18Z",
+ "sha": "01532b71",
  "new": [
   {
    "key": "VideoScan/VideoScan/Analyze/AnalysisResultsSheet.swift::AnalysisResultsSheet.analyzerName",
@@ -606,9 +606,30 @@
    "classification": "could-be-private"
   },
   {
+   "key": "VideoScan/VideoScan/App/DashboardState.swift::DashboardState.CombineRestingState",
+   "file": "VideoScan/VideoScan/App/DashboardState.swift",
+   "name": "DashboardState.CombineRestingState",
+   "kind": "enum",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/App/VideoScanApp.swift::AppDelegate.personRefreshSettleDeadline",
+   "file": "VideoScan/VideoScan/App/VideoScanApp.swift",
+   "name": "AppDelegate.personRefreshSettleDeadline",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
    "key": "VideoScan/VideoScan/App/VideoScanApp.swift::AppDelegate.stoppedOperationsWords",
    "file": "VideoScan/VideoScan/App/VideoScanApp.swift",
    "name": "AppDelegate.stoppedOperationsWords",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/App/VideoScanApp.swift::AppDelegate.tellRefreshStillWriting",
+   "file": "VideoScan/VideoScan/App/VideoScanApp.swift",
+   "name": "AppDelegate.tellRefreshStillWriting",
    "kind": "func",
    "classification": "could-be-private"
   },
@@ -2017,6 +2038,13 @@
    "file": "VideoScan/VideoScan/Catalog/CatalogStore.swift",
    "name": "CatalogStore.waitForWriterToDrain",
    "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/Catalog/CatalogSync.swift::CatalogSync.PreviousNotKept",
+   "file": "VideoScan/VideoScan/Catalog/CatalogSync.swift",
+   "name": "CatalogSync.PreviousNotKept",
+   "kind": "struct",
    "classification": "could-be-private"
   },
   {
@@ -3581,10 +3609,38 @@
    "classification": "could-be-private"
   },
   {
+   "key": "VideoScan/VideoScan/FamilyTree/FamilySearchPersonRefreshCoordinator.swift::PersonRefreshCoordinator.JournalWrite",
+   "file": "VideoScan/VideoScan/FamilyTree/FamilySearchPersonRefreshCoordinator.swift",
+   "name": "PersonRefreshCoordinator.JournalWrite",
+   "kind": "enum",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/FamilyTree/FamilySearchPersonRefreshCoordinator.swift::PersonRefreshCoordinator.journalNote",
+   "file": "VideoScan/VideoScan/FamilyTree/FamilySearchPersonRefreshCoordinator.swift",
+   "name": "PersonRefreshCoordinator.journalNote",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
    "key": "VideoScan/VideoScan/FamilyTree/FamilySearchPersonRefreshCoordinator.swift::PersonRefreshCoordinator.launchScratch",
    "file": "VideoScan/VideoScan/FamilyTree/FamilySearchPersonRefreshCoordinator.swift",
    "name": "PersonRefreshCoordinator.launchScratch",
    "kind": "var",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/FamilyTree/FamilySearchPersonRefreshCoordinator.swift::PersonRefreshCoordinator.undoEntry",
+   "file": "VideoScan/VideoScan/FamilyTree/FamilySearchPersonRefreshCoordinator.swift",
+   "name": "PersonRefreshCoordinator.undoEntry",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/FamilyTree/FamilySearchPersonRefreshCoordinator.swift::PersonRefreshCoordinator.writeOverlayNow",
+   "file": "VideoScan/VideoScan/FamilyTree/FamilySearchPersonRefreshCoordinator.swift",
+   "name": "PersonRefreshCoordinator.writeOverlayNow",
+   "kind": "func",
    "classification": "could-be-private"
   },
   {
@@ -4841,17 +4897,17 @@
    "classification": "could-be-private"
   },
   {
+   "key": "VideoScan/VideoScan/MediaOps/AudioFingerprintBackfillJob.swift::AudioFingerprintBackfillJob.decodedNothingWords",
+   "file": "VideoScan/VideoScan/MediaOps/AudioFingerprintBackfillJob.swift",
+   "name": "AudioFingerprintBackfillJob.decodedNothingWords",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
    "key": "VideoScan/VideoScan/MediaOps/AudioFingerprintBackfillJob.swift::AudioFingerprintBackfillJob.fileIdentity",
    "file": "VideoScan/VideoScan/MediaOps/AudioFingerprintBackfillJob.swift",
    "name": "AudioFingerprintBackfillJob.fileIdentity",
    "kind": "var",
-   "classification": "could-be-private"
-  },
-  {
-   "key": "VideoScan/VideoScan/MediaOps/AudioFingerprintBackfillJob.swift::AudioFingerprintBackfillJob.fingerprintOffMain",
-   "file": "VideoScan/VideoScan/MediaOps/AudioFingerprintBackfillJob.swift",
-   "name": "AudioFingerprintBackfillJob.fingerprintOffMain",
-   "kind": "func",
    "classification": "could-be-private"
   },
   {
@@ -6815,6 +6871,13 @@
    "classification": "could-be-private"
   },
   {
+   "key": "VideoScan/VideoScan/MediaOps/VideoScanModel+Combine.swift::VideoScanModel.endCombineBatch",
+   "file": "VideoScan/VideoScan/MediaOps/VideoScanModel+Combine.swift",
+   "name": "VideoScanModel.endCombineBatch",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
    "key": "VideoScan/VideoScan/MediaOps/VideoScanModel+DuplicateDigestSplit.swift::DuplicateDigestSplitLikenessWrite.alreadyRecorded",
    "file": "VideoScan/VideoScan/MediaOps/VideoScanModel+DuplicateDigestSplit.swift",
    "name": "DuplicateDigestSplitLikenessWrite.alreadyRecorded",
@@ -7242,13 +7305,6 @@
    "classification": "could-be-private"
   },
   {
-   "key": "VideoScan/VideoScan/People/FeaturedVideos.swift::ShowInPeopleTabMenu.addToNewFamily",
-   "file": "VideoScan/VideoScan/People/FeaturedVideos.swift",
-   "name": "ShowInPeopleTabMenu.addToNewFamily",
-   "kind": "func",
-   "classification": "could-be-private"
-  },
-  {
    "key": "VideoScan/VideoScan/People/FindPersonJob.swift::FindPersonJob.logPerson",
    "file": "VideoScan/VideoScan/People/FindPersonJob.swift",
    "name": "FindPersonJob.logPerson",
@@ -7260,6 +7316,27 @@
    "file": "VideoScan/VideoScan/People/POIProfileAudit.swift",
    "name": "POIProfileAudit.nameFields",
    "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/People/PeopleTabMenuRoster.swift::PeopleTabMenuRoster.defaultSettle",
+   "file": "VideoScan/VideoScan/People/PeopleTabMenuRoster.swift",
+   "name": "PeopleTabMenuRoster.defaultSettle",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/People/PeopleTabMenuRoster.swift::PeopleTabMenuRoster.patience",
+   "file": "VideoScan/VideoScan/People/PeopleTabMenuRoster.swift",
+   "name": "PeopleTabMenuRoster.patience",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/People/PeopleTabMenuRoster.swift::PeopleTabMenuRoster.storeChanged",
+   "file": "VideoScan/VideoScan/People/PeopleTabMenuRoster.swift",
+   "name": "PeopleTabMenuRoster.storeChanged",
+   "kind": "func",
    "classification": "could-be-private"
   },
   {
@@ -8058,13 +8135,6 @@
    "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/AVSync/AVSyncPolicy.swift",
    "name": "AVSyncPolicy.unusable",
    "kind": "var",
-   "classification": "could-be-private"
-  },
-  {
-   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/AVSync/AVSyncSignalReader.swift::AVSyncSignalReader.readPicture",
-   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/AVSync/AVSyncSignalReader.swift",
-   "name": "AVSyncSignalReader.readPicture",
-   "kind": "func",
    "classification": "could-be-private"
   },
   {
@@ -9447,6 +9517,41 @@
    "classification": "could-be-private"
   },
   {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/MediaStreamPresence.swift::MediaStreamPresence.isISOMedia",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/MediaStreamPresence.swift",
+   "name": "MediaStreamPresence.isISOMedia",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/MediaStreamPresence.swift::MediaStreamPresence.isoOpeningTypes",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/MediaStreamPresence.swift",
+   "name": "MediaStreamPresence.isoOpeningTypes",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/MediaStreamPresence.swift::MediaStreamPresence.knownTypes",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/MediaStreamPresence.swift",
+   "name": "MediaStreamPresence.knownTypes",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/MediaStreamPresence.swift::MediaStreamPresence.mdiaRequiredTypes",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/MediaStreamPresence.swift",
+   "name": "MediaStreamPresence.mdiaRequiredTypes",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/MediaStreamPresence.swift::MediaStreamPresence.moovChildTypes",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/MediaStreamPresence.swift",
+   "name": "MediaStreamPresence.moovChildTypes",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
    "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/ModelLab/ApproachOutputContracts.swift::CodingUserInfoKey.expectedFamily",
    "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/ModelLab/ApproachOutputContracts.swift",
    "name": "CodingUserInfoKey.expectedFamily",
@@ -10630,8 +10735,8 @@
    "classification": "could-be-private"
   }
  ],
- "fixed": 233,
+ "fixed": 236,
  "baseline_before": 2456,
- "baseline_after": 2223,
+ "baseline_after": 2220,
  "shrink_skipped": false
 }
