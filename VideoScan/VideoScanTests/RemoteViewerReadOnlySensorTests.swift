@@ -264,8 +264,8 @@ struct RemoteViewerReadOnlySensorTests {
 
         let lexiconFile = root.appendingPathComponent(
             "isolated/Hallie/pronunciations.json")
-        let defaultsName = "RemoteViewerReadOnlySensorTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        let defaultsName = TestPreferences.suiteName("RemoteViewerReadOnlySensorTests.\(UUID().uuidString)")
+        let defaults = try #require(TestPreferences.defaults(suiteName: defaultsName))
         defer { defaults.removePersistentDomain(forName: defaultsName) }
         let graph = GedcomFamilyGraph(gedcomText: """
         0 HEAD

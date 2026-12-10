@@ -440,8 +440,8 @@ struct TreeIdentityPinningTests {
     /// A throwaway suite; removed after each test so nothing leaks between
     /// tests or into the real prefs domain.
     private func withSuite(_ body: (UserDefaults) -> Void) {
-        let name = "TreeIdentityPinningTests-\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: name) else {
+        let name = TestPreferences.suiteName("TreeIdentityPinningTests-\(UUID().uuidString)")
+        guard let defaults = TestPreferences.defaults(suiteName: name) else {
             Issue.record("could not create isolated defaults suite")
             return
         }

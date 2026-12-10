@@ -140,8 +140,8 @@ struct CaptionOrchestratorQueueTests {
 
     @Test("queue persists to the injected suite and restores paused without auto-resume")
     func persistenceAndPausedRestore() throws {
-        let suiteName = "vs-test-queue-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let suiteName = TestPreferences.suiteName("vs-test-queue-\(UUID().uuidString)")
+        let defaults = try #require(TestPreferences.defaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let model = VideoScanModel()
 
@@ -168,8 +168,8 @@ struct CaptionOrchestratorQueueTests {
 
     @Test("resumePersistedWork puts interrupted volumes ahead of the pending line")
     func resumeOrdersInterruptedFirst() throws {
-        let suiteName = "vs-test-queue-resume-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let suiteName = TestPreferences.suiteName("vs-test-queue-resume-\(UUID().uuidString)")
+        let defaults = try #require(TestPreferences.defaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(["/Volumes/Queued1/", "/Volumes/Queued2/"],
                      forKey: CaptionOrchestrator.queuedVolumesPrefsKey)
@@ -302,8 +302,8 @@ struct CaptionOrchestratorQueueDispatchTests {
 
     @Test("F4: Remove from Line clears crash-resume ownership so the volume stays dead across relaunch")
     func dequeueForgetsInterruptedVolume() throws {
-        let suiteName = "vs-test-queue-forget-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let suiteName = TestPreferences.suiteName("vs-test-queue-forget-\(UUID().uuidString)")
+        let defaults = try #require(TestPreferences.defaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(["/Volumes/Interrupted/"],
                      forKey: CaptionOrchestrator.activeVolumesPrefsKey)
@@ -395,8 +395,8 @@ struct CaptionOrchestratorQueueDispatchTests {
 
     @Test("F2: launch resume of an interrupted-but-unmounted volume parks instead of purging")
     func resumeUnmountedInterruptedVolumeParks() async throws {
-        let suiteName = "vs-test-queue-offline-resume-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let suiteName = TestPreferences.suiteName("vs-test-queue-offline-resume-\(UUID().uuidString)")
+        let defaults = try #require(TestPreferences.defaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let offline = "/Volumes/VSTestOffline-\(UUID().uuidString)/"
         defaults.set([offline], forKey: CaptionOrchestrator.activeVolumesPrefsKey)
@@ -460,8 +460,8 @@ struct CaptionOrchestratorQueueDispatchTests {
 
     @Test("F4 guard: a RUNNING volume's crash-recovery entry survives a stray dequeue")
     func dequeueDoesNotForgetRunningVolume() throws {
-        let suiteName = "vs-test-queue-running-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let suiteName = TestPreferences.suiteName("vs-test-queue-running-\(UUID().uuidString)")
+        let defaults = try #require(TestPreferences.defaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let orch = CaptionOrchestrator(defaults: defaults)

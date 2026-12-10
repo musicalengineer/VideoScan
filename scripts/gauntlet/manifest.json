@@ -40290,11 +40290,16 @@
       "path": "VideoScan/VideoScanTests/TestDefaultsWriteSensorTests.swift",
       "stage": "unit",
       "suites": [
-        "TestDefaultsWriteSensorTests"
+        "TestDefaultsRuleSixGapTests",
+        "TestDefaultsWriteSensorTests",
+        "TestPreferencesLeakSensorTests"
       ],
       "tests": [
+        "inferredInitAndDescriptionRemoveAreCaught",
         "rulesCatchTheForbiddenShapes",
+        "scratchSuiteLeavesNothingInTheRealPreferencesFolder",
         "scriptsNeverWriteTheRealDomain",
+        "suiteNamesAreMappedIntoTheRunsScratch",
         "swiftTestSourcesNeverWriteTheRealDomain"
       ]
     },
@@ -45076,7 +45081,7 @@
           "reason": "python adapter needs separate component build/count extraction and confinement audit"
         }
       ],
-      "expected_floor": 4600,
+      "expected_floor": 4603,
       "name": "unit",
       "package_expected_floor": 1449,
       "package_selectors": [
@@ -45933,6 +45938,8 @@
         "VideoScanTests/CatalogTagDuplicateSortSensorTests",
         "VideoScanTests/CatalogTagSortRealisticShapeTests",
         "VideoScanTests/TestDefaultsWriteSensorTests",
+        "VideoScanTests/TestPreferencesLeakSensorTests",
+        "VideoScanTests/TestDefaultsRuleSixGapTests",
         "VideoScanTests/TestPreferencesTests",
         "VideoScanTests/ArchiveDateProvenanceTruthTests",
         "VideoScanTests/HeldBackSensorTests",

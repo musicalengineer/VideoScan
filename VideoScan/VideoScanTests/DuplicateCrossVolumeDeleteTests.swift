@@ -444,8 +444,8 @@ struct DuplicateCrossVolumeDeleteTests {
     /// Settings isolation: all duplicate-keeper settings round-trip through
     /// INJECTED defaults only; the model never reads/writes the real plist.
     @Test func toggleSettingRoundTripsInjectedDefaultsOnly() throws {
-        let name = "DupCrossSettings-\(UUID().uuidString)"
-        let d = try #require(UserDefaults(suiteName: name))
+        let name = TestPreferences.suiteName("DupCrossSettings-\(UUID().uuidString)")
+        let d = try #require(TestPreferences.defaults(suiteName: name))
         d.removePersistentDomain(forName: name)
         defer { d.removePersistentDomain(forName: name) }
 

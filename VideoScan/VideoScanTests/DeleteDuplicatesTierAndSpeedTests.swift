@@ -306,8 +306,8 @@ struct DeletionTierRuleTests {
     }
 
     @Test func preferTrashSettingRoundTripsThroughInjectedDefaults() throws {
-        let suite = "test.duptier.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let suite = TestPreferences.suiteName("test.duptier.\(UUID().uuidString)")
+        let defaults = try #require(TestPreferences.defaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         #expect(DuplicateKeeperSettings.restored(from: defaults).preferTrashForEveryDuplicate == false, "DEFAULT OFF")
         var s = DuplicateKeeperSettings()

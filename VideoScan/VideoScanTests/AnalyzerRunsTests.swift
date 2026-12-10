@@ -73,8 +73,8 @@ struct AnalyzerRunsLogicTests {
 
     @Test("ISOLATION: a poisoned pace record reads as none; a run with no files or no time records nothing")
     func poisonedAndEmptyRates() throws {
-        let suite = "test.analyzerRuns.\(UUID().uuidString)"
-        let d = try #require(UserDefaults(suiteName: suite))
+        let suite = TestPreferences.suiteName("test.analyzerRuns.\(UUID().uuidString)")
+        let d = try #require(TestPreferences.defaults(suiteName: suite))
         defer { d.removePersistentDomain(forName: suite) }
         d.set(Data("not json".utf8), forKey: AnalyzerRunRates.key(.fullHashes))
         #expect(AnalyzerRunRates.read(.fullHashes, defaults: d) == nil)
@@ -104,8 +104,8 @@ struct AnalyzerRunsFollowUpTests {
         a.duplicateGroupID = group
         b.duplicateGroupID = group
         let center = MediaFileOperationsCenter()
-        let suite = "test.analyzerRuns.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let suite = TestPreferences.suiteName("test.analyzerRuns.\(UUID().uuidString)")
+        let defaults = try #require(TestPreferences.defaults(suiteName: suite))
         let followUp = AnalyzerRunFollowUp()
         followUp.defaults = defaults
         let splits = SplitCounter()

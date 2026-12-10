@@ -202,8 +202,8 @@ struct AnalysisScopePersistenceTests {
 
     @Test("save/restore round-trips through an injected suite")
     func roundTrip() throws {
-        let suiteName = "vs-test-scope-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let suiteName = TestPreferences.suiteName("vs-test-scope-\(UUID().uuidString)")
+        let defaults = try #require(TestPreferences.defaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         var scope = AnalysisScope()
@@ -219,8 +219,8 @@ struct AnalysisScopePersistenceTests {
 
     @Test("fresh defaults restore the built-in defaults (audio OFF)")
     func freshDefaults() throws {
-        let suiteName = "vs-test-scope-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let suiteName = TestPreferences.suiteName("vs-test-scope-\(UUID().uuidString)")
+        let defaults = try #require(TestPreferences.defaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let restored = AnalysisScope.restored(from: defaults)
         #expect(restored == AnalysisScope())

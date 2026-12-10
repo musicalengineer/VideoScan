@@ -157,7 +157,7 @@ struct ScanPerformanceSettingsSanitizeTests {
     /// should floor at 1 so AsyncSemaphore never starts at 0.
     @Test("restored() floors combineConcurrency at 1 when stored is 0")
     func restoredFloorsZeroCombineConcurrency() {
-        let d = UserDefaults(suiteName: "vs-test-\(UUID().uuidString)")!
+        let d = TestPreferences.defaults(suiteName: "vs-test-\(UUID().uuidString)")!
         d.set(0, forKey: "perf_combineConcurrency")
         // restored() reads from UserDefaults.standard — patch via
         // the same key shape. We can't easily inject a Defaults here

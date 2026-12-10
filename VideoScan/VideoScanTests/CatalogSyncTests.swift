@@ -217,7 +217,7 @@ struct ModeResolutionTests {
 struct DefaultMasterHostnameTests {
 
     private func emptyDefaults() -> UserDefaults {
-        UserDefaults(suiteName: "test.default-master.\(UUID().uuidString)")!
+        TestPreferences.defaults(suiteName: "test.default-master.\(UUID().uuidString)")!
     }
 
     @Test("the code default is the Ultra, the ruling of 2026-10-27")

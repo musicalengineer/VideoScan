@@ -563,8 +563,8 @@ struct StewardSkipStoreTests {
 
     /// A UserDefaults suite of its own, removed afterwards — never Rick's.
     private func withStore(_ body: (StewardSkipStore, UserDefaults) -> Void) {
-        let name = "steward-tests-\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: name) else {
+        let name = TestPreferences.suiteName("steward-tests-\(UUID().uuidString)")
+        guard let defaults = TestPreferences.defaults(suiteName: name) else {
             Issue.record("could not make an isolated defaults suite")
             return
         }
@@ -573,8 +573,8 @@ struct StewardSkipStoreTests {
     }
 
     private func withStoreThrowing(_ body: (StewardSkipStore, UserDefaults) throws -> Void) throws {
-        let name = "steward-tests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
+        let name = TestPreferences.suiteName("steward-tests-\(UUID().uuidString)")
+        let defaults = try #require(TestPreferences.defaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
         try body(StewardSkipStore(defaults: defaults), defaults)
     }

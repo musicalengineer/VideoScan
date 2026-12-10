@@ -302,8 +302,9 @@ struct AnalyzeRowStateTests {
 struct AnalyzeScheduleTests {
 
     @Test func defaultsReflectWhatAutoRunsToday() {
-        let suite = UserDefaults(suiteName: "test.analyze.schedule.\(UUID().uuidString)")!
-        defer { suite.removePersistentDomain(forName: suite.description) }
+        let suiteName = TestPreferences.suiteName("test.analyze.schedule.\(UUID().uuidString)")
+        let suite = TestPreferences.defaults(suiteName: suiteName)!
+        defer { suite.removePersistentDomain(forName: suiteName) }
         #expect(AnalyzeSchedule.stored(for: .dateInference, in: suite) == .auto)
         #expect(AnalyzeSchedule.stored(for: .footage, in: suite) == .auto)
         #expect(AnalyzeSchedule.stored(for: .sceneCaptions, in: suite) == .auto)
@@ -314,7 +315,7 @@ struct AnalyzeScheduleTests {
     }
 
     @Test func storedChoiceRoundTripsAndGarbageFallsBackToDefault() {
-        let suite = UserDefaults(suiteName: "test.analyze.schedule.\(UUID().uuidString)")!
+        let suite = TestPreferences.defaults(suiteName: "test.analyze.schedule.\(UUID().uuidString)")!
         suite.set(AnalyzeSchedule.overnight.rawValue, forKey: AnalyzeCycler.duplicates.scheduleKey)
         #expect(AnalyzeSchedule.stored(for: .duplicates, in: suite) == .overnight)
         suite.set("tuesdays", forKey: AnalyzeCycler.duplicates.scheduleKey)   // poisoned

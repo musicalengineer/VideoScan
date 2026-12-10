@@ -23,7 +23,7 @@ struct ArchivistModelSettingTests {
     /// An isolated store, never the real plist — a test that writes the
     /// user's own preferences is a settings-pollution bug of its own.
     private func store(_ name: String) -> UserDefaults {
-        let suite = UserDefaults(suiteName: "test.\(name).\(UUID().uuidString)")!
+        let suite = TestPreferences.defaults(suiteName: "test.\(name).\(UUID().uuidString)")!
         return suite
     }
 

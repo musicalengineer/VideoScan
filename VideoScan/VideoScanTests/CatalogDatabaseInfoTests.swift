@@ -217,8 +217,8 @@ struct CatalogDatabaseInfoTests {
 
     @Test func theBackupDefaultsAreReadNow() throws {
         let f = try Folder()
-        let suite = "catalog-db-info-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let suite = TestPreferences.suiteName("catalog-db-info-\(UUID().uuidString)")
+        let defaults = try #require(TestPreferences.defaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(1_700_000_000.0, forKey: "VideoScan.lastBackupAt")
         defaults.set(f.url.path, forKey: "VideoScan.lastBackupPath")

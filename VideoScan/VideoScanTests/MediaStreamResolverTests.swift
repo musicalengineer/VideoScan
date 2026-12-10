@@ -43,7 +43,7 @@ private func testURL(_ value: String) -> URL {
 }
 
 private func testDefaults(_ suite: String) -> UserDefaults {
-    guard let defaults = UserDefaults(suiteName: suite) else {
+    guard let defaults = TestPreferences.defaults(suiteName: suite) else {
         preconditionFailure("could not create test defaults suite: \(suite)")
     }
     return defaults
@@ -262,7 +262,7 @@ struct MediaStreamResolverMatrixTests {
     }
 
     @Test func configurationReadsTheHallieWebKeysAndSanitisesThePort() {
-        let suite = "MediaStreamResolverTests.\(UUID().uuidString)"
+        let suite = TestPreferences.suiteName("MediaStreamResolverTests.\(UUID().uuidString)")
         let defaults = testDefaults(suite)
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set("secret", forKey: HallieWebAccess.passphraseKey)
@@ -275,7 +275,7 @@ struct MediaStreamResolverMatrixTests {
     /// Resolving reads settings and never writes: a poisoned suite stays
     /// byte-identical, and a throwaway App Support root stays empty.
     @Test func resolvingWritesNothing() throws {
-        let suite = "MediaStreamResolverTests.nowrite.\(UUID().uuidString)"
+        let suite = TestPreferences.suiteName("MediaStreamResolverTests.nowrite.\(UUID().uuidString)")
         let defaults = testDefaults(suite)
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(["FamilyArchive": "/Volumes/Nope"], forKey: ViewerMediaSettings.mountedVolumesKey)

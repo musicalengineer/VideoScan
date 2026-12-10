@@ -11,9 +11,9 @@ import VideoScanCore
 struct HallieBrainLogTests {
 
     private func isolatedDefaults() -> UserDefaults {
-        let name = "HallieBrainLogTests.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: name) else {
-            preconditionFailure("UserDefaults(suiteName:) refused \(name)")
+        let name = TestPreferences.suiteName("HallieBrainLogTests.\(UUID().uuidString)")
+        guard let defaults = TestPreferences.defaults(suiteName: name) else {
+            preconditionFailure("TestPreferences.defaults(suiteName:) refused \(name)")
         }
         defaults.removePersistentDomain(forName: name)
         return defaults

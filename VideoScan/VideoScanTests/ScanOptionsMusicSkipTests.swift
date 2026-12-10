@@ -100,8 +100,8 @@ struct ScanOptionsMusicSkipTests {
     // MARK: Persistence (injected defaults — isolation)
 
     private func scratchDefaults(_ name: String) -> UserDefaults {
-        let suite = "vs-test-scanopts-\(name)-\(UUID().uuidString)"
-        let d = UserDefaults(suiteName: suite)!
+        let suite = TestPreferences.suiteName("vs-test-scanopts-\(name)-\(UUID().uuidString)")
+        let d = TestPreferences.defaults(suiteName: suite)!
         d.removePersistentDomain(forName: suite)
         return d
     }

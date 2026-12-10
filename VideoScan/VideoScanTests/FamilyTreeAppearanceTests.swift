@@ -18,7 +18,7 @@ struct FamilyTreeAppearanceTests {
 
     private func suite(_ name: String = UUID().uuidString) -> UserDefaults {
         // swiftlint:disable:next force_unwrapping
-        UserDefaults(suiteName: "FamilyTreeAppearanceTests.\(name)")!
+        TestPreferences.defaults(suiteName: "FamilyTreeAppearanceTests.\(name)")!
     }
 
     /// A fresh install must look exactly as it did before this feature.

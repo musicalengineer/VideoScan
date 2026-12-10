@@ -15,7 +15,7 @@ import Foundation
 import VideoScanCore
 
 private func remoteClientTestDefaults(_ suite: String) -> UserDefaults {
-    guard let defaults = UserDefaults(suiteName: suite) else {
+    guard let defaults = TestPreferences.defaults(suiteName: suite) else {
         preconditionFailure("could not create test defaults suite: \(suite)")
     }
     return defaults
@@ -214,7 +214,7 @@ struct HallieRemoteClientParityTests {
     }
 
     @Test func sessionIDPersistsInTheViewersOwnDefaults() {
-        let suite = "HallieRemoteClientTests.\(UUID().uuidString)"
+        let suite = TestPreferences.suiteName("HallieRemoteClientTests.\(UUID().uuidString)")
         let defaults = remoteClientTestDefaults(suite)
         defer { defaults.removePersistentDomain(forName: suite) }
         let first = HallieRemoteClient.sessionID(defaults)

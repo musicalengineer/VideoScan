@@ -66,8 +66,8 @@ private func poison(appSupport root: URL) throws {
 }
 
 private func poisonedDefaults() -> (UserDefaults, String) {
-    let suite = "RemoteViewerIsolation.\(UUID().uuidString)"
-    let d = UserDefaults(suiteName: suite)!
+    let suite = TestPreferences.suiteName("RemoteViewerIsolation.\(UUID().uuidString)")
+    let d = TestPreferences.defaults(suiteName: suite)!
     d.set(["FamilyArchive": 42, "X9": ["nested": true]], forKey: ViewerMediaSettings.mountedVolumesKey)
     d.set("eight-thousand", forKey: HallieWebAccess.portKey)
     d.set(12345, forKey: HallieWebAccess.passphraseKey)

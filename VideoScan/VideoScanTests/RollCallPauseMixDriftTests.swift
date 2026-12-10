@@ -11,16 +11,16 @@ import Foundation
 struct RollCallPauseMixDriftTests {
 
     @Test func everyThirdPlayIsAMix() throws {
-        let suite = "RollCallMixTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let suite = TestPreferences.suiteName("RollCallMixTests-\(UUID().uuidString)")
+        let defaults = try #require(TestPreferences.defaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let plays = (0..<9).map { _ in RollCallMix.advance(defaults) }
         #expect(plays == [false, false, true, false, false, true, false, false, true])
     }
 
     @Test func aPoisonedCounterStillCountsInThrees() throws {
-        let suite = "RollCallMixTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let suite = TestPreferences.suiteName("RollCallMixTests-\(UUID().uuidString)")
+        let defaults = try #require(TestPreferences.defaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set("not a number", forKey: RollCallMix.storageKey)
         #expect(RollCallMix.advance(defaults) == false)   // garbage reads as 0 → play 1

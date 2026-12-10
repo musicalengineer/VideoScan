@@ -225,8 +225,8 @@ struct LivePreviewModeIsolationTests {
     /// to prove the follow-mode logic is indifferent to it.)
     @Test("poisoned previewSweepEnabled does not change the state machine")
     func poisonedSweepFlagIsIrrelevant() {
-        let suiteName = "CatalogLivePreviewTests.poison.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        let suiteName = TestPreferences.suiteName("CatalogLivePreviewTests.poison.\(UUID().uuidString)")
+        guard let defaults = TestPreferences.defaults(suiteName: suiteName) else {
             Issue.record("could not create isolated UserDefaults suite")
             return
         }

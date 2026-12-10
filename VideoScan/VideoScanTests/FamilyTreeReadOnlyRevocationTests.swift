@@ -111,7 +111,7 @@ struct FamilyTreeReadOnlyRulingsTests {
         _ = try plantRulingAndBookmark(fx, in: fx.gedcomDirectory)
         let published = center(fx, available: false)
         let source = fx.configuration(access: .unavailable)
-        let defaults = try #require(UserDefaults(suiteName: "ft-ro-f1-\(UUID().uuidString)"))
+        let defaults = try #require(TestPreferences.defaults(suiteName: "ft-ro-f1-\(UUID().uuidString)"))
         let model = FamilyTreeLiveModel(compiledStore: fx.store(), cyberBrainRootURL: fx.brain,
                                         noteAuthor: "Rick", pronunciationFallback: { .shipped },
                                         focusDefaults: defaults, profilesProvider: { [] },

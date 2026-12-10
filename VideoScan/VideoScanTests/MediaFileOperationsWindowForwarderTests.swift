@@ -291,8 +291,8 @@ struct MediaFileOperationsWindowForwardIsolationTests {
         // Even if the developer's real prefs say OFF, a test-host Center
         // sees the default — no global state crosses into tests.
         let key = MediaFileOperationsForwardSetting.key
-        let suite = "vs.test.mfo-forward.\(UUID().uuidString)"
-        let scratch = try #require(UserDefaults(suiteName: suite))
+        let suite = TestPreferences.suiteName("vs.test.mfo-forward.\(UUID().uuidString)")
+        let scratch = try #require(TestPreferences.defaults(suiteName: suite))
         defer { scratch.removePersistentDomain(forName: suite) }
         scratch.set(false, forKey: key)
         #expect(MediaFileOperationsForwardSetting.restored(from: scratch).showOnJobStart == false)
@@ -300,8 +300,8 @@ struct MediaFileOperationsWindowForwardIsolationTests {
     }
 
     @Test func settingRoundTripsThroughScratchDefaults() throws {
-        let suite = "vs.test.mfo-forward.\(UUID().uuidString)"
-        let scratch = try #require(UserDefaults(suiteName: suite))
+        let suite = TestPreferences.suiteName("vs.test.mfo-forward.\(UUID().uuidString)")
+        let scratch = try #require(TestPreferences.defaults(suiteName: suite))
         defer { scratch.removePersistentDomain(forName: suite) }
         #expect(MediaFileOperationsForwardSetting.restored(from: scratch).showOnJobStart == true, "absent ⇒ ON")
         MediaFileOperationsForwardSetting(showOnJobStart: false).save(to: scratch)

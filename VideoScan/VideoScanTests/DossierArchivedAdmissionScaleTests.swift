@@ -190,8 +190,8 @@ struct DossierArchivedAdmissionScaleTests {
     /// stale active volume and queue) and NO Master Archive designation:
     /// the stage gate and the archived read-only rule do not move.
     @Test func poisonedDefaultsAndNoDesignationDoNotChangeAdmission() async throws {
-        let suite = "test_dossier_admit_poison_\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let suite = TestPreferences.suiteName("test_dossier_admit_poison_\(UUID().uuidString)")
+        let defaults = try #require(TestPreferences.defaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(true, forKey: AnalysisScope.includeAudioKey)
         defaults.set(["mov"], forKey: AnalysisScope.excludedExtensionsKey)

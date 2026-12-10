@@ -315,8 +315,8 @@ struct MatchFloorSettingsPersistenceTests {
     /// Fresh throwaway suite per test; removed on exit. Tests NEVER touch
     /// UserDefaults.standard (settings-pollution rule).
     private func withSuite<T>(_ body: (UserDefaults) throws -> T) throws -> T {
-        let suiteName = "vs-test-matchfloor-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let suiteName = TestPreferences.suiteName("vs-test-matchfloor-\(UUID().uuidString)")
+        let defaults = try #require(TestPreferences.defaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         return try body(defaults)
     }

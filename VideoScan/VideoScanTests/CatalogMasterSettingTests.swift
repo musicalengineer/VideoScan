@@ -14,7 +14,7 @@ import Testing
 @Suite("Catalog Master — one key, one Mac, Rick decides")
 struct CatalogMasterSettingTests {
 
-    private func defaults() -> UserDefaults { UserDefaults(suiteName: "test.catalog-master.\(UUID().uuidString)")! }
+    private func defaults() -> UserDefaults { TestPreferences.defaults(suiteName: "test.catalog-master.\(UUID().uuidString)")! }
 
     @Test("no key: the built-in default (the Ultra), marked not explicit")
     func builtInDefault() {

@@ -463,8 +463,8 @@ struct FootageFoldersIsolationTests {
     /// switch is Show ▸ Folders, owned by CatalogShowFilterStore, read
     /// through the same strict read; its migration is OneFolderViewTests.)
     @Test func poisonedShowSettingReadsAsOff() throws {
-        let suite = "FootageFoldersTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let suite = TestPreferences.suiteName("FootageFoldersTests-\(UUID().uuidString)")
+        let defaults = try #require(TestPreferences.defaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let key = CatalogShowFilterStore.foldersKey
         #expect(StrictDefaultsBool.read(key, defaults) == false, "absent → off")
@@ -480,8 +480,8 @@ struct FootageFoldersIsolationTests {
     /// (`1 as? Bool == true`), so a poisoned 1 turned the folders on. Only
     /// a plist boolean reads as on; 1, 1.0, "true" and [true] read as off.
     @Test func onlyAPlistBooleanReadsAsOn() throws {
-        let suite = "FootageFoldersTests-strict-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let suite = TestPreferences.suiteName("FootageFoldersTests-strict-\(UUID().uuidString)")
+        let defaults = try #require(TestPreferences.defaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let key = CatalogShowFilterStore.foldersKey
         defaults.set(1, forKey: key)
@@ -615,8 +615,8 @@ struct FootageFoldersStructureTests {
         #expect(FootageFolderWords.showOptionTitle == "Folders")
         let content = try code("ContentView.swift")
         #expect(content.contains("showFootageFolders: showFilters.foldersOn,"), "the parent hands down the store's value")
-        let suite = "FootageFolders-empty-\(UUID().uuidString)"
-        let fresh = try #require(UserDefaults(suiteName: suite))
+        let suite = TestPreferences.suiteName("FootageFolders-empty-\(UUID().uuidString)")
+        let fresh = try #require(TestPreferences.defaults(suiteName: suite))
         defer { fresh.removePersistentDomain(forName: suite) }
         #expect(CatalogShowFilterStore(defaults: fresh, log: { _ in }).foldersOn == false, "off on a fresh install")
         let helpers = try code("CatalogHelpers.swift")

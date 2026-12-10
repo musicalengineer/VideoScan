@@ -118,8 +118,8 @@ struct TwoRichardsConsumerSensorTests {
     }
 
     @Test func settingsPersistTheActiveProfileUUID() throws {
-        let suite = "two-richards-settings-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let suite = TestPreferences.suiteName("two-richards-settings-\(UUID().uuidString)")
+        let defaults = try #require(TestPreferences.defaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         var settings = PersonFinderSettings()
         let profile = POIProfile(name: "Richard", referencePath: "/x", aliases: ["Rick"])

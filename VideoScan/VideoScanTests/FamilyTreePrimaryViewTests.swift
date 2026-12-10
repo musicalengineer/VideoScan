@@ -56,7 +56,7 @@ struct FamilyTreeSidebarPreferenceTests {
 
     private func suite() -> UserDefaults {
         // swiftlint:disable:next force_unwrapping
-        UserDefaults(suiteName: "FamilyTreeSidebarPreferenceTests.\(UUID().uuidString)")!
+        TestPreferences.defaults(suiteName: "FamilyTreeSidebarPreferenceTests.\(UUID().uuidString)")!
     }
 
     @Test func defaultIsShownUntilSaved() {
