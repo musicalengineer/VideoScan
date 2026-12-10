@@ -115,8 +115,9 @@ struct ArchiveAngelFacadeTests {
         return e
     }
 
-    private func suite() -> UserDefaults {
-        TestPreferences.defaults(suiteName: "test_angel_facade_\(UUID().uuidString)") ?? .standard
+    /// A throwaway suite in the run's scratch (TestPreferences); `remove()` empties it.
+    private func suite() -> TestPreferences.Scratch {
+        TestPreferences.scratch("test_angel_facade")
     }
 
     @Test("the model has ONE Angel property and the façade owns the store, sweep and attention it wires together")
@@ -135,7 +136,7 @@ struct ArchiveAngelFacadeTests {
     func settingsKeys() throws {
         let (model, root) = try model()
         defer { try? FileManager.default.removeItem(at: root) }
-        let defaults = suite()
+        let scratch = suite(); let defaults = scratch.defaults
         let angel = ArchiveAngel(model: model, environment: env(root, defaults: defaults))
         #expect(angel.batchCount == 25 && !angel.makeLossless, "defaults 25 / off")
         angel.setBatchCount(35)
@@ -150,7 +151,7 @@ struct ArchiveAngelFacadeTests {
         // A production-mode façade restores it; a test-host one ignores it (poisoned-state rule).
         #expect(!ArchiveAngel(model: model, environment: env(root, defaults: defaults, testHost: false)).sweepEnabled)
         #expect(ArchiveAngel(model: model, environment: env(root, defaults: defaults, testHost: true)).sweepEnabled)
-        defaults.removePersistentDomain(forName: defaults.description)
+        scratch.remove()
     }
 
     // MARK: Angel Checks + Keep footage current (docs/design/archive_angel_wise_design.md §4–§5)
@@ -161,7 +162,7 @@ struct ArchiveAngelFacadeTests {
         defer { try? FileManager.default.removeItem(at: root) }
         #expect(ArchiveAngelSettings.checksEnabledKey == "archiveAngel.checksEnabled")
         #expect(ArchiveAngelSettings.footageAutoEnabledKey == "archiveAngel.footageAutoEnabled")
-        let defaults = suite()
+        let scratch = suite(); let defaults = scratch.defaults
         let angel = ArchiveAngel(model: model, environment: env(root, defaults: defaults))
         #expect(angel.checksEnabled && angel.footageAutoEnabled, "ON by default")
         angel.setChecks(false)
@@ -174,7 +175,7 @@ struct ArchiveAngelFacadeTests {
         #expect(!production.checksEnabled && !production.footageAutoEnabled, "a production façade restores the choice")
         #expect(ArchiveAngel(model: model, environment: env(root, defaults: defaults, testHost: true)).checksEnabled,
                 "a test host never reads the person's preference")
-        defaults.removePersistentDomain(forName: defaults.description)
+        scratch.remove()
     }
 
     @Test("checkFacts: the seams answer the checker — never-verified sound, sound track, mount, Master Archive, gone record")
@@ -206,7 +207,7 @@ struct ArchiveAngelFacadeTests {
     func footageAutoRun() throws {
         let (model, root) = try model()
         defer { try? FileManager.default.removeItem(at: root) }
-        let defaults = suite()
+        let scratch = suite(); let defaults = scratch.defaults
         let angel = ArchiveAngel(model: model, environment: env(root, defaults: defaults))
         let runner = FakeRunner()
         #expect(!angel.considerFootageRun(trigger: "no runner"), "no runner attached: nothing starts")
@@ -236,15 +237,15 @@ struct ArchiveAngelFacadeTests {
         // Off: never.
         angel.setFootageAuto(false)
         #expect(!angel.considerFootageRun(trigger: "off") && runner.footageStarts == 2)
-        defaults.removePersistentDomain(forName: defaults.description)
+        scratch.remove()
     }
 
     @Test("QA MAJOR-4: a run that found nothing new still counts — the next arming (or launch) does not start another whole-catalog run")
     func footageRunThatChangedNothingIsCurrent() throws {
         let (model, root) = try model()
         defer { try? FileManager.default.removeItem(at: root) }
-        let defaults = suite()
-        defer { defaults.removePersistentDomain(forName: defaults.description) }
+        let scratch = suite(); let defaults = scratch.defaults
+        defer { scratch.remove() }
         let angel = ArchiveAngel(model: model, environment: env(root, defaults: defaults))
         let runner = FakeRunner()
         angel.attach(jobRunner: runner)
@@ -328,7 +329,7 @@ struct ArchiveAngelFacadeTests {
     func busyGate() async throws {
         let (model, root) = try model()
         defer { try? FileManager.default.removeItem(at: root) }
-        let angel = ArchiveAngel(model: model, environment: env(root, defaults: suite()))
+        let angel = ArchiveAngel(model: model, environment: env(root, defaults: suite().defaults))
         let runner = FakeRunner()
         runner.isBusy = true
         angel.attach(jobRunner: runner)
@@ -350,7 +351,7 @@ struct ArchiveAngelFacadeTests {
     func prepareInjects() async throws {
         let (model, root) = try model()
         defer { try? FileManager.default.removeItem(at: root) }
-        let defaults = suite()
+        let scratch = suite(); let defaults = scratch.defaults
         let angel = ArchiveAngel(model: model, environment: env(root, defaults: defaults))
         await angel.policyLoaded()   // codex #1643: Prepare waits for the off-main policy load
         let runner = FakeRunner()
@@ -364,14 +365,14 @@ struct ArchiveAngelFacadeTests {
         #expect(runner.calls[1].recordIDs == ids && runner.calls[1].lossless, "lossless follows the start sheet's choice")
         #expect(runner.calls.allSatisfy { $0.root == angel.environment.bufferRoot && $0.policy == angel.policy })
         #expect(job?.bufferRoot == angel.environment.bufferRoot)
-        defaults.removePersistentDomain(forName: defaults.description)
+        scratch.remove()
     }
 
     @Test("batches: refreshBatches (moved from ArchiveView) lists a ready batch from the façade's buffer, never one with 0 ready rows")
     func refreshBatchesMoved() async throws {
         let (model, root) = try model()
         defer { try? FileManager.default.removeItem(at: root) }
-        let angel = ArchiveAngel(model: model, environment: env(root, defaults: suite()))
+        let angel = ArchiveAngel(model: model, environment: env(root, defaults: suite().defaults))
         let buffer = angel.environment.bufferRoot
         let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/ArchiveAngel")
         let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601

@@ -276,7 +276,7 @@ struct DuplicateKeeperSettingsTests {
 
     private func scratchDefaults() -> UserDefaults {
         let name = TestPreferences.suiteName("DupKeeperSettingsTests-\(UUID().uuidString)")
-        let d = TestPreferences.defaults(suiteName: name) ?? .standard
+        let d = TestPreferences.defaults(suiteName: name)!   // never .standard: that is Rick's real domain
         d.removePersistentDomain(forName: name)
         return d
     }

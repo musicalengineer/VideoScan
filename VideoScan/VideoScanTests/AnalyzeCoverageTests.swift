@@ -302,8 +302,9 @@ struct AnalyzeRowStateTests {
 struct AnalyzeScheduleTests {
 
     @Test func defaultsReflectWhatAutoRunsToday() {
-        let suite = TestPreferences.defaults(suiteName: "test.analyze.schedule.\(UUID().uuidString)")!
-        defer { suite.removePersistentDomain(forName: suite.description) }
+        let suiteName = TestPreferences.suiteName("test.analyze.schedule.\(UUID().uuidString)")
+        let suite = TestPreferences.defaults(suiteName: suiteName)!
+        defer { suite.removePersistentDomain(forName: suiteName) }
         #expect(AnalyzeSchedule.stored(for: .dateInference, in: suite) == .auto)
         #expect(AnalyzeSchedule.stored(for: .footage, in: suite) == .auto)
         #expect(AnalyzeSchedule.stored(for: .sceneCaptions, in: suite) == .auto)

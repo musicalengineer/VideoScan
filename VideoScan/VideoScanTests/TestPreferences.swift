@@ -145,10 +145,17 @@ enum TestPreferences {
     //
     // Memory: the folder URL, computed once.
 
-    /// This process's folder for test suites (created on first use).
+    /// This process's folder for test suites (created on first use). A `static let`
+    /// initializer cannot throw, so a folder that cannot be made stops the run
+    /// with its reason: every test suite lives here, and a silent failure would
+    /// show up later as unrelated "value did not persist" failures.
     static let suitesDirectory: URL = {
         let dir = TestHostScratch.perProcess("VideoScanTests-prefs")
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        } catch {
+            preconditionFailure("TestPreferences: cannot create the test suites folder \(dir.path): \(error)")
+        }
         return dir
     }()
 
