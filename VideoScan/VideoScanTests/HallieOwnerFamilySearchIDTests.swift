@@ -134,7 +134,7 @@ struct HallieOwnerFamilySearchIDTests {
     }
 
     @Test func emptyDefaultIsNil() {
-        let d = UserDefaults(suiteName: "HallieOwnerFamilySearchIDTests.\(UUID().uuidString)")!
+        let d = TestPreferences.defaults(suiteName: "HallieOwnerFamilySearchIDTests.\(UUID().uuidString)")!
         #expect(HallieTurnExecutor.Speakers.fromDefaults(d).ownerFamilySearchID == nil)
         d.set("gvqv-nw3", forKey: HallieTurnExecutor.Speakers.ownerFamilySearchIDDefaultsKey)
         #expect(HallieTurnExecutor.Speakers.fromDefaults(d).ownerFamilySearchID == "GVQV-NW3")

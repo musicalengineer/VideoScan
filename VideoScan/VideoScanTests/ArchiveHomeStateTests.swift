@@ -157,8 +157,8 @@ struct ArchiveHomeStateTests {
 struct ArchiveHomeStateIsolationTests {
 
     @Test func poisonedViewModeSuiteDoesNotChangeEntry() throws {
-        let suiteName = "ArchiveHomeStateIsolationTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let suiteName = TestPreferences.suiteName("ArchiveHomeStateIsolationTests.\(UUID().uuidString)")
+        let defaults = try #require(TestPreferences.defaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set("files", forKey: "archive.viewMode")
 

@@ -368,8 +368,8 @@ struct ArchiveAngelBalancedProofTests {
 
     @Test("LOGIC: the setting defaults ON — only an explicit false turns it off; its key and words are pinned")
     func settingDefaultsOn() throws {
-        let suite = "test.angel.proveBalancedCopies.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let suite = TestPreferences.suiteName("test.angel.proveBalancedCopies.\(UUID().uuidString)")
+        let defaults = try #require(TestPreferences.defaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         #expect(ArchiveAngelSettings.proveBalancedCopiesKey == "archiveAngel.proveBalancedCopies")
         #expect(ArchiveAngelSettings.proveBalancedCopiesTitle == "Prove balanced copies after Prepare")

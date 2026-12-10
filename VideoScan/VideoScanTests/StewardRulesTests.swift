@@ -589,8 +589,8 @@ struct StewardExclusionRuleTests {
     @Test func workingCopyModeChecksOnlyTheCopiesThePlannerWouldTake() async throws {
         func run(keeperDrive: String) async throws -> (set: StewardCase, copy: VideoRecord, planner: [UUID], model: VideoScanModel) {
             let model = isolatedModel()
-            let suite = "steward-tests-\(UUID().uuidString)"
-            model.stewardDefaults = try #require(UserDefaults(suiteName: suite))
+            let suite = TestPreferences.suiteName("steward-tests-\(UUID().uuidString)")
+            model.stewardDefaults = try #require(TestPreferences.defaults(suiteName: suite))
             defer { model.stewardDefaults.removePersistentDomain(forName: suite) }
             model.duplicateKeeperSettings.alsoCleanUpWorkingCopies = true
             model.duplicateKeeperSettings.volumePrecedence = ["test_Listed"]
@@ -639,8 +639,8 @@ struct StewardExclusionRuleTests {
         model.records = [record("/Volumes/SanDisk/keep.mov", size: 10, group: g, disposition: .keep),
                          record("/Volumes/SanDisk/copy.mov", size: 10, group: g, disposition: .extraCopy)]
         // The Skip memory the refresh reads: a suite of its own, never Rick's.
-        let suite = "steward-tests-\(UUID().uuidString)"
-        model.stewardDefaults = try #require(UserDefaults(suiteName: suite))
+        let suite = TestPreferences.suiteName("steward-tests-\(UUID().uuidString)")
+        model.stewardDefaults = try #require(TestPreferences.defaults(suiteName: suite))
         defer { model.stewardDefaults.removePersistentDomain(forName: suite) }
         model.scheduleStewardRefresh()
         #expect(model.stewardTask == nil && !model.stewardSnapshot.queue.isBuilt, "no work before the pane appears")
@@ -675,8 +675,8 @@ struct StewardExclusionRuleTests {
     /// rebuilt when they do; once it has left, nothing is.
     @Test func anAngelChangeRebuildsTheQueueWhileThePaneIsShown() async throws {
         let model = isolatedModel()
-        let suite = "steward-tests-\(UUID().uuidString)"
-        model.stewardDefaults = try #require(UserDefaults(suiteName: suite))
+        let suite = TestPreferences.suiteName("steward-tests-\(UUID().uuidString)")
+        model.stewardDefaults = try #require(TestPreferences.defaults(suiteName: suite))
         defer { model.stewardDefaults.removePersistentDomain(forName: suite) }
         let g = UUID()
         let copy = record("/Volumes/SanDisk/copy.mov", size: 10, group: g, disposition: .extraCopy)

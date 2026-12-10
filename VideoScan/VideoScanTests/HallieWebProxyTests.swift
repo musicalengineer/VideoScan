@@ -26,7 +26,7 @@ struct HallieWebProxyTests {
             "-movflags", "+faststart",
             "-f", "mp4", "/p/x.partial.mp4",
         ])
-        let defaults = UserDefaults(suiteName: "HallieWebProxyTests.\(UUID().uuidString)")!
+        let defaults = TestPreferences.defaults(suiteName: "HallieWebProxyTests.\(UUID().uuidString)")!
         #expect(HallieWebProxyPlan.height(defaults) == 720, "default is 720p")
         defaults.set(1080, forKey: HallieWebProxyPlan.heightKey)
         #expect(HallieWebProxyPlan.height(defaults) == 1080)

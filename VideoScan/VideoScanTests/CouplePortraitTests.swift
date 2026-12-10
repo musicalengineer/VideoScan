@@ -26,7 +26,7 @@ struct CouplePortraitTests {
 
     private func suite() -> UserDefaults {
         // swiftlint:disable:next force_unwrapping
-        UserDefaults(suiteName: "CouplePortraitTests.\(UUID().uuidString)")!
+        TestPreferences.defaults(suiteName: "CouplePortraitTests.\(UUID().uuidString)")!
     }
 
     /// Removed when the test ends (.scratchCleanup on the suite).

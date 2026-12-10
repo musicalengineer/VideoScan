@@ -101,8 +101,9 @@ struct CatalogScopeWalkerTests {
 @Suite("Catalog scope — settings (injected defaults)")
 struct CatalogScopeSettingsTests {
 
-    private func freshSuite(_ name: String) -> UserDefaults {
-        let d = UserDefaults(suiteName: name)!
+    private func freshSuite(_ label: String) -> UserDefaults {
+        let name = TestPreferences.suiteName(label)
+        let d = TestPreferences.defaults(suiteName: name)!
         d.removePersistentDomain(forName: name)
         return d
     }

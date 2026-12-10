@@ -64,8 +64,8 @@ struct DeleteScanTargetTests {
         //
         // To avoid polluting Rick's real UserDefaults, we use a unique
         // suite name per test invocation.
-        let suiteName = "DeleteScanTargetTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let suiteName = TestPreferences.suiteName("DeleteScanTargetTests.\(UUID().uuidString)")
+        let defaults = TestPreferences.defaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         // Set up two targets — `doomed` has metadata in every dict; we

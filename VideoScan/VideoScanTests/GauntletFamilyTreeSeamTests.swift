@@ -23,8 +23,8 @@ struct GauntletFamilyTreeSeamTests {
 
     /// Fresh throwaway suite; never UserDefaults.standard (settings-pollution rule).
     private func withSuite<T>(_ value: String?, _ body: (UserDefaults) throws -> T) throws -> T {
-        let name = "vs-test-gauntlet-ft-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
+        let name = TestPreferences.suiteName("vs-test-gauntlet-ft-\(UUID().uuidString)")
+        let defaults = try #require(TestPreferences.defaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
         if let value { defaults.set(value, forKey: GauntletSeams.familyTreeDirectoryKey) }
         return try body(defaults)

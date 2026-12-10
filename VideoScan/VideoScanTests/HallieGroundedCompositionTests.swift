@@ -443,7 +443,7 @@ struct HallieGroundedCompositionTests {
     }
 
     @Test func settingDefaultsOnAndPersonaNameFallsBack() {
-        let defaults = UserDefaults(suiteName: "HallieGroundedCompositionTests.\(UUID().uuidString)")!
+        let defaults = TestPreferences.defaults(suiteName: "HallieGroundedCompositionTests.\(UUID().uuidString)")!
         defer { defaults.removePersistentDomain(forName: defaults.description) }
         #expect(HallieCompositionSettings.isEnabled(defaults))
         HallieCompositionSettings.setEnabled(false, defaults)

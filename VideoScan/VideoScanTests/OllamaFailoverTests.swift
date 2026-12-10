@@ -427,7 +427,7 @@ private final class ResponderBox: @unchecked Sendable {
 struct OllamaEndpointsTests {
 
     private func suite(_ name: String = UUID().uuidString) -> UserDefaults {
-        UserDefaults(suiteName: name)!
+        TestPreferences.defaults(suiteName: name)!
     }
 
     /// Fresh install: mains-powered Studio first, laptop second.

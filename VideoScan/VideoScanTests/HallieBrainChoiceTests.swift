@@ -25,9 +25,9 @@ import Testing
 @testable import VideoScan
 
 private func isolatedDefaults() -> UserDefaults {
-    let name = "HallieBrainChoiceTests.\(UUID().uuidString)"
-    guard let defaults = UserDefaults(suiteName: name) else {
-        preconditionFailure("UserDefaults(suiteName:) refused \(name)")
+    let name = TestPreferences.suiteName("HallieBrainChoiceTests.\(UUID().uuidString)")
+    guard let defaults = TestPreferences.defaults(suiteName: name) else {
+        preconditionFailure("TestPreferences.defaults(suiteName:) refused \(name)")
     }
     defaults.removePersistentDomain(forName: name)
     return defaults

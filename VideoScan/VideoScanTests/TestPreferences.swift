@@ -31,6 +31,7 @@
 // launch arguments plus the live overrides (a handful of keys).
 
 import Foundation
+import VideoScanCore
 
 enum TestPreferences {
 
@@ -118,19 +119,74 @@ enum TestPreferences {
     }
 
     // MARK: - Scratch suites
+    //
+    // WHERE A SUITE LIVES (2026-12-10). A suite opened by a plain name
+    // ("VideoScanTests.x.<UUID>") is `<name>.plist` in the REAL
+    // ~/Library/Preferences, and cfprefsd keeps that file after
+    // removePersistentDomain — an empty `{}` plist per test, forever. 34,473 had
+    // piled up (240 from `scratch`, the rest from 79 tests that opened their own
+    // suites). Deleting the file after the remove does not work: cfprefsd's
+    // write is deferred (synchronize() does not force it) and, measured, it
+    // re-created the empty plist after the unlink in all 6 trials.
+    //
+    // So a test suite is never named by a plain name. CFPreferences takes an
+    // ABSOLUTE PATH as a suite name and keeps that suite in `<path>.plist`
+    // (measured: it persists, a second UserDefaults on the same path reads it,
+    // `.standard` cannot see it, nothing appears in ~/Library/Preferences, and a
+    // deferred write after its folder is gone does not re-create the folder).
+    // Every test suite is `<testTempRoot>/VideoScanTests-prefs-<pid>/<name>`:
+    // under the runner that is the sealed tmp, which the runner deletes after the
+    // run; run by hand, the user temp dir, which macOS clears. Nothing is
+    // deleted in-process (TestHostScratch: deletion by path at exit was the
+    // design flaw). TestDefaultsWriteSensorTests rule 6 keeps every other test
+    // from opening `UserDefaults(suiteName:)` itself.
+    // ≈ C++: every test's config map is backed by a file under the test's own
+    // temp dir instead of the shared system registry.
+    //
+    // Memory: the folder URL, computed once.
+
+    /// This process's folder for test suites (created on first use).
+    static let suitesDirectory: URL = {
+        let dir = TestHostScratch.perProcess("VideoScanTests-prefs")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }()
+
+    /// The suite name for `name`: an absolute path in `suitesDirectory`. A plain
+    /// name becomes one path component ("/" is replaced); a name this function
+    /// already returned is returned unchanged, so a test may pass either to
+    /// `defaults(suiteName:)` and to `removePersistentDomain(forName:)`.
+    static func suiteName(_ name: String) -> String {
+        let prefix = suitesDirectory.path + "/"
+        if name.hasPrefix(prefix), !name.dropFirst(prefix.count).contains("/") { return name }
+        var flat = name.replacingOccurrences(of: "/", with: "_")
+        if flat.isEmpty || flat == "." || flat == ".." { flat = "suite-\(UUID().uuidString)" }
+        return prefix + flat
+    }
+
+    /// `UserDefaults(suiteName:)` for tests, the same optional result, but the
+    /// suite lives in `suitesDirectory` (see above), never in the real
+    /// ~/Library/Preferences. A plain `name` is mapped through `suiteName`; an
+    /// absolute path elsewhere is refused (nil).
+    static func defaults(suiteName name: String) -> UserDefaults? {
+        if name.hasPrefix("/") && suiteName(name) != name { return nil }
+        return UserDefaults(suiteName: suiteName(name))
+    }
 
     /// A throwaway persistent suite (unique name, empty on arrival).
     struct Scratch {
+        /// The suite's name: an absolute path (`TestPreferences.suiteName`).
         let name: String
         let defaults: UserDefaults
         /// The suite's own on-disk dictionary — what was really persisted.
         var persisted: [String: Any] { defaults.persistentDomain(forName: name) ?? [:] }
+        /// Empties the suite. Its file stays in the run's scratch, which the runner frees.
         func remove() { defaults.removePersistentDomain(forName: name) }
     }
 
     static func scratch(_ label: String) -> Scratch {
-        let name = "VideoScanTests.\(label).\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: name) else {
+        let name = suiteName("VideoScanTests.\(label).\(UUID().uuidString)")
+        guard let defaults = defaults(suiteName: name) else {
             preconditionFailure("could not create test defaults suite \(name)")
         }
         defaults.removePersistentDomain(forName: name)

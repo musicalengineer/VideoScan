@@ -63,7 +63,7 @@ struct HallieAppNavigationTests {
 
     @MainActor
     @Test func acceptingEveryOfferSwitchesToItsStableTabAndRaisesMainWindow() {
-        let defaults = UserDefaults(suiteName: "HallieAppNavigationTests.accept")!
+        let defaults = TestPreferences.defaults(suiteName: "HallieAppNavigationTests.accept")!
         var opens = 0
         for destination in Destination.allCases {
             defaults.set(99, forKey: "selectedTab") // poisoned prior app state
@@ -77,7 +77,7 @@ struct HallieAppNavigationTests {
     /// perform an earlier navigation result retained by the transcript.
     @MainActor
     @Test func immediateAcceptanceUsesOnlyTheCurrentResult() {
-        let defaults = UserDefaults(suiteName: "HallieAppNavigationTests.isolation")!
+        let defaults = TestPreferences.defaults(suiteName: "HallieAppNavigationTests.isolation")!
         defaults.set(77, forKey: "selectedTab")
         var opens = 0
 
@@ -140,7 +140,7 @@ struct HallieAppNavigationTests {
         #expect(result.performsFirstOfferedAction)
         #expect(result.immediateOfferedAction == .openAppDestination(.archive))
 
-        let defaults = UserDefaults(suiteName: "HallieAppNavigationTests.deferred")!
+        let defaults = TestPreferences.defaults(suiteName: "HallieAppNavigationTests.deferred")!
         defaults.set(77, forKey: "selectedTab")
         var opens = 0
         let accepted = Navigation.acceptImmediateOffer(
@@ -177,7 +177,7 @@ struct HallieAppNavigationTests {
             ],
             performsFirstOfferedAction: true,
             immediateOfferedAction: .openAppDestination(.storage))
-        let defaults = UserDefaults(suiteName: "HallieAppNavigationTests.reordered")!
+        let defaults = TestPreferences.defaults(suiteName: "HallieAppNavigationTests.reordered")!
         defaults.set(77, forKey: "selectedTab")
         var opens = 0
         let accepted = Navigation.acceptImmediateOffer(

@@ -81,7 +81,7 @@ struct FamilyTreeCardInvalidationSensorTests {
         _ = try box.write(FamilyGraphCompiledStoreTests.tree)
         let model = FamilyTreeLiveModel(originalsDirectory: box.originals, compiledStore: box.store())
         await model.loadFromDisk()
-        let suite = try #require(UserDefaults(suiteName: "FamilyTreeCardInvalidationSensor.\(UUID().uuidString)"))
+        let suite = try #require(TestPreferences.defaults(suiteName: "FamilyTreeCardInvalidationSensor.\(UUID().uuidString)"))
         let catalog = VideoScanModel()
         let root: AnyView = throughObservingParent
             ? AnyView(CatalogObservingHost(catalog: catalog, model: model, preferences: suite))

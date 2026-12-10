@@ -186,7 +186,7 @@ struct FamilyTreeModelReuseTests {
     @Test @MainActor func sharedModelInitIsNotTheInjectedSeam() throws {
         let box = try Sandbox(); defer { box.tearDown() }
         let model = FamilyTreeLiveModel(originalsDirectory: box.originals)
-        let suite = UserDefaults(suiteName: "FamilyTreeModelReuseTests.\(UUID().uuidString)")!
+        let suite = TestPreferences.defaults(suiteName: "FamilyTreeModelReuseTests.\(UUID().uuidString)")!
         let catalog = VideoScanModel()
         let shared = FamilyTreeView(sharedModel: model, catalog: catalog,
                                     sourceRevision: FamilyTreeView.sourceRevision(of: catalog), preferences: suite)

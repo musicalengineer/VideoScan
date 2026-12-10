@@ -224,16 +224,16 @@ struct PreviewSweepPlannerTests {
     @Test("settings: OFF by default, from init and from empty defaults")
     func settingsDefaultOff() throws {
         #expect(PreviewSweepSettings().enabled == false)
-        let suite = "PreviewSweepPlannerTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let suite = TestPreferences.suiteName("PreviewSweepPlannerTests-\(UUID().uuidString)")
+        let defaults = try #require(TestPreferences.defaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         #expect(PreviewSweepSettings.restored(from: defaults).enabled == false)
     }
 
     @Test("settings: save/restore round trip through injected defaults")
     func settingsRoundTrip() throws {
-        let suite = "PreviewSweepPlannerTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let suite = TestPreferences.suiteName("PreviewSweepPlannerTests-\(UUID().uuidString)")
+        let defaults = try #require(TestPreferences.defaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
         var s = PreviewSweepSettings()
@@ -248,8 +248,8 @@ struct PreviewSweepPlannerTests {
 
     @Test("settings: poisoned stored value (wrong type) falls back to OFF")
     func settingsPoisonedValue() throws {
-        let suite = "PreviewSweepPlannerTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let suite = TestPreferences.suiteName("PreviewSweepPlannerTests-\(UUID().uuidString)")
+        let defaults = try #require(TestPreferences.defaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set("garbage", forKey: PreviewSweepSettings.enabledKey)
         // bool(forKey:) on a non-boolean string reads false — fail-safe off.

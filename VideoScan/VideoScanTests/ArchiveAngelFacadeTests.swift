@@ -116,7 +116,7 @@ struct ArchiveAngelFacadeTests {
     }
 
     private func suite() -> UserDefaults {
-        UserDefaults(suiteName: "test_angel_facade_\(UUID().uuidString)") ?? .standard
+        TestPreferences.defaults(suiteName: "test_angel_facade_\(UUID().uuidString)") ?? .standard
     }
 
     @Test("the model has ONE Angel property and the façade owns the store, sweep and attention it wires together")

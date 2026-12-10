@@ -50,7 +50,7 @@ struct HallieSpeakerTests {
     }
 
     @Test func theChosenVoiceWinsWhenInstalledAndSpeakingIsOnByDefault() {
-        guard let defaults = UserDefaults(suiteName: "HallieSpeakerTests.\(UUID().uuidString)") else {
+        guard let defaults = TestPreferences.defaults(suiteName: "HallieSpeakerTests.\(UUID().uuidString)") else {
             Issue.record("Could not create isolated user defaults")
             return
         }
@@ -73,7 +73,7 @@ struct HallieSpeakerTests {
         #expect(HallieNeuralVoice.selected("kokoro:af_heart")?.modelName == "af_heart")
         #expect(HallieNeuralVoice.selected("com.apple.voice.premium.en-US.Ava") == nil)
 
-        guard let defaults = UserDefaults(suiteName: "HallieSpeakerTests.\(UUID().uuidString)") else {
+        guard let defaults = TestPreferences.defaults(suiteName: "HallieSpeakerTests.\(UUID().uuidString)") else {
             Issue.record("Could not create isolated user defaults")
             return
         }
@@ -83,7 +83,7 @@ struct HallieSpeakerTests {
     }
 
     @Test func bellaAndRelaxedPaceAreDefaultsButExplicitChoicesWin() {
-        guard let defaults = UserDefaults(suiteName: "HallieSpeakerTests.\(UUID().uuidString)") else {
+        guard let defaults = TestPreferences.defaults(suiteName: "HallieSpeakerTests.\(UUID().uuidString)") else {
             Issue.record("Could not create isolated user defaults")
             return
         }

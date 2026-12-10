@@ -31,8 +31,8 @@ struct CatalogShowFilterStoreTests {
 
     /// A private defaults domain per test, removed afterwards.
     private func withDefaults(_ body: (UserDefaults) throws -> Void) rethrows {
-        let name = "show-filter-store-tests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
+        let name = TestPreferences.suiteName("show-filter-store-tests-\(UUID().uuidString)")
+        let defaults = TestPreferences.defaults(suiteName: name)!
         defer { defaults.removePersistentDomain(forName: name) }
         try body(defaults)
     }

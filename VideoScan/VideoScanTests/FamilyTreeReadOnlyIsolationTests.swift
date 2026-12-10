@@ -158,7 +158,7 @@ struct FamilyTreeReadOnlyIsolationTests {
         #expect(throws: FamilyTreeWriteGate.Refused.self) { try research.cache(page, key: "KWZQ-123") }
 
         // The couple portrait.
-        let defaults = try #require(UserDefaults(suiteName: "ft-readonly-\(UUID().uuidString)"))
+        let defaults = try #require(TestPreferences.defaults(suiteName: "ft-readonly-\(UUID().uuidString)"))
         let image = fx.root.appendingPathComponent("portrait-source.png")
         #expect(throws: FamilyTreeWriteGate.Refused.self) {
             try CouplePortraitPreference.importPhoto(at: image, into: fx.portraitDirectory,

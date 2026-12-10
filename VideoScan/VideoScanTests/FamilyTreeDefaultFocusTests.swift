@@ -56,7 +56,7 @@ private let withoutAllenGedcom = twoRootGedcom
 struct FamilyTreeDefaultFocusTests {
 
     private func defaults() -> UserDefaults {
-        UserDefaults(suiteName: "FamilyTreeDefaultFocusTests.\(UUID().uuidString)")!
+        TestPreferences.defaults(suiteName: "FamilyTreeDefaultFocusTests.\(UUID().uuidString)")!
     }
 
     private func model(_ defaults: UserDefaults) -> FamilyTreeLiveModel {

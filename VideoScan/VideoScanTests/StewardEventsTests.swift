@@ -626,8 +626,8 @@ struct StewardEventsOrderTests {
     }
 
     @Test func aSkippedEventStaysAwayUntilItGrowsAndIsNotCountedAgainstTheLimit() throws {
-        let name = "steward-events-tests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
+        let name = TestPreferences.suiteName("steward-events-tests-\(UUID().uuidString)")
+        let defaults = try #require(TestPreferences.defaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
         let store = StewardSkipStore(defaults: defaults)
 

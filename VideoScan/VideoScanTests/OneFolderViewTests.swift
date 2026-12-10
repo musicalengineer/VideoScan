@@ -328,8 +328,8 @@ struct OneFolderViewIsolationTests {
     private final class Lines { var all: [String] = [] }
 
     private func withDefaults(_ body: (UserDefaults) throws -> Void) rethrows {
-        let name = "one-folder-view-tests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
+        let name = TestPreferences.suiteName("one-folder-view-tests-\(UUID().uuidString)")
+        let defaults = TestPreferences.defaults(suiteName: name)!
         defer { defaults.removePersistentDomain(forName: name) }
         try body(defaults)
     }

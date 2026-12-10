@@ -327,7 +327,7 @@ struct ArchiveAngelSweepTests {
 
     @Test("settings: missing key = ON; explicit false = OFF; save round-trips")
     func settings() {
-        let suite = UserDefaults(suiteName: "test_angel_sweep_settings_\(UUID().uuidString)")!
+        let suite = TestPreferences.defaults(suiteName: "test_angel_sweep_settings_\(UUID().uuidString)")!
         defer { suite.removePersistentDomain(forName: suite.description) }
         // The setting lives in ArchiveAngelSettings since consolidation S2 (same key).
         #expect(ArchiveAngelSettings.restored(from: suite).sweepEnabled)

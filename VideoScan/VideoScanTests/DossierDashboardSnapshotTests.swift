@@ -325,8 +325,8 @@ struct DossierDashboardSnapshotTruthfulnessTests {
 
     @Test("initial snapshot reflects a queue restored PAUSED at launch — no first-mutation wait")
     func initialSnapshotReflectsRestoredQueue() throws {
-        let suiteName = "vs-test-snapshot-restore-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let suiteName = TestPreferences.suiteName("vs-test-snapshot-restore-\(UUID().uuidString)")
+        let defaults = try #require(TestPreferences.defaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(["/Volumes/R1/", "/Volumes/R2/"],
                      forKey: CaptionOrchestrator.queuedVolumesPrefsKey)
