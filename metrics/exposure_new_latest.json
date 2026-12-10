@@ -1,7 +1,7 @@
 {
  "schemaVersion": 1,
- "ts": "2026-12-08T16:06:18Z",
- "sha": "01532b71",
+ "ts": "2026-12-10T20:27:03Z",
+ "sha": "2b842bc2",
  "new": [
   {
    "key": "VideoScan/VideoScan/Analyze/AnalysisResultsSheet.swift::AnalysisResultsSheet.analyzerName",
@@ -4883,23 +4883,51 @@
    "classification": "could-be-private"
   },
   {
-   "key": "VideoScan/VideoScan/MediaOps/AudioFingerprintBackfillJob.swift::AudioFingerprintBackfillJob.changedMeanwhileWords",
-   "file": "VideoScan/VideoScan/MediaOps/AudioFingerprintBackfillJob.swift",
-   "name": "AudioFingerprintBackfillJob.changedMeanwhileWords",
-   "kind": "let",
-   "classification": "could-be-private"
-  },
-  {
-   "key": "VideoScan/VideoScan/MediaOps/AudioFingerprintBackfillJob.swift::AudioFingerprintBackfillJob.decodeGaveNoSamplesWords",
-   "file": "VideoScan/VideoScan/MediaOps/AudioFingerprintBackfillJob.swift",
-   "name": "AudioFingerprintBackfillJob.decodeGaveNoSamplesWords",
+   "key": "VideoScan/VideoScan/MediaOps/AudioFingerprintBackfillJob+Words.swift::AudioFingerprintBackfillJob.absenceUnprovenWords",
+   "file": "VideoScan/VideoScan/MediaOps/AudioFingerprintBackfillJob+Words.swift",
+   "name": "AudioFingerprintBackfillJob.absenceUnprovenWords",
    "kind": "func",
    "classification": "could-be-private"
   },
   {
-   "key": "VideoScan/VideoScan/MediaOps/AudioFingerprintBackfillJob.swift::AudioFingerprintBackfillJob.decodedNothingWords",
-   "file": "VideoScan/VideoScan/MediaOps/AudioFingerprintBackfillJob.swift",
+   "key": "VideoScan/VideoScan/MediaOps/AudioFingerprintBackfillJob+Words.swift::AudioFingerprintBackfillJob.decodeGaveNoSamplesWords",
+   "file": "VideoScan/VideoScan/MediaOps/AudioFingerprintBackfillJob+Words.swift",
+   "name": "AudioFingerprintBackfillJob.decodeGaveNoSamplesWords",
+   "kind": "func",
+   "classification": "widened-for-split"
+  },
+  {
+   "key": "VideoScan/VideoScan/MediaOps/AudioFingerprintBackfillJob+Words.swift::AudioFingerprintBackfillJob.decodedNothingUnlistedWords",
+   "file": "VideoScan/VideoScan/MediaOps/AudioFingerprintBackfillJob+Words.swift",
+   "name": "AudioFingerprintBackfillJob.decodedNothingUnlistedWords",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/MediaOps/AudioFingerprintBackfillJob+Words.swift::AudioFingerprintBackfillJob.decodedNothingWords",
+   "file": "VideoScan/VideoScan/MediaOps/AudioFingerprintBackfillJob+Words.swift",
    "name": "AudioFingerprintBackfillJob.decodedNothingWords",
+   "kind": "let",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScan/MediaOps/AudioFingerprintBackfillJob+Words.swift::AudioFingerprintBackfillJob.fingerprintedWords",
+   "file": "VideoScan/VideoScan/MediaOps/AudioFingerprintBackfillJob+Words.swift",
+   "name": "AudioFingerprintBackfillJob.fingerprintedWords",
+   "kind": "func",
+   "classification": "widened-for-split"
+  },
+  {
+   "key": "VideoScan/VideoScan/MediaOps/AudioFingerprintBackfillJob+Words.swift::AudioFingerprintBackfillJob.heardTooLittleWords",
+   "file": "VideoScan/VideoScan/MediaOps/AudioFingerprintBackfillJob+Words.swift",
+   "name": "AudioFingerprintBackfillJob.heardTooLittleWords",
+   "kind": "func",
+   "classification": "widened-for-split"
+  },
+  {
+   "key": "VideoScan/VideoScan/MediaOps/AudioFingerprintBackfillJob.swift::AudioFingerprintBackfillJob.changedMeanwhileWords",
+   "file": "VideoScan/VideoScan/MediaOps/AudioFingerprintBackfillJob.swift",
+   "name": "AudioFingerprintBackfillJob.changedMeanwhileWords",
    "kind": "let",
    "classification": "could-be-private"
   },
@@ -4908,20 +4936,6 @@
    "file": "VideoScan/VideoScan/MediaOps/AudioFingerprintBackfillJob.swift",
    "name": "AudioFingerprintBackfillJob.fileIdentity",
    "kind": "var",
-   "classification": "could-be-private"
-  },
-  {
-   "key": "VideoScan/VideoScan/MediaOps/AudioFingerprintBackfillJob.swift::AudioFingerprintBackfillJob.fingerprintedWords",
-   "file": "VideoScan/VideoScan/MediaOps/AudioFingerprintBackfillJob.swift",
-   "name": "AudioFingerprintBackfillJob.fingerprintedWords",
-   "kind": "func",
-   "classification": "could-be-private"
-  },
-  {
-   "key": "VideoScan/VideoScan/MediaOps/AudioFingerprintBackfillJob.swift::AudioFingerprintBackfillJob.heardTooLittleWords",
-   "file": "VideoScan/VideoScan/MediaOps/AudioFingerprintBackfillJob.swift",
-   "name": "AudioFingerprintBackfillJob.heardTooLittleWords",
-   "kind": "func",
    "classification": "could-be-private"
   },
   {

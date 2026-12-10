@@ -1,7 +1,7 @@
 {
  "schemaVersion": 1,
- "ts": "2026-12-08T16:06:18Z",
- "sha": "01532b71",
+ "ts": "2026-12-10T20:27:03Z",
+ "sha": "2b842bc2",
  "files": {
   "VideoScan/VideoScan/Analyze/AnalysisResultsSheet.swift": {
    "lines": 288,
@@ -2819,7 +2819,7 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/Catalog/FileFact.swift": {
-   "lines": 101,
+   "lines": 100,
    "decls": 10,
    "could_be_private": [
     "CatalogFileFacts.silenceWords"
@@ -3630,7 +3630,7 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/Events/VideoScanModel+RelatedEvidence.swift": {
-   "lines": 289,
+   "lines": 286,
    "decls": 33,
    "could_be_private": [
     "VideoScanModel.stampAudibleSeconds",
@@ -7116,8 +7116,8 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScan/MediaOps/AudioFingerprintBackfill.swift": {
-   "lines": 416,
-   "decls": 63,
+   "lines": 414,
+   "decls": 62,
    "could_be_private": [
     "AudioDecodeBudget.bytesPerHour",
     "AudioFingerprintBackfillTotals.landmarksWord"
@@ -7130,16 +7130,26 @@
    "could_be_private": [],
    "widened_for_split": []
   },
+  "VideoScan/VideoScan/MediaOps/AudioFingerprintBackfillJob+Words.swift": {
+   "lines": 75,
+   "decls": 9,
+   "could_be_private": [
+    "AudioFingerprintBackfillJob.decodedNothingWords",
+    "AudioFingerprintBackfillJob.absenceUnprovenWords",
+    "AudioFingerprintBackfillJob.decodedNothingUnlistedWords"
+   ],
+   "widened_for_split": [
+    "AudioFingerprintBackfillJob.fingerprintedWords",
+    "AudioFingerprintBackfillJob.heardTooLittleWords",
+    "AudioFingerprintBackfillJob.decodeGaveNoSamplesWords"
+   ]
+  },
   "VideoScan/VideoScan/MediaOps/AudioFingerprintBackfillJob.swift": {
-   "lines": 999,
-   "decls": 44,
+   "lines": 960,
+   "decls": 38,
    "could_be_private": [
     "AudioFingerprintBackfillJob.fileIdentity",
     "AudioFingerprintBackfillJob.progressLogFiles",
-    "AudioFingerprintBackfillJob.fingerprintedWords",
-    "AudioFingerprintBackfillJob.heardTooLittleWords",
-    "AudioFingerprintBackfillJob.decodedNothingWords",
-    "AudioFingerprintBackfillJob.decodeGaveNoSamplesWords",
     "AudioFingerprintBackfillJob.printedResult",
     "AudioFingerprintBackfillJob.changedMeanwhileWords",
     "AudioFingerprintBackfillJob.triesWords"
@@ -11159,7 +11169,7 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScanCore/Sources/VideoScanCore/AVSync/AVSyncSignalReader.swift": {
-   "lines": 344,
+   "lines": 336,
    "decls": 17,
    "could_be_private": [
     "AVSyncSignalReader.showinfoTag",
@@ -11275,7 +11285,7 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScanCore/Sources/VideoScanCore/AudioFingerprintStamp.swift": {
-   "lines": 239,
+   "lines": 248,
    "decls": 0,
    "could_be_private": [],
    "widened_for_split": []
@@ -11293,7 +11303,7 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScanCore/Sources/VideoScanCore/AudioPCMDecoder.swift": {
-   "lines": 356,
+   "lines": 399,
    "decls": 6,
    "could_be_private": [
     "AudioSourceLevel.astatsTag"
@@ -12850,7 +12860,7 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScanCore/Sources/VideoScanCore/MediaStreamPresence.swift": {
-   "lines": 321,
+   "lines": 330,
    "decls": 12,
    "could_be_private": [
     "MediaStreamPresence.knownTypes",
