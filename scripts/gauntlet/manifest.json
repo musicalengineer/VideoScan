@@ -34043,6 +34043,26 @@
       ]
     },
     {
+      "blocked_reason": "Python script-test adapter pending (GH #436: the gauntlet has no Python kind; a gauntlet-wide gap). Run directly: venv/bin/python3 -m pytest <file>",
+      "kind": "python",
+      "path": "tests/test_build_vs.py",
+      "stage": "regression",
+      "suites": [
+        "test_build_vs.py"
+      ],
+      "tests": [
+        "test_a_failed_build_exits_with_xcodebuilds_status_and_says_so",
+        "test_clean_verbose_and_derived_data",
+        "test_debug_flag_is_the_default_said_out_loud",
+        "test_default_is_debug",
+        "test_dry_run_prints_the_command_and_runs_nothing",
+        "test_help",
+        "test_ok_line_names_the_built_app",
+        "test_release_uses_the_release_scheme_and_configuration",
+        "test_usage_errors_exit_2_and_run_nothing"
+      ]
+    },
+    {
       "blocked_reason": "python adapter needs separate component build/count extraction and confinement audit",
       "kind": "python",
       "path": "tests/test_catalog_db.py",
@@ -46262,6 +46282,10 @@
         {
           "name": "VideoScan/VideoScanTests/VideoScanModelSplitGuardTests.swift",
           "reason": "filesystem/global-state/subprocess isolation audit pending"
+        },
+        {
+          "name": "tests/test_build_vs.py",
+          "reason": "Python script-test adapter pending (GH #436: the gauntlet has no Python kind; a gauntlet-wide gap). Run directly: venv/bin/python3 -m pytest <file>"
         },
         {
           "name": "tests/test_complexity_shrink_ci.py",
