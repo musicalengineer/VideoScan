@@ -36145,7 +36145,10 @@
         "test_morning_metrics_transport.py"
       ],
       "tests": [
+        "test_a_file_of_only_blank_lines_is_no_rows",
         "test_a_missing_static_analysis_file_is_no_rows_not_a_failure",
+        "test_a_nul_byte_before_a_row_does_not_hide_the_row",
+        "test_an_unusable_tmpdir_still_makes_the_digest",
         "test_no_metrics_branch_still_says_so_and_exits_zero",
         "test_rows_past_arg_max_still_make_the_digest_and_the_last_row_is_read"
       ]
@@ -36576,6 +36579,7 @@
         "test_a_killed_shells_live_work_keeps_the_lock_and_frees_it_when_done",
         "test_a_live_on_demand_run_skips_the_gauntlet_and_keeps_its_lock",
         "test_a_non_green_run_for_the_commit_on_main_follows_the_old_rule",
+        "test_a_nul_byte_in_the_rows_never_hides_a_later_red_row",
         "test_a_placed_mac_that_is_not_listed_is_still_no",
         "test_a_plain_nightly_mac_needs_only_its_green_suite",
         "test_a_plain_nightly_mac_skips_by_commit_too",

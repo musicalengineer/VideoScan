@@ -125,6 +125,7 @@ MAIN_SHORT="$(printf '%s' "$MAIN_SHA" | cut -c1-9)"
 # raises, half an answer and a non-zero exit), is no verdict: one line in the
 # guard log, and the nightly runs — unknown never skips. Until 2026-12-26
 # `set -e` ended the guard at the failed assignment, before its first log line.
+# The <( ... ) below is bash only (launchd runs /bin/bash): under sh or --posix it is a syntax error in the verdict step, which is logged and RUNS.
 VERDICT_RC=0
 VERDICT="$(TODAY="$TODAY" HOST="$HOST" MACHINE="$MACHINE" MAIN_SHA="$MAIN_SHA" python3 - 3< <(git show origin/metrics:metrics/testdriver.jsonl 2>/dev/null || true) <<'PY'
 import os, json, re
@@ -132,9 +133,11 @@ today = os.environ.get("TODAY","")
 host = os.environ.get("HOST","")
 machine = os.environ.get("MACHINE","")
 main = os.environ.get("MAIN_SHA","").lower()
-# The same text an environment variable gave: UTF-8, undecodable bytes kept, no newline translation.
+# The same text the environment variable gave: UTF-8, undecodable bytes kept, no newline
+# translation, and no NUL bytes. Bash dropped NULs from the variable the rows rode in; kept,
+# json refuses the line, and a red row carrying one would vanish and let an older green row skip.
 with open(3, encoding="utf-8", errors="surrogateescape", newline="") as rows_stream:
-    rows_text = rows_stream.read()
+    rows_text = rows_stream.read().replace("\x00", "")
 latest = {}      # kind -> (ts, line index, row): the newest row of that kind for this Mac today
 for n, line in enumerate(rows_text.splitlines()):
     line = line.strip()

@@ -30,7 +30,9 @@ exit 1
 '''
 
 
-def digest(tmp_path: Path, files: dict[str, list]) -> subprocess.CompletedProcess:
+def digest(tmp_path: Path, files: dict[str, list | bytes], tmpdir: Path | None = None) -> subprocess.CompletedProcess:
+    """Run the digest. files: what the metrics branch holds, each as rows or as the exact bytes.
+    tmpdir: the TMPDIR the script is given (default: an empty scratch folder of this test)."""
     repo, fake, bin_, home, scratch = (tmp_path / n for n in ("repo", "fake", "bin", "home", "tmp"))
     for d in (repo / "scripts", fake, bin_, home, scratch):
         d.mkdir(parents=True)
@@ -39,10 +41,12 @@ def digest(tmp_path: Path, files: dict[str, list]) -> subprocess.CompletedProces
     (bin_ / "git").write_text(FAKE_GIT)
     (bin_ / "git").chmod(0o755)
     for name, rows in files.items():
-        (fake / name).write_text("".join(json.dumps(r) + "\n" for r in rows))
-    env = dict(os.environ, HOME=str(home), FAKE=str(fake), TMPDIR=str(scratch),
+        (fake / name).write_bytes(rows if isinstance(rows, bytes)
+                                  else "".join(json.dumps(r) + "\n" for r in rows).encode())
+    env = dict(os.environ, HOME=str(home), FAKE=str(fake), TMPDIR=str(tmpdir or scratch),
                PATH=f"{bin_}:{os.environ['PATH']}")
-    p = subprocess.run(["bash", str(repo / "scripts/morning_metrics.sh")], env=env,
+    # /bin/bash by name: the shell the digest's shebang finds on a stock Mac (3.2), whatever is on PATH.
+    p = subprocess.run(["/bin/bash", str(repo / "scripts/morning_metrics.sh")], env=env,
                        capture_output=True, text=True, timeout=120)
     p.left_behind = sorted(x.name for x in scratch.iterdir())
     return p
@@ -101,3 +105,35 @@ def test_a_missing_static_analysis_file_is_no_rows_not_a_failure(tmp_path):
     assert p.returncode == 0, p.stderr[-2000:]
     assert "42/0/0" in p.stdout and "rose" not in p.stdout, p.stdout
     assert p.left_behind == [], p.left_behind
+
+
+# ── review of 47de751e4: what the shell variable did for free is kept ──
+
+def test_a_nul_byte_before_a_row_does_not_hide_the_row(tmp_path):
+    """bash dropped NUL bytes from the variable the rows used to ride in; read from the file as-is,
+    json refuses the line and today's green run is reported as missing."""
+    row = json.dumps(suite_row(now(), passed=42, total=42)).encode() + b"\n"
+    p = digest(tmp_path, {"testdriver.jsonl": b"\x00" + row})
+    assert p.returncode == 0, p.stderr[-2000:]
+    assert "42/0/0" in p.stdout, p.stdout
+    assert "CRITICAL: no green nightly run for today yet" not in p.stdout, p.stdout
+
+
+def test_an_unusable_tmpdir_still_makes_the_digest(tmp_path):
+    """The scratch copies must not cost the table: a TMPDIR that does not exist falls back to /tmp."""
+    p = digest(tmp_path, {"testdriver.jsonl": [suite_row(now(), passed=42, total=42)]},
+               tmpdir=tmp_path / "no-such-folder")
+    assert p.returncode == 0, p.stderr[-2000:]
+    assert "42/0/0" in p.stdout, p.stdout
+    assert not (tmp_path / "no-such-folder").exists()
+
+
+def test_a_file_of_only_blank_lines_is_no_rows(tmp_path):
+    """As before the change of transport: nothing but newlines (or NULs) is "no testdriver rows"."""
+    for blank in (b"\n\n", b"\x00\n"):
+        case = tmp_path / str(len(list(tmp_path.iterdir())))
+        p = digest(case, {"testdriver.jsonl": blank})
+        assert p.returncode == 0, p.stderr[-2000:]
+        assert "no testdriver rows found on origin/metrics." in p.stdout, (blank, p.stdout)
+        assert "CRITICAL" not in p.stdout, (blank, p.stdout)
+        assert p.left_behind == [], p.left_behind

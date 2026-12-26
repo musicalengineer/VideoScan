@@ -85,15 +85,23 @@ python3 "$REPO_ROOT/scripts/hallie_eval_alert.py" || true
 # own, removed when the script exits. A file the metrics branch does not have
 # is an empty one: no rows. Memory, worst case: the program holds each file
 # once as text plus its parsed rows (testdriver.jsonl is ~1 MB, ~2 KB a row).
+#
+# What the shell variable did for free is kept: NUL bytes are dropped (the
+# program does it), a file of nothing but newlines is "no rows" (below), and
+# the digest needs no usable TMPDIR: when the folder cannot be made there
+# (TMPDIR missing or read-only), it is made under /tmp.
 ROWS_TMP="${TMPDIR:-/tmp}"
-ROWS_DIR="$(mktemp -d "${ROWS_TMP%/}/morning_metrics.XXXXXX")"
+ROWS_DIR="$(mktemp -d "${ROWS_TMP%/}/morning_metrics.XXXXXX" 2>/dev/null || mktemp -d /tmp/morning_metrics.XXXXXX)"
 trap 'rm -rf "$ROWS_DIR"' EXIT
 TD_FILE="$ROWS_DIR/testdriver.jsonl"
 SA_FILE="$ROWS_DIR/static_analysis.jsonl"
 git show origin/metrics:metrics/testdriver.jsonl > "$TD_FILE" 2>/dev/null || true
 git show origin/metrics:metrics/static_analysis.jsonl > "$SA_FILE" 2>/dev/null || true
 
-if [ ! -s "$TD_FILE" ]; then
+# No rows = no byte that is not a newline or a NUL: exactly when "$(git show ...)"
+# was empty (it strips trailing newlines and drops NULs). LC_ALL=C: bytes, so
+# no "Illegal byte sequence" on a damaged file.
+if [ -z "$(LC_ALL=C tr -d '\n\000' < "$TD_FILE" | head -c 1)" ]; then
     echo "VideoScan — Test Metrics: no testdriver rows found on origin/metrics."
     exit 0
 fi
@@ -121,10 +129,12 @@ def load(stream):
 def datestr(ts): return str(ts or "")[:10]
 
 def rows_text(env_name):
-    """The text of the row file that environment variable names; "" when unset or unreadable."""
+    """The text of the row file that environment variable names; "" when unset or unreadable.
+    NUL bytes are dropped, as bash dropped them from the variable the rows used to ride in:
+    kept, json refuses the line and the row (today's green run, a failure) goes missing."""
     try:
         with open(os.environ[env_name], encoding="utf-8", errors="surrogateescape", newline="") as fh:
-            return fh.read()
+            return fh.read().replace("\x00", "")
     except (KeyError, OSError):
         return ""
 
