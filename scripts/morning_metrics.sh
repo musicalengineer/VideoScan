@@ -76,15 +76,29 @@ python3 "$REPO_ROOT/scripts/analysis_lane.py" alert || true
 # so quiet on other hosts. Never fails the digest.
 python3 "$REPO_ROOT/scripts/hallie_eval_alert.py" || true
 
-TD="$(git show origin/metrics:metrics/testdriver.jsonl 2>/dev/null || true)"
-SA="$(git show origin/metrics:metrics/static_analysis.jsonl 2>/dev/null || true)"
+# The two row files reach the digest program as FILES it is given the paths of
+# (TD_ROWS_FILE, TD_SA_FILE), never as text in its environment (2026-12-26).
+# They used to ride in TD_ROWS="$TD": testdriver.jsonl only grows, on
+# 2026-12-14 it reached 1,049,760 bytes, macOS lets one exec carry 1,048,576
+# (ARG_MAX: arguments + environment), and the digest ended at "python3:
+# Argument list too long" with no table. Scratch copies in a folder of their
+# own, removed when the script exits. A file the metrics branch does not have
+# is an empty one: no rows. Memory, worst case: the program holds each file
+# once as text plus its parsed rows (testdriver.jsonl is ~1 MB, ~2 KB a row).
+ROWS_TMP="${TMPDIR:-/tmp}"
+ROWS_DIR="$(mktemp -d "${ROWS_TMP%/}/morning_metrics.XXXXXX")"
+trap 'rm -rf "$ROWS_DIR"' EXIT
+TD_FILE="$ROWS_DIR/testdriver.jsonl"
+SA_FILE="$ROWS_DIR/static_analysis.jsonl"
+git show origin/metrics:metrics/testdriver.jsonl > "$TD_FILE" 2>/dev/null || true
+git show origin/metrics:metrics/static_analysis.jsonl > "$SA_FILE" 2>/dev/null || true
 
-if [ -z "$TD" ]; then
+if [ ! -s "$TD_FILE" ]; then
     echo "VideoScan — Test Metrics: no testdriver rows found on origin/metrics."
     exit 0
 fi
 
-TD_ROWS="$TD" TD_SA="$SA" ROTA_FILE="$REPO_ROOT/scripts/nightly_rota.json" python3 - <<'PY'
+TD_ROWS_FILE="$TD_FILE" TD_SA_FILE="$SA_FILE" ROTA_FILE="$REPO_ROOT/scripts/nightly_rota.json" python3 - <<'PY'
 import sys, os, json, datetime
 
 def norm_host(h):
@@ -106,7 +120,15 @@ def load(stream):
 
 def datestr(ts): return str(ts or "")[:10]
 
-sensor_rows = load(os.environ.get("TD_ROWS", "").splitlines())
+def rows_text(env_name):
+    """The text of the row file that environment variable names; "" when unset or unreadable."""
+    try:
+        with open(os.environ[env_name], encoding="utf-8", errors="surrogateescape", newline="") as fh:
+            return fh.read()
+    except (KeyError, OSError):
+        return ""
+
+sensor_rows = load(rows_text("TD_ROWS_FILE").splitlines())
 for r in sensor_rows:
     r["_host"] = norm_host(r.get("host"))
     r["_date"] = datestr(r.get("ts"))
@@ -313,7 +335,7 @@ if current and baseline:
 # interleaves GitHub's nightly rows (these fields null, the build jobs are off)
 # and a lane row next to a GitHub row is never a day-over-day. The lane does not
 # measure CodeQL, so CodeQL is not compared here.
-sa_rows = load((TD_SA := os.environ.get("TD_SA","")).splitlines()) if os.environ.get("TD_SA") else []
+sa_rows = load(rows_text("TD_SA_FILE").splitlines())
 sa_rows = [r for r in sa_rows if r.get("source") == "m4-analysis-lane"]
 sa_rows.sort(key=lambda r: str(r.get("ts","")))
 if len(sa_rows) >= 2:

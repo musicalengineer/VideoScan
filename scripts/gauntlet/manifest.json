@@ -36139,6 +36139,20 @@
     {
       "blocked_reason": "Python script-test adapter pending (GH #436: the gauntlet has no Python kind; a gauntlet-wide gap). Run directly: venv/bin/python3 -m pytest <file>",
       "kind": "python",
+      "path": "tests/test_morning_metrics_transport.py",
+      "stage": "regression",
+      "suites": [
+        "test_morning_metrics_transport.py"
+      ],
+      "tests": [
+        "test_a_missing_static_analysis_file_is_no_rows_not_a_failure",
+        "test_no_metrics_branch_still_says_so_and_exits_zero",
+        "test_rows_past_arg_max_still_make_the_digest_and_the_last_row_is_read"
+      ]
+    },
+    {
+      "blocked_reason": "Python script-test adapter pending (GH #436: the gauntlet has no Python kind; a gauntlet-wide gap). Run directly: venv/bin/python3 -m pytest <file>",
+      "kind": "python",
       "path": "tests/test_testbed_host.py",
       "stage": "regression",
       "suites": [
@@ -36552,6 +36566,7 @@
         "test_a_failed_fetch_of_main_never_skips",
         "test_a_failed_notification_changes_nothing",
         "test_a_failed_or_missing_publisher_changes_nothing",
+        "test_a_failed_verdict_step_is_logged_and_the_nightly_still_runs",
         "test_a_green_row_without_a_commit_hash_does_not_skip",
         "test_a_green_run_for_the_commit_on_main_skips_and_names_it",
         "test_a_green_run_today_for_an_older_commit_does_not_skip",
@@ -36585,6 +36600,7 @@
         "test_red_gauntlet_is_red_in_the_line_and_the_exit",
         "test_red_or_missing_suite_runs_the_full_testbed",
         "test_red_suite_still_runs_the_gauntlet_and_exits_red",
+        "test_rows_past_arg_max_are_still_judged_and_the_last_row_decides",
         "test_strict_is_unknown_when_the_rota_cannot_say_and_off_wins",
         "test_the_latest_row_per_kind_decides_not_any_row",
         "test_the_lock_is_taken_during_the_run_and_released_after",
@@ -46405,6 +46421,10 @@
         },
         {
           "name": "tests/test_nightly_gauntlet.py",
+          "reason": "Python script-test adapter pending (GH #436: the gauntlet has no Python kind; a gauntlet-wide gap). Run directly: venv/bin/python3 -m pytest <file>"
+        },
+        {
+          "name": "tests/test_morning_metrics_transport.py",
           "reason": "Python script-test adapter pending (GH #436: the gauntlet has no Python kind; a gauntlet-wide gap). Run directly: venv/bin/python3 -m pytest <file>"
         },
         {

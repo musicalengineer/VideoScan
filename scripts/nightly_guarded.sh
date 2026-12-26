@@ -37,6 +37,10 @@
 # suite's green row alone used to make the retry a no-op, so a failed or
 # never-published gauntlet stayed that way for the day.
 #
+# The verdict on the rows is the one step that may fail without stopping the
+# guard: it is logged and the nightly runs (2026-12-26; twelve nights were
+# lost to a verdict program that could not start, with nothing in the log).
+#
 # Tests: tests/test_nightly_gauntlet.py GuardRetryTests (real shell run with
 # a fake git / scutil / caffeinate on PATH).
 
@@ -78,7 +82,6 @@ fi
 
 git fetch origin metrics --quiet 2>/dev/null || true
 TODAY="$(date -u +%Y-%m-%d)"
-ROWS="$(git show origin/metrics:metrics/testdriver.jsonl 2>/dev/null || true)"
 GAUNTLET_MAC="$(python3 "$REPO_ROOT/scripts/nightly_rota.py" gauntlet "$HOST" 2>/dev/null || echo no)"
 MACHINE="$(python3 "$REPO_ROOT/scripts/nightly_rota.py" machine "$HOST" 2>/dev/null || true)"
 
@@ -106,14 +109,34 @@ MAIN_SHORT="$(printf '%s' "$MAIN_SHA" | cut -c1-9)"
 # Line 2 / line 3: one phrase each for the log, suite then gauntlet: the row
 # that matched ("suite row <ts>") or why none did. Row text reaches the log
 # only through a whitelist of characters. Anything unparseable is not a row.
-VERDICT="$(TD_ROWS="$ROWS" TODAY="$TODAY" HOST="$HOST" MACHINE="$MACHINE" MAIN_SHA="$MAIN_SHA" python3 - <<'PY'
+#
+# The rows reach the program as a STREAM on file descriptor 3 (stdin is the
+# program text), never in its environment or arguments (2026-12-26). They used
+# to ride in TD_ROWS="$ROWS": the file only grows, on 2026-12-14 it reached
+# 1,049,760 bytes, macOS lets one exec carry 1,048,576 (ARG_MAX: arguments +
+# environment), and every night after ended here at "python3: Argument list
+# too long" with no nightly started. A pipe has no such limit. A metrics branch
+# that cannot be read is an empty stream: no rows, so it runs.
+# (C++: like handing the child an extra inherited pipe instead of envp.)
+# Memory, worst case: the program holds the whole file once as text plus its
+# lines (about twice the file: ~2 MB for today's 1 MB; ~2 KB a row).
+#
+# A verdict step that FAILS, for any reason (the program cannot start, it
+# raises, half an answer and a non-zero exit), is no verdict: one line in the
+# guard log, and the nightly runs — unknown never skips. Until 2026-12-26
+# `set -e` ended the guard at the failed assignment, before its first log line.
+VERDICT_RC=0
+VERDICT="$(TODAY="$TODAY" HOST="$HOST" MACHINE="$MACHINE" MAIN_SHA="$MAIN_SHA" python3 - 3< <(git show origin/metrics:metrics/testdriver.jsonl 2>/dev/null || true) <<'PY'
 import os, json, re
 today = os.environ.get("TODAY","")
 host = os.environ.get("HOST","")
 machine = os.environ.get("MACHINE","")
 main = os.environ.get("MAIN_SHA","").lower()
+# The same text an environment variable gave: UTF-8, undecodable bytes kept, no newline translation.
+with open(3, encoding="utf-8", errors="surrogateescape", newline="") as rows_stream:
+    rows_text = rows_stream.read()
 latest = {}      # kind -> (ts, line index, row): the newest row of that kind for this Mac today
-for n, line in enumerate(os.environ.get("TD_ROWS","").splitlines()):
+for n, line in enumerate(rows_text.splitlines()):
     line = line.strip()
     if not line: continue
     try: r = json.loads(line)
@@ -163,7 +186,11 @@ print(" ".join(w for w, d in (("gauntlet", gauntlet_done), ("suite", suite_done)
 print(suite_note)
 print(gauntlet_note)
 PY
-)"
+)" || VERDICT_RC=$?
+if [ "$VERDICT_RC" -ne 0 ]; then
+    log "ERROR: the verdict step failed (exit $VERDICT_RC), so today's rows were not judged; its own message is on this job's stderr (launchd: nightly_launchd.log). Unknown never skips: running."
+    VERDICT=""
+fi
 DONE="$(printf '%s\n' "$VERDICT" | sed -n 1p)"
 SUITE_NOTE="$(printf '%s\n' "$VERDICT" | sed -n 2p)"
 GAUNTLET_NOTE="$(printf '%s\n' "$VERDICT" | sed -n 3p)"

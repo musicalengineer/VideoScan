@@ -12,6 +12,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -24,9 +25,14 @@ def morning(sa_rows: list) -> str:
     row = {"ts": now.isoformat().replace("+00:00", "Z"), "source": "nightly-local", "host": "M4",
            "branch": "main", "dirty": False, "status": "ok", "passed": 100, "failed": 0, "skipped": 0,
            "total": 100}
-    env = dict(os.environ, TD_ROWS=json.dumps(row), TD_SA="\n".join(json.dumps(r) for r in sa_rows))
-    return subprocess.run([sys.executable, "-c", code], env=env, check=True, capture_output=True,
-                          text=True, timeout=60).stdout
+    # The program is given the two row FILES (2026-12-26: never the rows in its environment).
+    with tempfile.TemporaryDirectory() as scratch:
+        td, sa = Path(scratch) / "testdriver.jsonl", Path(scratch) / "static_analysis.jsonl"
+        td.write_text(json.dumps(row))
+        sa.write_text("\n".join(json.dumps(r) for r in sa_rows))
+        env = dict(os.environ, TD_ROWS_FILE=str(td), TD_SA_FILE=str(sa))
+        return subprocess.run([sys.executable, "-c", code], env=env, check=True, capture_output=True,
+                              text=True, timeout=60).stdout
 
 
 def lane(ts: str, warnings: int, strict: int) -> dict:

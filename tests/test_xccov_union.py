@@ -279,8 +279,14 @@ def morning(current: dict, baseline: dict) -> str:
         rows.append(dict({"ts": when.isoformat().replace("+00:00", "Z"), "source": "nightly-local", "host": "M4",
                           "branch": "main", "dirty": False, "status": "ok", "passed": 100, "failed": 0, "skipped": 0,
                           "total": 100}, **extra))
-    env = dict(os.environ, TD_ROWS="\n".join(json.dumps(r) for r in rows), TD_SA="")
-    return subprocess.run([sys.executable, "-c", code], env=env, check=True, capture_output=True, text=True).stdout
+    # The program is given the row FILE (2026-12-26: never the rows in its environment); no static-analysis file.
+    import tempfile
+    with tempfile.TemporaryDirectory() as scratch:
+        td = os.path.join(scratch, "testdriver.jsonl")
+        with open(td, "w") as fh:
+            fh.write("\n".join(json.dumps(r) for r in rows))
+        env = dict(os.environ, TD_ROWS_FILE=td, TD_SA_FILE="")
+        return subprocess.run([sys.executable, "-c", code], env=env, check=True, capture_output=True, text=True).stdout
 
 
 def test_the_morning_digest_does_not_read_a_change_of_ruler_as_a_change_of_coverage():
