@@ -12,6 +12,53 @@
 import Accelerate
 import Foundation
 
+/// Two readings of the same buffers (≈ C++: a struct of two size_t with
+/// operator+). Every owner sums its buffers ONCE into this, so the two
+/// readings cannot list different buffers.
+///   held  — what the allocator holds for them NOW: `malloc_size` of a
+///           block, an array's real capacity. A reading of the process, not
+///           a formula. "Nothing grew" is judged on it, on ONE tracker
+///           before and after, and so is every BOUND: it alone sees a
+///           buffer given room beyond its count.
+///   asked — a FORMULA: each buffer's count × stride, rounded as the
+///           allocator rounds a request of that size (`malloc_good_size`).
+///           The same in every process of one build (a sanitizer build
+///           rounds otherwise), so TWO TRACKERS are compared on it. It is
+///           arithmetic on counts, not a reading of the process: never the
+///           measure of a bound.
+/// held ≥ asked. Beyond a buffer's own unused capacity, they differ when
+/// the allocator hands a freed block larger than the request back whole
+/// instead of splitting it. libmalloc does that above 2 048 KB, for a block
+/// under twice the request (measured, macOS 27.3; KB = 1 024 bytes): the
+/// 2 048 KB staging array of the 32-channel worst case can hold up to
+/// 2 048 KB more than it asked for. Which freed block a tracker draws
+/// depends on what the process freed earlier, not on the tracker, so two
+/// trackers' held bytes are two draws — comparing them made
+/// `worstCaseMemory` fail on some nights with nothing changed.
+struct HeapBytes: Equatable {
+    var held = 0
+    var asked = 0
+
+    /// Swift allocates an array's header (isa, reference counts, count,
+    /// capacity: 32 bytes on a 64-bit platform) in one piece with its
+    /// elements; the header is part of the request and of neither reading.
+    static let arrayHeader = 32
+
+    static func + (a: HeapBytes, b: HeapBytes) -> HeapBytes {
+        HeapBytes(held: a.held + b.held, asked: a.asked + b.asked)
+    }
+}
+
+extension HeapBytes {
+    /// An array's element storage: its real capacity, and what a fresh
+    /// request for `count` elements comes to (whole elements, as capacity is).
+    init<Element>(array: [Element]) {
+        let stride = MemoryLayout<Element>.stride
+        let fresh = malloc_good_size(array.count * stride + Self.arrayHeader) - Self.arrayHeader
+        self.init(held: array.capacity * stride, asked: array.isEmpty ? 0 : max(fresh, 0) / stride * stride)
+    }
+}
+
 /// A fixed, zeroed block of numbers freed with its owner
 /// (≈ C++: std::unique_ptr<float[]> plus its length).
 final class Block<Element: Numeric> {
@@ -28,6 +75,10 @@ final class Block<Element: Numeric> {
 
     /// What the allocator really holds for this block (at least count × stride).
     var bytes: Int { malloc_size(pointer) }
+
+    var heap: HeapBytes {
+        HeapBytes(held: bytes, asked: malloc_good_size(count * MemoryLayout<Element>.stride))
+    }
 }
 
 // MARK: - The plan
@@ -272,9 +323,9 @@ final class SpectrumFFT {
 
     deinit { vDSP_destroy_fftsetup(setup) }
 
-    var stateBytes: Int {
-        window.bytes + windowed.bytes + real.bytes + imaginary.bytes + groups.bytes + logs.bytes + ones.bytes
-            + power.bytes + doubles.bytes + doubleLogs.bytes
+    var heap: HeapBytes {
+        window.heap + windowed.heap + real.heap + imaginary.heap + groups.heap + logs.heap + ones.heap
+            + power.heap + doubles.heap + doubleLogs.heap
     }
 
     /// Hann window, forward FFT, |X|² into `power`.
@@ -391,10 +442,8 @@ struct LevelHistogram {
         return nil
     }
 
-    /// The three tables' real capacity (they are sized once and only indexed).
-    var stateBytes: Int {
-        counts.capacity * MemoryLayout<Int>.stride + (levelSums.capacity + flatSums.capacity) * MemoryLayout<Double>.stride
-    }
+    /// The three tables (they are sized once and only indexed).
+    var heap: HeapBytes { HeapBytes(array: counts) + HeapBytes(array: levelSums) + HeapBytes(array: flatSums) }
 }
 
 /// The garbage runs that count, taken together.
@@ -430,7 +479,7 @@ struct GarbageRuns {
     private var runPower = 0.0
     private var table = [Int](repeating: 0, count: steps * width)
 
-    var stateBytes: Int { table.capacity * MemoryLayout<Int>.stride }
+    var heap: HeapBytes { HeapBytes(array: table) }
 
     /// `power`: the frame's mean square (it sets the run's level).
     mutating func observe(garbage: Bool, power: Double, frame: Int, plan: SpectrumPlan) {
@@ -509,7 +558,7 @@ final class HumScratch {
 
     init(plan: SpectrumPlan) { decimated = Block(count: plan.hop + 2) }
 
-    var stateBytes: Int { fft.stateBytes + decimated.bytes }
+    var heap: HeapBytes { fft.heap + decimated.heap }
 }
 
 /// Mains hum on one channel: the low-passed, decimated stream in 2-second
@@ -532,7 +581,7 @@ final class HumTracker {
         logSums = Block(count: plan.humBins)
     }
 
-    var stateBytes: Int { carry.bytes + frame.bytes + logSums.bytes + present.capacity * MemoryLayout<Int>.stride }
+    var heap: HeapBytes { carry.heap + frame.heap + logSums.heap + HeapBytes(array: present) }
 
     /// One hop (plan.hop samples) of the channel at the stream's rate. The
     /// decimated stream — and so the hum result — does not depend on how
@@ -680,9 +729,7 @@ final class ChannelSpectrum {
         hum = HumTracker(plan: plan)
     }
 
-    var stateBytes: Int {
-        frame.bytes + spectrumSum.bytes + histogram.stateBytes + hum.stateBytes + garbage.stateBytes
-    }
+    var heap: HeapBytes { frame.heap + spectrumSum.heap + histogram.heap + hum.heap + garbage.heap }
 
     /// One hop of this channel's samples. A hop holding NaN or infinity is
     /// zeroed first: it reads as silence instead of poisoning every sum.

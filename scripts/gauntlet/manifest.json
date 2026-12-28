@@ -41192,6 +41192,7 @@
         "SoundSpectrumIsolationTests"
       ],
       "tests": [
+        "allocatorSlackIsNotTheTrackers",
         "bandwidth",
         "bandwidthAtAnotherRate",
         "bassNoteIsNotHum",
@@ -41208,6 +41209,7 @@
         "garbageOnOneChannel",
         "garbageWellOverAQuietFile",
         "harshStretchOverLoudMusicIsMissed",
+        "heapReadings",
         "hissUnderContinuousMusicIsMissed",
         "hissUnderSpeech",
         "humAlone",
@@ -45139,7 +45141,7 @@
       ],
       "expected_floor": 4603,
       "name": "unit",
-      "package_expected_floor": 1449,
+      "package_expected_floor": 1451,
       "package_selectors": [
         "VideoScanCoreTests.AnalysisResultsRejectionTests",
         "VideoScanCoreTests.AnalysisResultsReportCoverageTests",
