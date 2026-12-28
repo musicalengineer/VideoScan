@@ -49,11 +49,21 @@
 // one hum frame and the hum log sums (≈ 23 KB), the level histogram
 // (≈ 10 KB) and the garbage table (5 KB); shared scratch ≈ 23·F bytes plus
 // the hum FFT's (≈ 100 KB) and the three conversion buffers (96 KB).
-// Measured:
+// Measured — what the allocator sets aside for the requests (`askedBytes`),
+// the same in every process:
 //   48 kHz (F = 4 096): 91 KB a channel + 285 KB shared; stereo 466 KB;
 //                       the 32-channel cap 3.2 MB.
-//   WORST CASE, 384 kHz and above (F = 32 768, the largest frame): about
-//                       500 KB a channel + 1 MB shared; 32 channels 16.4 MB.
+//   WORST CASE, 384 kHz (F = 32 768, the largest frame): 439 KB a channel
+//                       + 1 MB shared; 32 channels 15 053 KB (14.7 MB).
+//                       The tests hold it under 18 MB.
+//   Above 384 kHz the frame gets no longer; only the decimator's carry
+//   follows the rate (13 floats a channel per 2 kHz): 768 kHz is 16 KB a
+//   channel more, 15 565 KB (15.2 MB) for 32 channels.
+// What the process HOLDS (`stateBytes`) can be more, by the allocator's
+// doing: above 2 MB libmalloc may hand a larger freed block back whole, and
+// the 32-channel worst case's staging array (2 MB) is such a request — seen
+// up to +1.7 MB. (The "16.4 MB" this comment gave until 2026-12-28 was that:
+// 14.7 + 1.7, measured beside other tests.) See `HeapBytes`.
 // Nothing is buffered beyond one frame.
 //
 // A class, not a struct: it owns an FFT plan that must be destroyed once
@@ -282,17 +292,28 @@ public final class SoundSpectrum {
             bandwidth: SpectrumReduce.bandwidth(summaries))
     }
 
+    /// Both readings of every buffer the trackers declare (`HeapBytes`,
+    /// SoundSpectrumTrackers.swift); a new buffer must be added to its
+    /// owner's `heap`.
+    var heap: HeapBytes {
+        HeapBytes(staging) + HeapBytes(converted) + HeapBytes(integers) + fft.heap + humScratch.heap
+            + channels.reduce(HeapBytes()) { $0 + $1.heap }
+    }
+
     /// Bytes of heap this tracker holds NOW, as the allocator and the
     /// arrays report them — `malloc_size` of every fixed block and the real
     /// capacity of every array, not a formula — so a buffer that grew with
     /// the stream would show (the tests compare it before and after an
-    /// hour). It counts the buffers the trackers declare; a new one must be
-    /// added to its owner's `stateBytes`.
-    var stateBytes: Int {
-        let float = MemoryLayout<Float>.stride
-        return (staging.capacity + converted.capacity + integers.capacity) * float + fft.stateBytes
-            + humScratch.stateBytes + channels.reduce(0) { $0 + $1.stateBytes }
-    }
+    /// hour, on the same tracker). Above 2 MB it can include slack that is
+    /// the allocator's, not the tracker's: never judge a bound on it, nor
+    /// compare two trackers by it — that is `askedBytes`.
+    var stateBytes: Int { heap.held }
+
+    /// What the allocator sets aside for these buffers when it has nothing
+    /// larger lying free (`malloc_good_size` of every request): the
+    /// tracker's own memory, the same in every process. The documented
+    /// bound is on this.
+    var askedBytes: Int { heap.asked }
 }
 
 // MARK: - Which channel's fact is reported
