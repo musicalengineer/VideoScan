@@ -695,6 +695,17 @@ FAKE_CAFFEINATE = r'''#!/bin/sh
 printf '%s\n' "$@" > "$FAKE/caffeinate_args"
 exit 0
 '''
+FAKE_PYTHON3 = r'''#!/bin/sh
+# Stand-in for python3, installed only by the test that needs it: the guard's
+# inline verdict program (`python3 - …`) prints $FAKE/verdict_stdout (when
+# planted) and FAILS; every other call (nightly_rota.py) is the real python3.
+if [ "$1" = "-" ]; then
+    [ ! -e "$FAKE/verdict_stdout" ] || cat "$FAKE/verdict_stdout"
+    echo "fake python3: the verdict step fails" >&2
+    exit 7
+fi
+exec "@REAL_PYTHON3@" "$@"
+'''
 
 
 class GuardRetryTests(unittest.TestCase):
@@ -756,13 +767,24 @@ class GuardRetryTests(unittest.TestCase):
             row["commit"] = commit
         return row
 
-    def run_guard(self, *rows):
+    # launchd runs the guard with /bin/bash (macOS 3.2; scripts/install_nightly.sh). The tests of
+    # 2026-12-26 name it, so a Homebrew bash first on PATH cannot stand in for it; the older tests
+    # keep the `bash` they were written with.
+    LAUNCHD_SHELL = "/bin/bash"
+
+    def run_guard(self, *rows, shell="bash"):
         (self.fake / "rows.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
-        r = subprocess.run(["bash", str(self.repo / "scripts/nightly_guarded.sh")], env=self.env,
+        return self.run_guard_on_planted_rows(shell)
+
+    def run_guard_on_planted_rows(self, shell):
+        """Run the guard on $FAKE/rows.jsonl as it is (run_guard plants rows; a test may plant bytes)."""
+        r = subprocess.run([shell, str(self.repo / "scripts/nightly_guarded.sh")], env=self.env,
                            capture_output=True, text=True, timeout=60)
+        self.stderr = r.stderr                                           # what launchd's log would get
         args = self.fake / "caffeinate_args"
         ran = args.read_text().split("\n") if args.exists() else None
-        log = (self.home / "Library/Logs/VideoScan/nightly_guard.log").read_text()
+        guard_log = self.home / "Library/Logs/VideoScan/nightly_guard.log"
+        log = guard_log.read_text() if guard_log.exists() else ""        # a guard that died before its first line
         return r.returncode, ran, log
 
     def fresh(self):
@@ -776,6 +798,98 @@ class GuardRetryTests(unittest.TestCase):
     def assert_ran(self, ran, what, log):
         self.assertIsNotNone(ran, f"the guard skipped: {log}")
         self.assertEqual(ran[2:4], [str(self.repo / what[0]), what[1]], log)   # ran ends with "" after the last newline
+
+    # ── 2026-12-26: the rows never ride in the environment; a failed verdict runs ──
+
+    def history_past_arg_max(self):
+        """Valid older rows, more bytes of them than one exec may carry in argv + environment.
+
+        2026-12-14 … 12-26: metrics/testdriver.jsonl reached 1,049,760 bytes, macOS ARG_MAX is
+        1,048,576, the guard handed the file to its verdict program in an environment variable,
+        and every night ended at `python3: Argument list too long` with no nightly started."""
+        need = int(1.5 * max(os.sysconf("SC_ARG_MAX"), 1 << 20))
+        rows, size, n = [], 0, 0
+        while size < need:
+            host = ("RicksM4", "RicksUltra")[n % 2]
+            row = dict(self.suite_row(host=host, day="2026-06-%02d" % (1 + n % 28)), failed_names=["x" * 60] * 30)
+            rows.append(row)
+            size += len(json.dumps(row)) + 1
+            n += 1
+        self.assertGreater(size, os.sysconf("SC_ARG_MAX"))
+        return rows
+
+    def test_rows_past_arg_max_are_still_judged_and_the_last_row_decides(self):
+        history = self.history_past_arg_max()
+        self.host("RicksUltra")
+        # Today's green row for main's commit is the LAST line: the whole file must arrive.
+        rc, ran, log = self.run_guard(*history, self.suite_row(host="RicksUltra"), shell=self.LAUNCHD_SHELL)
+        self.assertNotIn("Argument list too long", self.stderr)
+        self.assertEqual(rc, 0, self.stderr)
+        self.assertIsNone(ran, log)
+        self.assertIn("skipping (no-op)", log)
+        self.assertIn(f"suite row {self.today}T18:10:00Z", log)
+        # The same file with today's green row for an OLDER commit last: it runs, and says why.
+        self.fresh()
+        rc, ran, log = self.run_guard(*history, self.suite_row(host="RicksUltra", commit=self.OLDER),
+                                      shell=self.LAUNCHD_SHELL)
+        self.assertNotIn("Argument list too long", self.stderr)
+        self.assertEqual(rc, 0, self.stderr)
+        self.assert_ran(ran, ["scripts/nightly_local_tests.sh", ""], log)
+        self.assertIn(self.OLDER[:9], log)
+        # A gauntlet Mac: both of today's rows after the history → done; history alone → the full testbed.
+        self.host("RicksM4")
+        self.fresh()
+        rc, ran, log = self.run_guard(*history, self.suite_row(), self.gauntlet_row("passed"), shell=self.LAUNCHD_SHELL)
+        self.assertEqual(rc, 0, self.stderr)
+        self.assertIsNone(ran, log)
+        self.fresh()
+        rc, ran, log = self.run_guard(*history, shell=self.LAUNCHD_SHELL)
+        self.assertEqual(rc, 0, self.stderr)
+        self.assert_ran(ran, self.FULL, log)
+        self.assertIn("no suite row from this Mac today", log)
+
+    def test_a_failed_verdict_step_is_logged_and_the_nightly_still_runs(self):
+        # Whatever stops the verdict program (12/14: the exec itself), the guard says so in ITS log
+        # and runs: unknown never skips. Until 2026-12-26 `set -e` ended the guard there, silently.
+        real = shutil.which("python3")
+        (self.bin / "python3").write_text(FAKE_PYTHON3.replace("@REAL_PYTHON3@", real))
+        (self.bin / "python3").chmod(0o755)
+        for host, expected in (("RicksM4", self.FULL), ("RicksUltra", ["scripts/nightly_local_tests.sh", ""])):
+            # Half a verdict from a program that then failed is no verdict: "done" words it printed never skip.
+            for printed in (None, "gauntlet suite\nsuite row x\ngauntlet row y\n"):
+                with self.subTest(host=host, printed=printed):
+                    self.fresh()
+                    (self.fake / "verdict_stdout").unlink(missing_ok=True)
+                    if printed is not None:
+                        (self.fake / "verdict_stdout").write_text(printed)
+                    self.host(host)
+                    rc, ran, log = self.run_guard(self.suite_row(host=host), self.gauntlet_row("passed"),
+                                                  shell=self.LAUNCHD_SHELL)
+                    self.assertEqual(rc, 0, self.stderr)
+                    self.assert_ran(ran, expected, log)
+                    self.assertEqual(log.count("the verdict step failed (exit 7)"), 1, log)
+                    self.assertIn("no verdict on the rows of today", log)
+                    self.assertNotIn("skipping", log)
+
+    def test_a_nul_byte_in_the_rows_never_hides_a_later_red_row(self):
+        # Review of 47de751e4: bash dropped NUL bytes from the variable the rows used to ride in, so
+        # a row carrying one was still read. Read from the stream as-is, json refuses that line: a
+        # later RED row disappears and the earlier green one SKIPS the night. The NUL is dropped again.
+        self.host("RicksUltra")
+        green = json.dumps(self.suite_row(host="RicksUltra")).encode() + b"\n"
+        red = json.dumps(dict(self.suite_row(host="RicksUltra", status="failed"), ts=f"{self.today}T20:00:00Z")).encode() + b"\n"
+        self.assertEqual(red.count(b'"status": "failed"'), 1)
+        for where, rows in (("before the red row", green + b"\x00" + red),
+                            ("inside a string of the red row", green + red.replace(b'"status": "failed"', b'"status": "fai\x00led"'))):
+            with self.subTest(nul=where):
+                self.fresh()
+                self.assertEqual(rows.count(b"\x00"), 1)
+                (self.fake / "rows.jsonl").write_bytes(rows)
+                rc, ran, log = self.run_guard_on_planted_rows(self.LAUNCHD_SHELL)
+                self.assertEqual(rc, 0, self.stderr)
+                self.assert_ran(ran, ["scripts/nightly_local_tests.sh", ""], log)
+                self.assertIn("is failed, not green", log)
+                self.assertNotIn("skipping", log)
 
     # ── 2026-11-10: skip by commit, not by date ──────────────────────────
 

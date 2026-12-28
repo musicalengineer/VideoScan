@@ -16,6 +16,15 @@ MORNING = ROOT / "scripts/morning_metrics.sh"
 
 
 class POISensorReplayTests(unittest.TestCase):
+    def digest_env(self, rows):
+        """The morning digest program's environment: it is given the row FILE (2026-12-26: never
+        the rows themselves, which outgrew what one exec may carry); no static-analysis file."""
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        rows_file = pathlib.Path(scratch.name) / "testdriver.jsonl"
+        rows_file.write_text("\n".join(json.dumps(row) for row in rows))
+        return dict(os.environ, TD_ROWS_FILE=str(rows_file), TD_SA_FILE="")
+
     def test_cycle_only_cli_emits_only_validated_public_poi_fields(self):
         result = subprocess.run(
             [sys.executable, str(COLLECTOR), "--cycle-only",
@@ -95,9 +104,7 @@ class POISensorReplayTests(unittest.TestCase):
                 "poi_cycle_production_label": "C3",
             },
         ]
-        env = os.environ.copy()
-        env["TD_ROWS"] = "\n".join(json.dumps(row) for row in rows)
-        env["TD_SA"] = ""
+        env = self.digest_env(rows)
         result = subprocess.run(
             [sys.executable, "-c", match.group(1)], env=env,
             check=True, capture_output=True, text=True,
@@ -118,9 +125,7 @@ class POISensorReplayTests(unittest.TestCase):
                 {"ts": ts, "source": "gauntlet", "machine": "m5", "status": "incomplete", "commit": "a" * 40},
                 {"ts": ts, "source": "gauntlet", "machine": "m4", "status": "amber", "commit": "b" * 40},
                 {"ts": ts, "source": "gauntlet", "machine": "m1", "status": "failed", "commit": "c" * 40}]
-        env = os.environ.copy()
-        env["TD_ROWS"] = "\n".join(json.dumps(row) for row in rows)
-        env["TD_SA"] = ""
+        env = self.digest_env(rows)
         output = subprocess.run([sys.executable, "-c", match.group(1)], env=env,
                                 check=True, capture_output=True, text=True).stdout
         self.assertIn("Gauntlet M4: AMBER bbbbbbbbb", output)
@@ -163,9 +168,7 @@ class POISensorReplayTests(unittest.TestCase):
                 "poi_cycle_production_label": "C3",
             },
         ]
-        env = os.environ.copy()
-        env["TD_ROWS"] = "\n".join(json.dumps(row) for row in rows)
-        env["TD_SA"] = ""
+        env = self.digest_env(rows)
         result = subprocess.run(
             [sys.executable, "-c", match.group(1)], env=env,
             check=True, capture_output=True, text=True,
