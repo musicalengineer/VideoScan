@@ -12,25 +12,29 @@
 import Accelerate
 import Foundation
 
-/// Two readings of the same buffers, both the allocator's, neither a formula
-/// (≈ C++: a struct of two size_t with operator+). Every owner sums its
-/// buffers ONCE into this, so the two readings cannot list different buffers.
+/// Two readings of the same buffers (≈ C++: a struct of two size_t with
+/// operator+). Every owner sums its buffers ONCE into this, so the two
+/// readings cannot list different buffers.
 ///   held  — what the allocator holds for them NOW: `malloc_size` of a
-///           block, an array's real capacity. "Nothing grew" is judged on
-///           it, on ONE tracker before and after: a buffer that was
-///           reallocated larger shows.
-///   asked — what the allocator sets aside for a request of each buffer's
-///           size when it has nothing larger lying free: `malloc_good_size`.
-///           Its own rounding with no history in it, so it is the same in
-///           every process. A BOUND is judged on it, and two trackers are
-///           compared on it.
-/// held ≥ asked. They differ when the allocator hands a freed block larger
-/// than the request back whole instead of splitting it. libmalloc does that
-/// above 2 MB (measured, macOS 27.3: a freed 3.85 MB block went whole to the
-/// 2 MB staging array of the 32-channel worst case, +1.7 MB). That slack was
-/// the allocator's before and is the allocator's still — it depends on what
-/// the process freed earlier, not on the tracker — so it is in neither the
-/// bound nor a comparison (it made `worstCaseMemory` red on 5 nights of 15).
+///           block, an array's real capacity. A reading of the process, not
+///           a formula. "Nothing grew" is judged on it, on ONE tracker
+///           before and after, and so is every BOUND: it alone sees a
+///           buffer given room beyond its count.
+///   asked — a FORMULA: each buffer's count × stride, rounded as the
+///           allocator rounds a request of that size (`malloc_good_size`).
+///           The same in every process of one build (a sanitizer build
+///           rounds otherwise), so TWO TRACKERS are compared on it. It is
+///           arithmetic on counts, not a reading of the process: never the
+///           measure of a bound.
+/// held ≥ asked. Beyond a buffer's own unused capacity, they differ when
+/// the allocator hands a freed block larger than the request back whole
+/// instead of splitting it. libmalloc does that above 2 048 KB, for a block
+/// under twice the request (measured, macOS 27.3; KB = 1 024 bytes): the
+/// 2 048 KB staging array of the 32-channel worst case can hold up to
+/// 2 048 KB more than it asked for. Which freed block a tracker draws
+/// depends on what the process freed earlier, not on the tracker, so two
+/// trackers' held bytes are two draws — comparing them made
+/// `worstCaseMemory` fail on some nights with nothing changed.
 struct HeapBytes: Equatable {
     var held = 0
     var asked = 0
@@ -48,7 +52,7 @@ struct HeapBytes: Equatable {
 extension HeapBytes {
     /// An array's element storage: its real capacity, and what a fresh
     /// request for `count` elements comes to (whole elements, as capacity is).
-    init<Element>(_ array: [Element]) {
+    init<Element>(array: [Element]) {
         let stride = MemoryLayout<Element>.stride
         let fresh = malloc_good_size(array.count * stride + Self.arrayHeader) - Self.arrayHeader
         self.init(held: array.capacity * stride, asked: array.isEmpty ? 0 : max(fresh, 0) / stride * stride)
@@ -439,7 +443,7 @@ struct LevelHistogram {
     }
 
     /// The three tables (they are sized once and only indexed).
-    var heap: HeapBytes { HeapBytes(counts) + HeapBytes(levelSums) + HeapBytes(flatSums) }
+    var heap: HeapBytes { HeapBytes(array: counts) + HeapBytes(array: levelSums) + HeapBytes(array: flatSums) }
 }
 
 /// The garbage runs that count, taken together.
@@ -475,7 +479,7 @@ struct GarbageRuns {
     private var runPower = 0.0
     private var table = [Int](repeating: 0, count: steps * width)
 
-    var heap: HeapBytes { HeapBytes(table) }
+    var heap: HeapBytes { HeapBytes(array: table) }
 
     /// `power`: the frame's mean square (it sets the run's level).
     mutating func observe(garbage: Bool, power: Double, frame: Int, plan: SpectrumPlan) {
@@ -577,7 +581,7 @@ final class HumTracker {
         logSums = Block(count: plan.humBins)
     }
 
-    var heap: HeapBytes { carry.heap + frame.heap + logSums.heap + HeapBytes(present) }
+    var heap: HeapBytes { carry.heap + frame.heap + logSums.heap + HeapBytes(array: present) }
 
     /// One hop (plan.hop samples) of the channel at the stream's rate. The
     /// decimated stream — and so the hum result — does not depend on how

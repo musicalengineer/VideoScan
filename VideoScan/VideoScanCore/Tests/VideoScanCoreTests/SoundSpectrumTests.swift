@@ -456,9 +456,11 @@ struct SoundSpectrumIsolationTests {
     // signal has garbage runs, hum and every level, so each tracker that could keep a list is exercised.
     // (The hour-long run is in SoundGradeScaleTests.)
     //
-    // Which reading judges what (HeapBytes, SoundSpectrumTrackers.swift): "nothing grew" is `stateBytes` —
-    // what is HELD — on one tracker before and after; a BOUND, and any comparison of two trackers, is
-    // `askedBytes` — what the allocator sets aside for the requests, with no slack of its own in it.
+    // Which reading judges what (HeapBytes, SoundSpectrumTrackers.swift):
+    //   * "nothing grew" and every BOUND: `stateBytes`, what the process HOLDS. Only this sees room a buffer
+    //     was given beyond its count.
+    //   * a comparison of TWO trackers: `askedBytes`, a formula over the buffers' counts rounded as the
+    //     allocator rounds a request. Two trackers' held bytes differ by whichever freed block each drew.
     @Test("memory is O(1) in the stream's length: the heap held after 2 s and after 60 s of busy stereo is the same")
     func boundedState() {
         let spectrum = SoundSpectrum(channels: 2, sampleRate: SoundSynth.rate)
@@ -473,24 +475,27 @@ struct SoundSpectrumIsolationTests {
         for _ in 0..<8 { spectrum.feed(interleaved: block) }
         #expect(spectrum.finish().garbage.runs >= 8, "the stream really did keep making runs")
         #expect(spectrum.stateBytes == early && early == empty, "no buffer grew: \(empty) → \(early) → \(spectrum.stateBytes) bytes")
+        #expect(empty > 2 * spectrum.frameSize * 4 && empty < 600_000,
+                "stereo at 48 kHz: at least a frame a channel, under 600 KB held in all (SoundSpectrum.swift: 466 KB)")
         let asked = spectrum.askedBytes
-        #expect(asked > 2 * spectrum.frameSize * 4 && asked < 600_000,
-                "stereo at 48 kHz: at least a frame a channel, under 600 KB in all (SoundSpectrum.swift: 466 KB)")
-        #expect(empty >= asked, "what is held is never less than what was asked for: \(empty) held, \(asked) asked")
+        #expect(asked > 2 * spectrum.frameSize * 4 && empty >= asked,
+                "what is held is never less than what was asked for: \(empty) held, \(asked) asked")
     }
 
-    // The bound and the comparison are on `askedBytes`: the allocator's own size for every request
-    // (malloc_good_size), the same in every process. They were on `stateBytes` — what is held — and the
-    // 2 MB staging array of these trackers is the one buffer the allocator may hand a larger freed block to
-    // whole: +0.2 to +1.7 MB, by what the 3,000 tests beside this one had just freed. Red on 5 nights of 15
-    // (2026-12-02, -10, -12, -14, -28) with nothing in the tracker changed; `allocatorSlackIsNotTheTrackers`
-    // makes the allocator do it on purpose.
+    // The bound (18 MB = 18 432 KB; KB = 1 024 bytes) is on what is HELD, the allocator's slack and all. The
+    // 2 048 KB staging array of these trackers is the one buffer the allocator may hand a larger freed block
+    // to whole, and that block is under twice the request: at most 2 048 KB more, 17 613 KB at 768 kHz.
+    // The comparison of the two trackers is on what they ASKED for. On held bytes it was two draws from the
+    // allocator's freed blocks (384 kHz +192 KB, 768 kHz +1 696 KB: over the 1 024 KB allowed), red on 5
+    // nights of 15 with nothing in the tracker changed; `allocatorSlackIsNotTheTrackers` makes the allocator
+    // do it on purpose.
     @Test("the documented worst-case memory holds: 32 channels at 384 kHz stay under 18 MB; the measure is the allocator's")
     func worstCaseMemory() {
         let worst = SoundSpectrum(channels: 64, sampleRate: 384_000)
         #expect(worst.frameSize == 32_768 && worst.channelCount == 32)
-        #expect(worst.askedBytes < 18 * 1_024 * 1_024, "\(worst.askedBytes) bytes (SoundSpectrum.swift: 14.7 MB)")
         let higher = SoundSpectrum(channels: 64, sampleRate: 768_000)
+        #expect(worst.stateBytes < 18 * 1_024 * 1_024 && higher.stateBytes < 18 * 1_024 * 1_024,
+                "held, the allocator's slack and all: \(worst.stateBytes) and \(higher.stateBytes) bytes (SoundSpectrum.swift: 15 053 and 15 565 KB asked)")
         #expect(higher.frameSize == worst.frameSize, "a higher rate does not get a longer frame")
         #expect(higher.askedBytes <= worst.askedBytes + 1_024 * 1_024,
                 "a higher rate does not get a longer frame: only the decimator's carry is longer (\(worst.askedBytes) → \(higher.askedBytes) bytes)")
@@ -499,26 +504,27 @@ struct SoundSpectrumIsolationTests {
         // The measure is real: a block reports what malloc holds, which is never less than what was asked for.
         let block = Block<Float>(count: 1_000)
         #expect(block.bytes >= 4_000 && block.bytes < 8_192)
-        print("SoundSpectrum memory: stereo 48 kHz \(SoundSpectrum(channels: 2, sampleRate: 48_000).askedBytes / 1_024) KB, "
+        print("SoundSpectrum memory, asked: stereo 48 kHz \(SoundSpectrum(channels: 2, sampleRate: 48_000).askedBytes / 1_024) KB, "
               + "mono 48 kHz \(SoundSpectrum(channels: 1, sampleRate: 48_000).askedBytes / 1_024) KB, "
               + "32 ch 48 kHz \(SoundSpectrum(channels: 32, sampleRate: 48_000).askedBytes / 1_024) KB, "
               + "32 ch 384 kHz \(worst.askedBytes / 1_024) KB, 32 ch 768 kHz \(higher.askedBytes / 1_024) KB; "
-              + "held beyond what was asked (the allocator's slack): \((worst.stateBytes - worst.askedBytes) / 1_024) KB "
-              + "and \((higher.stateBytes - higher.askedBytes) / 1_024) KB")
+              + "held: \(worst.stateBytes / 1_024) KB and \(higher.stateBytes / 1_024) KB")
     }
 
-    // Regression for the red nights above. A freed block a little under twice the staging array's size is left
-    // with the allocator just before a tracker is made; libmalloc hands it back whole (macOS 27.3, alone:
-    // every time — held 15 414 816 → 17 151 520 bytes for the same tracker, and 17 675 808 at 768 kHz, the
-    // nightly's own number). Beside other tests another thread may take the block first or leave another, so
-    // the slack itself is printed, not asserted: what the allocator does with its free blocks is not this
-    // module's contract.
-    @Test("allocator slack is not the tracker's: a freed 3.9 MB block handed back whole to the 2 MB staging array does not move the bound")
+    // Regression for the red nights above, at the allocator's ceiling. The largest freed block libmalloc
+    // hands back whole to the staging array's request (2 113 536 bytes as it rounds it) is one page under
+    // twice that: 4 210 688 bytes; 4 227 072 is refused (measured, macOS 27.3, one process per size). It is
+    // left with the allocator just before a tracker is made. Alone, every time: the same tracker holds
+    // 15 414 816 bytes, then 17 511 968; at 768 kHz 18 036 256 — the most these trackers can be made to hold,
+    // and under the bound. Beside other tests another thread may take the block first or leave a smaller one,
+    // so that slack appeared is printed, not asserted: what the allocator does with its free blocks is not
+    // this module's contract.
+    @Test("allocator slack is not the tracker's: a freed 4 MB block handed back whole to the 2 MB staging array breaks neither the bound nor the comparison")
     func allocatorSlackIsNotTheTrackers() {
         let worst = SoundSpectrum(channels: 64, sampleRate: 384_000)
         func leaveAFreedBlock() {
-            let bait = Block<Float>(count: 962_560)                       // 3 850 240 bytes, freed on return
-            #expect(bait.bytes >= 3_850_240)
+            let bait = Block<Float>(count: 1_052_672)                     // 4 210 688 bytes, freed on return
+            #expect(bait.bytes >= 4_210_688)
         }
         leaveAFreedBlock()
         let again = SoundSpectrum(channels: 64, sampleRate: 384_000)
@@ -526,12 +532,13 @@ struct SoundSpectrumIsolationTests {
         leaveAFreedBlock()
         let higher = SoundSpectrum(channels: 64, sampleRate: 768_000)
         #expect(higher.askedBytes <= worst.askedBytes + 1_024 * 1_024, "a higher rate does not get a longer frame")
-        #expect(again.askedBytes < 18 * 1_024 * 1_024 && higher.askedBytes < 18 * 1_024 * 1_024)
+        #expect(again.stateBytes < 18 * 1_024 * 1_024 && higher.stateBytes < 18 * 1_024 * 1_024,
+                "held, the allocator's slack and all: \(again.stateBytes) and \(higher.stateBytes) bytes")
         #expect(again.stateBytes >= again.askedBytes && higher.stateBytes >= higher.askedBytes,
                 "what is held is never less than what was asked for")
         print("SoundSpectrum allocator slack: held beyond asked \((worst.stateBytes - worst.askedBytes) / 1_024) KB plain, "
               + "\((again.stateBytes - again.askedBytes) / 1_024) KB and \((higher.stateBytes - higher.askedBytes) / 1_024) KB "
-              + "after a freed 3.9 MB block was left with the allocator (alone: 0, then 1696 and 1696)")
+              + "after a freed 4 MB block was left with the allocator (alone: 0, then 2048 and 2048)")
     }
 
     @Test("the two heap readings: a small fresh buffer holds exactly what was asked; room an array did not ask for shows in held alone")
@@ -541,15 +548,17 @@ struct SoundSpectrumIsolationTests {
         let block = Block<Double>(count: 500)
         #expect(block.heap.held == block.bytes && block.heap.asked == block.bytes && block.bytes >= 4_000)
         for count in [2, 400, 640] {                                      // the trackers' own small tables
-            let table = HeapBytes([Int](repeating: 0, count: count))
+            let table = HeapBytes(array: [Int](repeating: 0, count: count))
             #expect(table.held == table.asked && table.asked >= count * 8, "\(count) Ints: \(table)")
         }
-        #expect(HeapBytes([Float]()) == HeapBytes())
-        // An array that grew, or was given room: held follows the capacity, asked the count.
+        #expect(HeapBytes(array: [Float]()) == HeapBytes())
+        // An array that grew, or was given room: held follows the capacity, asked the count — which is why
+        // a bound is held on `held` (a tracker whose staging array reserved four times its count asks for
+        // the same 15 053 KB and holds 21 197).
         var grown = [Float](repeating: 0, count: 100)
-        let before = HeapBytes(grown)
+        let before = HeapBytes(array: grown)
         grown.reserveCapacity(10_000)
-        let after = HeapBytes(grown)
+        let after = HeapBytes(array: grown)
         #expect(after.asked == before.asked && after.held >= 40_000 && before.held < 1_000, "\(before) → \(after)")
         #expect(before + after == HeapBytes(held: before.held + after.held, asked: 2 * before.asked))
     }

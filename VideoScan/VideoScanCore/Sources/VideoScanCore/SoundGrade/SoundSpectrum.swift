@@ -42,28 +42,31 @@
 //     programme passing through a bin does not hide a steady line and a
 //     bass note that comes and goes does not make one.
 //
-// MEMORY (independent of the file's length — the tests `boundedState` and
-// `worstCaseMemory` hold it, reading the allocator, not a formula). With
+// MEMORY (independent of the file's length; KB = 1 024 bytes throughout).
+// The tests `boundedState` and `worstCaseMemory` hold it by two readings
+// (`HeapBytes`): what the process HOLDS, read from the allocator
+// (malloc_size, an array's capacity), and what the tracker ASKS for — a
+// formula over each buffer's count, rounded as the allocator rounds a
+// request (malloc_good_size). With
 // F = the frame's samples: per channel 10·F bytes (half a frame of staging,
 // one frame, the mean spectrum) plus the decimator's carry (≈ 2·F bytes),
 // one hum frame and the hum log sums (≈ 23 KB), the level histogram
 // (≈ 10 KB) and the garbage table (5 KB); shared scratch ≈ 23·F bytes plus
 // the hum FFT's (≈ 100 KB) and the three conversion buffers (96 KB).
-// Measured — what the allocator sets aside for the requests (`askedBytes`),
-// the same in every process:
+// Asked — the same in every process of one build:
 //   48 kHz (F = 4 096): 91 KB a channel + 285 KB shared; stereo 466 KB;
-//                       the 32-channel cap 3.2 MB.
+//                       the 32-channel cap 3 160 KB.
 //   WORST CASE, 384 kHz (F = 32 768, the largest frame): 439 KB a channel
-//                       + 1 MB shared; 32 channels 15 053 KB (14.7 MB).
-//                       The tests hold it under 18 MB.
+//                       + 993 KB shared; 32 channels 15 053 KB.
 //   Above 384 kHz the frame gets no longer; only the decimator's carry
 //   follows the rate (13 floats a channel per 2 kHz): 768 kHz is 16 KB a
-//   channel more, 15 565 KB (15.2 MB) for 32 channels.
-// What the process HOLDS (`stateBytes`) can be more, by the allocator's
-// doing: above 2 MB libmalloc may hand a larger freed block back whole, and
-// the 32-channel worst case's staging array (2 MB) is such a request — seen
-// up to +1.7 MB. (The "16.4 MB" this comment gave until 2026-12-28 was that:
-// 14.7 + 1.7, measured beside other tests.) See `HeapBytes`.
+//   channel more, 15 565 KB for 32 channels.
+// Held is the same, or more by the allocator's doing: above 2 048 KB
+// libmalloc may hand a freed block larger than the request back whole, and
+// the 32-channel staging array (2 048 KB) is such a request. The block is
+// under twice the request, so at most 2 048 KB more: 17 101 KB at 384 kHz,
+// 17 613 KB at 768 kHz (measured). The tests hold what is HELD under
+// 18 432 KB (18 MB) with that slack at its most.
 // Nothing is buffered beyond one frame.
 //
 // A class, not a struct: it owns an FFT plan that must be destroyed once
@@ -296,23 +299,24 @@ public final class SoundSpectrum {
     /// SoundSpectrumTrackers.swift); a new buffer must be added to its
     /// owner's `heap`.
     var heap: HeapBytes {
-        HeapBytes(staging) + HeapBytes(converted) + HeapBytes(integers) + fft.heap + humScratch.heap
+        HeapBytes(array: staging) + HeapBytes(array: converted) + HeapBytes(array: integers) + fft.heap + humScratch.heap
             + channels.reduce(HeapBytes()) { $0 + $1.heap }
     }
 
     /// Bytes of heap this tracker holds NOW, as the allocator and the
     /// arrays report them — `malloc_size` of every fixed block and the real
     /// capacity of every array, not a formula — so a buffer that grew with
-    /// the stream would show (the tests compare it before and after an
-    /// hour, on the same tracker). Above 2 MB it can include slack that is
-    /// the allocator's, not the tracker's: never judge a bound on it, nor
-    /// compare two trackers by it — that is `askedBytes`.
+    /// the stream, or was given room it does not use, shows. The bound is
+    /// judged on this. For a buffer above 2 048 KB it can include a freed
+    /// block's slack (see the file header), which differs from one tracker
+    /// to the next: never compare two trackers by it — that is `askedBytes`.
     var stateBytes: Int { heap.held }
 
-    /// What the allocator sets aside for these buffers when it has nothing
-    /// larger lying free (`malloc_good_size` of every request): the
-    /// tracker's own memory, the same in every process. The documented
-    /// bound is on this.
+    /// A formula: every buffer's count × stride, rounded as the allocator
+    /// rounds a request of that size (`malloc_good_size`). The same for the
+    /// same tracker in every process of one build, so two trackers are
+    /// compared on it. It does not see room a buffer holds beyond its
+    /// count: it is never the measure of a bound.
     var askedBytes: Int { heap.asked }
 }
 
