@@ -70,6 +70,23 @@ def alive(pid: int) -> bool:
     return True
 
 
+def with_descendants(pids):
+    """The given pids and every process below them (by parent pid, from ps), parents first."""
+    if not pids:
+        return []
+    rows = subprocess.run(['ps', '-axo', 'pid=,ppid='], capture_output=True, text=True).stdout.split()
+    children = {}
+    for pid, ppid in zip(rows[0::2], rows[1::2]):
+        children.setdefault(int(ppid), []).append(int(pid))
+    out, queue = [], list(pids)
+    while queue:
+        p = queue.pop(0)
+        if p not in out:
+            out.append(p)
+            queue.extend(children.get(p, []))
+    return out
+
+
 class Net:
     """A fake HOME, the ssh stand-in and the env for a script run."""
 
@@ -88,30 +105,34 @@ class Net:
     def detached(self):
         """Pids the stand-in launchctl started detached (it records each in HOME/launchctl.pids)."""
         try:
-            return [int(x) for x in (self.home / 'launchctl.pids').read_text().split()]
+            return [p for p in (int(x) for x in (self.home / 'launchctl.pids').read_text().split()) if p > 1]
         except (OSError, ValueError):
             return []
 
     def close(self, budget_s: float = 60.0):
         """Wait for every detached host side to end, THEN remove the fake HOME (2026-12-28: removing
         it under a host side still writing there failed with Errno 66 on the M4). One that outlives
-        the budget is killed by process group (it is its own session), and that is a failure, said."""
+        the budget is killed WHOLE and the close fails, saying so: the host side starts its lane in a
+        session of its own (m4_run.sh run_bounded), so the recorded pid's process group is not all
+        of it; its descendants are read from ps first and each is killed."""
         pids = self.detached()
         deadline = time.monotonic() + budget_s
         while any(alive(p) for p in pids) and time.monotonic() < deadline:
             time.sleep(0.05)
         left = [p for p in pids if alive(p)]
-        for p in left:
+        doomed = with_descendants(left)
+        for p in doomed:
             try:
-                os.killpg(p, signal.SIGKILL)
+                os.kill(p, signal.SIGKILL)
             except OSError:
                 pass
         deadline = time.monotonic() + 5
-        while any(alive(p) for p in left) and time.monotonic() < deadline:
+        while any(alive(p) for p in doomed) and time.monotonic() < deadline:
             time.sleep(0.05)
         self.tmp.cleanup()
         if left:
-            raise AssertionError(f'the detached host side (pid {left}) was still running after {budget_s:.0f} s; killed')
+            raise AssertionError(f'the detached host side (pid {left}) was still running after {budget_s:g} s; '
+                                 f'killed with its descendants ({len(doomed)} processes)')
 
 
 def resolve(up, *args):
@@ -416,7 +437,8 @@ class TheFakeHomeOutlivesTheDetachedHostSideTests(M4RunEndToEndLinkTests):
         (self.net.home / 'result.json').write_text(
             '{"status": "passed", "commit": "%s", "stages": [], "inventory_errors": []}' % self.sha)
 
-    def test_close_waits_for_the_host_side_before_it_removes_the_fake_home(self):
+    def start(self) -> int:
+        """Start a deep run and return the pid of the slow gauntlet stand-in, which is still running."""
         p = subprocess.run(['/bin/bash', str(self.repo / 'scripts/m4_run.sh'), 'deep', '--host', 'm4',
                             '--ref', 'HEAD', '--force'], capture_output=True, text=True, env=self.env, timeout=120)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
@@ -428,8 +450,21 @@ class TheFakeHomeOutlivesTheDetachedHostSideTests(M4RunEndToEndLinkTests):
         self.assertTrue(self.pidfile.exists(), 'the host side reached the gauntlet stand-in')
         pid = int(self.pidfile.read_text())
         self.assertTrue(alive(pid), 'precondition: the host side is still running when the test body ends')
+        return pid
+
+    def test_close_waits_for_the_host_side_before_it_removes_the_fake_home(self):
+        pid = self.start()
         self.net.close()                   # before the fix: Errno 66, or a HOME removed under a live host side
         self.assertFalse(alive(pid), 'close() returned while the host side was still running')
+        self.assertFalse(self.net.home.exists(), 'the fake HOME is gone')
+
+    def test_a_host_side_that_outlives_the_budget_is_stopped_whole(self):
+        # Review of c99f91994 (reviewer, 2026-12-28): close() killed the recorded pid's process GROUP and
+        # said "killed", while the gauntlet stand-in (another session: run_bounded) went on writing.
+        pid = self.start()
+        with self.assertRaisesRegex(AssertionError, 'was still running after'):
+            self.net.close(budget_s=0.2)
+        self.assertFalse(alive(pid), 'close() said "killed"; the gauntlet stand-in (another session) is still running')
         self.assertFalse(self.net.home.exists(), 'the fake HOME is gone')
 
 
