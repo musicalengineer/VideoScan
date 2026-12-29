@@ -14,6 +14,7 @@ the git push and the host side run for real in a fake HOME. Nothing here touches
 import os
 import pathlib
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -59,6 +60,33 @@ def shim(folder: pathlib.Path) -> pathlib.Path:
     return b
 
 
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def with_descendants(pids):
+    """The given pids and every process below them (by parent pid, from ps), parents first."""
+    if not pids:
+        return []
+    rows = subprocess.run(['ps', '-axo', 'pid=,ppid='], capture_output=True, text=True).stdout.split()
+    children = {}
+    for pid, ppid in zip(rows[0::2], rows[1::2]):
+        children.setdefault(int(ppid), []).append(int(pid))
+    out, queue = [], list(pids)
+    while queue:
+        p = queue.pop(0)
+        if p not in out:
+            out.append(p)
+            queue.extend(children.get(p, []))
+    return out
+
+
 class Net:
     """A fake HOME, the ssh stand-in and the env for a script run."""
 
@@ -74,8 +102,37 @@ class Net:
     def calls(self):
         return [l for l in self.log.read_text().splitlines() if l]
 
-    def close(self):
+    def detached(self):
+        """Pids the stand-in launchctl started detached (it records each in HOME/launchctl.pids)."""
+        try:
+            return [p for p in (int(x) for x in (self.home / 'launchctl.pids').read_text().split()) if p > 1]
+        except (OSError, ValueError):
+            return []
+
+    def close(self, budget_s: float = 60.0):
+        """Wait for every detached host side to end, THEN remove the fake HOME (2026-12-28: removing
+        it under a host side still writing there failed with Errno 66 on the M4). One that outlives
+        the budget is killed WHOLE and the close fails, saying so: the host side starts its lane in a
+        session of its own (m4_run.sh run_bounded), so the recorded pid's process group is not all
+        of it; its descendants are read from ps first and each is killed."""
+        pids = self.detached()
+        deadline = time.monotonic() + budget_s
+        while any(alive(p) for p in pids) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        left = [p for p in pids if alive(p)]
+        doomed = with_descendants(left)
+        for p in doomed:
+            try:
+                os.kill(p, signal.SIGKILL)
+            except OSError:
+                pass
+        deadline = time.monotonic() + 5
+        while any(alive(p) for p in doomed) and time.monotonic() < deadline:
+            time.sleep(0.05)
         self.tmp.cleanup()
+        if left:
+            raise AssertionError(f'the detached host side (pid {left}) was still running after {budget_s:g} s; '
+                                 f'killed with its descendants ({len(doomed)} processes)')
 
 
 def resolve(up, *args):
@@ -177,13 +234,16 @@ exit 0
 
 FAKE_LAUNCHCTL = r'''#!/usr/bin/env python3
 # Stand-in launchctl: `bootstrap gui/<uid> <plist>` starts ProgramArguments detached, as launchd would.
-import plistlib, subprocess, sys
+import os, plistlib, subprocess, sys
 args = sys.argv[1:]
 if args[:1] == ["bootstrap"]:
     with open(args[2], "rb") as f:
         plist = plistlib.load(f)
-    subprocess.Popen(plist["ProgramArguments"], start_new_session=True,
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    p = subprocess.Popen(plist["ProgramArguments"], start_new_session=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # Net.close() waits for this pid before it removes the fake HOME.
+    with open(os.path.join(os.environ["HOME"], "launchctl.pids"), "a") as f:
+        f.write("%d\n" % p.pid)
 sys.exit(0)
 '''
 
@@ -339,6 +399,73 @@ class ThePushKeepsTheAliasWhenGitSshCommandIsSetTests(M4RunEndToEndLinkTests):
         self.assertTrue(pushes, p.stdout + p.stderr)
         self.assertTrue(all('HostKeyAlias=ricksm4.local' in c for c in pushes), (pushes, p.stderr.strip()))
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+
+# ── 2026-12-28: the fake HOME was removed under a host side that was still running ───────────────
+# The stand-in launchctl starts the host side DETACHED, as launchd would. A test whose body returned
+# before that process ended (the one above: it never waits for an OUTCOME) had its fake HOME removed
+# while the host side was still writing there. On the M4 this failed the script tests on 12/28:
+#   OSError: [Errno 66] Directory not empty: '…/tmp…/m4run'      (Net.close → TemporaryDirectory.cleanup)
+# The gauntlet stand-in below is slow and keeps writing, so the host side is certainly still going
+# when the test body ends. Its pid goes to a file OUTSIDE the fake HOME, which is about to be removed.
+SLOW_GAUNTLET = r'''#!/bin/sh
+echo $$ > "$M4RUN_TEST_PIDFILE"
+i=0
+while [ $i -lt 30 ]; do : > "$HOME/still-writing.$i"; i=$((i + 1)); sleep 0.1; done
+printf 'GAUNTLET PASSED sha=%s total=1s unit=PASSED results=%s publish=queued\n' \
+    "$(git rev-parse --short=8 HEAD)" "$M4RUN_TEST_RESULT"
+exit 0
+'''
+
+
+class TheFakeHomeOutlivesTheDetachedHostSideTests(M4RunEndToEndLinkTests):
+    """Net.close() waits for the host side the stand-in launchctl started, then removes the fake HOME."""
+
+    test_deep_on_m4_over_10g = None        # the parent's own test is not re-run here
+
+    def setUp(self):
+        super().setUp()
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        self.pidfile = pathlib.Path(outside.name) / 'gauntlet.pid'
+        self.env['M4RUN_TEST_PIDFILE'] = str(self.pidfile)
+        g = self.repo / 'scripts' / 'run_gauntlet.sh'
+        g.write_text(SLOW_GAUNTLET)
+        subprocess.run(['git', '-C', str(self.repo), 'commit', '-qam', 'slow gauntlet'], check=True, env=self.env)
+        self.sha = subprocess.run(['git', '-C', str(self.repo), 'rev-parse', 'HEAD'], check=True, env=self.env,
+                                  capture_output=True, text=True).stdout.strip()
+        (self.net.home / 'result.json').write_text(
+            '{"status": "passed", "commit": "%s", "stages": [], "inventory_errors": []}' % self.sha)
+
+    def start(self) -> int:
+        """Start a deep run and return the pid of the slow gauntlet stand-in, which is still running."""
+        p = subprocess.run(['/bin/bash', str(self.repo / 'scripts/m4_run.sh'), 'deep', '--host', 'm4',
+                            '--ref', 'HEAD', '--force'], capture_output=True, text=True, env=self.env, timeout=120)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            if self.pidfile.exists() and self.pidfile.read_text().strip():
+                break
+            time.sleep(0.05)
+        self.assertTrue(self.pidfile.exists(), 'the host side reached the gauntlet stand-in')
+        pid = int(self.pidfile.read_text())
+        self.assertTrue(alive(pid), 'precondition: the host side is still running when the test body ends')
+        return pid
+
+    def test_close_waits_for_the_host_side_before_it_removes_the_fake_home(self):
+        pid = self.start()
+        self.net.close()                   # before the fix: Errno 66, or a HOME removed under a live host side
+        self.assertFalse(alive(pid), 'close() returned while the host side was still running')
+        self.assertFalse(self.net.home.exists(), 'the fake HOME is gone')
+
+    def test_a_host_side_that_outlives_the_budget_is_stopped_whole(self):
+        # Review of c99f91994 (reviewer, 2026-12-28): close() killed the recorded pid's process GROUP and
+        # said "killed", while the gauntlet stand-in (another session: run_bounded) went on writing.
+        pid = self.start()
+        with self.assertRaisesRegex(AssertionError, 'was still running after'):
+            self.net.close(budget_s=0.2)
+        self.assertFalse(alive(pid), 'close() said "killed"; the gauntlet stand-in (another session) is still running')
+        self.assertFalse(self.net.home.exists(), 'the fake HOME is gone')
 
 
 class NeverProbesTests(unittest.TestCase):

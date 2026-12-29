@@ -36058,11 +36058,13 @@
       ],
       "tests": [
         "test_a_host_key_mismatch_is_not_reported_as_no_answer",
+        "test_a_host_side_that_outlives_the_budget_is_stopped_whole",
         "test_a_refused_login_reaches_the_m4_run_caller",
         "test_all_down_cannot_reach",
         "test_all_down_is_the_existing_cannot_reach_error",
         "test_both_down_uses_wifi_and_the_output_says_so",
         "test_both_fast_links_down_falls_back_to_wifi_and_says_so",
+        "test_close_waits_for_the_host_side_before_it_removes_the_fake_home",
         "test_corpus_accept_goes_over_the_fast_link",
         "test_corpus_all_down_cannot_reach",
         "test_corpus_status_probes_once",
