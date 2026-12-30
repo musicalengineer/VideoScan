@@ -1,7 +1,7 @@
 {
  "schemaVersion": 1,
- "ts": "2026-12-26T11:22:46Z",
- "sha": "2b842bc2",
+ "ts": "2026-12-30T12:27:00Z",
+ "sha": "a6a391d5",
  "formula_version": 1,
  "files_scored": 934,
  "rows": [
@@ -37,6 +37,17 @@
    "widened_for_split": 0,
    "churn_7d": 0,
    "score": 31.4
+  },
+  {
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "offenders": 0,
+   "worst_ccn": 0,
+   "new_or_worse": 0,
+   "lines": 865,
+   "could_be_private": 40,
+   "widened_for_split": 0,
+   "churn_7d": 2,
+   "score": 28.5
   },
   {
    "file": "VideoScan/VideoScan/Hallie/ArchivistChatWindow.swift",
@@ -136,17 +147,6 @@
    "widened_for_split": 2,
    "churn_7d": 0,
    "score": 20.2
-  },
-  {
-   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
-   "offenders": 0,
-   "worst_ccn": 0,
-   "new_or_worse": 0,
-   "lines": 818,
-   "could_be_private": 39,
-   "widened_for_split": 0,
-   "churn_7d": 0,
-   "score": 19.6
   },
   {
    "file": "VideoScan/VideoScan/FamilyTree/FamilyTreeView.swift",

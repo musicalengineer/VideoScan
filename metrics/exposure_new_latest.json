@@ -1,7 +1,7 @@
 {
  "schemaVersion": 1,
- "ts": "2026-12-26T11:22:41Z",
- "sha": "2b842bc2",
+ "ts": "2026-12-30T12:26:51Z",
+ "sha": "a6a391d5",
  "new": [
   {
    "key": "VideoScan/VideoScan/Analyze/AnalysisResultsSheet.swift::AnalysisResultsSheet.analyzerName",
@@ -9160,6 +9160,13 @@
    "classification": "could-be-private"
   },
   {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/Import/CatalogJSONValueEncoder.swift::DOMEncoding.float",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/Import/CatalogJSONValueEncoder.swift",
+   "name": "DOMEncoding.float",
+   "kind": "func",
+   "classification": "could-be-private"
+  },
+  {
    "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/Import/CatalogJSONValueEncoder.swift::DOMNode.init",
    "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/Import/CatalogJSONValueEncoder.swift",
    "name": "DOMNode.init",
@@ -10088,6 +10095,13 @@
    "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
    "name": "GarbageSummary.totalFrames",
    "kind": "var",
+   "classification": "could-be-private"
+  },
+  {
+   "key": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift::HeapBytes.arrayHeader",
+   "file": "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift",
+   "name": "HeapBytes.arrayHeader",
+   "kind": "let",
    "classification": "could-be-private"
   },
   {

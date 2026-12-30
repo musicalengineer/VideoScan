@@ -1,7 +1,7 @@
 {
  "schemaVersion": 1,
- "ts": "2026-12-26T11:22:41Z",
- "sha": "2b842bc2",
+ "ts": "2026-12-30T12:26:51Z",
+ "sha": "a6a391d5",
  "files": {
   "VideoScan/VideoScan/Analyze/AnalysisResultsSheet.swift": {
    "lines": 288,
@@ -12416,6 +12416,7 @@
    "lines": 250,
    "decls": 31,
    "could_be_private": [
+    "DOMEncoding.float",
     "DOMNode.init"
    ],
    "widened_for_split": []
@@ -13342,15 +13343,16 @@
    "widened_for_split": []
   },
   "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrum.swift": {
-   "lines": 335,
-   "decls": 5,
+   "lines": 360,
+   "decls": 7,
    "could_be_private": [],
    "widened_for_split": []
   },
   "VideoScan/VideoScanCore/Sources/VideoScanCore/SoundGrade/SoundSpectrumTrackers.swift": {
-   "lines": 818,
-   "decls": 102,
+   "lines": 865,
+   "decls": 107,
    "could_be_private": [
+    "HeapBytes.arrayHeader",
     "HumLine.harmonic",
     "SpectrumPlan.frameSeconds",
     "SpectrumPlan.frameLog2Range",
