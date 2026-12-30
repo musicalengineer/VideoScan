@@ -8,11 +8,14 @@ and how long it might run" — a web page first, reachable from anywhere in the 
   testbed_status.py show      the same facts as text, once (for a terminal or ssh)
 
 How it knows. launchd is the one place that knows whether a job is running, and every
-test lane on the fleet is a launchd job: the 14:00 / 02:00 testbed, the suite the push
-watcher starts as com.videoscan.m4run.<stamp>, the sanitizers, the 04:00 analysis
-lanes. `launchctl list` gives a running job's pid; `ps` says when that process
-started. No lane writes anything, so none can forget to, and a lane that died is not
-shown as running. A run started outside launchd (by hand in a terminal) is not seen.
+test lane on the fleet is a launchd job: the 14:00 / 02:00 testbed, the runs m4_run.sh
+starts as com.videoscan.m4run.<stamp>, the sanitizers, the 04:00 analysis lanes.
+`launchctl list` gives a running job's pid; `ps` says how long that process has run
+and with what arguments (m4_run.sh's lane is an argument, not part of the label). No
+lane writes anything, so none can forget to, and a lane that died is not shown as
+running. Two limits: a run started outside launchd (by hand in a terminal) is not
+seen, and a job that is waiting for a lock or a quiet machine reads as running,
+because to launchd it is.
 
 The estimate is the median length of that lane's last runs on this Mac (each run this
 program sees end is appended to history.jsonl), or the figure in testbed_status.json
@@ -20,14 +23,20 @@ until one has been seen here. It is "typical", never a promise: past it the page
 "longer than usual".
 
 Each Mac serves its own facts at /status.json. The page (/) and /all.json add the other
-Macs named in the config, read every few seconds in the background, so the page comes
+Macs named in the config, asked every few seconds in the background, so the page comes
 back at once even when a Mac is off; that Mac then reads "not reachable".
 
-What a failure looks like: when `launchctl list` cannot be read the page says so; it
-never falls back to "idle". Text from another Mac is bounded and escaped.
+What it never does (hard rule 1, a shown fact comes from evidence): say "idle" for a
+Mac it could not read. Every Mac is in one of four states — running, idle, cannot
+tell, not reachable — decided in one place (host_state) for the page, its title and
+the text. A reading counts only when it completed; an older one is said to be old.
+Text from another Mac is bounded, typed and escaped, and is taken only from the Mac
+that says it is that Mac.
 
 Runs under /usr/bin/python3 (3.9), stdlib only. It restarts itself (exit; launchd's
-KeepAlive brings it back) when this file or the config changes on disk.
+KeepAlive brings it back) when this file or the config changes on disk and what is
+there now loads; a change that does not load is noted on the page and it keeps
+serving. One server per Mac: two on one state folder would each record the same run.
 """
 from __future__ import annotations
 
@@ -54,11 +63,18 @@ SAMPLE_S = 10.0          # how often launchd is read, and the other Macs asked
 MIN_RECORD_S = 60        # a shorter run is not history (a build that failed in 8 s is not "typical")
 MEDIAN_OF = 7
 TAIL_BYTES = 262144      # history is read from its end; its size does not matter
-STALE_S = 45             # a reading older than this is not shown as the present
+STALE_S = 45             # this Mac's reading, older than this, is not shown as the present
+PEER_STALE_S = 30        # another Mac's answer, older than this, is "not reachable"
+PEER_AGE_SHOWN_S = 15    # ...and from this age on the page says how old it is
 PEER_TIMEOUT_S = 1.5
+PROBE_TIMEOUT_S = 10.0
+CLIENT_TIMEOUT_S = 10    # a connection that sends nothing is closed after this
+MAX_CLIENTS = 32         # connections served at once; more are closed at the door (launchd allows 256 open files)
 MAX_BODY = 65536
 MAX_TEXT = 120
 MAX_ROWS = 20
+MAX_EPOCH = 4e10
+MAX_SPAN_S = 4e7         # more than a year is not a run
 RECENT = 5
 REFRESH_S = 20
 
@@ -67,19 +83,73 @@ class ConfigError(ValueError):
     """The config cannot say which jobs are test lanes."""
 
 
+class ProbeError(RuntimeError):
+    """The machine could not be asked (launchctl or ps did not run): unknown, not "nothing"."""
+
+
+def _number(value) -> Optional[float]:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+        return None
+    return float(value)
+
+
+def _whole(value, limit: float = MAX_EPOCH) -> Optional[int]:
+    n = _number(value)
+    return None if n is None or n > limit else int(n)
+
+
+def _typical_ok(value) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, dict):
+        return all(isinstance(k, str) and _number(v) is not None for k, v in value.items())
+    return _number(value) is not None
+
+
 def load_config(path: Path) -> dict:
+    """The config, or ConfigError naming what is wrong. Everything the reader later
+    indexes is checked here, so a hand edit fails at the door and not inside a reading."""
+    def bad(why: str) -> ConfigError:
+        return ConfigError("%s: %s" % (path, why))
+
     try:
         cfg = json.loads(Path(path).read_text())
     except (OSError, ValueError) as why:
-        raise ConfigError("%s: %s" % (path, why))
+        raise bad(str(why))
     if not isinstance(cfg, dict) or not isinstance(cfg.get("projects"), list) or not isinstance(cfg.get("hosts"), list):
-        raise ConfigError("%s: needs a `projects` list and a `hosts` list" % path)
+        raise bad("needs a `projects` list and a `hosts` list")
+    port = cfg.get("port", 8791)
+    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        raise bad("`port` must be a whole number from 1 to 65535")
     for project in cfg["projects"]:
-        if not isinstance(project, dict) or not project.get("name") or not project.get("prefix"):
-            raise ConfigError("%s: every project needs a name and a launchd label prefix" % path)
+        if not isinstance(project, dict) or not isinstance(project.get("name"), str) or not project["name"] \
+                or not isinstance(project.get("prefix"), str) or not project["prefix"]:
+            raise bad("every project needs a name and a launchd label prefix")
+        ignore = project.get("ignore", [])
+        if not isinstance(ignore, list) or not all(isinstance(x, str) for x in ignore):
+            raise bad("`ignore` is a list of launchd labels")
+        lanes = project.get("lanes", [])
+        if not isinstance(lanes, list):
+            raise bad("`lanes` is a list")
+        for lane in lanes:
+            if not isinstance(lane, dict) or not isinstance(lane.get("label"), str) or not lane["label"]:
+                raise bad("every lane is an object with a `label`")
+            if not isinstance(lane.get("name", ""), str) or not _typical_ok(lane.get("typical_min")):
+                raise bad("lane %s: `name` is text and `typical_min` a number or {hostname: number}" % lane["label"])
+            if not isinstance(lane.get("variant_after", ""), str):
+                raise bad("lane %s: `variant_after` is the argument before the variant" % lane["label"])
+            variants = lane.get("variants", {})
+            if not isinstance(variants, dict) or not all(
+                    isinstance(v, dict) and isinstance(v.get("name", ""), str) and _typical_ok(v.get("typical_min"))
+                    for v in variants.values()):
+                raise bad("lane %s: `variants` maps a variant to {name, typical_min}" % lane["label"])
     for host in cfg["hosts"]:
-        if not isinstance(host, dict) or not host.get("name") or not host.get("hostname"):
-            raise ConfigError("%s: every host needs a name and a hostname" % path)
+        if not isinstance(host, dict) or not isinstance(host.get("name"), str) or not host["name"] \
+                or not isinstance(host.get("hostname"), str) or not host["hostname"]:
+            raise bad("every host needs a name and a hostname")
+        urls = host.get("urls", [])
+        if not isinstance(urls, list) or not all(isinstance(u, str) and u.startswith(("http://", "https://")) for u in urls):
+            raise bad("host %s: `urls` is a list of http:// addresses" % host["name"])
     return cfg
 
 
@@ -98,11 +168,14 @@ def parse_launchctl_list(text: str) -> Dict[str, int]:
     return out
 
 
-def lane_for(label: str, cfg: dict) -> Optional[dict]:
+def lane_for(label: str, cfg: dict, command: str = "") -> Optional[dict]:
     """Pure: the lane a launchd label is, or None when it is not a test lane (outside
     every project's prefix, or on its ignore list). A label under a project's prefix
     that the config does not name is still shown, by its own name: a new lane must
-    not be invisible until somebody edits a file."""
+    not be invisible until somebody edits a file. Where one label carries several
+    kinds of run (m4_run.sh: suite, corpus, testbed), the kind is the argument after
+    `variant_after` on the process's command line, and each kind is its own lane with
+    its own history."""
     for project in cfg["projects"]:
         prefix = project["prefix"]
         if not label.startswith(prefix):
@@ -110,31 +183,42 @@ def lane_for(label: str, cfg: dict) -> Optional[dict]:
         if label in project.get("ignore", []):
             return None
         for lane in project.get("lanes", []):
-            want = lane.get("label", "")
-            if want and (label == want or (lane.get("prefix") and label.startswith(want))):
-                return {"project": project["name"], "lane": lane.get("name") or want, "key": want,
-                        "typical_min": lane.get("typical_min")}
+            want = lane["label"]
+            if not (label == want or (lane.get("prefix") and label.startswith(want))):
+                continue
+            name, key, typical = lane.get("name") or want, want, lane.get("typical_min")
+            marker = lane.get("variant_after")
+            if marker:
+                words = command.split()
+                variant = words[words.index(marker) + 1] if marker in words[:-1] else ""
+                if variant:
+                    chosen = lane.get("variants", {}).get(variant, {})
+                    name = chosen.get("name") or "%s: %s" % (name, variant[:40])
+                    key, typical = "%s#%s" % (want, variant[:40]), chosen.get("typical_min")
+                else:
+                    name, typical = "%s (kind not read)" % name, None
+            return {"project": project["name"], "lane": name, "key": key, "typical_min": typical}
         return {"project": project["name"], "lane": label[len(prefix):] or label, "key": label, "typical_min": None}
     return None
 
 
-def parse_lstart(text: str) -> Optional[float]:
-    """Pure (given the time zone): `ps -o lstart=` in the C locale → epoch seconds."""
-    try:
-        return time.mktime(time.strptime(" ".join(text.split()), "%a %b %d %H:%M:%S %Y"))
-    except ValueError:
+def parse_etime(text: str) -> Optional[float]:
+    """Pure: `ps -o etime=` ([[dd-]hh:]mm:ss) → seconds. Elapsed time needs no time
+    zone, so the hour that happens twice in November cannot move a start."""
+    word = text.strip()
+    days, _, clock = word.rpartition("-")
+    parts = clock.split(":")
+    if not word or not 2 <= len(parts) <= 3 or not all(p.isdigit() for p in parts) or (days and not days.isdigit()):
         return None
-
-
-def _number(value) -> Optional[float]:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
-        return None
-    return float(value)
+    seconds = 0
+    for part in parts:
+        seconds = seconds * 60 + int(part)
+    return float(seconds + 86400 * int(days or 0))
 
 
 def read_history(path: Path, tail_bytes: int = TAIL_BYTES) -> List[dict]:
     """The finished runs in the last `tail_bytes` of history.jsonl, oldest first. A
-    line that is not a run (torn, hand-edited, binary) is skipped, never fatal."""
+    line that is not a run (torn, hand-edited, binary, absurd) is skipped, never fatal."""
     try:
         with open(path, "rb") as f:
             f.seek(0, os.SEEK_END)
@@ -152,8 +236,8 @@ def read_history(path: Path, tail_bytes: int = TAIL_BYTES) -> List[dict]:
             row = json.loads(raw)
         except ValueError:
             continue
-        if (isinstance(row, dict) and isinstance(row.get("key"), str) and _number(row.get("elapsed_s")) is not None
-                and _number(row.get("ended")) is not None):
+        if (isinstance(row, dict) and isinstance(row.get("key"), str) and _whole(row.get("elapsed_s"), MAX_SPAN_S) is not None
+                and _whole(row.get("ended")) is not None):
             rows.append(row)
     return rows
 
@@ -166,9 +250,9 @@ def typical_for(history: List[dict], key: str, fallback, hostname: str) -> Tuple
                                                else "median of the last %d runs here" % len(spans))
     if isinstance(fallback, dict):
         fallback = next((v for k, v in fallback.items() if str(k).lower() == hostname.lower()), None)
-    minutes = _number(fallback)
-    if minutes:
-        return int(minutes * 60), "a starting figure; no run seen here yet"
+    minutes_ = _number(fallback)
+    if minutes_:
+        return int(minutes_ * 60), "a starting figure; no run seen here yet"
     return None, ""
 
 
@@ -177,25 +261,37 @@ def typical_for(history: List[dict], key: str, fallback, hostname: str) -> Tuple
 class Probe:
     """The two questions asked of the machine. Stand-ins replace it in tests."""
 
-    def __init__(self, launchctl: str = "launchctl", ps: str = "ps"):
-        self.launchctl, self.ps = launchctl, ps
+    def __init__(self, launchctl: str = "launchctl", ps: str = "ps", timeout: float = PROBE_TIMEOUT_S,
+                 clock: Callable[[], float] = time.time):
+        self.launchctl, self.ps, self.timeout, self.clock = launchctl, ps, timeout, clock
 
-    def _run(self, command: List[str]) -> Optional[str]:
+    def _run(self, command: List[str]) -> Tuple[int, str]:
         try:
-            done = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10,
+            done = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=self.timeout,
                                   env=dict(os.environ, LC_ALL="C"))
-        except (OSError, subprocess.SubprocessError):
+        except (OSError, subprocess.SubprocessError) as why:
+            raise ProbeError("`%s` could not be run on this Mac (%s)" % (os.path.basename(command[0]), why.__class__.__name__))
+        return done.returncode, done.stdout.decode("utf-8", "replace")
+
+    def jobs(self) -> Dict[str, int]:
+        """label → pid. ProbeError when launchd could not be read."""
+        code, text = self._run([self.launchctl, "list"])
+        if code != 0:
+            raise ProbeError("`launchctl list` could not be read on this Mac (exit %d)" % code)
+        return parse_launchctl_list(text)
+
+    def process(self, pid: int) -> Optional[Tuple[float, str]]:
+        """(start as epoch seconds, command line) of a pid; None when there is no such
+        process; ProbeError when ps could not say."""
+        code, text = self._run([self.ps, "-o", "etime=,command=", "-p", str(pid)])
+        line = text.strip()
+        if code == 1 and not line:
             return None
-        return done.stdout if done.returncode == 0 else None
-
-    def jobs(self) -> Optional[Dict[str, int]]:
-        """label → pid, or None when launchd could not be read (unknown, not "nothing")."""
-        text = self._run([self.launchctl, "list"])
-        return None if text is None else parse_launchctl_list(text)
-
-    def started(self, pid: int) -> Optional[float]:
-        text = self._run([self.ps, "-o", "lstart=", "-p", str(pid)])
-        return parse_lstart(text) if text else None
+        words = line.split(None, 1)
+        elapsed = parse_etime(words[0]) if code == 0 and words else None
+        if elapsed is None:
+            raise ProbeError("`ps` could not say when pid %d started on this Mac (exit %d)" % (pid, code))
+        return self.clock() - elapsed, words[1] if len(words) > 1 else ""
 
 
 class Tracker:
@@ -208,37 +304,56 @@ class Tracker:
         self.min_record_s = min_record_s
         self.running: Dict[str, dict] = {}
         self.error: Optional[str] = "not read yet"
-        self.note = ""
+        self.notes: Dict[str, str] = {}
         self.sampled = 0.0
         self.lock = threading.Lock()
 
+    def _read(self) -> Dict[str, dict]:
+        """One whole reading of the machine, built aside; ProbeError if any part of it
+        is unknown. Only the reader thread changes `running`, so it is read unlocked."""
+        seen: Dict[str, dict] = {}
+        for label, pid in self.probe.jobs().items():
+            current = self.running.get(label)
+            if current is not None and current["pid"] == pid:
+                seen[label] = current
+                continue
+            if lane_for(label, self.cfg) is None:
+                continue
+            found = self.probe.process(pid)
+            if found is None:
+                continue                      # ended between the two reads: launchd will say so next time
+            lane = lane_for(label, self.cfg, found[1])
+            if lane is not None:
+                seen[label] = dict(lane, label=label, pid=pid, started=found[0])
+        return seen
+
     def sample(self) -> None:
+        """A reading is stamped only when it completed. Unknown is not "ended": a
+        reading that could not be made keeps what was running, records nothing, and
+        says so. Anything unexpected propagates; `failed` is for the caller."""
         now = self.clock()
-        jobs = self.probe.jobs()
+        try:
+            seen = self._read()
+        except ProbeError as why:
+            with self.lock:
+                self.error, self.sampled = str(why), now
+            return
         with self.lock:
-            self.sampled = now
-            if jobs is None:
-                # Unknown is not "ended": keep what was running, record nothing, say so.
-                self.error = "`launchctl list` could not be read on this Mac"
-                return
-            self.error = None
-            seen: Dict[str, dict] = {}
-            for label, pid in jobs.items():
-                lane = lane_for(label, self.cfg)
-                if lane is None:
-                    continue
-                current = self.running.get(label)
-                if current is not None and current["pid"] == pid:
-                    seen[label] = current
-                    continue
-                started = self.probe.started(pid)
-                if started is None:
-                    continue                  # gone between the two reads
-                seen[label] = dict(lane, label=label, pid=pid, started=started)
-            for label, run in self.running.items():
-                if seen.get(label) is not run:
-                    self._record(run, now)
-            self.running = seen
+            ended = [run for label, run in self.running.items() if seen.get(label) is not run]
+            self.running, self.error, self.sampled = seen, None, now
+        for run in ended:
+            self._record(run, now)
+
+    def failed(self, why: str) -> None:
+        with self.lock:
+            self.error = "the reader failed on this Mac (%s)" % why[:MAX_TEXT]
+
+    def note(self, key: str, words: str) -> None:
+        with self.lock:
+            if words:
+                self.notes[key] = words
+            else:
+                self.notes.pop(key, None)
 
     def _record(self, run: dict, now: float) -> None:
         elapsed = now - run["started"]
@@ -250,9 +365,9 @@ class Tracker:
             self.history_path.parent.mkdir(parents=True, exist_ok=True)
             with open(self.history_path, "a") as f:
                 f.write(json.dumps(row) + "\n")
-            self.note = ""
+            self.note("history", "")
         except OSError as why:
-            self.note = "history not written (%s): estimates will not improve" % why.__class__.__name__
+            self.note("history", "history not written (%s): estimates will not improve" % why.__class__.__name__)
 
     def snapshot(self) -> dict:
         history = read_history(self.history_path)
@@ -267,10 +382,12 @@ class Tracker:
             error = self.error
             if error is None and now - self.sampled > STALE_S:
                 error = "this Mac's reading is %d s old (the reader has stopped)" % int(now - self.sampled)
-            recent = [{"project": r.get("project", ""), "lane": r.get("lane", r["key"]), "ended": int(r["ended"]),
-                       "elapsed_s": int(r["elapsed_s"])} for r in history[-RECENT:]][::-1]
-            return {"schema": 1, "host": self.hostname, "now": int(now), "error": error, "note": self.note,
-                    "running": rows, "recent": recent}
+            recent = [{"project": r.get("project", "") if isinstance(r.get("project"), str) else "",
+                       "lane": r["lane"] if isinstance(r.get("lane"), str) and r["lane"] else r["key"],
+                       "ended": int(r["ended"]), "elapsed_s": int(r["elapsed_s"])} for r in history[-RECENT:]][::-1]
+            return {"schema": 1, "host": self.hostname, "now": int(now), "error": error,
+                    "note": "; ".join(self.notes[k] for k in sorted(self.notes)), "running": rows, "recent": recent,
+                    "server_pid": os.getpid()}
 
 
 # ── The other Macs ────────────────────────────────────────────────────────────
@@ -284,25 +401,22 @@ def clean_snapshot(obj) -> Optional[dict]:
     def text(value) -> str:
         return value[:MAX_TEXT] if isinstance(value, str) else ""
 
-    def whole(value) -> Optional[int]:
-        n = _number(value)
-        return None if n is None or n > 4e10 else int(n)
-
     running = []
     for row in obj["running"][:MAX_ROWS]:
-        if not isinstance(row, dict) or not text(row.get("lane")) or whole(row.get("started")) is None \
-                or whole(row.get("elapsed_s")) is None:
+        if not isinstance(row, dict) or not text(row.get("lane")) or _whole(row.get("started")) is None \
+                or _whole(row.get("elapsed_s"), MAX_SPAN_S) is None:
             continue
         running.append({"project": text(row.get("project")), "lane": text(row.get("lane")), "label": text(row.get("label")),
-                        "pid": whole(row.get("pid")), "started": whole(row["started"]), "elapsed_s": whole(row["elapsed_s"]),
-                        "typical_s": whole(row.get("typical_s")) or None, "typical_from": text(row.get("typical_from"))})
+                        "pid": _whole(row.get("pid")), "started": _whole(row["started"]),
+                        "elapsed_s": _whole(row["elapsed_s"], MAX_SPAN_S),
+                        "typical_s": _whole(row.get("typical_s"), MAX_SPAN_S) or None, "typical_from": text(row.get("typical_from"))})
     recent = []
     for row in (obj.get("recent") if isinstance(obj.get("recent"), list) else [])[:RECENT]:
-        if isinstance(row, dict) and text(row.get("lane")) and whole(row.get("ended")) is not None \
-                and whole(row.get("elapsed_s")) is not None:
+        if isinstance(row, dict) and text(row.get("lane")) and _whole(row.get("ended")) is not None \
+                and _whole(row.get("elapsed_s"), MAX_SPAN_S) is not None:
             recent.append({"project": text(row.get("project")), "lane": text(row.get("lane")),
-                           "ended": whole(row["ended"]), "elapsed_s": whole(row["elapsed_s"])})
-    return {"schema": 1, "host": text(obj.get("host")), "now": whole(obj.get("now")),
+                           "ended": _whole(row["ended"]), "elapsed_s": _whole(row["elapsed_s"], MAX_SPAN_S)})
+    return {"schema": 1, "host": text(obj.get("host")), "now": _whole(obj.get("now")),
             "error": text(obj.get("error")) or None, "note": text(obj.get("note")), "running": running, "recent": recent}
 
 
@@ -326,7 +440,7 @@ class Fleet:
                  clock: Callable[[], float] = time.time):
         self.cfg, self.tracker, self.fetch, self.clock = cfg, tracker, fetch, clock
         mine = tracker.hostname.lower()
-        self.hosts = [dict(h, me=(str(h["hostname"]).lower() == mine)) for h in cfg["hosts"]]
+        self.hosts = [dict(h, me=(h["hostname"].lower() == mine)) for h in cfg["hosts"]]
         if not any(h["me"] for h in self.hosts):
             self.hosts.insert(0, {"name": tracker.hostname, "hostname": tracker.hostname, "urls": [], "me": True})
         self.answers: Dict[str, Tuple[dict, float]] = {}
@@ -338,7 +452,9 @@ class Fleet:
                 continue
             for url in host.get("urls", []):
                 snapshot = self.fetch(url)
-                if snapshot is not None:
+                # An address can come to belong to another Mac: the answer counts only
+                # when it says it is the Mac that was asked for.
+                if snapshot is not None and snapshot["host"].lower() == host["hostname"].lower():
                     with self.lock:
                         self.answers[host["hostname"]] = (snapshot, self.clock())
                     break
@@ -347,17 +463,19 @@ class Fleet:
         now = self.clock()
         out = []
         for host in self.hosts:
-            entry = {"name": host["name"], "hostname": host["hostname"], "me": host["me"], "snapshot": None, "why": ""}
+            entry = {"name": host["name"], "hostname": host["hostname"], "me": host["me"], "snapshot": None, "why": "",
+                     "age_s": 0}
             if host["me"]:
                 entry["snapshot"] = self.tracker.snapshot()
             else:
                 with self.lock:
                     answer = self.answers.get(host["hostname"])
-                if answer is None or now - answer[1] > STALE_S:
+                if answer is None or now - answer[1] > PEER_STALE_S:
                     entry["why"] = "not reachable: off, asleep, or the status page is not installed there"
                 else:
                     snapshot, fetched = answer
                     age = max(0, int(now - fetched))
+                    entry["age_s"] = age
                     entry["snapshot"] = dict(snapshot, running=[dict(r, elapsed_s=r["elapsed_s"] + age)
                                                                 for r in snapshot["running"]])
             out.append(entry)
@@ -365,6 +483,21 @@ class Fleet:
 
 
 # ── Pure: facts → words ───────────────────────────────────────────────────────
+
+RUNNING, IDLE, CANNOT_TELL, NOT_REACHABLE = "running", "idle", "cannot tell", "not reachable"
+
+
+def host_state(host: dict) -> Tuple[str, str]:
+    """Pure: the ONE place that decides what a Mac is doing — (state, why). The page,
+    its title and the text all read this; "idle" is said only for a Mac that was read,
+    without error, and has nothing running."""
+    snapshot = host.get("snapshot")
+    if snapshot is None:
+        return NOT_REACHABLE, host.get("why") or "not reachable"
+    if snapshot.get("error"):
+        return CANNOT_TELL, snapshot["error"]
+    return (RUNNING, "") if snapshot["running"] else (IDLE, "")
+
 
 def minutes(seconds: float) -> str:
     """Pure: a length of time to the minute, the way Rick asked for it."""
@@ -401,25 +534,57 @@ def lane_title(row: dict) -> str:
     return "%s · %s" % (row["project"], row["lane"]) if row.get("project") else row["lane"]
 
 
+def last_finished(snapshot: dict) -> str:
+    if not snapshot["recent"]:
+        return ""
+    last = snapshot["recent"][0]
+    return "%s, %s, took %s" % (lane_title(last), day_time(last["ended"]), minutes(last["elapsed_s"]))
+
+
+def heard(host: dict) -> str:
+    return "heard from %d s ago" % host["age_s"] if host.get("age_s", 0) >= PEER_AGE_SHOWN_S else ""
+
+
 def text_lines(view: dict) -> List[str]:
     """Pure: the view as plain lines (the `show` command)."""
     lines = []
     for host in view["hosts"]:
+        state, why = host_state(host)
         snapshot = host["snapshot"]
-        if snapshot is None:
-            lines.append("%s: %s" % (host["name"], host["why"]))
-        elif snapshot.get("error"):
-            lines.append("%s: CANNOT TELL — %s" % (host["name"], snapshot["error"]))
-        elif not snapshot["running"]:
-            last = snapshot["recent"][0] if snapshot["recent"] else None
-            lines.append("%s: idle" % host["name"] + (" (last finished: %s, %s, took %s)" % (
-                lane_title(last), day_time(last["ended"]), minutes(last["elapsed_s"])) if last else ""))
-        for row in (snapshot or {}).get("running", []) if not (snapshot or {}).get("error") else []:
-            guess = estimate(row, view["now"])
-            lines.append("%s: RUNNING %s — started %s, running for %s, %s%s" % (
-                host["name"], lane_title(row), day_time(row["started"]), minutes(row["elapsed_s"]), guess["words"],
-                " [%s]" % guess["basis"] if guess["basis"] else ""))
+        age = " (%s)" % heard(host) if heard(host) else ""
+        if state == NOT_REACHABLE:
+            lines.append("%s: %s" % (host["name"], why))
+        elif state == CANNOT_TELL:
+            lines.append("%s: CANNOT TELL — %s" % (host["name"], why))
+        elif state == IDLE:
+            last = last_finished(snapshot)
+            lines.append("%s: idle%s%s" % (host["name"], " (last finished: %s)" % last if last else "", age))
+        else:
+            for row in snapshot["running"]:
+                guess = estimate(row, view["now"])
+                lines.append("%s: RUNNING %s — started %s, running for %s, %s%s%s" % (
+                    host["name"], lane_title(row), day_time(row["started"]), minutes(row["elapsed_s"]), guess["words"],
+                    " [%s]" % guess["basis"] if guess["basis"] else "", age))
     return lines
+
+
+def page_title(view: dict) -> str:
+    """Pure: the tab's title. "idle" only when every Mac was read and is idle."""
+    busy, unknown, idle = [], [], []
+    for host in view["hosts"]:
+        state, _ = host_state(host)
+        if state == RUNNING:
+            busy += ["%s: %s, %s" % (host["name"], row["lane"], estimate(row, view["now"])["words"])
+                     for row in host["snapshot"]["running"]]
+        elif state == IDLE:
+            idle.append(host["name"])
+        else:
+            unknown.append("%s %s" % (host["name"], state))
+    if busy:
+        return "▶ " + "; ".join(busy + unknown)
+    if unknown:
+        return "Testbeds: " + "; ".join(unknown + ["%s idle" % name for name in idle])
+    return "Testbeds: idle"
 
 
 STYLE = """
@@ -444,23 +609,18 @@ def render_html(view: dict) -> str:
     """Pure: the page. Every string from a snapshot is escaped here and nowhere else."""
     e = html.escape
     now = view["now"]
-    busy = []
     sections = []
     for host in view["hosts"]:
+        state, why = host_state(host)
         snapshot = host["snapshot"]
         name = e(host["name"])
-        if snapshot is None:
-            sections.append('<section><h2>%s <span class="pill off">not reachable</span></h2>'
-                            '<p class="small">%s</p></section>' % (name, e(host["why"])))
-            continue
-        if snapshot.get("error"):
-            sections.append('<section><h2>%s <span class="pill off">cannot tell</span></h2>'
-                            '<p class="small">%s</p></section>' % (name, e(snapshot["error"])))
+        if state in (NOT_REACHABLE, CANNOT_TELL):
+            sections.append('<section><h2>%s <span class="pill off">%s</span></h2><p class="small">%s</p></section>'
+                            % (name, e(state), e(why)))
             continue
         parts = []
         for row in snapshot["running"]:
             guess = estimate(row, now)
-            busy.append("%s: %s, %s" % (host["name"], row["lane"], guess["words"]))
             typical = row.get("typical_s")
             bar = ""
             if typical:
@@ -470,34 +630,33 @@ def render_html(view: dict) -> str:
                 '<dt>Running for</dt><dd>%s</dd><dt>Estimate</dt><dd>%s</dd></dl>%s<p class="small">%s</p></div>'
                 % (e(lane_title(row)), e(day_time(row["started"])), e(minutes(row["elapsed_s"])), e(guess["words"]), bar,
                    e(guess["basis"] or "launchd job %s" % row.get("label", ""))))
-        if parts:
+        if state == RUNNING:
             body = '<p class="care">Busy. Leave this Mac running and do not start another run on it.</p>' + "".join(parts)
             pill = '<span class="pill running">running</span>'
         else:
             body = '<p class="small">Nothing is running.</p>'
             pill = '<span class="pill idle">idle</span>'
-        if snapshot["recent"]:
-            last = snapshot["recent"][0]
-            body += '<p class="small">Last finished: %s, %s, took %s.</p>' % (
-                e(lane_title(last)), e(day_time(last["ended"])), e(minutes(last["elapsed_s"])))
-        if snapshot.get("note"):
-            body += '<p class="small">%s</p>' % e(snapshot["note"])
+        if last_finished(snapshot):
+            body += '<p class="small">Last finished: %s.</p>' % e(last_finished(snapshot))
+        for words in (snapshot.get("note"), heard(host)):
+            if words:
+                body += '<p class="small">%s</p>' % e(words)
         sections.append("<section><h2>%s %s</h2>%s</section>" % (name, pill, body))
-    title = ("▶ " + "; ".join(busy)) if busy else "Testbeds: idle"
     return ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             '<meta http-equiv="refresh" content="%d"><title>%s</title><style>%s</style></head><body><main>'
             '<h1>Testbeds</h1><p class="asof">as of %s · refreshes every %d s</p>%s</main></body></html>'
-            % (REFRESH_S, e(title), STYLE, e(time.strftime("%a %d %b %H:%M:%S", time.localtime(now))), REFRESH_S,
+            % (REFRESH_S, e(page_title(view)), STYLE, e(time.strftime("%a %d %b %H:%M:%S", time.localtime(now))), REFRESH_S,
                "".join(sections)))
 
 
 # ── Serving ───────────────────────────────────────────────────────────────────
 
-def make_handler(fleet: Fleet):
+def make_handler(fleet: Fleet, client_timeout_s: float = CLIENT_TIMEOUT_S):
     class Handler(BaseHTTPRequestHandler):
         server_version = "TestbedStatus/1"
         sys_version = ""
+        timeout = client_timeout_s
 
         def do_GET(self):  # noqa: N802 (http.server's name)
             path = self.path.split("?", 1)[0]
@@ -526,6 +685,36 @@ def make_handler(fleet: Fleet):
     return Handler
 
 
+class Server(ThreadingHTTPServer):
+    """At most MAX_CLIENTS connections at once: silent or slow clients on the house
+    network cannot use up the files the reader needs to ask launchd."""
+    daemon_threads = True
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.slots = threading.BoundedSemaphore(MAX_CLIENTS)
+
+    def process_request(self, request, client_address):
+        if not self.slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        super().process_request(request, client_address)
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
+
+    def handle_error(self, request, client_address):
+        """A tab closed mid-reply is not news; anything else is one line, not a traceback
+        (the log is appended to for as long as the agent lives)."""
+        why = sys.exc_info()[1]
+        if isinstance(why, (ConnectionError, socket.timeout, TimeoutError)):
+            return
+        print("testbed status: request from %s failed: %r" % (client_address[0], why), file=sys.stderr, flush=True)
+
+
 def local_hostname() -> str:
     try:
         name = subprocess.run(["scutil", "--get", "LocalHostName"], capture_output=True, text=True, timeout=5).stdout.strip()
@@ -544,38 +733,69 @@ def mtimes(paths: List[Path]) -> List[Optional[float]]:
     return out
 
 
+def restart_due(born: list, previous: list, current: list) -> bool:
+    """Pure: the files differ from the ones this process started from, and have been
+    the same for two readings (a pull or an editor is not caught halfway)."""
+    return current != born and current == previous
+
+
+def not_loadable(program: Path, config: Path) -> str:
+    """Why what is on disk now cannot replace this process, or "" when it can. Exiting
+    into a config that does not parse, or a checkout without the program, would have
+    launchd restart it into a failure every ten seconds."""
+    try:
+        compile(Path(program).read_bytes(), str(program), "exec")
+    except (OSError, ValueError, SyntaxError) as why:
+        return "the program on disk does not load (%s)" % why.__class__.__name__
+    try:
+        load_config(config)
+    except ConfigError as why:
+        return "the config on disk does not load (%s)" % str(why)[:MAX_TEXT]
+    return ""
+
+
+def guarded(work: Callable[[], None], on_failure: Callable[[str], None]) -> None:
+    """Run one turn of a background loop; a failure is reported, never fatal to the loop."""
+    try:
+        work()
+    except Exception as why:  # noqa: BLE001 — the loop must outlive any one turn
+        print("testbed status: %r" % (why,), file=sys.stderr, flush=True)
+        on_failure(repr(why))
+
+
 def serve(args) -> int:
+    watched = [HERE, Path(args.config)]
+    born = mtimes(watched)                    # before anything is read: a change during startup is a change
     cfg = load_config(args.config)
     tracker = Tracker(cfg, Probe(args.launchctl, args.ps), args.state_dir, args.hostname or local_hostname())
     fleet = Fleet(cfg, tracker)
-    tracker.sample()
-    port = args.port if args.port is not None else int(cfg.get("port", 8791))
-    httpd = ThreadingHTTPServer((args.bind, port), make_handler(fleet))
-    httpd.daemon_threads = True
+    guarded(tracker.sample, tracker.failed)
+    port = args.port if args.port is not None else cfg.get("port", 8791)
+    if not 0 <= port <= 65535:
+        raise ConfigError("the port must be from 0 to 65535, not %d" % port)
+    httpd = Server((args.bind, port), make_handler(fleet, args.client_timeout_s))
     stop = threading.Event()
-    watched = [HERE, Path(args.config)]
-    born = mtimes(watched)
 
     def read_this_mac() -> None:
         previous = born
         while not stop.wait(args.sample_s):
-            try:
-                tracker.sample()
-            except Exception as why:  # one bad reading must not end the reader; the page shows its age
-                print("testbed status: sample failed: %r" % (why,), file=sys.stderr, flush=True)
+            guarded(tracker.sample, tracker.failed)
             current = mtimes(watched)
-            if current != born and current == previous:      # changed, and settled for one reading
-                print("testbed status: the program or its config changed on disk; restarting", flush=True)
-                stop.set()
-                httpd.shutdown()
+            if restart_due(born, previous, current):
+                why = not_loadable(HERE, Path(args.config))
+                if why:
+                    tracker.note("change", "a change on disk was not taken: %s; still running the earlier one" % why)
+                else:
+                    print("testbed status: the program or its config changed on disk; restarting", flush=True)
+                    stop.set()
+                    httpd.shutdown()
+            elif current == born:
+                tracker.note("change", "")
             previous = current
 
     def ask_the_others() -> None:
         while not stop.is_set():
-            try:
-                fleet.poll_peers()
-            except Exception as why:
-                print("testbed status: peer poll failed: %r" % (why,), file=sys.stderr, flush=True)
+            guarded(fleet.poll_peers, lambda why: None)   # an unanswered Mac goes "not reachable" by age
             stop.wait(args.sample_s)
 
     for work in (read_this_mac, ask_the_others):
@@ -593,14 +813,14 @@ def serve(args) -> int:
 def show(args) -> int:
     cfg = load_config(args.config)
     tracker = Tracker(cfg, Probe(args.launchctl, args.ps), args.state_dir, args.hostname or local_hostname())
-    tracker.sample()
+    guarded(tracker.sample, tracker.failed)
     fleet = Fleet(cfg, tracker)
     fleet.poll_peers()
     print("\n".join(text_lines(fleet.view())))
     return 0
 
 
-def main(argv: Optional[List[str]] = None) -> int:
+def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description="What is running on each test Mac, since when, about how long is left.")
     ap.add_argument("command", choices=["serve", "show"])
     ap.add_argument("--config", type=Path, default=CONFIG)
@@ -609,15 +829,20 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--bind", default="0.0.0.0")
     ap.add_argument("--hostname", default="", help="default: this Mac's LocalHostName")
     ap.add_argument("--sample-s", type=float, default=SAMPLE_S)
+    ap.add_argument("--client-timeout-s", type=float, default=CLIENT_TIMEOUT_S)
     ap.add_argument("--launchctl", default="launchctl")
     ap.add_argument("--ps", default="ps")
-    args = ap.parse_args(argv)
+    return ap
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    args = parser().parse_args(argv)
     try:
         return serve(args) if args.command == "serve" else show(args)
     except ConfigError as why:
         print("testbed status: %s" % why, file=sys.stderr)
         return 2
-    except OSError as why:
+    except (OSError, OverflowError) as why:
         print("testbed status: %s" % why, file=sys.stderr)
         return 1
 

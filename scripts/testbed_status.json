@@ -5,12 +5,20 @@
     {
       "name": "M5 Ultra",
       "hostname": "RicksUltra",
-      "urls": ["http://10.78.0.1:8791", "http://10.77.0.1:8791", "http://ricksultra.local:8791"]
+      "urls": [
+        "http://10.78.0.1:8791",
+        "http://10.77.0.1:8791",
+        "http://ricksultra.local:8791"
+      ]
     },
     {
       "name": "M4",
       "hostname": "RicksM4",
-      "urls": ["http://10.78.0.2:8791", "http://10.77.0.2:8791", "http://ricksm4.local:8791"]
+      "urls": [
+        "http://10.78.0.2:8791",
+        "http://10.77.0.2:8791",
+        "http://ricksm4.local:8791"
+      ]
     }
   ],
   "projects": [
@@ -20,7 +28,9 @@
       "ignore": ["com.videoscan.m4watch", "com.videoscan.testbed-status"],
       "lanes": [
         {"label": "com.videoscan.nightly-tests", "name": "Nightly testbed", "typical_min": {"RicksM4": 68, "RicksUltra": 42}},
-        {"label": "com.videoscan.m4run.", "prefix": true, "name": "Suite for a push", "typical_min": 25},
+        {"label": "com.videoscan.m4run.", "prefix": true, "name": "M4 run (m4_run.sh)", "variant_after": "__host", "variants": {"suite": {"name": "Suite for a push", "typical_min": 25}, "testbed": {"name": "Testbed lane (m4_run.sh)"}, "corpus": {"name": "Corpus lane (m4_run.sh)"}}},
+        {"label": "com.videoscan.ultrarun.", "prefix": true, "name": "Ultra run (m4_run.sh)", "variant_after": "__host", "variants": {"suite": {"name": "Suite on the Ultra (m4_run.sh)"}, "testbed": {"name": "Testbed lane on the Ultra (m4_run.sh)"}, "corpus": {"name": "Corpus lane on the Ultra (m4_run.sh)"}}},
+        {"label": "com.videoscan.runtests.", "prefix": true, "name": "App-hosted tests of a run (run_tests.py)"},
         {"label": "com.videoscan.sanitizer-address", "name": "Address sanitizer", "typical_min": 124},
         {"label": "com.videoscan.sanitizer-thread", "name": "Thread sanitizer", "typical_min": 142},
         {"label": "com.videoscan.nightly-coverage", "name": "Coverage"},
