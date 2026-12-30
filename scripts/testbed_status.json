@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "port": 8791,
+  "hosts": [
+    {
+      "name": "M5 Ultra",
+      "hostname": "RicksUltra",
+      "urls": ["http://10.78.0.1:8791", "http://10.77.0.1:8791", "http://ricksultra.local:8791"]
+    },
+    {
+      "name": "M4",
+      "hostname": "RicksM4",
+      "urls": ["http://10.78.0.2:8791", "http://10.77.0.2:8791", "http://ricksm4.local:8791"]
+    }
+  ],
+  "projects": [
+    {
+      "name": "VideoScan",
+      "prefix": "com.videoscan.",
+      "ignore": ["com.videoscan.m4watch", "com.videoscan.testbed-status"],
+      "lanes": [
+        {"label": "com.videoscan.nightly-tests", "name": "Nightly testbed", "typical_min": {"RicksM4": 68, "RicksUltra": 42}},
+        {"label": "com.videoscan.m4run.", "prefix": true, "name": "Suite for a push", "typical_min": 25},
+        {"label": "com.videoscan.sanitizer-address", "name": "Address sanitizer", "typical_min": 124},
+        {"label": "com.videoscan.sanitizer-thread", "name": "Thread sanitizer", "typical_min": 142},
+        {"label": "com.videoscan.nightly-coverage", "name": "Coverage"},
+        {"label": "com.videoscan.swift6-analysis", "name": "Swift 6 analysis lane"},
+        {"label": "com.videoscan.nightly-review", "name": "Nightly model review"},
+        {"label": "com.videoscan.adversarial-review", "name": "Adversarial review"},
+        {"label": "com.videoscan.adversarial-confirm", "name": "Adversarial confirm"},
+        {"label": "com.videoscan.toolchain-update", "name": "Toolchain update"}
+      ]
+    }
+  ]
+}
