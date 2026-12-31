@@ -61,8 +61,13 @@ config_port() {
     PORT="$("$PYTHON" -c 'import json, sys; p = json.load(open(sys.argv[1]))["port"]; assert type(p) is int and 1 <= p <= 65535; print(p)' "$CONFIG" 2>/dev/null)" \
         || fail "no --port was given and $CONFIG does not give one"
 }
-# launchd's pid for the agent, or nothing.
-agent_pid() { launchctl list 2>/dev/null | awk -F'\t' -v l="$LABEL" '$3 == l && $1 ~ /^[0-9]+$/ { print $1; exit }'; }
+# launchd's pid for the agent, or nothing. Fails (1) when launchd could not be asked:
+# that is not "no agent".
+agent_pid() {
+    local listed
+    listed="$(launchctl list 2>/dev/null)" || return 1
+    printf '%s\n' "$listed" | awk -F'\t' -v l="$LABEL" '$3 == l && $1 ~ /^[0-9]+$/ { print $1; exit }'
+}
 # The pid the page on the port says it is, or nothing.
 page_pid() {
     local host="$BIND"
@@ -70,16 +75,23 @@ page_pid() {
     curl -fsS --max-time 2 "http://$host:$PORT/status.json" 2>/dev/null \
         | "$PYTHON" -c 'import json, sys; print(int(json.load(sys.stdin)["server_pid"]))' 2>/dev/null || true
 }
-# Boot the agent out and wait until launchd lists no pid for it. 1 = it is still there.
+# Boot the agent out and wait until launchd lists no pid for it. 1 = it is still there,
+# or launchd could not be asked; STILL says which.
+STILL=""
 stop_agent() {
     launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
-    local n=0
-    while [ -n "$(agent_pid)" ]; do
+    local n=0 pid
+    while :; do
+        if pid="$(agent_pid)"; then
+            [ -z "$pid" ] && return 0
+            STILL="launchd still lists pid $pid"
+        else
+            STILL="\`launchctl list\` could not be read, so it may still be running"
+        fi
         n=$((n + 1))
         [ "$n" -ge 5 ] && return 1
         sleep 1
     done
-    return 0
 }
 page_url() { echo "http://$(scutil --get LocalHostName 2>/dev/null || hostname -s).local:$PORT/"; }
 
@@ -94,7 +106,7 @@ plan)
 install)
     config_port
     [ -f "$PROGRAM" ] || fail "$PROGRAM is not there"
-    stop_agent || fail "the agent already loaded would not stop (launchd still lists pid $(agent_pid)); nothing was changed"
+    stop_agent || fail "the agent already loaded would not stop ($STILL); nothing was changed"
     mkdir -p "$(dirname "$PLIST")" "$(dirname "$LOG")"
     # plistlib, not a here-document: a path may hold &, < or a quote.
     "$PYTHON" - "$PLIST" "$LABEL" "$PYTHON" "$PROGRAM" "$PORT" "$BIND" "$LOG" "$HOME" <<'PY'
@@ -128,7 +140,7 @@ PY
     done
     tries=0
     while :; do
-        want="$(agent_pid)"
+        want="$(agent_pid || true)"
         got="$(page_pid)"
         if [ -n "$want" ] && [ "$want" = "$got" ]; then
             break
@@ -147,7 +159,7 @@ PY
     echo "the page: $(page_url)"
     ;;
 uninstall)
-    stop_agent || fail "the agent would not stop (launchd still lists pid $(agent_pid)); its plist was left in place"
+    stop_agent || fail "the agent would not stop ($STILL); its plist was left in place"
     rm -f "$PLIST"
     echo "removed $LABEL (its history stays in ~/Library/Application Support/TestbedStatus)"
     ;;

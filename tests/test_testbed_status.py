@@ -24,8 +24,10 @@ The page shows facts, so these tests pin where each one comes from:
             restart into something that does not load; and the installer in a fake
             HOME with a stand-in launchctl that really starts what the plist names.
 
-Review round 1 (reviewer agent, 2026-12-30) is folded in: its probes are the tests
-marked (review).
+Review rounds 1 and 2 (reviewer agent, 2026-12-30) are folded in: their probes are the
+tests marked (review) and (review 2). Two things about this file itself came out of
+round 2: a test must pass in a process with 256 open files (what launchd gives the
+nightly), and must not wait a fixed time for another thread or process to get somewhere.
 """
 import http.server
 import json
@@ -63,6 +65,7 @@ NOW = 1798583339                              # Tue 29 Dec 2026 17:28:59 in New 
 # really starts what a plist names on `bootstrap`, and stops it on `bootout`. What it
 # starts finds THIS launchctl first on its PATH, so nothing here asks the real launchd.
 # Files beside it change its behaviour: launchctl.fail (list exits 1), bootout.refuse,
+# bootout.late (returns at once; the agent goes two seconds later, as launchd's can),
 # bootstrap.fail-once, bootstrap.fail.
 STANDIN_LAUNCHCTL = r'''#!/usr/bin/python3
 import os, plistlib, signal, subprocess, sys, time
@@ -121,6 +124,11 @@ elif args[:1] == ["bootout"]:
     mine = [(pid, l) for pid, l in started() if l == label and alive(pid)]
     if not mine:
         sys.exit(3)
+    if there("bootout.late"):
+        subprocess.Popen([sys.executable, "-c", "import os, signal, sys, time\ntime.sleep(2)\n"
+                          "for p in sys.argv[1:]:\n    os.kill(int(p), signal.SIGTERM)\n"] + [str(pid) for pid, _ in mine],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        sys.exit(0)
     for pid, _ in mine:
         os.kill(pid, signal.SIGTERM)
         for _ in range(100):
@@ -156,7 +164,30 @@ def alive(pid):
     return True
 
 
-def stop(proc, budget_s=10.0):
+def group_gone(pgid):
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:                   # macOS: only processes already dead and not yet reaped are left
+        return True
+    return False
+
+
+def stop_group(pgid, budget_s=10.0):
+    """End every process of a group a test started and wait until none is left. A
+    server asks launchctl every fraction of a second; that child outlives a server
+    stopped mid-question and, a moment later, writes into the scratch folder (the
+    stand-in keeps a file there) while the folder is being removed (review 2: 2 red
+    in 18 runs; the same shape as test_m4_host on 12/28)."""
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+    eventually(lambda: group_gone(pgid), budget_s=budget_s, step_s=0.02)
+
+
+def stop(proc, budget_s=10.0, whole_group=False):
     """End a child this test started and reap it; SIGKILL if it will not go."""
     if proc.poll() is None:
         proc.terminate()
@@ -165,6 +196,8 @@ def stop(proc, budget_s=10.0):
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait()
+    if whole_group:
+        stop_group(proc.pid)
     for pipe in (proc.stdout, proc.stderr):
         if pipe is not None:
             pipe.close()
@@ -225,6 +258,7 @@ class FakeProbe:
 
     def __init__(self):
         self.listed, self.born, self.commands, self.unknown, self.broken = {}, {}, {}, set(), None
+        self.asked = []
 
     def jobs(self):
         if self.broken is not None:
@@ -234,6 +268,7 @@ class FakeProbe:
         return dict(self.listed)
 
     def process(self, pid):
+        self.asked.append(pid)
         if pid in self.unknown:
             raise ts.ProbeError('`ps` could not say when pid %d started on this Mac (exit 1)' % pid)
         return (self.born[pid], self.commands.get(pid, '')) if pid in self.born else None
@@ -267,6 +302,7 @@ class Scene(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = pathlib.Path(self.tmp.name).resolve()
         self.children = []
+        self.groups = []                                                    # children that lead a process group of their own
         self.addCleanup(self.tmp.cleanup)
         self.addCleanup(self.stop_children)
         self.bin = self.root / 'bin'
@@ -284,11 +320,9 @@ class Scene(unittest.TestCase):
 
     def stop_children(self):
         for proc in self.children:
-            stop(proc)
-        for pid in self.started_by_launchctl():
-            if alive(pid):
-                os.kill(pid, signal.SIGKILL)
-            eventually(lambda: not alive(pid), budget_s=5.0)
+            stop(proc, whole_group=proc in self.groups)
+        for pid in self.started_by_launchctl():                             # each is the leader of its own group
+            stop_group(pid)
 
     def sleeper(self, seconds=120, argv=None):
         proc = subprocess.Popen(argv or ['/bin/sleep', str(seconds)])
@@ -317,9 +351,10 @@ class Scene(unittest.TestCase):
             [SYSTEM_PYTHON, str(program), 'serve', '--config', str(config), '--state-dir', str(self.state),
              '--port', '0', '--bind', '127.0.0.1', '--hostname', hostname, '--sample-s', '0.2',
              '--launchctl', str(launchctl or self.launchctl), *extra],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
             preexec_fn=(lambda: resource.setrlimit(resource.RLIMIT_NOFILE, (limit_files, limit_files))) if limit_files else None)
         self.children.append(proc)
+        self.groups.append(proc)
         ready, _, _ = select.select([proc.stdout], [], [], wait_s)
         line = proc.stdout.readline() if ready else ''
         found = re.search(r'listening on port (\d+)', line)
@@ -370,6 +405,18 @@ class LaunchdWordsTests(unittest.TestCase):
         for command in ('', '/bin/bash m4_run.sh suite', '/bin/bash m4_run.sh __host'):
             blind = ts.lane_for('com.videoscan.m4run.1', CONFIG, command)
             self.assertEqual((blind['lane'], blind['typical_min']), ('M4 run (m4_run.sh) (kind not read)', None), command)
+
+    def test_a_smoke_run_is_its_own_lane_and_does_not_feed_the_full_runs_estimate(self):       # (review 2)
+        cfg = ts.load_config(SCRIPTS / 'testbed_status.json')
+        full = SUITE.replace('__host suite', '__host testbed')
+        whole = ts.lane_for('com.videoscan.m4run.1', cfg, full)
+        smoke = ts.lane_for('com.videoscan.m4run.2', cfg, full + ' --smoke')
+        self.assertEqual((whole['lane'], smoke['lane']), ('Testbed lane (m4_run.sh)', 'Testbed lane (m4_run.sh) (smoke)'))
+        self.assertNotEqual(whole['key'], smoke['key'])
+        push = ts.lane_for('com.videoscan.m4run.3', cfg, SUITE + ' --smoke')
+        self.assertEqual((push['lane'], push['typical_min']), ('Suite for a push (smoke)', None), 'nor the 25 min of a full suite')
+        self.assertEqual(ts.lane_for('com.videoscan.ultrarun.4', cfg, full + ' --smoke')['lane'],
+                         'Testbed lane on the Ultra (m4_run.sh) (smoke)')
 
     def test_elapsed_times_from_ps_parse_and_junk_does_not(self):
         self.assertEqual([ts.parse_etime(t) for t in ('01:23', '   00:05\n', '01:02:03', '2-03:04:05', '120-00:00:00')],
@@ -553,6 +600,31 @@ class WhatIsRunningIsReadFromTheMachineTests(Scene):
         tracker.sample()
         self.assertIn('could not say when pid %d started' % child.pid, tracker.snapshot()['error'] or '')
 
+    def test_the_start_is_now_less_the_elapsed_time_ps_gives_and_the_command_is_whole(self):
+        ps = self.script('ps', '#!/bin/sh\necho "   01:02:03 /bin/bash m4_run.sh __host corpus abc --smoke"\n')
+        probe = ts.Probe(str(self.launchctl), ps=str(ps), clock=lambda: 1000000.0)
+        self.assertEqual(probe.process(os.getpid()), (1000000.0 - 3723, '/bin/bash m4_run.sh __host corpus abc --smoke'))
+
+    def test_only_exit_1_with_nothing_said_for_a_pid_that_is_gone_means_ended(self):          # (review 2)
+        gone = self.sleeper()
+        stop(gone)
+        quiet_1 = self.script('ps-1', '#!/bin/sh\necho "ps: sysctl: Cannot allocate memory" >&2\nexit 1\n')
+        self.assertIsNone(ts.Probe(str(self.launchctl), ps=str(quiet_1)).process(gone.pid))
+        for name, body in (('ps-1', None), ('ps-2', 'exit 2'), ('ps-0', 'exit 0'), ('ps-1-text', 'echo "?? ??"; exit 1')):
+            ps = quiet_1 if body is None else self.script(name, '#!/bin/sh\n%s\n' % body)
+            with self.assertRaises(ts.ProbeError, msg=name):
+                ts.Probe(str(self.launchctl), ps=str(ps)).process(os.getpid())     # this pid is alive: ps did not say
+        with self.assertRaises(ts.ProbeError):
+            ts.Probe(str(self.launchctl), ps=str(self.script('ps-2', '#!/bin/sh\nexit 2\n'))).process(gone.pid)
+
+    def test_a_live_job_is_not_idle_because_ps_failed_quietly(self):                          # (review 2)
+        child = self.sleeper()
+        self.listing([('com.videoscan.nightly-tests', child.pid)])
+        ps = self.script('ps', '#!/bin/sh\necho "ps: sysctl: Cannot allocate memory" >&2\nexit 1\n')
+        tracker = self.tracker(ts.Probe(str(self.launchctl), ps=str(ps)))
+        tracker.sample()
+        self.assertIn('could not say when pid %d started' % child.pid, tracker.snapshot()['error'] or '')
+
     def test_a_launchctl_that_hangs_is_cannot_tell_within_the_probes_timeout(self):
         slow = self.script('launchctl-hangs', '#!/bin/sh\nexec /bin/sleep 30\n')
         tracker = self.tracker(ts.Probe(str(slow), timeout=0.5))
@@ -712,6 +784,15 @@ class RunsSeenToEndBecomeHistoryTests(Scene):
         self.probe.broken = None
         ts.guarded(tracker.sample, tracker.failed)
         self.assertIsNone(tracker.snapshot()['error'], 'and the next good reading clears it')
+
+    def test_ps_is_asked_about_test_lanes_only_and_once_per_run(self):
+        tracker = self.tracker(self.probe, clock=self.clock)
+        self.probe.listed = {'com.apple.Finder': 300, 'com.videoscan.m4watch': 301, 'Rick-Breen.VideoScan.Background': 302,
+                             'com.videoscan.nightly-tests': 500}
+        self.probe.born = {300: 1.0, 301: 1.0, 302: 1.0, 500: self.now}
+        tracker.sample()
+        tracker.sample()
+        self.assertEqual(self.probe.asked, [500], 'a Mac has some 400 launchd jobs; one of them is a lane')
 
     def test_two_lanes_at_once_are_both_shown_oldest_first(self):
         tracker = self.tracker(self.probe, clock=self.clock)
@@ -987,6 +1068,30 @@ class TheFleetViewTests(Scene):
         self.assertEqual(asked, ['http://first', 'http://second'], 'the wrong Mac at one address is not the end of asking')
         self.assertEqual([r['lane'] for r in m4['snapshot']['running']], ['Suite for a push'])
 
+    def test_a_mac_that_answers_under_another_name_is_said_so_not_said_to_be_off(self):       # (review 2)
+        # macOS renames a Mac that meets its own Bonjour name on a second link: RicksM4 -> RicksM4-2.
+        renamed = ts.clean_snapshot({'host': 'RicksM4-2', 'now': 1000, 'recent': [], 'running': [
+            {'project': 'VideoScan', 'lane': 'Nightly testbed', 'started': 400, 'elapsed_s': 600}]})
+        now = [1000.0]
+        answers = [renamed]
+        fleet = self.fleet(lambda url: answers[0], now)
+        fleet.poll_peers()
+        m4 = fleet.view()['hosts'][1]
+        self.assertEqual(ts.host_state(m4), ('not reachable', 'not shown: its address is answered by RicksM4-2, not by RicksM4 '
+                                                              '(a renamed Mac, or the config)'))
+        self.assertIsNone(m4['snapshot'], 'and its lanes are still not shown under the M4\'s name')
+        answers[0] = ts.clean_snapshot({'running': []})                     # an answer that gives no name at all
+        fleet.poll_peers()
+        self.assertIn('answered by a Mac that gives no name', fleet.view()['hosts'][1]['why'])
+        answers[0] = None                                                   # and when nobody answers, the plain reason is back
+        fleet.poll_peers()
+        self.assertEqual(fleet.view()['hosts'][1]['why'], UNREACHABLE)
+        answers[0] = renamed
+        fleet.poll_peers()
+        now[0] += ts.PEER_STALE_S + 1
+        self.fleet_tracker.sample()
+        self.assertEqual(fleet.view()['hosts'][1]['why'], UNREACHABLE, 'a stranger heard long ago is not a present fact either')
+
     def test_a_mac_the_config_does_not_name_still_shows_itself(self):
         tracker = self.tracker(FakeProbe(), hostname='SomeLaptop')
         tracker.sample()
@@ -1054,11 +1159,28 @@ class TheRestartRuleTests(Scene):
         self.assertEqual(ts.not_loadable(PROGRAM, good), '')
         broken = self.config_file(name='broken.json')
         broken.write_text('{"hosts": [], "projects": [  <- half an edit')
-        self.assertIn('the config on disk does not load', ts.not_loadable(PROGRAM, broken))
-        self.assertIn('the program on disk does not load', ts.not_loadable(self.root / 'gone.py', good))
+        why = ts.not_loadable(PROGRAM, broken)
+        self.assertTrue(why.startswith('what is on disk does not start (exit 2: testbed status: broken.json: '), why)
+        self.assertNotIn(str(self.root), why, 'the reason, not a long path, is what fits on the page')
+        self.assertIn('what is on disk does not start (exit 2: ', ts.not_loadable(self.root / 'gone.py', good))
         half = self.root / 'half.py'
         half.write_text('def serve(:\n')
-        self.assertIn('the program on disk does not load (SyntaxError)', ts.not_loadable(half, good))
+        self.assertIn('SyntaxError', ts.not_loadable(half, good))
+        cannot = self.root / 'cannot.py'                                    # it compiles; it cannot start (review 2)
+        cannot.write_text('import a_helper_that_was_not_pulled\n')
+        self.assertIn("(exit 1: ModuleNotFoundError: No module named 'a_helper_that_was_not_pulled')", ts.not_loadable(cannot, good))
+        hangs = self.root / 'hangs.py'
+        hangs.write_text('import time\ntime.sleep(60)\n')
+        self.assertEqual(ts.not_loadable(hangs, good, timeout=0.5), 'the program on disk could not be asked (TimeoutExpired)')
+
+    def test_check_is_exit_0_for_a_config_that_loads_and_2_for_one_that_does_not(self):
+        good = subprocess.run([SYSTEM_PYTHON, str(PROGRAM), 'check', '--config', str(self.config_file())],
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual((good.returncode, good.stdout, good.stderr), (0, '', ''))
+        bad = self.config_file(name='bad.json')
+        bad.write_text('{}')
+        done = subprocess.run([SYSTEM_PYTHON, str(PROGRAM), 'check', '--config', str(bad)], capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 2, done.stderr)
 
     def test_the_defaults_launchd_relies_on(self):
         args = ts.parser().parse_args(['serve'])
@@ -1085,8 +1207,8 @@ class TheServerItselfTests(Scene):
     def test_past_the_cap_a_connection_is_closed_at_the_door_and_served_again_when_one_frees(self):
         server, base = self.server()
         self.assertEqual(get(base + '/status.json')[0], 200)
-        for _ in range(ts.MAX_CLIENTS):                                     # every slot is taken
-            self.assertTrue(server.slots.acquire(blocking=False))
+        for _ in range(ts.MAX_CLIENTS):                                     # every slot is taken (the first request's thread
+            self.assertTrue(server.slots.acquire(timeout=5))                # may still be on its way out: wait for its slot)
         with socket.create_connection(('127.0.0.1', server.server_address[1]), timeout=5) as client:
             try:
                 client.sendall(b'GET /status.json HTTP/1.0\r\n\r\n')
@@ -1097,6 +1219,46 @@ class TheServerItselfTests(Scene):
         server.slots.release()
         self.assertEqual(get(base + '/status.json')[0], 200)
         self.assertEqual(get(base + '/status.json')[0], 200, 'and the slot a request used came back')
+
+    def test_a_thread_that_could_not_be_started_gives_its_slot_back(self):                    # (review 2)
+        tracker = self.tracker(FakeProbe())
+        tracker.sample()
+        server = ts.Server(('127.0.0.1', 0), ts.make_handler(ts.Fleet(CONFIG, tracker, fetch=lambda url: None), 2))
+        self.addCleanup(server.server_close)
+        real_start = threading.Thread.start
+
+        def no_threads(thread):
+            raise RuntimeError("can't start new thread")
+
+        with open(os.devnull, 'w') as quiet:
+            stderr, sys.stderr = sys.stderr, quiet
+            threading.Thread.start = no_threads
+            try:
+                for _ in range(ts.MAX_CLIENTS):
+                    with socket.create_connection(('127.0.0.1', server.server_address[1]), timeout=2):
+                        server.handle_request()                             # what serve_forever does: handle_error, close, go on
+            finally:
+                threading.Thread.start = real_start
+                sys.stderr = stderr
+        free = sum(1 for _ in range(ts.MAX_CLIENTS) if server.slots.acquire(blocking=False))
+        self.assertEqual((free, server.open), (ts.MAX_CLIENTS, {}))
+
+    def test_a_connection_is_closed_at_its_deadline_whatever_it_is_doing(self):               # (review 2)
+        server, base = self.server()
+        server.request_deadline_s = 1.0
+        with socket.create_connection(('127.0.0.1', server.server_address[1]), timeout=10) as slow:
+            began = time.monotonic()
+            closed = False
+            while time.monotonic() - began < 8 and not closed:              # a byte now and then: never silent for 2 s
+                try:
+                    slow.sendall(b'X')
+                    time.sleep(0.2)
+                except OSError:
+                    closed = True
+            self.assertTrue(closed, 'a trickling client kept its connection, and its slot, for 8 s')
+            self.assertLess(time.monotonic() - began, 4.0)
+        self.assertTrue(eventually(lambda: not server.open, budget_s=5.0), 'and the server has let go of it')
+        self.assertEqual(get(base + '/status.json')[0], 200)
 
     def test_a_vanished_client_is_not_logged_and_any_other_failure_is_one_line(self):        # (review: minor 7)
         server, _ = self.server()
@@ -1265,7 +1427,7 @@ class OverHttpAsLaunchdRunsItTests(Scene):
         good = config.read_text()
         config.write_text('{"hosts": [], "projects": [  <- half an edit')
         note = eventually(lambda: json.loads(get(base + '/status.json')[2])['note'])
-        self.assertIn('a change on disk was not taken: the config on disk does not load', note)
+        self.assertIn('a change on disk was not taken: what is on disk does not start (exit 2: testbed status: edited.json: ', note)
         self.assertIsNone(proc.poll(), 'it exited; launchd would restart it into exit 2 every 10 s')
         self.assertIn('a change on disk was not taken', get(base + '/')[2])
         config.write_text(good)                                             # the edit is finished: now it is taken
@@ -1277,18 +1439,49 @@ class OverHttpAsLaunchdRunsItTests(Scene):
         proc, base = self.serve(self.config_file(), 'RicksM4', program=program)
         program.unlink()                                                    # `git switch` to a branch from before #580
         note = eventually(lambda: json.loads(get(base + '/status.json')[2])['note'])
-        self.assertIn('the program on disk does not load', note)
+        self.assertIn('what is on disk does not start (exit 2: ', note)
         self.assertIsNone(proc.poll())
 
+    def test_a_pull_that_changes_the_program_and_the_shape_of_its_config_together_is_taken(self):   # (review 2)
+        program = self.copy_of_the_program()
+        config = self.config_file(name='cfg.json')
+        self.listing([])
+        proc, base = self.serve(config, 'RicksM4', program=program)
+        # The pull: the new program accepts "typical_min": "auto"; the new config uses it. The
+        # RUNNING program would refuse that config; only the one on disk can say it starts.
+        text = program.read_text()
+        old = '    return _number(value) is not None\n'
+        self.assertEqual(text.count(old), 1)
+        program.write_text(text.replace(old, '    return value == "auto" or _number(value) is not None\n'))
+        cfg = json.loads(json.dumps(CONFIG))
+        cfg['projects'][0]['lanes'][2]['typical_min'] = 'auto'
+        config.write_text(json.dumps(cfg))
+        with self.assertRaises(ts.ConfigError):
+            ts.load_config(config)                                          # the premise
+        self.assertEqual(proc.wait(timeout=20), 0, 'the new pair starts, so it is taken')
+
+    def test_a_program_that_compiles_but_cannot_start_is_not_restarted_into(self):            # (review 2)
+        program = self.copy_of_the_program()
+        self.listing([])
+        proc, base = self.serve(self.config_file(), 'RicksM4', program=program)
+        text = program.read_text()
+        self.assertEqual(text.count('\nimport argparse\n'), 1)
+        program.write_text(text.replace('\nimport argparse\n', '\nimport a_helper_that_was_not_pulled\nimport argparse\n'))
+        note = eventually(lambda: json.loads(get(base + '/status.json')[2])['note'])
+        self.assertIn("ModuleNotFoundError: No module named 'a_helper_that_was_not_pulled'", note)
+        self.assertIsNone(proc.poll(), 'it exited into a program that exits 1; launchd would relaunch that every 10 s')
+
     def test_a_config_change_that_lands_during_startup_is_not_missed(self):                  # (review: nit)
-        slow = self.script('launchctl-slow', '#!/bin/sh\nsleep 2\nexit 0\n')
+        slow = self.script('launchctl-slow', '#!/bin/sh\ntouch "$(dirname "$0")/asked"\nsleep 2\nexit 0\n')
         config = self.config_file(name='racing.json')
         proc = subprocess.Popen(
             [SYSTEM_PYTHON, str(PROGRAM), 'serve', '--config', str(config), '--state-dir', str(self.state), '--port', '0',
              '--bind', '127.0.0.1', '--hostname', 'RicksM4', '--sample-s', '0.2', '--launchctl', str(slow)],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
         self.children.append(proc)
-        time.sleep(1.0)                                                     # loaded; the first `launchctl list` still runs
+        self.groups.append(proc)
+        self.assertTrue(eventually(lambda: (self.bin / 'asked').exists(), budget_s=60.0, step_s=0.02),
+                        'the program never asked launchd')                  # loaded; the first `launchctl list` still runs
         cfg = json.loads(json.dumps(CONFIG))
         cfg['hosts'][0]['name'] = 'Renamed'
         config.write_text(json.dumps(cfg))
@@ -1311,13 +1504,14 @@ class OverHttpAsLaunchdRunsItTests(Scene):
         self.assertEqual((done.returncode, 'Traceback' in done.stderr), (2, False), done.stderr)
 
     def test_silent_clients_cannot_take_the_page_away_or_blind_the_reader(self):             # (review: MAJOR 3)
-        # launchd starts an agent with 256 open files; 300 clients connect and say nothing.
+        # launchd starts an agent with 256 open files; many more clients than it has slots connect
+        # and say nothing. 150, not 300: this process may itself have only 256 files (the nightly).
         self.listing([])
         _, base = self.serve(self.config_file(), 'RicksM4', extra=('--client-timeout-s', '1'), limit_files=256)
         port = int(base.rsplit(':', 1)[1])
         silent = []
         self.addCleanup(lambda: [s.close() for s in silent])
-        for _ in range(300):
+        for _ in range(150):
             try:
                 silent.append(socket.create_connection(('127.0.0.1', port), timeout=2))
             except OSError:
@@ -1331,8 +1525,38 @@ class OverHttpAsLaunchdRunsItTests(Scene):
                 return False
             return status == 200 and json.loads(body)['error'] is None
 
-        self.assertTrue(eventually(answers, budget_s=10.0),
+        self.assertTrue(eventually(answers, budget_s=6.0),                  # --client-timeout-s 1; production's is 10
                         'with %d silent connections held open the page never came back' % len(silent))
+
+    def test_trickling_clients_cannot_hold_every_slot(self):                                # (review 2)
+        self.listing([])
+        _, base = self.serve(self.config_file(), 'RicksM4', extra=('--client-timeout-s', '1'))
+        port = int(base.rsplit(':', 1)[1])
+        slow = [socket.create_connection(('127.0.0.1', port), timeout=2) for _ in range(ts.MAX_CLIENTS)]
+        self.addCleanup(lambda: [s.close() for s in slow])
+        done = threading.Event()
+
+        def trickle():                                                      # a byte now and then: never silent for a second
+            while not done.is_set():
+                for s in slow:
+                    try:
+                        s.sendall(b'X')
+                    except OSError:
+                        pass
+                done.wait(0.3)
+
+        feeder = threading.Thread(target=trickle, daemon=True)
+        feeder.start()
+        self.addCleanup(feeder.join, 5)
+        self.addCleanup(done.set)
+
+        def answers():
+            try:
+                return get(base + '/status.json', timeout=2.0)[0] == 200
+            except OSError:
+                return False
+
+        self.assertTrue(eventually(answers, budget_s=6.0), '%d trickling connections still hold every slot' % len(slow))
 
     def test_a_client_that_hangs_up_is_not_a_traceback_in_the_log(self):                     # (review: minor 7)
         self.listing([])
@@ -1496,6 +1720,35 @@ class TheInstallerTests(Scene):
         self.assertEqual(self.answered_by(), agent)
         before = self.plist.read_bytes()
         done = self.install()                                               # nor is a reinstall half done over it
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn('nothing was changed', done.stderr)
+        self.assertEqual(self.plist.read_bytes(), before)
+
+    def test_a_reinstall_waits_for_an_old_agent_that_takes_its_time_to_go(self):
+        self.assertEqual(self.install().returncode, 0)
+        first = self.started_by_launchctl()[-1]
+        (self.bin / 'bootout.late').write_text('')                          # bootout returns; the agent goes 2 s later
+        done = self.install()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        second = self.started_by_launchctl()[-1]
+        self.assertNotEqual(first, second)
+        self.assertFalse(alive(first))
+        self.assertEqual(self.answered_by(), second)
+
+    def test_uninstall_does_not_say_removed_when_it_could_not_ask_launchd(self):              # (review 2)
+        self.assertEqual(self.install().returncode, 0)
+        agent = self.started_by_launchctl()[-1]
+        (self.bin / 'bootout.refuse').write_text('')
+        (self.bin / 'launchctl.fail').write_text('')                        # `launchctl list` exits 1
+        done = self.run_installer('uninstall')
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn('the agent would not stop (`launchctl list` could not be read, so it may still be running); '
+                      'its plist was left in place', done.stderr)
+        self.assertNotIn('removed', done.stdout)
+        self.assertTrue(self.plist.exists())
+        self.assertEqual(self.answered_by(), agent)
+        before = self.plist.read_bytes()
+        done = self.install()
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         self.assertIn('nothing was changed', done.stderr)
         self.assertEqual(self.plist.read_bytes(), before)

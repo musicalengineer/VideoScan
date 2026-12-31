@@ -6,6 +6,7 @@ and how long it might run" — a web page first, reachable from anywhere in the 
 
   testbed_status.py serve     the page, on every interface, port from testbed_status.json
   testbed_status.py show      the same facts as text, once (for a terminal or ssh)
+  testbed_status.py check     exit 0 when this program starts with this config
 
 How it knows. launchd is the one place that knows whether a job is running, and every
 test lane on the fleet is a launchd job: the 14:00 / 02:00 testbed, the runs m4_run.sh
@@ -34,9 +35,10 @@ Text from another Mac is bounded, typed and escaped, and is taken only from the 
 that says it is that Mac.
 
 Runs under /usr/bin/python3 (3.9), stdlib only. It restarts itself (exit; launchd's
-KeepAlive brings it back) when this file or the config changes on disk and what is
-there now loads; a change that does not load is noted on the page and it keeps
-serving. One server per Mac: two on one state folder would each record the same run.
+KeepAlive brings it back) when this file or the config changes on disk and the
+program on disk, asked itself (`check`), says it starts with that config; a change
+that does not start is noted on the page and the running one keeps serving. One
+server per Mac: two on one state folder would each record the same run.
 """
 from __future__ import annotations
 
@@ -68,7 +70,8 @@ PEER_STALE_S = 30        # another Mac's answer, older than this, is "not reacha
 PEER_AGE_SHOWN_S = 15    # ...and from this age on the page says how old it is
 PEER_TIMEOUT_S = 1.5
 PROBE_TIMEOUT_S = 10.0
-CLIENT_TIMEOUT_S = 10    # a connection that sends nothing is closed after this
+CHECK_TIMEOUT_S = 30.0
+CLIENT_TIMEOUT_S = 10    # a connection is closed this long after it opened, or after it last sent anything
 MAX_CLIENTS = 32         # connections served at once; more are closed at the door (launchd allows 256 open files)
 MAX_BODY = 65536
 MAX_TEXT = 120
@@ -138,6 +141,9 @@ def load_config(path: Path) -> dict:
                 raise bad("lane %s: `name` is text and `typical_min` a number or {hostname: number}" % lane["label"])
             if not isinstance(lane.get("variant_after", ""), str):
                 raise bad("lane %s: `variant_after` is the argument before the variant" % lane["label"])
+            flags = lane.get("flags", {})
+            if not isinstance(flags, dict) or not all(isinstance(k, str) and isinstance(v, str) and v for k, v in flags.items()):
+                raise bad("lane %s: `flags` maps an argument to the word shown for it" % lane["label"])
             variants = lane.get("variants", {})
             if not isinstance(variants, dict) or not all(
                     isinstance(v, dict) and isinstance(v.get("name", ""), str) and _typical_ok(v.get("typical_min"))
@@ -175,7 +181,8 @@ def lane_for(label: str, cfg: dict, command: str = "") -> Optional[dict]:
     not be invisible until somebody edits a file. Where one label carries several
     kinds of run (m4_run.sh: suite, corpus, testbed), the kind is the argument after
     `variant_after` on the process's command line, and each kind is its own lane with
-    its own history."""
+    its own history. A `flags` argument (m4_run.sh --smoke) makes it another lane
+    again: a 15-minute smoke run must not become the full run's estimate."""
     for project in cfg["projects"]:
         prefix = project["prefix"]
         if not label.startswith(prefix):
@@ -197,6 +204,9 @@ def lane_for(label: str, cfg: dict, command: str = "") -> Optional[dict]:
                     key, typical = "%s#%s" % (want, variant[:40]), chosen.get("typical_min")
                 else:
                     name, typical = "%s (kind not read)" % name, None
+            said = sorted(word for flag, word in lane.get("flags", {}).items() if flag in command.split())
+            if said:
+                name, key, typical = "%s (%s)" % (name, ", ".join(said)), "%s+%s" % (key, "+".join(said)), None
             return {"project": project["name"], "lane": name, "key": key, "typical_min": typical}
         return {"project": project["name"], "lane": label[len(prefix):] or label, "key": label, "typical_min": None}
     return None
@@ -280,12 +290,23 @@ class Probe:
             raise ProbeError("`launchctl list` could not be read on this Mac (exit %d)" % code)
         return parse_launchctl_list(text)
 
+    @staticmethod
+    def exists(pid: int) -> bool:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except OSError:
+            return True
+        return True
+
     def process(self, pid: int) -> Optional[Tuple[float, str]]:
         """(start as epoch seconds, command line) of a pid; None when there is no such
-        process; ProbeError when ps could not say."""
+        process; ProbeError when ps could not say. ps exits 1 with nothing to say both
+        for a pid that is gone and for errors of its own, so "gone" is confirmed."""
         code, text = self._run([self.ps, "-o", "etime=,command=", "-p", str(pid)])
         line = text.strip()
-        if code == 1 and not line:
+        if code == 1 and not line and not self.exists(pid):
             return None
         words = line.split(None, 1)
         elapsed = parse_etime(words[0]) if code == 0 and words else None
@@ -444,20 +465,32 @@ class Fleet:
         if not any(h["me"] for h in self.hosts):
             self.hosts.insert(0, {"name": tracker.hostname, "hostname": tracker.hostname, "urls": [], "me": True})
         self.answers: Dict[str, Tuple[dict, float]] = {}
+        self.strangers: Dict[str, Tuple[str, float]] = {}   # who answered at a Mac's addresses instead of it
         self.lock = threading.Lock()
 
     def poll_peers(self) -> None:
         for host in self.hosts:
             if host["me"]:
                 continue
+            stranger = None
             for url in host.get("urls", []):
                 snapshot = self.fetch(url)
                 # An address can come to belong to another Mac: the answer counts only
                 # when it says it is the Mac that was asked for.
-                if snapshot is not None and snapshot["host"].lower() == host["hostname"].lower():
+                if snapshot is None:
+                    continue
+                if snapshot["host"].lower() == host["hostname"].lower():
                     with self.lock:
                         self.answers[host["hostname"]] = (snapshot, self.clock())
+                        self.strangers.pop(host["hostname"], None)
                     break
+                stranger = snapshot["host"] or "a Mac that gives no name"
+            else:
+                with self.lock:
+                    if stranger is None:
+                        self.strangers.pop(host["hostname"], None)
+                    else:
+                        self.strangers[host["hostname"]] = (stranger, self.clock())
 
     def view(self) -> dict:
         now = self.clock()
@@ -470,8 +503,12 @@ class Fleet:
             else:
                 with self.lock:
                     answer = self.answers.get(host["hostname"])
+                    stranger = self.strangers.get(host["hostname"])
                 if answer is None or now - answer[1] > PEER_STALE_S:
                     entry["why"] = "not reachable: off, asleep, or the status page is not installed there"
+                    if stranger is not None and now - stranger[1] <= PEER_STALE_S:
+                        entry["why"] = "not shown: its address is answered by %s, not by %s (a renamed Mac, or the config)" % (
+                            stranger[0], host["hostname"])
                 else:
                     snapshot, fetched = answer
                     age = max(0, int(now - fetched))
@@ -686,25 +723,53 @@ def make_handler(fleet: Fleet, client_timeout_s: float = CLIENT_TIMEOUT_S):
 
 
 class Server(ThreadingHTTPServer):
-    """At most MAX_CLIENTS connections at once: silent or slow clients on the house
-    network cannot use up the files the reader needs to ask launchd."""
+    """At most MAX_CLIENTS connections at once, each closed `request_deadline_s` after
+    it opened whatever it is doing: silent, slow or trickling clients on the house
+    network cannot use up the slots, or the files the reader needs to ask launchd."""
     daemon_threads = True
+    request_deadline_s = float(CLIENT_TIMEOUT_S)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.slots = threading.BoundedSemaphore(MAX_CLIENTS)
+        self.open: Dict[socket.socket, float] = {}          # connection → when it is closed regardless
+        self.open_lock = threading.Lock()
+
+    def _done(self, request) -> None:
+        with self.open_lock:
+            self.open.pop(request, None)
+        self.slots.release()
 
     def process_request(self, request, client_address):
         if not self.slots.acquire(blocking=False):
             self.shutdown_request(request)
             return
-        super().process_request(request, client_address)
+        with self.open_lock:
+            self.open[request] = time.monotonic() + self.request_deadline_s
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._done(request)               # the thread could not start: the slot is not lost with it
+            raise
 
     def process_request_thread(self, request, client_address):
         try:
             super().process_request_thread(request, client_address)
         finally:
-            self.slots.release()
+            self._done(request)
+
+    def service_actions(self):
+        """Called by serve_forever between polls: end the connections past their deadline.
+        Their handler threads then see end-of-file and give their slots back."""
+        super().service_actions()
+        now = time.monotonic()
+        with self.open_lock:
+            late = [request for request, deadline in self.open.items() if now > deadline]
+        for request in late:
+            try:
+                request.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
 
     def handle_error(self, request, client_address):
         """A tab closed mid-reply is not news; anything else is one line, not a traceback
@@ -739,19 +804,23 @@ def restart_due(born: list, previous: list, current: list) -> bool:
     return current != born and current == previous
 
 
-def not_loadable(program: Path, config: Path) -> str:
+def not_loadable(program: Path, config: Path, timeout: float = CHECK_TIMEOUT_S) -> str:
     """Why what is on disk now cannot replace this process, or "" when it can. Exiting
-    into a config that does not parse, or a checkout without the program, would have
-    launchd restart it into a failure every ten seconds."""
+    into a config that does not parse, a program that cannot start, or a checkout
+    without the program would have launchd restart it into a failure every ten seconds.
+    The program ON DISK is asked (`check`), not this one: a pull can change the program
+    and the shape of its config together, and only the new program can read the new
+    config."""
     try:
-        compile(Path(program).read_bytes(), str(program), "exec")
-    except (OSError, ValueError, SyntaxError) as why:
-        return "the program on disk does not load (%s)" % why.__class__.__name__
-    try:
-        load_config(config)
-    except ConfigError as why:
-        return "the config on disk does not load (%s)" % str(why)[:MAX_TEXT]
-    return ""
+        done = subprocess.run([sys.executable, str(program), "check", "--config", str(config)], stdin=subprocess.DEVNULL,
+                              capture_output=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as why:
+        return "the program on disk could not be asked (%s)" % why.__class__.__name__
+    if done.returncode == 0:
+        return ""
+    said = done.stderr.decode("utf-8", "replace").strip().splitlines()
+    last = (said[-1] if said else "it said nothing").replace(str(config), Path(config).name).replace(str(program), Path(program).name)
+    return "what is on disk does not start (exit %d: %s)" % (done.returncode, last[:MAX_TEXT * 2])
 
 
 def guarded(work: Callable[[], None], on_failure: Callable[[str], None]) -> None:
@@ -774,6 +843,7 @@ def serve(args) -> int:
     if not 0 <= port <= 65535:
         raise ConfigError("the port must be from 0 to 65535, not %d" % port)
     httpd = Server((args.bind, port), make_handler(fleet, args.client_timeout_s))
+    httpd.request_deadline_s = args.client_timeout_s
     stop = threading.Event()
 
     def read_this_mac() -> None:
@@ -810,6 +880,12 @@ def serve(args) -> int:
     return 0
 
 
+def check(args) -> int:
+    """Exit 0: this program, as it is on disk, starts with this config."""
+    load_config(args.config)
+    return 0
+
+
 def show(args) -> int:
     cfg = load_config(args.config)
     tracker = Tracker(cfg, Probe(args.launchctl, args.ps), args.state_dir, args.hostname or local_hostname())
@@ -822,7 +898,7 @@ def show(args) -> int:
 
 def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description="What is running on each test Mac, since when, about how long is left.")
-    ap.add_argument("command", choices=["serve", "show"])
+    ap.add_argument("command", choices=["serve", "show", "check"])
     ap.add_argument("--config", type=Path, default=CONFIG)
     ap.add_argument("--state-dir", type=Path, default=STATE_DIR)
     ap.add_argument("--port", type=int, default=None, help="default: the config's port; 0 = any free port")
@@ -838,7 +914,7 @@ def parser() -> argparse.ArgumentParser:
 def main(argv: Optional[List[str]] = None) -> int:
     args = parser().parse_args(argv)
     try:
-        return serve(args) if args.command == "serve" else show(args)
+        return {"serve": serve, "show": show, "check": check}[args.command](args)
     except ConfigError as why:
         print("testbed status: %s" % why, file=sys.stderr)
         return 2
