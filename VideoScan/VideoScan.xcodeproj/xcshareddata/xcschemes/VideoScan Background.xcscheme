@@ -3,7 +3,7 @@
      Build and Run use Release: the helper Rick keeps running is Release. Run starts the helper in
      the terminal-less service mode; the installed copy is still the one embedded in VideoScan.app. -->
 <Scheme
-   LastUpgradeVersion = "2700"
+   LastUpgradeVersion = "2730"
    version = "1.7">
    <BuildAction
       parallelizeBuildables = "YES"
